@@ -1,4 +1,4 @@
-"""TOML boolean metadata must advertise literal and integer aliases."""
+"""Check the bilingual TOML reference and boolean value domains."""
 import copy
 import importlib.util
 from pathlib import Path
@@ -12,6 +12,23 @@ gen=importlib.util.module_from_spec(spec);spec.loader.exec_module(gen)
 
 
 class ReferenceMetadata(unittest.TestCase):
+    def test_bilingual_option_blocks(self):
+        text = (ROOT / "config/ecm.readme.toml").read_text(encoding="utf-8")
+        blocks = {}
+        for block in text.strip().split("\n\n")[1:]:
+            lines = block.splitlines()
+            if lines[0].startswith("["):
+                table = lines.pop(0).strip("[]")
+            key = lines.pop(0).split(" =", 1)[0]
+            self.assertTrue(all(line.startswith("# ") for line in lines), (table, key))
+            blocks[table, key] = "".join(line[2:] for line in lines)
+        for option in gen.public_options(gen.load_schema()):
+            address = gen.toml_table(option), gen.global_toml_key(option)
+            with self.subTest(address=address):
+                english, chinese = option["description"]
+                # Wrapping may replace a space or split between Chinese characters.
+                self.assertEqual("".join(blocks[address].split()), "".join((english + chinese).split()))
+
     def test_reference_covers_every_public_key(self):
         schema = gen.load_schema()
         reference = tomllib.loads((ROOT / "config/ecm.readme.toml").read_text(encoding="utf-8"))

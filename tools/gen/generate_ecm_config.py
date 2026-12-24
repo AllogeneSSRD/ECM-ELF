@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 import re
 import sys
+import unicodedata
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = ROOT / "config/ecm_options.json"
@@ -102,11 +103,11 @@ def load_schema():
         if not re.fullmatch(r"[a-z][a-z0-9_]*", previous) or previous in keys:
             raise ValueError(f"invalid or duplicate previous TOML key: {previous}")
         keys.add(previous)
-    for entry in schema["options"]:
+    for entry in (*schema["options"], *schema["gui_preferences"]["fields"]):
         description = entry.get("description")
         if not isinstance(description, list) or len(description) != 2 or any(
                 not isinstance(p, str) or not p.strip() for p in description):
-            raise ValueError(f"description must contain English then Chinese: {entry['owner']}.{entry['key']}")
+            raise ValueError(f"description must contain English then Chinese: {entry.get('owner', 'gui')}.{entry['key']}")
     return schema
 
 
@@ -368,8 +369,29 @@ def toml_assignment(option, value):
     return f"{global_toml_key(option)} = {value}  # {kind}: {domain} | default={default}"
 
 
+def wrap_toml_comment(description, width=100):
+    # Count display columns, keeping words and trailing Chinese punctuation together.
+    tokens = r"\s+|[（【《「『]*(?:[^\s\u3000-\u9fff，；：！？（）]+|\S)[，。；：！？、）】》」』]*"
+    for paragraph in description.splitlines():
+        line = ""
+        columns = 2  # '# '
+        space = ""
+        for token in re.findall(tokens, paragraph):
+            if token.isspace():
+                space = " "
+                continue
+            length = sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in token)
+            if line and columns + len(space) + length > width:
+                yield "# " + line
+                line, columns, space = "", 2, ""
+            line += space + token
+            columns += len(space) + length
+            space = ""
+        if line:
+            yield "# " + line
+
+
 def toml_template(schema, *, hardware=None, mode="preset"):
-    # Use public table/key pairs. The worker override for Stage1 is still called target.
     active = {
         "shared": {"worker_count", "worktodo_file"},
         "stage1": {"stage1_save_dir", "verbose", "hardware"},
@@ -387,7 +409,11 @@ def toml_template(schema, *, hardware=None, mode="preset"):
         active = {"shared": {"worker_count"}, "stage1": {"hardware"}, "stage2": {"hardware"}}
     out = [f"config_version = {schema['config_version']}"]
     if mode == "reference":
-        out.insert(0, "# Reference only. Copy selected keys to ecm.toml to keep implicit defaults.")
+        out[:0] = [
+            "# Generated from config/ecm_options.json / 由 config/ecm_options.json 生成",
+            "# Reference only. Copy selected keys to ecm.toml to keep implicit defaults.",
+            "# 本文件仅供查阅。请按需复制配置项到 ecm.toml，让其余设置沿用隐式默认值。",
+        ]
     options = list(public_options(schema))
     for table, keys in active.items():
         lines = []
@@ -396,10 +422,14 @@ def toml_template(schema, *, hardware=None, mode="preset"):
                 continue
             key = global_toml_key(option)
             if mode == "reference":
+                if lines:
+                    lines.append("")
                 line = toml_assignment(option, toml_literal(option))
                 if key != toml_key(option):
                     line += f" | [worker.N] {toml_key(option)}"
                 lines.append(line)
+                for description in option["description"]:
+                    lines.extend(wrap_toml_comment(description))
                 continue
             if key not in keys and mode != "example":
                 continue
@@ -428,7 +458,7 @@ REFERENCE_TEXT = {
             "- `[stage1]` and `[stage2]` contain settings specific to each stage.",
             "- [primenet] controls the transport, synchronization and worker policies.",
             "- `[gui]` contains GUI-wide settings. Workers cannot override them.",
-            "- `[worker.N]` configures worker N (1–1000000). Use the worker key listed for each option. For hardware overrides, use `target` for Stage1 and `hardware` for Stage2.", "",
+            "- `[worker.N]` configures worker N (1–1000000). Use the worker key listed for each option. `hardware` sets both stages. `stage1_hardware` and `stage2_hardware` take precedence. Without overrides, stages inherit global settings (defaults GPU and CPU).", "",
             "From lowest to highest priority, the program applies built-in defaults, the global table, the matching worker table and CLI arguments. Duplicate keys or tables, unknown tables, missing values and unclosed strings cause errors. `worktodo.txt` uses separate `[Worker #N]` sections. The program does not read INI files.", "",
             "Each worker validates shared settings and its own stage. The GUI validates shared, GUI and worker settings and previews recognized compute options. See [configuration ownership](architecture/CONFIGURATION.md#按程序职责读取).", "",
             "The shared worktodo path and Stage2 relative paths use the TOML directory. Stage1 usually resolves its paths from the executable directory. See [runtime paths](architecture/CONFIGURATION.md#运行时限制) for details.",
@@ -451,7 +481,7 @@ REFERENCE_TEXT = {
             "- `[stage1]` 和 `[stage2]` 各自存放本阶段的设置。",
             "- [primenet] 管理通信方式、同步与任务策略。",
             "- `[gui]` 存放 GUI 全局设置，worker 无法覆盖。",
-            "- `[worker.N]` 存放第 N 个 worker 的设置，N 为 1–1000000。按各项标注的 worker 键名覆盖。硬件选择分别使用 `target`（Stage1）和 `hardware`（Stage2）。", "",
+            "- `[worker.N]` 存放第 N 个 worker 的设置，N 为 1–1000000。按各项标注的 worker 键名覆盖。`hardware` 同时设置两阶段，`stage1_hardware`、`stage2_hardware` 优先。未覆盖时继承全局配置，Stage1 默认 GPU，Stage2 默认 CPU。", "",
             "程序依次应用内置默认值、全局分区、对应 worker 分区和命令行参数，后者优先。重复键或表、未知分区、缺失值及未闭合字符串会报错。`worktodo.txt` 使用独立的 `[Worker #N]` 分区。程序不读取 INI 文件。", "",
             "worker 校验共享和本阶段设置。GUI 校验共享、GUI 和 worker 设置，并预览能识别的计算参数。见[配置读取职责](architecture/CONFIGURATION.md#按程序职责读取)。", "",
             "共用 worktodo 与 Stage2 的相对路径基于 TOML 所在目录，其他 Stage1 路径通常基于可执行文件目录。具体规则见[运行时限制](architecture/CONFIGURATION.md#运行时限制)。",

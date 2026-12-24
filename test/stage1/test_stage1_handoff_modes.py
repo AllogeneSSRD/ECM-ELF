@@ -172,6 +172,11 @@ handoff_unsupported = "{fallback}"
         assert (("ECMSTAGE2=" in remaining) == (expected == "in-place" or local_receiver is not None)), remaining
         if curves > 1:
             count = curves if late_failure else retained or resume_count or curves
+            if threads > 1 and resume_count is None:
+                terminal = [line for line in log.splitlines() if f" {count}/{count} " in line and " equivalent=" in line]
+                assert len(terminal) == 1, log
+                assert f"ETA 0.0s equivalent={count}.00000000" in terminal[0], terminal
+                assert "batch_curves=" not in terminal[0], terminal
             if pause:
                 assert (bin_dir / save_name).read_bytes().startswith(prefix)
             if late_failure or pause:

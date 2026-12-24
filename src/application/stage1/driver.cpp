@@ -435,8 +435,15 @@ int ecm_stage1_app::run(int argc, char** argv, [[maybe_unused]] bool explicit_st
         settings.options.execution.worker_cpu_count =
             ecm_platform::apply_worker_cpu_affinity(settings.config.shared_cpu_affinity);
         if (settings.options.execution.worker_cpu_count) {
-            const auto layout = ecm_platform::cpu_pool_layout(
-                ecm_config::affinity_indices(settings.config.shared_cpu_affinity));
+            auto cpus = ecm_config::affinity_indices(settings.config.shared_cpu_affinity);
+            const auto layout = ecm_platform::cpu_pool_layout(cpus);
+            if (settings.options.execution.selection.target == ecm_stage1::ExecutionTarget::Cpu) {
+                auto& ordered = settings.options.execution.affinity_cpus;
+                ordered.clear();
+                for (auto cpu : cpus)
+                    if (std::find(ordered.begin(), ordered.end(), cpu) == ordered.end())
+                        ordered.push_back(cpu);
+            }
             if (layout)
                 std::cout << "CPU Stage1: P/E threads=[" << layout->threads[0] << ',' << layout->threads[1]
                           << "] SMT extra=[" << layout->smt_extra[0] << ',' << layout->smt_extra[1] << "]" << std::endl;

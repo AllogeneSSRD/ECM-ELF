@@ -84,7 +84,7 @@ CPU Stage1 的实际模数超过 10240 位时，`cpu_implementation = "auto"` �
 
 也可用 `cpu_implementation = "simd[:6144], scalar[:4096], gwnum[4096:], auto[]"`。规则按顺序检查剥除已知因子后的实际模数位宽和后端能力。区间左闭右开，省略边界表示最小值或无上限。`[]` 等价于 `[:]`，空字符串等价于 `auto`。
 
-全局默认值与当前 worker 的覆盖合并后，按最终硬件选择应用运行选项。`[stage1]` 使用 `hardware`，兼容旧名 `target`，同时出现时以 `hardware` 为准。扁平 `[worker.N]` 仍用 `target` 覆盖 Stage1，`hardware` 覆盖 Stage2。GPU 任务保留配置中的 CPU 实现、归约及点乘链预设，CPU 任务保留 GPU 算法预设，切换目标时可复用这些配置。TOML 仍校验当前 worker 的选项值。为 GPU 任务显式指定非默认 `--impl`、`--reduction` 或 `--cpu-mont-chain` 会报错。CPU 任务拒绝显式指定的 `--gpu-algorithm` 和非自动的 `--gpu-backend`。
+全局默认值与当前 worker 的覆盖合并后，按最终硬件选择应用运行选项。`[stage1]` 使用 `hardware`，兼容旧名 `target`，同时出现时以 `hardware` 为准。`[worker.N] stage1_hardware` 优先于本 Worker 的 `hardware`，再回退到 `[stage1] hardware`，内置默认 GPU。旧 Worker 键 `target` 仍可用。[两阶段硬件优先级](../architecture/CONFIGURATION.md#worker-硬件选择)。GPU 任务保留配置中的 CPU 实现、归约及点乘链预设，CPU 任务保留 GPU 算法预设，切换目标时可复用这些配置。TOML 仍校验当前 worker 的选项值。为 GPU 任务显式指定非默认 `--impl`、`--reduction` 或 `--cpu-mont-chain` 会报错。CPU 任务拒绝显式指定的 `--gpu-algorithm` 和非自动的 `--gpu-backend`。
 
 **Windows x64 使用 GWNUM**。将 `gwnum.dll` 放在 worker 同目录，指定 `--impl gwnum` 或在 `[stage1]` 设置 `cpu_implementation = "gwnum"`。适用于 Montgomery PARAM0 和 Edwards。
 
@@ -440,6 +440,16 @@ Edwards 命中后可通过 [余因子交接](STAGE2.md#edwards-命中后续算�
 主机生成曲线和指数，GPU 分片推进点乘，主机验证末点、求 GCD 并写入结果。`gpucurves` 给出单次命令请求的曲线数，设备实际驻留的曲线数取决于位宽、TPI、TPB、SM 数和资源占用。NTT 请求超过单批上限时按 [设备批量](#任务曲线数与设备批量) 拆分。
 
 CPU Edwards 单曲线、SIMD 和 GPU 路径均在分块边界刷新进度；重定向到文件或 GUI 管道时输出普通文本百分比，不依赖终端控件。
+
+### CPU 多线程进度
+
+主表的 `0 / 512 (0.1%)` 表示还没有一条曲线完整结束，但四个线程已经推进了部分工作。例如四批各 8 条，分别完成 3%、1.9%、1.5%、1.5%，合计 0.632 条等效曲线，占 512 条的 0.1234%。日志 `equivalent=0.63200000` 可用来核对。等效数量不代表已经写入存档或交给 Stage2 的记录数。
+
+- `s/c` 是整个 Worker 每推进一条等效曲线所用的秒数。恢复时保留已验证进度，只用新推进的部分测速。速度尚未建立时 GUI 显示 `--`。
+- 主表 ETA 估算整个计算任务。全部剩余曲线均在执行时，取最晚结束批次的预计剩余时间。尾批样本不全时显示 `--`，不会用之前满载的吞吐量推算最后一个线程。
+- 折叠行 ETA 只覆盖当前活动批次。展开后可查看每批进度与 ETA。任务百分比包含已恢复但还未开始继续计算的有效进度。计算达到 100% 后，结果写入与交接仍可能需要时间。
+
+### GPU 进度
 
 GPU Edwards 先输出 `GPU Edwards initialization` 和 `GPU Edwards dictionary` 耗时，再进入与 CUDA Montgomery 相同格式的 `GPU:` 实时进度条。NAF 的累计量和单片增量单位为 `columns`；binary 为 `bits`，二者不可互换。NAF 直接使用已有列计数，不为进度重新编码标量。终端原地刷新；GUI 管道保留完整文本行，常规刷新间隔约 200 ms，首片、末片及安全停止时立即输出。
 

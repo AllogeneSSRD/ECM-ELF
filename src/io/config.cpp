@@ -32,7 +32,7 @@ bool read_config(std::istream& input, const std::string& path, ParsedConfig& par
                                   nullptr, &parsed.config_version, active_worker))
             return false;
         for (const auto& line : parsed.lines)
-            if (line.kind == ecm_config::TomlLine::Kind::KeyValue && !line.deferred) {
+            if (line.kind == ecm_config::TomlLine::Kind::KeyValue && line.recognized && !line.deferred) {
                 const auto* meta = ecm_config::toml_option(line.section, line.key);
                 try {
                     ecm_config::Stage1Values scratch;
@@ -204,6 +204,11 @@ void project_stage1_config(const ParsedConfig& parsed, int worker, EcmQueueConfi
             cfg.gpu_init_threads = values.stage1_threads;
         if (worker <= 0)
             break;
+    }
+    if (const auto hardware = ecm_config::worker_hardware(parsed.lines, worker, "target"); !hardware.empty()) {
+        cfg.execution_target = hardware;
+        ecm_stage1::parse_execution_target(hardware, cfg.selection.target);
+        cfg.config_keys.insert("target");
     }
     if (cfg.config_keys.count("shared_cpu_affinity")) cfg.affinity_cpus.clear();
     ecm_stage1::parse_gpu_algorithm_policy(cfg.gpu_algorithm, cfg.selection);

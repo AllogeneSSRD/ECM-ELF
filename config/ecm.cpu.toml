@@ -11,7 +11,7 @@ hardware = "cpu"  # string: [cpu|gpu|npu] | default="gpu"
 cpu_implementation = "auto"  # string: [auto|simd|scalar|gwnum|simd_ibdwt|slice list|empty] | default="auto"
 
 [stage2]
-hardware = "cpu"  # string: [auto|cpu|gpu] | default="auto"
+hardware = "cpu"  # string: [auto|cpu|gpu] | default="cpu"
 
 [primenet]
 enabled = false  # bool: [false|true|0|1] | default=false

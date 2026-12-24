@@ -415,7 +415,7 @@ struct Stage2Values {
     std::string save_dir="";
     bool debug_log=false;
     bool after_factored=false;
-    std::string execution_device="auto";
+    std::string execution_device="cpu";
     std::string algorithm="gwnum[4096:], gpu[:16385], cpu[]";
     int device=-1;
     int log_level=-1;
@@ -674,6 +674,7 @@ inline const Binding<GuiValues> gui_bindings[]={
 };
 inline GuiValues read_gui(const Entries &entries){GuiValues c;apply(c,entries,gui_bindings);return c;}
 struct WorkerValues {
+    std::string hardware="";
     std::string name="Worker #{N}";
     int autostart=0;
     std::string extra_args="";
@@ -682,6 +683,7 @@ struct WorkerValues {
     int gpucurves=0;
 };
 inline const Binding<WorkerValues> worker_bindings[]={
+    {"hardware",[](WorkerValues&c,const std::string&v){c.hardware=v;},[](WorkerValues&c,const WorkerValues&v){c.hardware=v.hardware;}},
     {"name",[](WorkerValues&c,const std::string&v){c.name=v;},[](WorkerValues&c,const WorkerValues&v){c.name=v.name;}},
     {"autostart",[](WorkerValues&c,const std::string&v){c.autostart=gui_integer(v,0,INT32_MIN,INT32_MAX);},[](WorkerValues&c,const WorkerValues&v){c.autostart=v.autostart;}},
     {"extra_args",[](WorkerValues&c,const std::string&v){c.extra_args=v;},[](WorkerValues&c,const WorkerValues&v){c.extra_args=v.extra_args;}},

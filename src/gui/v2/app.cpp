@@ -1190,7 +1190,7 @@ void App::draw_workers(const ui::Settings& active, const ui::Fonts& fonts) {
     worker_summary_rects.clear();worker_summary_texts.clear();iteration_toggle_controls.clear();
     const float arrow_width=ImGui::GetFrameHeight()+2*cell_pad+6*scale;
     const auto summary_height=[&](const ecmgui::WorkerView& worker,const std::string& summary,float width){
-        const bool toggle=worker.iteration_lanes.size()>1;
+        const bool toggle=worker.iteration_lanes.size()>1 || ui::has_cpu_batches(worker);
         return std::max(toggle?ImGui::GetFrameHeight():0.f,ImGui::CalcTextSize(summary.c_str(),nullptr,false,
                         std::max(1.f,width-(toggle?arrow_width:0.f))).y);
     };
@@ -1206,7 +1206,8 @@ void App::draw_workers(const ui::Settings& active, const ui::Fonts& fonts) {
         content_height+=control_height+padding+ImGui::GetStyle().FramePadding.y;
         content_height+=summary_height(worker,summary,visible_width-24*scale)+padding;
         if(show_curve_bars(worker))content_height+=curve_bar_pitch*worker.stage2_status.visible_curves().size();
-        if(ntt_bar(worker).visible)content_height+=curve_bar_pitch;
+        if(show_batches(worker))content_height+=curve_bar_pitch*worker.progress.cpu_batches.size();
+        else if(ntt_bar(worker).visible)content_height+=curve_bar_pitch;
     }
     // Reserve child viewport padding so every row remains visible.
     content_height+=ImGui::GetStyle().ScrollbarSize;
@@ -1253,6 +1254,9 @@ void App::draw_workers(const ui::Settings& active, const ui::Fonts& fonts) {
             const float main_row_top=ImGui::GetCursorScreenPos().y;
             value_cell(std::to_string(worker.index),p.muted);worker_number_controls[worker.index]=center();
             ImGui::TableSetColumnIndex(1);
+    const auto show_batches=[this](const ecmgui::WorkerView& worker) {
+        return ui::has_cpu_batches(worker) && expanded_iterations.count(worker.index);
+    };
             const bool busy=worker.running()||st==ecmgui::WorkerRunState::Restarting;
             const auto action_label=worker.stop_requested?ui::text("status.stopping",zh):busy?ui::text("action.stop",zh):ui::text("action.start",zh);
             const float action_width=std::max(1.f,std::min(ImGui::GetContentRegionAvail().x,ImGui::CalcTextSize(action_label).x+35*scale));
@@ -1281,7 +1285,15 @@ void App::draw_workers(const ui::Settings& active, const ui::Fonts& fonts) {
                 ImGui::PushStyleColor(ImGuiCol_PlotHistogram,worker.stage2?p.stage2:p.stage1);
                 const auto progress_shown=ui::fitted_label(progress.label.c_str(),ImGui::GetContentRegionAvail().x-8*scale);
                 ImGui::ProgressBar(progress.fraction,{-1,control_height},progress_shown.c_str());ImGui::PopStyleColor();
-                if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",progress.label.c_str());
+                if(ImGui::IsItemHovered()) {
+                    const auto& stats=worker.progress;
+                    if (!worker.stage2 && stats.equivalent_curves>=0)
+                        ImGui::SetTooltip("%s\n%s: %.4f / %llu\n%s: %zu (%zu)",
+                            progress.label.c_str(),ui::text("worker.equivalent",zh),stats.equivalent_curves,
+                            stats.curves_total,ui::text("worker.active_curves",zh),
+                            stats.cpu_active.curves.size(),stats.cpu_batches.size());
+                    else ImGui::SetTooltip("%s",progress.label.c_str());
+                }
             }
             ImGui::TableSetColumnIndex(5);
             value_cell(has_pm1 && !ecmgui::task_display(worker.task).iterations() && progress.iterations!="--" ?
@@ -1296,13 +1308,18 @@ void App::draw_workers(const ui::Settings& active, const ui::Fonts& fonts) {
             ImGui::TableNextRow();ImGui::TableSetColumnIndex(0);
             const auto row=ImGui::GetCursorScreenPos();worker_row_height=row.y-main_row_top;
             const ImVec2 pos{std::max(left.x+12*scale,row.x),row.y};const float right=left.x+visible_width-12*scale;
-            const bool toggle=worker.iteration_lanes.size()>1;
+            const bool toggle=worker.iteration_lanes.size()>1 || ui::has_cpu_batches(worker);
             const float wrap=std::max(1.f,right-pos.x-(toggle?arrow_width:0.f));
             const float text_height=summary_height(worker,summary,right-pos.x);
             std::vector<std::pair<std::string,float>> curves;
             if(show_curve_bars(worker))
                 for(const auto* curve:worker.stage2_status.visible_curves())curves.emplace_back("#"+std::to_string(curve->current),stage2_visual(worker,*curve).high_water);
-            if(const auto batch=ntt_bar(worker);batch.visible)curves.emplace_back(batch.label,batch.fraction);
+            if(show_batches(worker)) {
+                for(const auto& item:worker.progress.cpu_batches) {
+                    const auto bar=ui::cpu_batch_bar(item);
+                    curves.emplace_back(bar.label,bar.fraction);
+                }
+            } else if(const auto batch=ntt_bar(worker);batch.visible)curves.emplace_back(batch.label,batch.fraction);
             const float height=text_height+curve_bar_pitch*curves.size();
             ImGui::Dummy({1,height});
             float paint_right=table_clip_max.x;
@@ -1344,7 +1361,16 @@ void App::draw_workers(const ui::Settings& active, const ui::Fonts& fonts) {
         }
         table_draw->PopClipRect();
     }
+            if (!worker.stage2 && worker.progress.equivalent_curves>=0 &&
+                worker.progress.s_per_curve>0 && ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s: %.3f s/c\n%.2f %s",ui::text("worker.cpu_rate",zh),
+                    worker.progress.s_per_curve,3600./worker.progress.s_per_curve,ui::text("worker.curves_hour",zh));
     ImGui::PopStyleVar(3);
+            if (!worker.stage2 && worker.progress.equivalent_curves>=0 && ImGui::IsItemHovered()) {
+                const auto& active_batch=worker.progress.cpu_active;
+                ImGui::SetTooltip("%s: %s\n%s: %s",ui::text("worker.task_eta",zh),progress.eta_detail.c_str(),
+                    ui::text("worker.active_eta",zh),active_batch.eta>=0?ui::eta_text(active_batch.eta,true).c_str():"--");
+            }
     draw_worker_speed(fonts);
 }
 
@@ -1588,7 +1614,11 @@ void App::iteration_toggle(const ecmgui::WorkerView& worker,bool zh) {
         if (open) expanded_iterations.erase(worker.index);
         else expanded_iterations.insert(worker.index);
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",ui::text(open?"worker.lanes_hide":"worker.lanes_show",zh));
+    if (ImGui::IsItemHovered()) {
+        const auto key=ui::has_cpu_batches(worker) ? (open?"worker.batches_hide":"worker.batches_show")
+                                                  : (open?"worker.lanes_hide":"worker.lanes_show");
+        ImGui::SetTooltip("%s",ui::text(key,zh));
+    }
 }
 
 void App::draw_logs(const ui::Fonts& fonts,const ecmgui::WorkerView* active_worker) {
@@ -1716,7 +1746,17 @@ void App::draw_logs(const ui::Fonts& fonts,const ecmgui::WorkerView* active_work
             ImGui::SameLine();
             ImGui::Text("×%lld",entry.completed);
         }
+                if (ui::has_cpu_batches(*active_worker)) {
+                    iteration_toggle(*active_worker,zh);
+                    ImGui::SameLine();
+                }
     }
+                if (ui::has_cpu_batches(*active_worker) && expanded_iterations.count(active_worker->index)) {
+                    for (const auto& item:active_worker->progress.cpu_batches) {
+                        const auto bar=ui::cpu_batch_bar(item);
+                        ImGui::ProgressBar(bar.fraction,{-1,0},bar.label.c_str());
+                    }
+                }
     if(follow)ImGui::SetScrollHereY(1);view.jump=false;log_scroll=ImGui::GetScrollY();
     ImGui::PopStyleVar();ImGui::PopFont();ImGui::EndChild();
     ImGui::PopID();ImGui::PopStyleVar();ImGui::PopFont();

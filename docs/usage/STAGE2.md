@@ -8,7 +8,7 @@
 
 ## 选择运行设备
 
-`hardware = "auto"` 是统一程序的默认值。每条 worktodo 任务按存档的实际模数（扣除已知因子后的 N）匹配 `stage2_algorithm`，直接使用 `--save` 时以首条选中的曲线为准。同一个 save 批次应使用相同的模数和曲线族。以下是默认规则，Worker 3 单独固定为四线程 CPU。
+Stage2 默认使用 CPU。`[worker.N] stage2_hardware` 优先于本 Worker 的 `hardware`，再回退到 `[stage2] hardware`。[两阶段硬件优先级](../architecture/CONFIGURATION.md#worker-硬件选择)。显式选择 `hardware = "auto"` 可启用自动路由。每条 worktodo 任务按存档的实际模数（扣除已知因子后的 N）匹配 `stage2_algorithm`，直接使用 `--save` 时以首条选中的曲线为准。同一个 save 批次应使用相同的模数和曲线族。以下是默认规则，Worker 3 单独固定为四线程 CPU。
 
 ```toml
 config_version = 4
@@ -19,7 +19,7 @@ stage2_algorithm = "gwnum[4096:], gpu[:16385], cpu[]"
 stage2_gpu_device = 1
 
 [worker.3]
-hardware = "cpu"
+stage2_hardware = "cpu"
 stage2_cpu_threads = 4
 ```
 

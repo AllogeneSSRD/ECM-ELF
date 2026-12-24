@@ -10,7 +10,7 @@
 
 独立 Stage1 程序在队列模式下找不到配置时，仍使用[内嵌默认模板](../../config/ecm.toml.default)，保留 Stage1 的 `gpu` 和 Stage2 的 `auto`。这条路径与构建时第一次部署工作目录分开处理。
 
-根目录的 [`ecm.readme.toml`](../../config/ecm.readme.toml) 列出全部公开键，[`example/ecm.example.toml`](../../config/ecm.toml.example) 将可选键保留为注释。每行末尾的 `#` 注释依次标出类型、取值范围和配置项的内置默认值。显式设置优先。例如 CPU 模板写入 `hardware = "cpu"` 时，行末的 `default="gpu"` 说明省略该键时的内置行为。`default=@…` 表示默认值由其他设置决定。长说明留在逐键参考中。
+根目录的 [`ecm.readme.toml`](../../config/ecm.readme.toml) 列出全部公开键，每项下方依次给出完整的英文和中文说明。[`example/ecm.example.toml`](../../config/ecm.toml.example) 将可选键保留为注释。每个赋值行末尾的 `#` 注释依次标出类型、取值范围和配置项的内置默认值。显式设置优先。例如 CPU 模板写入 `hardware = "cpu"` 时，行末的 `default="gpu"` 说明省略该键时的内置行为。`default=@…` 表示默认值由其他设置决定。双语说明与逐键参考共用 `config/ecm_options.json` 中的描述。
 
 配置定义还用于生成 C++ 绑定、[默认值头](../../src/platform/generated/configuration_defaults.h)、一致性清单和逐键参考。[中文](../ECM_TOML_REFERENCE.zh-CN.md) · [English](../ECM_TOML_REFERENCE.en.md)
 
@@ -41,7 +41,7 @@ python tools/refactor/migrate_ecm_config.py ecm.toml --gui-state old-gui-state.t
 
 - `[shared]` 供两阶段共用，`[stage1]` 和 `[stage2]` 各自管理本阶段的设置。
 - `[gui]` 存放界面偏好、布局和计算程序路径。`[worker.N]` 存放第 N 个 worker 的启动设置和覆盖值，N 为 1…1000000。
-- 键名在所属表中唯一。扁平 `[worker.N]` 通常沿用全局键名，例如 `handoff_mode = "off"`。两个阶段的全局硬件键均为 `hardware`，worker 中分别用 `target` 覆盖 [Stage1](../ECM_TOML_REFERENCE.zh-CN.md#stage1-hardware)、`hardware` 覆盖 [Stage2](../ECM_TOML_REFERENCE.zh-CN.md#stage2-hardware)。`[stage1]` 未写 `hardware` 时仍接受旧名 `target`。点号只用于写表头中的 worker 编号。
+- 键名在所属表中唯一。扁平 `[worker.N]` 通常沿用全局键名，例如 `handoff_mode = "off"`。两个阶段的全局硬件键均为 `hardware`，Worker 的硬件设置见[硬件选择](#worker-硬件选择)。`[stage1]` 未写 `hardware` 时仍接受旧名 `target`。点号只用于写表头中的 worker 编号。
 - `[shared]` 的队列、跳过规则和调优文件可按 worker 覆盖，同时作用于两个阶段。工作流 worker 数量、共享日志、滚动上限和完成记录是全局配置。
 
 键名和表名区分大小写。键只能放在所属表及允许的 worker 表。运行选项依次合并内置默认值、全局表、当前 worker 覆盖和允许的命令行选项。曲线构造等任务字段采用任务及存档规则，Stage2 的 [B2 优先级](../usage/STAGE2.md) 单独定义。`worktodo.txt` 中的任务仍按 `[Worker #N]` 分区。
@@ -52,9 +52,28 @@ python tools/refactor/migrate_ecm_config.py ecm.toml --gui-state old-gui-state.t
 
 ## GPU 后端与 worker
 
-统一 Stage2 入口读取当前 worker 的 TOML 快照，先用 `[stage2] hardware` 选择 CPU 或 GPU，再把同一快照交给对应参数解析器。默认 `auto` 按存档位宽与曲线族应用 `stage2_algorithm`。CPU 支持 Edwards，Montgomery 可在配置中指定 GPU。GPU 曲线子进程直接沿用父进程已确定的 GPU 路径。Stage1 由自己的 `target` 选择 CPU、GPU 或 NPU。两阶段可用 `--hardware` 覆盖。
+### Worker 硬件选择
 
-Windows 的 GPU 路径读取 `stage1_gpu_backend` 或 `stage2_gpu_backend`。两者均接受 `"auto"`、`"cuda"` 和 `"opencl"`，默认 `"auto"`。Stage1 程序为 `ecm_cuda.exe` 和 `ecm.exe`，Stage2 为统一的 `ecm_stage2.exe` 和 `ecm_opencl_stage2.exe`。两者同目录时，auto 优先使用对驱动可见的 CUDA 设备，否则选 OpenCL。GPU 序号依实际后端解释。可在 `[worker.2]` 写 `device = "gpu"`、`stage2_gpu_backend = "opencl"` 和 `stage2_gpu_device = 1` 仅配置该 worker。跨后端切换保留标准流、工作目录、GUI 停止句柄及退出码，由实际执行程序维护队列和结果。
+同一 Worker 的阶段专用键优先于通用键，书写顺序不影响结果。命令行 `--hardware` 优先于 TOML。
+
+| 阶段 | Worker 专用键 | Worker 通用键 | 全局配置 | 省略所有配置 |
+|---|---|---|---|---|
+| Stage1 | `stage1_hardware` | `hardware` | `[stage1] hardware` | GPU |
+| Stage2 | `stage2_hardware` | `hardware` | `[stage2] hardware` | CPU |
+
+```toml
+[worker.5]
+hardware = "cpu"        # 两阶段使用 CPU
+stage2_hardware = "gpu" # 只将 Stage2 改为 GPU
+```
+
+**升级注意**：已有 `[worker.N] hardware = "cpu"` 或 `"gpu"` 也会影响 Stage1。若仅指定 Stage2，请使用 `stage2_hardware`。通用键为空时继承全局，旧值 `auto` 只影响 Stage2。旧 `target` 兼容为 Stage1 专用键，旧 `device` 仅在没有 Stage2 专用键和通用键时生效。新阶段键优先于旧别名。
+
+显式设置 `cpu_affinity = "7,5,3,1"` 时，CPU ECM Stage1 前四个计算线程分别固定到逻辑 CPU 7、5、3、1。线程领取后续批次时绑定不变，按首次出现顺序去重，超出列表时循环使用。省略配置或指定 `auto`、`none` 不启用此绑定。旧版逐线程亲和性另按原规则解析。
+
+统一 Stage2 入口读取当前 worker 的 TOML 快照，按生效的硬件设置选择 CPU 或 GPU，再把同一快照交给对应参数解析器。显式设置 `auto` 时按存档位宽与曲线族应用 `stage2_algorithm`。CPU 支持 Edwards，Montgomery 可在配置中指定 GPU。GPU 曲线子进程直接沿用父进程已确定的 GPU 路径。Stage1 可以选择 CPU、GPU 或 NPU。两阶段可用 `--hardware` 覆盖。
+
+Windows 的 GPU 路径读取 `stage1_gpu_backend` 或 `stage2_gpu_backend`。两者均接受 `"auto"`、`"cuda"` 和 `"opencl"`，默认 `"auto"`。Stage1 程序为 `ecm_cuda.exe` 和 `ecm.exe`，Stage2 为统一的 `ecm_stage2.exe` 和 `ecm_opencl_stage2.exe`。两者同目录时，auto 优先使用对驱动可见的 CUDA 设备，否则选 OpenCL。GPU 序号依实际后端解释。可在 `[worker.2]` 写 `stage2_hardware = "gpu"`、`stage2_gpu_backend = "opencl"` 和 `stage2_gpu_device = 1` 仅配置该 worker。跨后端切换保留标准流、工作目录、GUI 停止句柄及退出码，由实际执行程序维护队列和结果。
 
 OpenCL Stage2 支持固定 B2、基本 D 规划和显式梅森承载；CUDA tune、Auto B2 及 CUDA 专用内核参数的支持范围见 [OpenCL 生产入口](OPENCL.md#生产-stage2-入口)。
 

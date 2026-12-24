@@ -749,27 +749,55 @@ std::optional<Stage2Device> parse_stage2_device(const std::string& line) {
 }
 
 // Optional tail on CPU progress lines. A malformed tail must not discard task progress.
-static void parse_cpu_batch(std::string_view tail, ProgressInfo& progress) {
+static bool parse_cpu_batch(std::string_view tail, unsigned long long total, CpuBatchProgress& batch) {
     ecm_log::Row row(tail);
     auto ids=row.value("batch_curves");
     double pct=0,eta=-1;
-    if (ids.empty() || !row.read("batch_pct",pct) || pct<0 || pct>100) return;
-    if (!row.empty() && (!row.read("batch_eta",eta) || eta<0 || !row.empty())) return;
+    if (ids.empty() || !row.read("batch_pct",pct) || pct<0 || pct>100) return false;
+    if (!row.empty() && (!row.read("batch_eta",eta) || eta<0 || !row.empty())) return false;
     std::vector<unsigned> curves;
     for (;;) {
         unsigned id=0;
         const auto comma=ids.find(',');
         if (curves.size()>=64 || !ecm_log::number(ids.substr(0,comma),id) ||
-            !id || id>progress.curves_total) return;
+            !id || id>total) return false;
         curves.push_back(id);
         if (comma==ids.npos) break;
         ids.remove_prefix(comma+1);
     }
     std::sort(curves.begin(),curves.end());
-    if (std::adjacent_find(curves.begin(),curves.end())!=curves.end()) return;
-    progress.cpu_batch_curves=std::move(curves);
-    progress.cpu_batch_pct=pct;
-    progress.cpu_batch_eta_s=eta;
+    if (std::adjacent_find(curves.begin(),curves.end())!=curves.end()) return false;
+    batch = {std::move(curves), pct, eta};
+    return true;
+}
+
+static void parse_cpu_batches(std::string_view tail, ProgressInfo& progress) {
+    std::vector<CpuBatchProgress> batches;
+    CpuBatchProgress active;
+    double latest = 0;
+    bool known = true;
+    for (;;) {
+        const auto next = tail.find(" batch_curves=");
+        if (batches.size() >= 1024) return;
+        auto& batch = batches.emplace_back();
+        if (!parse_cpu_batch(tail.substr(0,next), progress.curves_total, batch)) return;
+        active.curves.insert(active.curves.end(), batch.curves.begin(), batch.curves.end());
+        active.pct += batch.pct * batch.curves.size();
+        known = known && batch.eta >= 0;
+        latest = std::max(latest, batch.eta);
+        if (next == tail.npos) break;
+        tail.remove_prefix(next + 1);
+    }
+    auto& ids = active.curves;
+    std::sort(ids.begin(),ids.end());
+    if (std::adjacent_find(ids.begin(),ids.end()) != ids.end()) return;
+    std::sort(batches.begin(),batches.end(),[](const auto& a,const auto& b){
+        return a.curves.front() < b.curves.front();
+    });
+    active.pct /= ids.size();
+    active.eta = known ? latest : -1;
+    progress.cpu_active = std::move(active);
+    progress.cpu_batches = std::move(batches);
 }
 
 ParsedLine parse_line(const std::string &line) {
@@ -1155,12 +1183,19 @@ ParsedLine parse_line(const std::string &line) {
         read_s_per_curve(p, pr.s_per_curve);
         read_after(p, "elapsed", pr.elapsed_s);
         if (!read_after(p, "ETA", pr.eta_s)) {
-            read_after(p, "remaining", pr.eta_s);
+            if (!read_after(p, "remaining", pr.eta_s) && cpu_progress) pr.eta_s = -1;
         }
         if (cpu_progress && pr.curves_total) {
             const auto pos=p.find(" batch_curves=");
-            if (pos!=p.npos) parse_cpu_batch(std::string_view(p).substr(pos+1),pr);
+            if (pos!=p.npos) parse_cpu_batches(std::string_view(p).substr(pos+1),pr);
         }
+            const auto work=p.find(" equivalent=");
+            if (work!=p.npos) {
+                double value = 0;
+                if (ecm_log::number(ecm_log::token(p.c_str()+work+12),value) &&
+                    std::isfinite(value) && value >= pr.curves_done && value <= pr.curves_total)
+                    pr.equivalent_curves = value;
+            }
         out.progress = pr;
         out.kind = LogKind::Progress;
         return out;

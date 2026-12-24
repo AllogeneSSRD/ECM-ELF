@@ -51,6 +51,14 @@
       <Item id="pn.stage2_backlog_hours" name="Stage2 backlog hours" />
       <Item id="prp.prepare" name="Prepare proof" />
       <Item id="worker.lanes_active" name="active" />
+      <Item id="worker.equivalent" name="Equivalent curves" />
+      <Item id="worker.active_curves" name="Active curves (batches)" />
+      <Item id="worker.cpu_rate" name="Worker throughput" />
+      <Item id="worker.curves_hour" name="curves/h" />
+      <Item id="worker.task_eta" name="Task ETA" />
+      <Item id="worker.active_eta" name="Active batches ETA" />
+      <Item id="worker.batches_show" name="Show each active CPU batch" />
+      <Item id="worker.batches_hide" name="Show combined CPU batch progress" />
       <Item id="worker.lanes_show" name="Show all active tasks" />
       <Item id="worker.lanes_hide" name="Show the first active task" />
       <Item id="worker.lanes_speed" name="Task iterations divided by total throughput. ETA uses each task’s own rate." />

@@ -84,7 +84,7 @@ class Migration(unittest.TestCase):
         parsed = tomllib.loads(self.migrate(source))
         self.assertEqual(parsed["stage1"]["hardware"], "gpu")
         self.assertEqual(parsed["stage2"]["hardware"], "cpu")
-        self.assertEqual(parsed["worker"]["2"], {"target": "cpu", "hardware": "gpu"})
+        self.assertEqual(parsed["worker"]["2"], {"stage1_hardware": "cpu", "stage2_hardware": "gpu"})
 
     def test_business_and_gui_settings(self):
         output = self.migrate(V3, gui_state=("ui.toml", SIDECAR))
@@ -99,7 +99,7 @@ class Migration(unittest.TestCase):
         })
         self.assertEqual(parsed["stage2"], {"hardware": "gpu", "stage2_gpu_device": 1, "weighted_ntt": True})
         self.assertEqual(parsed["worker"]["3"], {
-            "tune_file": "worker3.toml", "hardware": "cPu", "stage2_cpu_threads": 3, "ntt_length": 1024,
+            "tune_file": "worker3.toml", "stage2_hardware": "cPu", "stage2_cpu_threads": 3, "ntt_length": 1024,
         })
         self.assertEqual(parsed["gui"], {
             "stage1_exe": "ecm_cuda.exe", "stage2_exe": "ecm_stage2.exe",
@@ -149,7 +149,7 @@ stage1.gpu.init_threads=12
 '''
         self.assertEqual(tomllib.loads(self.migrate(source)), {
             "config_version": 4, "stage2": {"weighted_ntt": True},
-            "worker": {"3": {"hardware": "cpu"}},
+            "worker": {"3": {"stage2_hardware": "cpu"}},
         })
 
     def test_preview_and_export_keep_original(self):

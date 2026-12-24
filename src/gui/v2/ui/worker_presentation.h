@@ -94,11 +94,8 @@ inline Stage2Batch pm1_batch(const ecmgui::WorkerView& worker,bool zh=false) {
     out.label+="  "+std::to_string(progress.pm1_done)+" / "+std::to_string(progress.pm1_total)+" iter";
     return out;
 }
-inline Stage2Batch worker_stage1_batch(const ecmgui::WorkerView& worker, bool zh=false) {
-    const auto& progress=worker.progress;
-    if(progress.pm1 || progress.prp)return pm1_batch(worker,zh);
-    const auto& ids=progress.cpu_batch_curves;
-    if(worker.stage1_execution.backend!="cpu" || ids.empty())return stage1_ntt_batch(worker.stage1_ntt);
+inline Stage2Batch cpu_batch_bar(const ecmgui::CpuBatchProgress& batch) {
+    const auto& ids=batch.curves;
     std::string ranges;
     for(size_t i=0;i<ids.size();++i){
         if(i)ranges+=",";
@@ -107,7 +104,18 @@ inline Stage2Batch worker_stage1_batch(const ecmgui::WorkerView& worker, bool zh
         while(i+1<ids.size() && ids[i+1]-ids[i]==1)++i;
         if(ids[i]!=first)ranges+="–"+std::to_string(ids[i]);
     }
-    return stage1_curve_batch(ranges,progress.cpu_batch_pct/100.,progress.cpu_batch_eta_s);
+    return stage1_curve_batch(ranges,batch.pct/100.,batch.eta);
+}
+inline Stage2Batch worker_stage1_batch(const ecmgui::WorkerView& worker, bool zh=false) {
+    const auto& progress=worker.progress;
+    if(progress.pm1 || progress.prp)return pm1_batch(worker,zh);
+    if(worker.stage1_execution.backend!="cpu" || progress.cpu_active.curves.empty())
+        return stage1_ntt_batch(worker.stage1_ntt);
+    return cpu_batch_bar(progress.cpu_active);
+}
+inline bool has_cpu_batches(const ecmgui::WorkerView& worker) {
+    return !worker.stage2 && worker.stage1_execution.backend=="cpu" &&
+           !worker.progress.pm1 && !worker.progress.prp && worker.progress.cpu_batches.size()>1;
 }
 inline std::string task_eta(const ecmgui::ProgressInfo& p, bool detail=false, bool zh=false) {
     if (p.proof_phase=="fold" && p.eta_s<0 && p.fold_eta>0)
@@ -173,7 +181,7 @@ inline WorkerProgress worker_progress(const ecmgui::WorkerView& worker,bool zh) 
         if ((p.prp || p.pm1) && !worker.stage2) {
             out.eta=task_eta(p,false,zh);
             out.eta_detail=task_eta(p,true,zh);
-        } else if ((worker.stage2&&worker.stage2_status.queue_events?!worker.stop_requested:p.s_per_curve>0)&&
+        } else if ((worker.stage2&&worker.stage2_status.queue_events?!worker.stop_requested:(p.s_per_curve>0 || p.equivalent_curves>=0))&&
                    std::isfinite(p.eta_s)&&p.eta_s>=0) {
             out.eta=eta_text(p.eta_s);out.eta_detail=eta_text(p.eta_s,true);
         }

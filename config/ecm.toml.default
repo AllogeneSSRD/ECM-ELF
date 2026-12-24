@@ -7,4 +7,4 @@ worker_count = 1  # <x:Z,1..64>
 hardware = "gpu"  # [cpu|gpu|npu]
 
 [stage2]
-hardware = "auto"  # [auto|cpu|gpu]
+hardware = "cpu"  # [auto|cpu|gpu]

@@ -214,6 +214,7 @@ inline constexpr BusinessOption business_options[]={
     {"stage2","stage2_auto_ratio_max","<x:R,finite,x>=0>","option_stage2_stage2_auto_ratio_max","double",true,false,0,0},
     {"stage2","stage2_adjust_enabled","[false|true|0|1]","option_stage2_stage2_adjust_enabled","bool",true,true,0,1},
     {"stage2","stage2_ratio_adjust","<x:R,finite,x>0>","option_stage2_stage2_ratio_adjust","double",false,false,0,0},
+    {"workers.1","hardware","[cpu|gpu|auto|empty]","option_workers.1_hardware","string",false,false,0,0},
     {"workers.1","name","<text>","option_workers.1_name","string",false,false,0,0},
     {"workers.1","autostart","[0|1]","option_workers.1_autostart","int",false,false,0,0},
     {"workers.1","extra_args","<argv>","option_workers.1_extra_args","string",false,false,0,0},

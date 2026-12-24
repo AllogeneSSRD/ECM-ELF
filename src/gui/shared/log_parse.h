@@ -34,6 +34,11 @@ enum class LogKind {
     QueueDone,  // the queue manager finished its worktodo section
 };
 
+struct CpuBatchProgress {
+    std::vector<unsigned> curves; // One-based, possibly sparse after recovery.
+    double pct = 0, eta = -1;
+};
+
 struct ProgressInfo {
     bool valid = false;
     bool gpu = false;                    // "GPU:" line instead of "stage1:"
@@ -44,8 +49,9 @@ struct ProgressInfo {
     double eta_s = 0.0;                  // "ETA 69.0s" or "remaining 69.0s"
     unsigned long long curves_done = 0;  // 42.3 -> 42, 123456 -> 123456
     unsigned long long curves_total = 0; // only in the stage1: form
-    std::vector<unsigned> cpu_batch_curves; // One-based indices, possibly sparse on resume.
-    double cpu_batch_pct = 0, cpu_batch_eta_s = -1;
+    double equivalent_curves = -1; // Optional CPU work, independent of completed records.
+    CpuBatchProgress cpu_active;
+    std::vector<CpuBatchProgress> cpu_batches;
     unsigned long long bits = 0;         // "+789 bits"
     unsigned long long columns = 0;      // "+256 columns" (GPU Edwards NAF)
     unsigned long long pm1_done = 0, pm1_total = 0; // Verified iterations of this task or proof phase.

@@ -12,7 +12,7 @@ Put the required `config_version = 4` before the first table. See [configuration
 - `[stage1]` and `[stage2]` contain settings specific to each stage.
 - [primenet] controls the transport, synchronization and worker policies.
 - `[gui]` contains GUI-wide settings. Workers cannot override them.
-- `[worker.N]` configures worker N (1–1000000). Use the worker key listed for each option. For hardware overrides, use `target` for Stage1 and `hardware` for Stage2.
+- `[worker.N]` configures worker N (1–1000000). Use the worker key listed for each option. `hardware` sets both stages. `stage1_hardware` and `stage2_hardware` take precedence. Without overrides, stages inherit global settings (defaults GPU and CPU).
 
 From lowest to highest priority, the program applies built-in defaults, the global table, the matching worker table and CLI arguments. Duplicate keys or tables, unknown tables, missing values and unclosed strings cause errors. `worktodo.txt` uses separate `[Worker #N]` sections. The program does not read INI files.
 
@@ -42,7 +42,7 @@ cpu_affinity = ""
 
 Type `string` · Range `[none|auto|<n>,...|<a>-<b>]` · Worker override `[worker.N] cpu_affinity` · Level `advanced`.
 
-Logical CPUs for the worker process, including host work for GPU backends. Use zero-based indices and inclusive ranges, e.g. 0,2,4-7. Empty or auto lets CPU Stage2 select one logical CPU per physical core, preferring performance cores. An explicit list allows SMT if the requested thread count needs siblings in that list. none leaves CPU Stage2 unbound and disables its tune reuse and collection. For other backends, empty, auto and none leave affinity unchanged. A worker may override the shared list for both stages.
+Logical CPUs for the worker process, including host work for GPU backends. CPU ECM Stage1 pins batch threads in list order, skipping duplicate CPUs and cycling when needed. Use zero-based indices and inclusive ranges, e.g. 0,2,4-7. Empty or auto lets CPU Stage2 select one logical CPU per physical core, preferring performance cores. An explicit list allows SMT if the requested thread count needs siblings in that list. none leaves CPU Stage2 unbound and disables its tune reuse and collection. For other backends, empty, auto and none leave affinity unchanged. A worker may override the shared list for both stages.
 
 <a id="shared_cpu_isa"></a>
 
@@ -468,9 +468,9 @@ Destination queue when auto_stage2=1. Empty inherits this worker's effective sha
 hardware = "gpu"
 ```
 
-Type `string` · Range `[cpu|gpu|npu]` · Worker override `[worker.N] target` · Level `core`.
+Type `string` · Range `[cpu|gpu|npu]` · Worker override `[worker.N] stage1_hardware` · Level `core`.
 
-Select CPU, GPU, or Windows AMD XDNA NPU for Stage1. The flat worker override remains target. The old [stage1] target key is accepted when hardware is absent. stage1_gpu_backend selects CUDA or desktop OpenCL. The NPU route uses Montgomery PARAM3 and an activated IRON runtime. CLI: --hardware cpu|gpu|npu.
+Select CPU, GPU, or Windows AMD XDNA NPU for Stage1. Worker stage1_hardware overrides hardware. Legacy target is accepted. The old [stage1] target key is accepted when hardware is absent. stage1_gpu_backend selects CUDA or desktop OpenCL. The NPU route uses Montgomery PARAM3 and an activated IRON runtime. CLI: --hardware cpu|gpu|npu.
 
 <a id="lcm"></a>
 
@@ -1549,12 +1549,12 @@ CUDA Stage2 G-tree subtrees. 0 disables, 1 enables four-root subtrees for suppor
 ### hardware
 
 ```toml
-hardware = "auto"
+hardware = "cpu"
 ```
 
-Type `string` · Range `[auto|cpu|gpu]` · Worker override `[worker.N] hardware` · Level `core`.
+Type `string` · Range `[auto|cpu|gpu]` · Worker override `[worker.N] stage2_hardware` · Level `core`.
 
-Stage2 execution hardware. auto routes by stage2_algorithm; cpu and gpu select a hardware class explicitly. CPU supports Edwards saves. CLI: --hardware auto|cpu|gpu.
+Worker stage2_hardware overrides hardware. Legacy device is accepted. Stage2 execution hardware. auto routes by stage2_algorithm; cpu and gpu select a hardware class explicitly. CPU supports Edwards saves. CLI: --hardware auto|cpu|gpu.
 
 <a id="stage2_log_level"></a>
 
@@ -3175,6 +3175,18 @@ gpucurves = 0
 Type `int` · Range `<x:Z,x>=0>` · Worker override `not supported` · Level `legacy`.
 
 Legacy GUI curve-count display field, inheriting the global value if present. Stage1 queue curve counts come from task lines; this field does not override them. The single-run -gpucurves CLI option is independent.
+
+<a id="worker.1-hardware"></a>
+
+### hardware
+
+```toml
+hardware = ""
+```
+
+Type `string` · Range `[cpu|gpu|auto|empty]` · Worker override `not supported` · Level `advanced`.
+
+Shared CPU or GPU selection for both stages. Omit to inherit each global stage setting. A legacy auto value only affects Stage2.
 
 ### name
 

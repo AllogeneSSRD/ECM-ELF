@@ -1,20 +1,20 @@
 {
   "schema_version": 2,
   "sha256": {
-    "src/io/generated/ecm_config_generated.h": "d836048ac05f30fbfa834b58b1fa969bfa7fa485f138698ae3ac99f960cf579c",
-    "src/platform/generated/configuration_defaults.h": "b21b1392f3f5b61291ed4ec1ef395d5ebeba79f95c801673c0bef8b466e5e243",
-    "src/io/generated/ecm_toml_schema.h": "8a21fc34201782775b5f41a3b36a4c34303686a86f92bc1930412fae0f777afe",
-    "src/io/generated/ecm_toml_template.h": "74fbbaecc232f32839931d756d1b4a3b15c336a034d9e62b8f334c9625d08d81",
-    "config/ecm.toml.default": "f0622ed83a80dfb4b27b25b90d7025fa12638215fc31a1cf5541376b0dae4d6d",
+    "src/io/generated/ecm_config_generated.h": "ff8dfe8ca7ca7feaa1e18aa209badfee89adf465eac12eb3565e771f3696e261",
+    "src/platform/generated/configuration_defaults.h": "5c9a4e67e97097646c0d801f2cd76ec6a741ed8187819e5f56ccdafec84e90cd",
+    "src/io/generated/ecm_toml_schema.h": "af3f8aa8dc71e62118c11e6c4e7bd0fef8d4894c3f73ebae5e0e710c5734d2a0",
+    "src/io/generated/ecm_toml_template.h": "111759825abfec26b6f2189cd570ca2a9c7a3dea16f3abda338fb561a33ea65e",
+    "config/ecm.toml.default": "4f003442e69222c5df80363d577c8dfd8820ef60e8e52bdc91e738b77b53742b",
     "config/ecm.cpu.default": "24190bc85f9bc3df5b90b064e24772500d167e3c9a38696f9629406b94663858",
     "config/ecm.gpu.default": "1045ac66b00a952249112c009717853e49c8e97ca210fc1402b4c961bc9f51d4",
-    "config/ecm.cpu.toml": "6d3fa0ad4a07d8dce0e83e3f86bebf9985463a4b3be901e1a20e96961265f184",
-    "config/ecm.gpu.toml": "22254dd26321682df937e2ac9f85061b21ff4189d2f55892d13e7f53ede42846",
-    "config/ecm.readme.toml": "32a2d7d7bb3e31b8f174617ca7e272a659e1f89d08be58f6664b42ac42967065",
-    "config/ecm.toml.example": "e65cd99dd42d445090b83bc4f80317850db67fae0ed9155b5761c81ff2a07aab",
-    "docs/ECM_TOML_REFERENCE.en.md": "bc5bfce614af6844782f215a1a3908ef1b6358ee2ce3a050f6b73e7aa2e6f1a5",
-    "docs/ECM_TOML_REFERENCE.zh-CN.md": "3a531aa087dedaf8270a57ca06f16efc2f5e8d8eee32dec60e720cb264b51c5c",
-    "config/ecm_options.json": "c7cd5c6e540205f858e9fb6f3efc30a3155d96952c6473669488aadad7bba1ba",
-    "tools/gen/generate_ecm_config.py": "f157f325e39bee2e18c0d74e47b82c43bdbc5b979aa482fd5c693c03d1f256bd"
+    "config/ecm.cpu.toml": "6b699e7d9ed0ae5eab96648e539d02d545cc241cbb5a9f9b221dbac2fd244a5c",
+    "config/ecm.gpu.toml": "35eaf9642214197b66c9b59bbf36f94bba24799fc1fc90f4d33ee2ab5594afe9",
+    "config/ecm.readme.toml": "76154816d8a048c29d9b44d87e228a353fe996437169f1e2ef7dc70c693c83e5",
+    "config/ecm.toml.example": "83bb2ecb9f8dfb33ce76bbcb5ad1b5fdfd8e40303738003ea6a5a9b6412d4346",
+    "docs/ECM_TOML_REFERENCE.en.md": "f88cac8c3e347c99d16d09925cf7b9f689f42c89b90ac71fdde247bb9b33d28a",
+    "docs/ECM_TOML_REFERENCE.zh-CN.md": "038c4485a1a0cb9ec8f626d6955b843d6f3f3e43a67d1446612c0df30b7c95dd",
+    "config/ecm_options.json": "d2ea30b87028d295abd621add955bec109a517814d4ac7cc1e142d0b9a6ebf0a",
+    "tools/gen/generate_ecm_config.py": "646f9c1a8850849be5879975f8bdc7cf1c500e8681a3e5f8f95dbff328ec61f5"
   }
 }

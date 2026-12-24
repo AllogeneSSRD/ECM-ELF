@@ -63,7 +63,7 @@ python -B test/run.py standard --bin build_local/bin
 |---|---|---|---|
 | [`support.runner`](support/test_runner.py) | 任务名和脚本存在性、集合选择、列出任务时不写报告、重试范围、独立目录、环境隔离、日志和超时 | 任务重名或脚本移动后未更新，空清单或零用例误报通过，重试覆盖旧证据，二进制日志损坏或超时丢失输出 | 支持 |
 | [`architecture.boundaries`](architecture/test_main_flow_boundaries.py) | 扫描头文件包含关系、循环依赖、公开接口、阶段入口归属、GUI 控制器与测试目标隔离 | 公共头泄露 CUDA 或 Windows 私有类型，生产代码引入测试文件，非 GUI 目标依赖 GUI，队列实现重新混入 `main.cpp` | — |
-| [`io.config.metadata`](io/test_ecm_config_bool_domains.py) | 逐表比对 `ecm.readme.toml` 与全部公开键，核对布尔及自动布尔选项的合法值，检查默认值注释，并故意构造误导性的取值范围 | 文档漏写 `0/1` 或 `auto`，内部整数解析导致布尔默认值被写成数字，生成器接受错误的取值声明 | 支持 |
+| [`io.config.metadata`](io/test_ecm_config_bool_domains.py) | 逐表比对 `ecm.readme.toml` 与全部公开键，逐项检查英文、中文说明的完整性及顺序，核对布尔及自动布尔选项的合法值，检查默认值注释，并故意构造误导性的取值范围 | 文档漏写 `0/1` 或 `auto`，内部整数解析导致布尔默认值被写成数字，生成器接受错误的取值声明 | 支持 |
 | [`io.config.migration`](io/test_ecm_config_migration.py) | 将旧配置转换为当前格式，检查硬件、业务与 GUI 键的归属、覆盖优先级、引号、注释、重复迁移和导出保护 | Worker 的值迁移到全局，旧别名覆盖显式设置，非法键被接受，第二次迁移又改写内容，预览或导出破坏原文件 | 支持 |
 | [`io.generated`](../tools/gen/generate_ecm_config.py) | 根据配置源定义重新计算配置头、默认值、TOML 模板与示例、中英文参考文档及摘要，逐项比对 | 修改默认值却漏更模板，生成头或某一语言文档被手改，已登记的生成文件缺失或过期 | — |
 | [`gui.v2.state`](../tools/gen/generate_gui_v2_state.py) | 核对界面状态和业务选项生成头、中英文选项说明 XML 及对应摘要 | 配置新增字段后 GUI 业务选项未同步，选项说明只更新一种语言，生成头仍保留旧定义 | — |
@@ -79,7 +79,7 @@ python -B test/run.py standard --bin build_local/bin
 |---|---|---|---|
 | [`application.cli`](application/test_stage_cli.py) | 复制宿主及运行库到含空格的隔离目录。对宿主、Stage1、CPU Stage2 各执行 `--version`、`--help`、`--gui-queue-protocol`。用精简 CPU 配置验证 M127 的无参数队列、Stage2 接力和直接输入，覆盖省略曲线数、显式指定 2 条和拒绝 0 条 | 默认队列未交接、单次运行误改队列、默认曲线数为零、阶段分派返回非零，帮助输出为空，版本缺少产品标识，队列协议不再精确返回 `ECM_QUEUE_OWNER=1` | — |
 | [`gui.v2.prebuild`](gui/v2/test_gui_v2_prebuild.py) | 检查 GUI 偏好和默认值，用模拟生成器验证同步顺序、构建工作目录和异常退出 | 在解析依赖或冻结输入后才生成配置，从构建目录运行时找错文件，生成器失败后仍继续后续步骤 | 支持 |
-| [`io.toml`](io/test_ecm_toml.ps1) | 用 MSVC 编译 [C++ 夹具](io/ecm_toml_fixture.cpp)，读取完整参考和注释示例，校验内嵌模板、CPU 和 GPU 根配置与示例模板的单 Worker 默认值和两阶段硬件选择、全局与 Worker 覆盖、阶段隔离、旧键兼容、非法输入及编辑后重读 | Stage2 设置污染 Stage1，同一表中旧键压过新键，小数或空路径丢失，非法 CPU 分片被接受，编辑器覆盖另一处无关修改 | — |
+| [`io.toml`](io/test_ecm_toml.ps1) | 用 MSVC 编译 [C++ 夹具](io/ecm_toml_fixture.cpp)，读取完整参考和注释示例，校验内嵌模板、CPU 和 GPU 根配置与示例模板的单 Worker 默认值和两阶段硬件选择、全局与 Worker 覆盖、两阶段专用硬件键优先级、通用 hardware 回退、阶段隔离、旧键兼容、非法输入及编辑后重读 | Stage2 设置污染 Stage1，同一表中旧键压过新键，小数或空路径丢失，非法 CPU 分片被接受，编辑器覆盖另一处无关修改 | — |
 | [`primenet.simulation`](primenet/test_primenet.py) | 用本机宿主和模拟响应验证工作分配、队列、离线状态、回执、重复提交、恢复和积压控制 | 离线模式仍尝试通信，恢复后重复领任务，未完成的曲线计作完成，提交归属冲突，积压保护不能正常解除 | 支持 |
 | [`architecture.cuda`](backend/cuda/test_cuda_boundaries.py) | 通过 CMake 生成模块清单，检查 Stage1 实例、主机分派、Stage2 依赖、设备头、使用方隔离和探针接口 | 模块漏注册或重复，主机代码包含设备私有实现，生产目标混入实验代码，探针绕开约定的模块接口 | 支持 |
 | [`build.directories`](build/test_build_directory.ps1) | 在独立 Git 仓库创建、复用和修复构建目录，检查忽略行为、源码保护及构建身份校验 | 编译产物出现在 Git 状态中，补写 `.gitignore` 破坏已有文件，脚本允许忽略源码根目录，仅凭忽略文件就接受错误的构建配置 | — |
@@ -354,7 +354,11 @@ python -B test/run.py --failed --bin build_local/bin --timeout 900
 
 ### 任务与队列夹具
 
-用 `python -B test/stage1/test_stage1_handoff_modes.py --build build_local/cpu/bin --out <新目录>` 运行 [CPU 交接测试](stage1/test_stage1_handoff_modes.py)。Edwards 与 Montgomery 分别检查分批开关、并发完成、投递失败后增加或减少数量，以及结果发布失败后缩减到已完成数以下。双线程场景在至少两个 PART 发布后发送暂停请求，把目标从 96 改为 1，核对断点保留范围和已发布内容。覆盖固定 sigma 拒绝错配、随机序列保留、连续修改请求和再次启动。逐项核对保存顺序、PART 范围和最终行。Edwards 还运行 CPU Stage2，逐条核对记录编号并再次启动检查重复领取。指定 `--stage2` 另测宽位接收端。GPU NTT 的批次上限和原生快照用[专用测试](stage1/test_stage1_ntt_curve_limit.py)验证。
+CPU Stage1 进度统计与 GPU 速度窗口共用[原生测试](stage1/stage1_gpu_progress_test.cpp)。运行 `powershell -File test/build/native/build_stage1_gpu_progress.ps1 -Build build_dev/build_cpu_progress`，再运行 `build_dev/build_cpu_progress/stage1_gpu_progress_test.exe`。用固定时间和进度值检查四批合计 0.632 条、乱序和重复回调、部分恢复、批次替换、综合速度与尾批 ETA。`gui.v2.simulation` 另验整数完成数、等效进度、未知 ETA 和旧版输出兼容。
+
+用 `python -B test/application/test_worker_cpu_resources.py --binding-only --stage1 build_local/cpu/bin/ecm.exe --cpu-stage2 build_local/cpu/bin/ecm.exe --out <新目录>` 在至少三个连续可用逻辑 CPU 的环境中核对 Stage1 线程池、Worker 通用硬件覆盖和逐线程绑定顺序。该模式只启动 CPU Stage1。`gui.v2.simulation` 还覆盖多个 CPU 批次乱序上报、加权进度、范围缺口、重复编号拒绝和点击箭头展开与收起。
+
+用 `python -B test/stage1/test_stage1_handoff_modes.py --build build_local/cpu/bin --out <新目录>` 运行 [CPU 交接测试](stage1/test_stage1_handoff_modes.py)。Edwards 与 Montgomery 分别检查分批开关、并发完成、投递失败后增加或减少数量，以及结果发布失败后缩减到已完成数以下。双线程场景在至少两个 PART 发布后发送暂停请求，把目标从 96 改为 1，核对断点保留范围和已发布内容。覆盖固定 sigma 拒绝错配、随机序列保留、连续修改请求和再次启动。逐项核对保存顺序、PART 范围和最终行。并行任务还检查完成进度只输出一次，等效工作量等于总数、ETA 为零且无残留活动批次。Edwards 还运行 CPU Stage2，逐条核对记录编号并再次启动检查重复领取。指定 `--stage2` 另测宽位接收端。GPU NTT 的批次上限和原生快照用[专用测试](stage1/test_stage1_ntt_curve_limit.py)验证。
 
 [Stage1 构建脚本](build/native/build_stage1_task_contract.ps1) 通过 `-WorkerBuild` 读取工作程序的 `stage1_local_manifest.json`，用其中的主机工具链和 GMP 构建。任务和队列夹具替换计算回调，检查编译依赖没有引入 CUDA SDK 头。用 `-Build` 传入各自的新目录。
 

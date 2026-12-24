@@ -993,7 +993,7 @@ static void stage1_cpu_details(const fs::path& root,const fs::path& fixture) {
     io.DisplaySize={1270,850};io.DeltaTime=1.f/60;
     ecmgui_v2::ui::Settings style;ecmgui_v2::ui::Fonts fonts;
     fonts.body=fonts.mono=io.Fonts->AddFontDefault();io.Fonts->Build();
-    for(int i=0;i<2;++i){
+    const auto frame=[&]{
         ImGui::NewFrame();ImGui::SetNextWindowPos({0,0});ImGui::SetNextWindowSize(io.DisplaySize);
         ImGui::Begin("cpu-details");app.draw_page(style,fonts,0);ImGui::End();ImGui::Render();
     }
@@ -1083,7 +1083,19 @@ static void stage1_details(const fs::path& root) {
         changed.replace(at,std::strlen("[stage2]\ndevice=\"cpu\""),"[stage2]\ndevice=\"gpu\"");write(cfg,changed);
         assert(app.load_config(cfg.u8string()));
         assert(label(0)=="GPU 2: Alpha"&&label(2)=="CPU: Gamma"&&label(3)=="CPU: Delta");
-    }
+    };
+    const auto toggle=[&]{
+        const auto button=app.iteration_toggle_controls.at(1);
+        io.AddMousePosEvent(button.x,button.y);frame();
+        io.AddMouseButtonEvent(0,true);frame();io.AddMouseButtonEvent(0,false);frame();frame();
+    };
+    frame();frame();
+    const auto compact_height=app.worker_table_required_height;
+    toggle();
+    assert(app.expanded_iterations.count(1));
+    assert(app.worker_table_required_height>compact_height);
+    toggle();
+    assert(!app.expanded_iterations.count(1) && app.worker_table_required_height==compact_height);
     {
         std::string error;
         assert(ecmgui_v2::ui::load_languages(ecmgui::exe_dir()+"/localization/v2",error,"chineseSimplified.xml"));
@@ -1104,6 +1116,10 @@ static void stage1_details(const fs::path& root) {
         assert(ecmgui::task_display(worker.task).has_factors&&ecmgui::task_display(worker.task).curves==100);
         worker.task="ECM=1,2,5351,-1,44000000,0,\"7\"";
         assert(ecmgui::task_display(worker.task).curves==100);
+    // Earlier GUI scenarios may have activated a different language.
+    std::string stage1_language_error;
+    assert(ecmgui_v2::ui::load_languages(ecmgui::exe_dir()+"/localization/v2",
+                                         stage1_language_error,"chineseSimplified.xml"));
         worker.task="ECMSTAGE2N=\"ed.save\",\"7\"";
         assert(ecmgui::task_display(worker.task).has_factors&&ecmgui::task_display(worker.task).curves==0);
     }
@@ -1133,8 +1149,20 @@ static void stage1_details(const fs::path& root) {
     const auto ordered = ecmgui::parse_line("Stage1 execution: curve=ed param=e backend=ntt "
         "B1=44000000 ntt_bits=18451 ntt_length=768 ntt_shape=20:3x256:0 ntt_graph_bits=16 "
         "device=0 ntt_resume=1950288 iter_total=63477239 carrier_exponent=18451 target_bits=18398 "
+        worker.progress=ecmgui::parse_line("stage1: [bar] 0.1%  0/512 (~178.67 s/curve)  elapsed 3.0s  ETA 91366.0s equivalent=0.63200000 batch_curves=1,2 batch_pct=3").progress;
+        const auto summary=worker_progress(worker,false);
+        assert(worker.progress.valid && worker.progress.curves_done==0 && worker.progress.equivalent_curves==.632);
+        assert(summary.label=="0 / 512  (0.1%)" && summary.speed=="178.67" && worker.progress.eta_s==91366);
+        worker.progress=ecmgui::parse_line("stage1: [bar] 50.0%  0/4 (~180.00 s/curve)  elapsed 2.0s  ETA -- equivalent=2").progress;
+        assert(worker.progress.eta_s<0 && worker_progress(worker,false).eta=="--");
         "ntt_max_exp=20058 ntt_fused_max_exp=19290 ntt_plan_max_exp=20058 ntt_bpw=25 "
         "ntt_bpw_avg=24.024740 ntt_bpw_max=25 ntt_u=453174659756590591 ntt_q=8541696466103095297 "
+        assert(sample(" batch_curves=9,10 batch_pct=25 batch_eta=7 batch_curves=1 batch_pct=100 batch_eta=0").label==
+               "curve 1,9–10  50.0%  ETA 7 s");
+        assert(has_cpu_batches(worker) && worker.progress.cpu_batches.front().curves.front()==1);
+        assert(sample(" batch_curves=3,4 batch_pct=20 batch_curves=1,2 batch_pct=30 batch_eta=9").label==
+               "curve 1–4  25.0%");
+        assert(!sample(" batch_curves=1,2 batch_pct=30 batch_curves=2,3 batch_pct=50").visible);
         "uses=\"CRT_DUAL_STREAM=1, CRT_DUAL_STREAM_ASYNC=1\"").stage1;
     assert(ecmgui_v2::ui::stage1_log_execution(ordered,true)==
         "Stage1 执行 Edwards | CUDA/NTT | device=0 | ntt_resume=1950288 | iter_total=63477239 | 18451 bits"

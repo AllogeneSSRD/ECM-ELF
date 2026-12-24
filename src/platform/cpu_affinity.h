@@ -11,12 +11,61 @@
 #include <vector>
 
 #if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 #elif defined(__linux__)
 #include <sched.h>
 #endif
 
 namespace ecm_platform {
+
+// std::async can reuse threads. Restore their incoming mask on every exit.
+class ScopedBatchAffinity {
+#if defined(_WIN32)
+    GROUP_AFFINITY previous_{};
+#elif defined(__linux__)
+    cpu_set_t previous_{};
+#endif
+    bool bound_ = false;
+public:
+    ScopedBatchAffinity(const ScopedBatchAffinity&) = delete;
+    ScopedBatchAffinity& operator=(const ScopedBatchAffinity&) = delete;
+    ScopedBatchAffinity(const std::vector<unsigned>& cpus, unsigned thread) {
+        if (cpus.empty()) return;
+        const auto cpu = cpus[thread % cpus.size()];
+#if defined(_WIN32)
+        GROUP_AFFINITY selected{};
+        selected.Group = static_cast<WORD>(cpu / 64);
+        if (cpu % 64 < sizeof(KAFFINITY) * 8 && cpu / 64 < GetActiveProcessorGroupCount()) {
+            selected.Mask = KAFFINITY(1) << (cpu % 64);
+            bound_ = SetThreadGroupAffinity(GetCurrentThread(), &selected, &previous_) != 0;
+        }
+#elif defined(__linux__)
+        cpu_set_t mask;
+        CPU_ZERO(&mask);
+        if (cpu < CPU_SETSIZE && !sched_getaffinity(0, sizeof(previous_), &previous_)) {
+            CPU_SET(cpu, &mask);
+            bound_ = sched_setaffinity(0, sizeof(mask), &mask) == 0;
+        }
+#endif
+        if (!bound_) throw std::runtime_error("Cannot bind Stage1 thread " +
+            std::to_string(thread) + " to logical CPU " + std::to_string(cpu));
+        std::cerr << "stage1_cpu_binding: thread=" + std::to_string(thread) +
+            " cpu=" + std::to_string(cpu) + "\n";
+    }
+    ~ScopedBatchAffinity() {
+        if (!bound_) return;
+#if defined(_WIN32)
+        if (!SetThreadGroupAffinity(GetCurrentThread(), &previous_, nullptr))
+            std::cerr << "Failed to restore Stage1 thread affinity\n";
+#elif defined(__linux__)
+        if (sched_setaffinity(0, sizeof(previous_), &previous_))
+            std::cerr << "Failed to restore Stage1 thread affinity\n";
+#endif
+    }
+};
 
 struct CpuPoolLayout {
     unsigned threads[2]{}, smt_extra[2]{};

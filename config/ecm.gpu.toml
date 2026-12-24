@@ -12,7 +12,7 @@ hardware = "gpu"  # string: [cpu|gpu|npu] | default="gpu"
 stage1_gpu_device = 0  # int: <x:Z,0..device_count-1> | default=0
 
 [stage2]
-hardware = "gpu"  # string: [auto|cpu|gpu] | default="auto"
+hardware = "gpu"  # string: [auto|cpu|gpu] | default="cpu"
 stage2_gpu_backend = "auto"  # string: [auto|cuda|opencl] | default="auto"
 
 [primenet]

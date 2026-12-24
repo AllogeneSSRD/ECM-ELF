@@ -72,6 +72,26 @@ static void schema_addresses() {
 }
 
 static void stage1_hardware(const fs::path& path) {
+    write(path, "config_version=4\n[worker.2]\nhardware='cpu'\n"
+                "[worker.3]\nstage2_hardware='gpu'\nhardware='cpu'\n"
+                "[worker.4]\nhardware='gpu'\nstage1_hardware='cpu'\n"
+                "[worker.5]\ntarget='gpu'\nstage1_hardware='cpu'\nhardware='gpu'\nstage2_hardware='auto'\n");
+    for (auto mode : {ecm_config::TomlReadMode::Strict, ecm_config::TomlReadMode::Gui,
+                      ecm_config::TomlReadMode::Computation}) {
+        std::vector<ecm_config::TomlLine> lines;
+        expect(ecm_config::read_toml(path.string(), lines, mode), "combined hardware TOML");
+        const auto check = [&](int id, const char* first, const char* second) {
+            const auto entries = ecm_config::preview_entries(lines, id);
+            expect(ecm_config::read_stage1(entries).execution_target == first &&
+                   ecm_config::read_stage2(entries).execution_device == second, "worker hardware precedence");
+        };
+        check(1, "gpu", "cpu");
+        check(2, "cpu", "cpu");
+        check(3, "cpu", "gpu");
+        check(4, "cpu", "gpu");
+        check(5, "cpu", "auto");
+    }
+    rejected(path, "config_version=4\n[worker.2]\nhardware='invalid'\n");
     for (const auto* keys : {"hardware='cpu'\n", "target='cpu'\n",
                              "target='gpu'\nhardware='cpu'\n", "hardware='cpu'\ntarget='gpu'\n"}) {
         write(path, std::string("config_version=4\n[stage1]\n") + keys +
@@ -251,7 +271,7 @@ static void domains_and_editor(const fs::path& path) {
         bool wrote_hardware = false, wrote_target = false;
         for (const auto& line : lines) {
             if (line.source_section == "stage1" && line.source_key == "hardware") wrote_hardware = true;
-            if (line.source_section == "worker.2" && line.source_key == "target") wrote_target = true;
+            if (line.source_section == "worker.2" && line.source_key == "stage1_hardware") wrote_target = true;
         }
         expect(wrote_hardware && wrote_target, "editor confused global and worker hardware keys");
         const auto stage2_global = ecm_config::read_stage2(ecm_config::cli_entries(lines, 1));
@@ -279,7 +299,7 @@ int main(int argc, char** argv) {
         expect(stage1.progress_average_seconds == 0 && stage1.edwards_doubling == 1 &&
                stage1.cuda_slice_depth == 3 && !stage1.cuda_low_cpu,
                "unexpected default Stage1 tuning policy");
-        expect(stage2.execution_device == "auto" && stage2.device == -1 &&
+        expect(stage2.execution_device == "cpu" && stage2.device == -1 &&
                stage2.groot_balanced == "auto" && stage2.cpu_tune_repeat_min == 3 &&
                stage2.cpu_tune_repeat_max == 10, "unexpected default Stage2 selection");
         for (const char* name : {"ecm.readme.toml", "ecm.toml.example"}) {

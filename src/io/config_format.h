@@ -691,6 +691,15 @@ inline bool read_toml(std::istream& in, const std::string& path, std::vector<Tom
                 const bool gui_table =
                     l.section == "gui" ||
                     (l.worker_scope > 0 && l.section.find('.', 8) == std::string::npos);
+                if (l.worker_scope && l.key == "hardware" &&
+                    (active_worker <= 0 || active_worker == l.worker_scope)) {
+                    l.value = lower(toml_binding_value(l, *option));
+                    if (!l.value.empty() && l.value != "cpu" && l.value != "gpu" && l.value != "auto")
+                        throw std::runtime_error("worker hardware must be cpu or gpu (legacy auto selects Stage2 only)");
+                    l.kind = TomlLine::Kind::KeyValue;
+                    lines.push_back(std::move(l));
+                    continue;
+                }
                 if (mode == TomlReadMode::Computation && gui_table) {
                     char kind = 0;
                     if (!string_array) (void)toml_value(t.substr(eq + 1), kind);
@@ -743,7 +752,9 @@ inline bool read_toml(std::istream& in, const std::string& path, std::vector<Tom
             "missing config_version", "config_version = 4 at the file root"));
     // The new spelling wins in the same table. A worker still overrides its global table.
     for (const auto& [index, current] : renamed_entries)
-        if (keys.count(current)) lines[index].recognized = false;
+        if (keys.count(current) || (lines[index].worker_scope && lines[index].key == "stage2_execution_device" &&
+                                    keys.count(lines[index].source_section + ".hardware")))
+            lines[index].recognized = false;
     if (config_version) *config_version = version;
     return !in.bad();
 }
@@ -763,6 +774,19 @@ inline void replace_entry(Entries& values, std::string key, const std::string& v
         std::remove_if(values.begin(), values.end(), [&](const auto& p) { return p.first == key; }),
         values.end());
     values.emplace_back(std::move(key), value);
+}
+
+// Resolve only the worker fallback. A stage-specific key wins regardless of file order.
+inline std::string worker_hardware(const std::vector<TomlLine>& lines, int worker, const char* stage_key) {
+    if (worker <= 0) return {};
+    std::string common;
+    for (const auto& line : lines) {
+        if (line.worker_scope != worker || !line.recognized || line.kind != TomlLine::Kind::KeyValue) continue;
+        if (line.key == stage_key) return {};
+        if (line.key == "hardware") common = line.value;
+    }
+    if (common == "auto" && std::string_view(stage_key) == "target") return {};
+    return common;
 }
 
 inline Entries cli_entries(const std::vector<TomlLine>& lines, int worker,
@@ -792,6 +816,10 @@ inline Entries cli_entries(const std::vector<TomlLine>& lines, int worker,
                 catch(const std::exception&) {} // Display defaults; the worker owns rejection.
             } else replace_entry(values, l.key, l.value);
         }
+    for (const auto* key : {"target", "stage2_execution_device"}) {
+        auto fallback = worker_hardware(lines, worker, key);
+        if (!fallback.empty()) replace_entry(values, key, fallback);
+    }
     return values;
 }
 

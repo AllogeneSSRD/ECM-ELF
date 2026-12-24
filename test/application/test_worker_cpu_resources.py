@@ -24,6 +24,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("stage1", "cpu-stage2", "out"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--binding-only", action="store_true", help="Only run the CPU Stage1 affinity cases")
     parser.add_argument("--gpu-stage2", type=Path)
     parser.add_argument("--opencl-stage1", type=Path)
     parser.add_argument("--opencl-stage2", type=Path)
@@ -77,6 +78,15 @@ stage2_cpu_threads = 2
               [*stage1, "-save", str(save), "128", "128"], data="2^127-1\n")
     pool = f"logical_cpus={first},{second}"
     assert pool in cpu and re.search(r"Stage1 execution: .*backend=cpu .*\bthreads=1\b", cpu), cpu
+    pinned = common.replace('stage1_cpu_threads = 1', 'stage1_cpu_threads = 2')
+    pinned = pinned.replace('target = "cpu"', 'hardware = "gpu"').replace(
+        '[worker.2]', '[worker.2]\nhardware = "cpu"\nstage2_hardware = "gpu"')
+    log = run("cpu_batch_binding", args.stage1, pinned, [*stage1, "128", "128"], data="2^127-1\n")
+    assert f"stage1_cpu_binding: thread=0 cpu={second}" in log, log
+    assert f"stage1_cpu_binding: thread=1 cpu={first}" in log, log
+    if args.binding_only:
+        print("PASS CPU Stage1 worker pool and ordered batch thread affinity")
+        return
     gpu = run("gpu_init", args.stage1, common,
               [*stage1, "--target", "gpu", "--gpu-algorithm", "ntt", "-d", str(args.device), "128", "128"],
               data="2^127-1\n")

@@ -111,7 +111,7 @@ hardware = "gpu"  # string: [cpu|gpu|npu] | default="gpu"
 # stage2_save_dir = ""  # string: <dir> | default=""
 # debug_log = false  # bool: [false|true|0|1] | default=false
 # stage2_after_factored = false  # bool: [false|true|0|1] | default=false
-hardware = "auto"  # string: [auto|cpu|gpu] | default="auto"
+hardware = "cpu"  # string: [auto|cpu|gpu] | default="cpu"
 # stage2_algorithm = "gwnum[4096:], gpu[:16385], cpu[]"  # string: [gwnum|cpu-ntt|cpu-plain|cpu|gpu|cuda|opencl|slice list] | default="gwnum[4096:], gpu[:16385], cpu[]"
 # stage2_gpu_device = -1  # int: [-1|0..2^31-1] | default=@device
 # log_level = "phases"  # int|string: [quiet|curve|phases|batches|debug|0..4] | default=@verbose?phases:curve
@@ -295,6 +295,7 @@ enabled = false  # bool: [false|true|0|1] | default=false
 # right_hide_tab_bar = false  # bool: [false|true] | default=false
 
 [worker.1]
+# hardware = ""  # string: [cpu|gpu|auto|empty] | default=""
 # name = ""  # string: <text> | default="Worker #{N}"
 autostart = false  # bool: [false|true] | default=false
 # extra_args = ""  # string: <argv> | default=""

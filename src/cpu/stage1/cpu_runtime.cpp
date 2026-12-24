@@ -8,6 +8,7 @@
 #include "ecm/platform/logging.h"
 #include "../../../include/indicators/indicators.hpp"
 #include <chrono>
+#include <map>
 #include <cstdio>
 #ifdef _WIN32
 #include <windows.h>
@@ -17,7 +18,7 @@ namespace ecm_cpu_stage1 {
 using ecm_stage1::stage1_now_ms;
 using ecm_stage1::stdout_is_tty_local;
 std::mutex g_stage1_out_mutex;
-std::atomic<uint32_t> g_stage1_done{0};
+
 
 bool freeze_cpu_implementation_policy(const ecm_stage1::Stage1Request& request,
                                       ecm_stage1::Selection& selection) {
@@ -66,41 +67,13 @@ static indicators::ProgressBar* g_stage1_bar = nullptr;
  *     整行 (前 3 次、之后 10/100/1000/10000 的倍数), 否则日志会被刷爆。
  * work 单位是"曲线"(可为小数, 批内按 bit 比例折算), 与总曲线数同一量纲。
  * ------------------------------------------------------------------------- */
-struct EdSpeedMeter {
-    ecm_stage1_gpu_progress::SpeedWindow speed;
-    double t_last=0, w_last=0, t0=0;
-    bool started=false; /* 第一个采样点只用来定基准, 不产生速度样本 */
-
-    void reset() {
-        speed = ecm_stage1_gpu_progress::SpeedWindow();
-        t_last = 0.0;
-        w_last = 0.0;
-        t0 = 0.0;
-        started = false;
-    }
-
-    void sample(double now, double work) {
-        if (!started) {
-            started = true;
-            t0 = now;
-            t_last = now;
-            w_last = work;
-            return;
-        }
-        const double dt = now - t_last, dw = work - w_last;
-        if (dt < 0.05 || dw <= 1e-12)
-            return; // Accumulate short intervals instead of losing their work.
-        t_last = now;
-        w_last = work;
-        speed.add(dw,dt*1000);
-    }
-
-    double avg_speed() const {
-        return speed.speed()*1000; // Curves per second.
-    }
-};
-
-static EdSpeedMeter g_speed;
+namespace {
+CurveProgress task;
+ecm_stage1_gpu_progress::SpeedWindow speed;
+double started_at = 0, last_sample = 0, last_work = 0, last_line = 0;
+unsigned lines = 0;
+bool reported_terminal = false;
+}
 
 /* 重定向到日志时的打印节奏 (与 CUDA 的 emit_progress_line 一致) */
 static bool emit_progress_line(unsigned n) {
@@ -128,15 +101,17 @@ static const char* progress_bar_ascii(double pct) {
 namespace {
 struct VisibleBatch {
     std::string curves;
+    uint32_t count = 0;
+    bool updated = false;
     double fraction = 0, eta = -1;
 };
-VisibleBatch visible_batch;
+std::map<uint32_t, VisibleBatch> active_batches;
 }
 
 BatchProgress::~BatchProgress() {
-    if (selected_) {
+    if (first_id_) {
         std::lock_guard<std::mutex> lock(g_stage1_out_mutex);
-        visible_batch.curves.clear();
+        active_batches.erase(first_id_);
     }
 }
 
@@ -145,22 +120,32 @@ void BatchProgress::sample(double fraction, uint32_t first, uint32_t count,
     if (!(fraction >= 0 && fraction <= 1)) return;
     const double now = double(stage1_now_ms()) / 1000.;
     // The first observation can already include work restored from a checkpoint.
-    if (first_fraction_ < 0 || fraction < first_fraction_) {
+    if (first_fraction_ < 0) {
         first_fraction_ = fraction;
         first_time_ = now;
     }
-    if (!selected_) {
-        if (!visible_batch.curves.empty() || fraction == 1) return;
-        std::string ids;
-        for (uint32_t lane = 0; lane < count; ++lane) {
-            if (inactive && inactive[lane]) continue;
-            if (!ids.empty()) ids += ',';
-            ids += std::to_string((indices ? indices[lane] : first + lane) + 1);
+    std::string ids;
+    uint32_t width = 0;
+    const bool registering = !first_id_;
+    for (uint32_t lane = 0; lane < count; ++lane) {
+        if (inactive && inactive[lane]) continue;
+        const auto id = indices ? indices[lane] : first + lane;
+        task.advance(id, fraction);
+        if (registering) {
+            if (!width) first_id_ = id + 1;
+            else ids += ',';
+            ids += std::to_string(id + 1);
         }
-        if (ids.empty()) return;
-        visible_batch.curves = std::move(ids);
-        selected_ = true;
+        ++width;
     }
+    if (!width) return;
+    auto& visible_batch = active_batches[first_id_];
+    if (registering) {
+        visible_batch.curves = std::move(ids);
+        visible_batch.count = width;
+    }
+    if (fraction < visible_batch.fraction) return;
+    visible_batch.updated = visible_batch.updated || fraction > visible_batch.fraction;
     visible_batch.fraction = fraction;
     const double elapsed = now - first_time_;
     const double delta = fraction - first_fraction_;
@@ -168,61 +153,84 @@ void BatchProgress::sample(double fraction, uint32_t first, uint32_t count,
         ? elapsed * (1 - fraction) / delta : -1;
 }
 
-void stage1_progress_set(double done, uint32_t total) {
-    if (total == 0)
-        return;
-    /* 进度/速率估计必须单调: 多线程下各线程上报的 (已完成曲线 + 本曲线比例) 会互相穿插
-       (A 报 3.5, B 接着报 5.2, A 下一次又报 3.6), 不单调会产生"大增量/小时间"的虚高
-       速度样本, 把显示速率放大十几倍。取运行最大值即可。 */
-    static double s_max_done = 0.0;
-    if (done <= 0.0) {
-        g_speed.reset();
-        s_max_done = 0.0;
+void reset_progress(uint32_t total) {
+    task = CurveProgress(total);
+    active_batches.clear();
+    speed = ecm_stage1_gpu_progress::SpeedWindow();
+    started_at = last_sample = double(stage1_now_ms()) / 1000.;
+    last_line = -1e9;
+    last_work = 0;
+    lines = 0;
+    reported_terminal = false;
+}
+
+void restore_progress(uint32_t first, uint32_t count, double fraction, const bool* inactive) {
+    std::lock_guard<std::mutex> lock(g_stage1_out_mutex);
+    for (uint32_t i = 0; i < count; ++i)
+        if (!inactive || !inactive[i]) task.advance(first + i, fraction, true);
+}
+
+void complete_progress(uint32_t first, uint32_t count, bool restored, const uint32_t* indices) {
+    std::lock_guard<std::mutex> lock(g_stage1_out_mutex);
+    // Remove the live row and confirm all lanes in the same snapshot.
+    if (!restored && count) active_batches.erase(first + 1);
+    for (uint32_t i = 0; i < count; ++i) task.finish(indices ? indices[i] : first + i, restored);
+    if (!restored && task.completed() < task.total()) report_progress();
+}
+
+void report_progress() {
+    const auto total = task.total();
+    if (!total || reported_terminal) return;
+    const auto done = task.completed();
+    const double now = double(stage1_now_ms()) / 1000.;
+    const bool terminal = done == total;
+    reported_terminal = terminal;
+    const bool tty = stdout_is_tty_local();
+    if (!terminal && now - last_line < (tty ? .05 : .2) && !emit_progress_line(++lines)) return;
+    last_line = now;
+    uint32_t active = 0;
+    double longest = 0;
+    bool known = true, sampled = true;
+    for (const auto& entry : active_batches) {
+        const auto& batch = entry.second;
+        active += batch.count;
+        known = known && batch.eta >= 0;
+        longest = std::max(longest, batch.eta);
+        sampled = sampled && batch.updated;
     }
-    if (done < s_max_done)
-        done = s_max_done;
-    else
-        s_max_done = done;
-    const double now = (double)stage1_now_ms() / 1000.0;
-    g_speed.sample(now, done);
+    // Use one wall-clock interval for the whole worker. Coalesce staggered
+    // callbacks before feeding the latest-sample (zero window) mode.
+    const double dt = now - last_sample;
+    if ((sampled || terminal) && dt >= .05 && task.earned() > last_work) {
+        speed.add(task.earned() - last_work, dt * 1000);
+        last_sample = now;
+        last_work = task.earned();
+        for (auto& entry : active_batches) entry.second.updated = false;
+    }
+    const double pct = 100 * task.work() / total;
+    const double avg = speed.speed() * 1000;
+    const double per_curve_s = avg > 0 ? 1 / avg : 0;
+    const double elapsed_s = now - started_at;
+    const double remaining_s = task.eta(avg, active, longest, known);
+    char eta[48];
+    if (remaining_s < 0) std::snprintf(eta,sizeof(eta),"--");
+    else std::snprintf(eta,sizeof(eta),"%.1fs",remaining_s);
 
-    double pct = 100.0 * done / (double)total;
-    if (pct > 100.0)
-        pct = 100.0;
-    const double avg = g_speed.avg_speed();
-    const double per_curve_s = avg > 0.0 ? 1.0 / avg : 0.0; /* 由均值反推 */
-    const double elapsed_s = (g_speed.t0 > 0.0) ? now - g_speed.t0 : 0.0;
-    double remaining_s = 0.0;
-    if (avg > 0.0 && done < (double)total)
-        remaining_s = ((double)total - done) / avg;
-
-    if (!stdout_is_tty_local()) {
-        /* 日志模式: 不打 \r, 按衰减节奏打整行 (带时间戳, 会被 mirror 到 log 文件)。
-           但"只看批号"是错的: 批号会从 checkpoint 恢复, 恢复后的运行只在 n % 10000 == 0
-           时才打 —— 每批约 1 s 的话就是 ~1.7 小时一行, GUI 会一直显示"等待第一行进度"
-           (2026-09-29 实测)。这里同样按 **时间** 兜底: 距上一行 ≥200 ms 就打一行,
-           与交互式分支每批更新的节奏一致。 */
-        static unsigned lines = 0;
-        static std::atomic<uint32_t> last_emitted(0xFFFFFFFFu);
-        static double last_line_s = -1.0e9;
-        const uint32_t done_i = (uint32_t)done;
-        const bool by_time = (now - last_line_s) >= 0.2;
-        if (done >= (double)total || by_time || emit_progress_line(++lines)) {
-            last_emitted.store(done_i, std::memory_order_relaxed);
-            last_line_s = now;
-            std::string batch;
-            if (!visible_batch.curves.empty() && done < total) {
-                batch = " batch_curves=" + visible_batch.curves +
-                    " batch_pct=" + std::to_string(100 * visible_batch.fraction);
-                if (visible_batch.eta >= 0)
-                    batch += " batch_eta=" + std::to_string(visible_batch.eta);
-            }
-            ecm_ts_fprintf(stdout,
-                           "stage1: [%s] %.1f%%  %.1f/%u (~%.2f s/curve)  "
-                           "elapsed %.1fs  ETA %.1fs%s\n",
-                           progress_bar_ascii(pct), pct, done, total, per_curve_s, elapsed_s,
-                           remaining_s, batch.c_str());
+    if (!tty) {
+        std::string batch;
+        for (const auto& entry : active_batches) {
+            if (done >= total) break;
+            const auto& visible_batch = entry.second;
+            batch += " batch_curves=" + visible_batch.curves +
+                " batch_pct=" + std::to_string(100 * visible_batch.fraction);
+            if (visible_batch.eta >= 0)
+                batch += " batch_eta=" + std::to_string(visible_batch.eta);
         }
+        ecm_ts_fprintf(stdout,
+                       "stage1: [%s] %.1f%%  %u/%u (~%.2f s/curve)  "
+                       "elapsed %.1fs  ETA %s equivalent=%.8f%s\n",
+                       progress_bar_ascii(pct), pct, done, total, per_curve_s, elapsed_s,
+                       eta, task.work(), batch.c_str());
         return;
     }
 
@@ -232,8 +240,8 @@ void stage1_progress_set(double done, uint32_t total) {
         g_stage1_bar->set_progress((float)pct);
         char postfix[200];
         snprintf(postfix, sizeof(postfix),
-                 "%.1f%%  %.1f/%u (~%.2f s/curve)  elapsed %.1fs  ETA %.1fs", pct, done, total,
-                 per_curve_s, elapsed_s, remaining_s);
+                 "%.1f%%  %u/%u (~%.2f s/curve)  elapsed %.1fs  ETA %s", pct, done, total,
+                 per_curve_s, elapsed_s, eta);
         g_stage1_bar->set_option(indicators::option::PostfixText{postfix});
         if (done >= (double)total)
             g_stage1_bar->mark_as_completed();
@@ -247,7 +255,7 @@ void stage1_progress_set(double done, uint32_t total) {
  * 一对, 由 run_*_stage1 自己持有。g_stage1_bar 只是给 worker 回调看的"当前条",
  * destroy 里必须清空 —— 否则调用方返回后它还指着已析构的局部对象。
  *
- * 只对 TTY 建条: 重定向到日志时 stage1_progress_set() 走 ASCII 整行输出, 不需要
+ * 只对 TTY 建条: 重定向到日志时 report_progress() 走 ASCII 整行输出, 不需要
  * 终端控制序列 (建条本身也会往 stdout 写东西, 日志里会多出垃圾)。
  * ------------------------------------------------------------------------- */
 static indicators::ProgressBar* stage1_bar_create() {
@@ -312,26 +320,6 @@ int driver_simd_isa_ok(void) {
 int driver_simd_isa_ok(void) {
     return 0;
 } /* 非 MSVC 由 CMake 侧保证 */
-#endif
-
-/* ---------------------------------------------------------------------------
- * 亲核性 (Affinity): "1,3,5,7" -> {1,3,5,7}
- * 空 / "none" / "auto" -> 空列表 = 不绑定, 交给系统调度。
- * 第 t 个 worker 绑到 list[t % count]，因此列表长度通常取 = 线程数或物理核数。
- * ------------------------------------------------------------------------- */
-
-#if defined(_WIN32)
-void apply_thread_affinity(const std::vector<unsigned>& cpus, uint32_t t) {
-    if (cpus.empty())
-        return;
-    const unsigned cpu = cpus[t % cpus.size()];
-    if (cpu >= 64)
-        return; /* 单处理器组只有 64 个逻辑 CPU 可用位图表达 */
-    SetThreadAffinityMask(GetCurrentThread(), (DWORD_PTR)1 << cpu);
-}
-#else
-void apply_thread_affinity(const std::vector<unsigned>&, uint32_t) {
-}
 #endif
 
 Stage1Progress::Stage1Progress() : bar_(stage1_bar_create()) {

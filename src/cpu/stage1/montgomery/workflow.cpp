@@ -1,4 +1,5 @@
 #include "cpu/stage1/cpu_runtime.h"
+#include "platform/cpu_affinity.h"
 #include "common/stage1/execution.h"
 #include "common/stage1/execution_details.h"
 #include "ecm/stage1/progress.h"
@@ -111,10 +112,8 @@ static size_t mont_ckpt_chunk_bits(size_t nbits) {
 /* Progress and pause decision for one task, in ladder bits or PRAC descriptors. */
 struct MontProgCtx {
     BatchProgress batch;
-    std::atomic<uint64_t>* lane_bits;
     const uint32_t* lane_curve;       /* [lanes] : curve index of each lane */
     uint32_t lanes;
-    uint32_t total_curves;
     size_t work_total;
     std::atomic<long long>* last_ckpt_ms; /* shared by all workers: one timer */
     long long interval_ms;                /* < 0 = no periodic autosave */
@@ -122,19 +121,11 @@ struct MontProgCtx {
 
 static int mont_progress_cb(void* p, size_t bitnum) {
     MontProgCtx* pc = (MontProgCtx*)p;
-    for (uint32_t k = 0; k < pc->lanes; k++)
-        pc->lane_bits[pc->lane_curve[k]].store((uint64_t)bitnum, std::memory_order_relaxed);
-
-    /* Work unit = one curve; each lane contributes its completed fraction. */
-    uint64_t sum = 0;
-    for (uint32_t i = 0; i < pc->total_curves; i++)
-        sum += pc->lane_bits[i].load(std::memory_order_relaxed);
-    const double done_f = pc->work_total ? (double)sum / (double)pc->work_total : 0.0;
     {
         std::lock_guard<std::mutex> lk(g_stage1_out_mutex);
         if (pc->work_total)
             pc->batch.sample(double(bitnum) / pc->work_total, 0, pc->lanes, nullptr, pc->lane_curve);
-        stage1_progress_set(done_f, pc->total_curves);
+        report_progress();
     }
 
     if (ecm_stage1_stop_requested())
@@ -471,13 +462,6 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
     std::atomic<int> init_failed(0);
     std::atomic<int> paused_flag(0);
     std::atomic<long long> last_ckpt_ms(stage1_now_ms());
-    /* per-curve progress in exponent bits: restored curves start at their own
-       offset (done ones at nbits), so the bar is right from the first sample */
-    std::vector<std::atomic<uint64_t>> lane_bits(curves);
-    for (uint32_t i = 0; i < curves; i++)
-        lane_bits[i].store(ckpt_done[i] ? (uint64_t)work_total : (uint64_t)bit_off[i],
-                           std::memory_order_relaxed);
-
     // Short batches may finish without reaching a progress callback.
     auto claim_task = [&]() -> uint32_t {
         if (publication_failed.load() || checkpoint_failed.load() || paused_flag.load())
@@ -558,10 +542,8 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
                 }
 
                 MontProgCtx pc;
-                pc.lane_bits = lane_bits.data();
                 pc.lane_curve = cur;
                 pc.lanes = tk.count;
-                pc.total_curves = curves;
                 pc.work_total = work_total;
                 pc.last_ckpt_ms = &last_ckpt_ms;
                 pc.interval_ms = use_ckpt ? ckpt_interval_ms : -1;
@@ -656,7 +638,6 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
                 uint32_t local = 0;
                 for (uint32_t k = 0; k < tk.count; k++) {
                     const uint32_t c = cur[k];
-                    lane_bits[c].store((uint64_t)work_total, std::memory_order_relaxed);
                     if (mpz_cmp_ui(bg[k], 1) > 0 && mpz_cmp(bg[k], N) < 0) {
                         mpz_set(factors[c], bg[k]);
                         array_found[c] = ECM_FACTOR_FOUND_STEP1;
@@ -691,6 +672,7 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
                 if (local)
                     found_atomic.fetch_add(local);
                 if (checkpoint_failed.load()) break;
+                complete_progress(cur[0], tk.count, false, cur);
                 // Recovery groups lanes by cursor, not necessarily by original index.
                 for (uint32_t k = 0; k < tk.count;) {
                     const auto first = k++;
@@ -736,10 +718,8 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
 
                 uint32_t lane[1] = {c};
                 MontProgCtx pc;
-                pc.lane_bits = lane_bits.data();
                 pc.lane_curve = lane;
                 pc.lanes = 1;
-                pc.total_curves = curves;
                 pc.work_total = nbits;
                 pc.last_ckpt_ms = &last_ckpt_ms;
                 pc.interval_ms = use_ckpt ? ckpt_interval_ms : -1;
@@ -786,7 +766,6 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
                     break;
                 }
 
-                lane_bits[c].store((uint64_t)nbits, std::memory_order_relaxed);
                 /* same normalisation as mont_stage1_curve_bits_x() */
                 if (mpz_sgn(Qz) != 0 && mpz_invert(inv, Qz, N)) {
                     mpz_mul(x, Qx, inv);
@@ -824,6 +803,7 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
                 mpz_clears(g, x, Qx, Qz, inv, NULL);
                 mont_ladder_state_clear(&st);
                 if (checkpoint_failed.load()) break;
+                complete_progress(c, 1);
                 complete(c, 1);
                 if (publication_failed.load()) break;
             }
@@ -833,17 +813,23 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
     Stage1Progress progress;
     opt.stage1_t0_ms = stage1_now_ms();
     opt.stage1_curves = curves;
-    stage1_progress_set((double)(curves - pending.size()), curves);
+    reset_progress(curves);
+    for (uint32_t i = 0; i < curves; ++i) {
+        if (ckpt_done[i]) complete_progress(i, 1, true);
+        else if (bit_off[i] && work_total) restore_progress(i, 1, double(bit_off[i]) / work_total);
+    }
+    report_progress();
 
     const auto t0 = std::chrono::steady_clock::now();
     if (nthreads <= 1) {
+        const ecm_platform::ScopedBatchAffinity binding(opt.execution.affinity_cpus, 0);
         worker();
     } else {
         std::vector<std::future<void>> pool;
         pool.reserve(nthreads);
         for (uint32_t t = 0; t < nthreads; t++)
             pool.push_back(std::async(std::launch::async, [&worker, &opt, t]() {
-                apply_thread_affinity(opt.execution.affinity_cpus, t);
+                const ecm_platform::ScopedBatchAffinity binding(opt.execution.affinity_cpus, t);
                 worker();
             }));
         for (auto& th : pool)
@@ -876,7 +862,7 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
         return result;
     }
 
-    stage1_progress_set((double)curves, curves);
+    report_progress();
 
     /* Hit lines are printed here, in curve order, rather than from inside the worker
        loop: with N workers the old placement interleaved lines at random. */

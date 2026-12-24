@@ -12,7 +12,7 @@
 - `[stage1]` 和 `[stage2]` 各自存放本阶段的设置。
 - [primenet] 管理通信方式、同步与任务策略。
 - `[gui]` 存放 GUI 全局设置，worker 无法覆盖。
-- `[worker.N]` 存放第 N 个 worker 的设置，N 为 1–1000000。按各项标注的 worker 键名覆盖。硬件选择分别使用 `target`（Stage1）和 `hardware`（Stage2）。
+- `[worker.N]` 存放第 N 个 worker 的设置，N 为 1–1000000。按各项标注的 worker 键名覆盖。`hardware` 同时设置两阶段，`stage1_hardware`、`stage2_hardware` 优先。未覆盖时继承全局配置，Stage1 默认 GPU，Stage2 默认 CPU。
 
 程序依次应用内置默认值、全局分区、对应 worker 分区和命令行参数，后者优先。重复键或表、未知分区、缺失值及未闭合字符串会报错。`worktodo.txt` 使用独立的 `[Worker #N]` 分区。程序不读取 INI 文件。
 
@@ -42,7 +42,7 @@ cpu_affinity = ""
 
 类型 `string` · 范围 `[none|auto|<n>,...|<a>-<b>]` · Worker 覆盖 `[worker.N] cpu_affinity` · 级别 `高级`。
 
-worker 进程使用的逻辑 CPU，包括 GPU 后端的主机工作。编号从 0 开始，范围含两端，例如 0,2,4-7。空值或 auto 让 CPU Stage2 每个物理核选一个逻辑 CPU，优先选性能核。显式列表中的不同物理核用完后，可以使用列表内的 SMT 兄弟线程。none 由系统调度，CPU Stage2 停用调优复用和采样。其他后端遇到空值、auto 或 none 时沿用已有亲和性。可按 worker 同时覆盖两阶段。
+worker 进程使用的逻辑 CPU，包括 GPU 后端的主机工作。CPU ECM Stage1 按列表顺序逐线程绑定，忽略重复编号，线程较多时循环分配。编号从 0 开始，范围含两端，例如 0,2,4-7。空值或 auto 让 CPU Stage2 每个物理核选一个逻辑 CPU，优先选性能核。显式列表中的不同物理核用完后，可以使用列表内的 SMT 兄弟线程。none 由系统调度，CPU Stage2 停用调优复用和采样。其他后端遇到空值、auto 或 none 时沿用已有亲和性。可按 worker 同时覆盖两阶段。
 
 <a id="shared_cpu_isa"></a>
 
@@ -468,9 +468,9 @@ auto_stage2=1 时的目标队列。留空使用当前 worker 生效的 shared wo
 hardware = "gpu"
 ```
 
-类型 `string` · 范围 `[cpu|gpu|npu]` · Worker 覆盖 `[worker.N] target` · 级别 `常用`。
+类型 `string` · 范围 `[cpu|gpu|npu]` · Worker 覆盖 `[worker.N] stage1_hardware` · 级别 `常用`。
 
-选择 CPU、GPU 或 Windows AMD XDNA NPU 执行 Stage1。扁平 worker 覆盖仍用 target。未指定 hardware 时兼容 [stage1] 下的旧键 target。stage1_gpu_backend 选择 CUDA 或桌面 OpenCL。NPU 路线使用 Montgomery PARAM3 和已激活的 IRON 运行环境。命令行使用 --hardware cpu|gpu|npu。
+选择 CPU、GPU 或 Windows AMD XDNA NPU 执行 Stage1。Worker 优先使用 stage1_hardware，兼容旧键 target，其次使用 hardware。未指定 hardware 时兼容 [stage1] 下的旧键 target。stage1_gpu_backend 选择 CUDA 或桌面 OpenCL。NPU 路线使用 Montgomery PARAM3 和已激活的 IRON 运行环境。命令行使用 --hardware cpu|gpu|npu。
 
 <a id="lcm"></a>
 
@@ -1549,12 +1549,12 @@ CUDA Stage2 G 树子树策略。0 关闭，1 对支持的原生或承载梅森�
 ### hardware
 
 ```toml
-hardware = "auto"
+hardware = "cpu"
 ```
 
-类型 `string` · 范围 `[auto|cpu|gpu]` · Worker 覆盖 `[worker.N] hardware` · 级别 `常用`。
+类型 `string` · 范围 `[auto|cpu|gpu]` · Worker 覆盖 `[worker.N] stage2_hardware` · 级别 `常用`。
 
-Stage2 执行硬件。auto 按 stage2_algorithm 路由，cpu 和 gpu 明确选择硬件类型。CPU 支持 Edwards 存档。命令行使用 --hardware auto|cpu|gpu。
+Worker 优先使用 stage2_hardware，其次使用 hardware，兼容旧键 device。Stage2 执行硬件。auto 按 stage2_algorithm 路由，cpu 和 gpu 明确选择硬件类型。CPU 支持 Edwards 存档。命令行使用 --hardware auto|cpu|gpu。
 
 <a id="stage2_log_level"></a>
 
@@ -3176,6 +3176,18 @@ gpucurves = 0
 类型 `int` · 范围 `<x:Z,x>=0>` · Worker 覆盖 `不支持` · 级别 `旧版`。
 
 保留旧 GUI 配置的曲线数显示字段，可继承全局同名值。Stage1 队列执行的曲线数由各任务行决定，此键不会覆盖任务；直接单次运行的 -gpucurves 是独立命令行参数。
+
+<a id="worker.1-hardware"></a>
+
+### hardware
+
+```toml
+hardware = ""
+```
+
+类型 `string` · 范围 `[cpu|gpu|auto|empty]` · Worker 覆盖 `不支持` · 级别 `高级`。
+
+两个阶段共用的 CPU 或 GPU 设置。省略时分别继承各阶段全局配置。旧值 auto 只作用于 Stage2。
 
 ### name
 

@@ -80,7 +80,7 @@ inline constexpr TomlOptionMeta toml_options[]={
     {"stage1","verbose","bool","[false|true|0|1]","stage1","verbose","",false},
     {"stage1","curve","string","[mont|ed|empty]","stage1","curve","",false},
     {"stage1","stage1_backend","string","[auto|cuda|opencl]","stage1","stage1_gpu_backend","",false},
-    {"stage1","target","string","[cpu|gpu|npu]","stage1","target","",false},
+    {"stage1","target","string","[cpu|gpu|npu]","stage1","stage1_hardware","",false},
     {"stage1","impl","string","[auto|simd|scalar|gwnum|simd_ibdwt|slice list|empty]","stage1","cpu_implementation","",false},
     {"stage1","reduction","string","[auto|montgomery|mersenne-fold]","stage1","cpu_simd_reduction","",false},
     {"stage1","cpu_mont_chain","string","[ladder|prac]","stage1","cpu_montgomery_chain","",false},
@@ -139,7 +139,7 @@ inline constexpr TomlOptionMeta toml_options[]={
     {"stage2","stage2_save_dir","string","<dir>","stage2","stage2_save_dir","",false},
     {"stage2","stage2_debug_log","bool","[false|true|0|1]","stage2","debug_log","",false},
     {"stage2","stage2_after_factored","bool","[false|true|0|1]","stage2","stage2_after_factored","",false},
-    {"stage2","stage2_execution_device","string","[auto|cpu|gpu]","stage2","hardware","",false},
+    {"stage2","stage2_execution_device","string","[auto|cpu|gpu]","stage2","stage2_hardware","",false},
     {"stage2","stage2_algorithm","string","[gwnum|cpu-ntt|cpu-plain|cpu|gpu|cuda|opencl|slice list]","stage2","stage2_algorithm","",false},
     {"stage2","stage2_device","int","[-1|0..2^31-1]","stage2","stage2_gpu_device","",false},
     {"stage2","stage2_log_level","int|string","[quiet|curve|phases|batches|debug|0..4]","stage2","log_level","",false},
@@ -228,6 +228,7 @@ inline constexpr TomlOptionMeta toml_options[]={
     {"gui","start_tab","string","[workers|detail|gen|prob]","gui","start_tab","",false},
     {"gui","exit_confirm","string","[ask|stop|kill]","gui","exit_confirm","",false},
     {"gui","graceful_stop_ms","i64","<x:Z,1000..3600000>","gui","graceful_stop_ms","",false},
+    {"workers.1","hardware","string","[cpu|gpu|auto|empty]","worker.1","hardware","",false},
     {"workers.1","name","string","<text>","worker.1","name","",false},
     {"workers.1","autostart","int","[0|1]","worker.1","autostart","nonzero_bool",false},
     {"workers.1","extra_args","string","<argv>","worker.1","extra_args","",false},
@@ -297,11 +298,13 @@ inline constexpr TomlOptionMeta toml_options[]={
 };
 struct TomlScopedKey { const char *table, *flat, *global; };
 inline constexpr TomlScopedKey toml_scoped_keys[]={
-    {"stage1","target","hardware"},
+    {"stage1","stage1_hardware","hardware"},
+    {"stage2","stage2_hardware","hardware"},
 };
 struct TomlRenamedKey { const char *previous, *current; };
 inline constexpr TomlRenamedKey toml_renamed_keys[]={
-    {"device","hardware"},
+    {"target","stage1_hardware"},
+    {"device","stage2_hardware"},
     {"tune_min_repeats","cpu_tune_repeat_min"},
     {"tune_runtime_sample_limit","cpu_tune_repeat_max"},
     {"arena_mib","gpu_workspace_mib"},

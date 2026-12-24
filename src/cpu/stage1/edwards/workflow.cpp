@@ -1,4 +1,5 @@
 #include "cpu/stage1/cpu_runtime.h"
+#include "platform/cpu_affinity.h"
 #include "common/stage1/execution.h"
 #include "common/stage1/execution_details.h"
 #include "ecm/stage1/progress.h"
@@ -98,6 +99,7 @@ static bool classify_edwards_outcome(CurveOutcome& out, mpz_srcptr n, uint64_t s
 // 自我 checkpoint 上下文 + 进度回调 (写 STAGE1 存档)
 struct EdwardsCheckpointCtx {
     BatchProgress batch;
+    size_t total_steps = 0;
     uint32_t curve = 0;
     ecm_stage1_checkpoint::Context* checkpoint;
     const ExecutionOptions* opt;
@@ -170,7 +172,7 @@ static int edwards_checkpoint_progress(void* ctx, const edwards_checkpoint_t* cu
 // 返回: 1=因子, 0=无因子, -1=错误, 2=被 SIGINT 中止(已写 checkpoint).
 /* 已完成曲线数 (文件作用域, 让"曲线内"的进度回调也能读到) */
 
-/* 定义在后面 (需要 g_stage1_bar / stage1_progress_set), 这里先声明给调用点用 */
+/* 定义在后面 (需要 g_stage1_bar / report_progress), 这里先声明给调用点用 */
 static int edwards_checkpoint_progress_bar(void* ctx, const edwards_checkpoint_t* cur);
 
 // Write RES1 and accept legacy DONE_V1 during recovery.
@@ -274,6 +276,7 @@ static int edwards_run_one_curve(ecm_stage1_checkpoint::Context& checkpoint, mpz
     int rc;
     if (!ckpt_path.empty() &&
         edwards_completed_read(checkpoint, idx, sigma, N, uint64_t(B1), factor_out, rc, outcome)) {
+        complete_progress(idx, 1, true);
         mpz_clears(Qx, Qz, NULL);
         return rc;
     }
@@ -286,6 +289,7 @@ static int edwards_run_one_curve(ecm_stage1_checkpoint::Context& checkpoint, mpz
         });
         EdwardsCheckpointCtx ck;
         ck.curve = idx;
+        ck.total_steps = naf ? naf->size() : mpz_sizeinbase(s, 2);
         ck.opt = &opt;
         ck.checkpoint = &checkpoint;
         ck.sigma = sigma;
@@ -314,6 +318,7 @@ static int edwards_run_one_curve(ecm_stage1_checkpoint::Context& checkpoint, mpz
                     rds == (1u << (window - 2)) && rebs == mpz_sizeinbase(s, 2) &&
                     rbn < naf->size()) {
                     resume.bitnum = rbn;
+                    restore_progress(idx, 1, double(rbn) / ck.total_steps);
                     mpz_set(resume.Rx, rex);
                     mpz_set(resume.Ry, rey);
                     mpz_set(resume.Rz, rez);
@@ -381,7 +386,6 @@ struct EdwardsWorkerCtx {
     uint32_t ibdwt_exponent = 0;
     uint32_t ibdwt_lanes = 0;
     const GwnumTarget* gw_target = nullptr;
-    std::atomic<uint32_t>* done_ctr = nullptr;
 };
 
 // ---------------------------------------------------------------------------
@@ -395,7 +399,7 @@ struct EdwardsWorkerCtx {
 /* ---------------------------------------------------------------------------
  * stage-1 进度条 (照 opencl_ecm_stage1.cpp 的 CUDA host 写法)
  *
- * 批量模式下一批 8 条曲线是不可分割的工作单元, 所以进度以"曲线"为粒度、每批跳一格;
+ * 按原曲线编号累计每个活动批次的进度，排除填充和无效通道。
  * 更新点都在 g_stage1_out_mutex 保护下, 避免多条 worker 线程同时动光标。
  * ------------------------------------------------------------------------- */
 
@@ -403,8 +407,7 @@ struct EdSimdProg {
     BatchProgress batch;
     ecm_stage1_checkpoint::Context* checkpoint;
     const ecm_edwards::CurveSeed* seeds;
-    std::atomic<uint32_t>* done_ctr;
-    uint32_t curves, batch_first, batch_count;
+    uint32_t batch_first, batch_count;
     size_t s_bits;
     long long t0_ms;
     const ExecutionOptions* opt;
@@ -478,12 +481,10 @@ static int edwards_simd_progress(void* p, size_t bits_done, size_t bits_total, c
 
     /* --- 进度条 --- */
     {
-        const uint32_t base = pr->done_ctr ? pr->done_ctr->load(std::memory_order_relaxed) : 0;
         const double frac = (bits_total > 0) ? (double)bits_done / (double)bits_total : 0.0;
-        const double done_f = (double)base + frac * (double)pr->batch_count;
         std::lock_guard<std::mutex> lk(g_stage1_out_mutex);
         if (bits_total) pr->batch.sample(frac, pr->batch_first, pr->batch_count, pr->inactive.data());
-        stage1_progress_set(done_f, pr->curves);
+        report_progress();
     }
 
     return (ecm_stage1_stop_requested() || pr->write_failed) ? 1 : 0;
@@ -541,12 +542,10 @@ static int edwards_ibdwt_progress(void* p, size_t bits_done, size_t bits_total, 
     }
 
     {
-        const uint32_t base = pr->done_ctr ? pr->done_ctr->load(std::memory_order_relaxed) : 0;
         const double frac = (bits_total > 0) ? (double)bits_done / (double)bits_total : 0.0;
-        const double done_f = (double)base + frac * (double)pr->batch_count;
         std::lock_guard<std::mutex> lk(g_stage1_out_mutex);
         if (bits_total) pr->batch.sample(frac, pr->batch_first, pr->batch_count, pr->inactive.data());
-        stage1_progress_set(done_f, pr->curves);
+        report_progress();
     }
 
     return (ecm_stage1_stop_requested() || pr->write_failed) ? 1 : 0;
@@ -554,21 +553,19 @@ static int edwards_ibdwt_progress(void* p, size_t bits_done, size_t bits_total, 
 
 /* 标量路径的"曲线内"进度: 包一层 checkpoint 回调, 按动态分块位数更新。
    没有它的话 B1 很大时一条曲线要跑几分钟, 进度条看着就是卡死的。
-   (定义在这里而不是函数旁边, 因为要用到上面的 g_stage1_bar/stage1_progress_set。) */
+   (定义在这里而不是函数旁边, 因为要用到上面的 g_stage1_bar/report_progress。) */
 static int edwards_checkpoint_progress_bar(void* ctx, const edwards_checkpoint_t* cur) {
     if (ctx) {
         EdwardsCheckpointCtx* ck = (EdwardsCheckpointCtx*)ctx;
         if (ck->opt && ck->s && ck->opt->stage1_curves > 0) {
-            const size_t s_bits = (size_t)mpz_sizeinbase(ck->s, 2);
+            const size_t s_bits = ck->total_steps;
             if (s_bits > 0) {
-                const uint32_t base = g_stage1_done.load(std::memory_order_relaxed);
                 double frac = (double)cur->bitnum / (double)s_bits;
                 if (frac > 1.0)
                     frac = 1.0;
-                const double done_f = (double)base + frac;
                 std::lock_guard<std::mutex> lk(g_stage1_out_mutex);
                 ck->batch.sample(frac, ck->curve);
-                stage1_progress_set(done_f, ck->opt->stage1_curves);
+                report_progress();
             }
         }
     }
@@ -579,7 +576,7 @@ static int edwards_run_batch_simd_impl(ecm_stage1_checkpoint::Context& checkpoin
                                        const ExecutionOptions& opt, mpz_srcptr N, mpz_srcptr s,
                                        double B1, double B2, uint32_t first, uint32_t count,
                                        const uint64_t* sigmas, mpz_t* factors, int* array_found,
-                                       std::atomic<uint32_t>* done_ctr, CurveOutcome* outcomes,
+                                       CurveOutcome* outcomes,
                                        bool wide_ifma, const EdwardsNafPlan& naf, int window) {
     if (!opt.persistence.tmp_dir.empty()) {
         bool completed = true;
@@ -593,8 +590,7 @@ static int edwards_run_batch_simd_impl(ecm_stage1_checkpoint::Context& checkpoin
         if (completed) {
             for (uint32_t k = 0; k < count; ++k)
                 array_found[first + k] = statuses[k] ? ECM_FACTOR_FOUND_STEP1 : ECM_NO_FACTOR_FOUND;
-            if (done_ctr)
-                done_ctr->fetch_add(count, std::memory_order_relaxed);
+            complete_progress(first, count, true);
             return 0;
         }
     }
@@ -656,16 +652,13 @@ static int edwards_run_batch_simd_impl(ecm_stage1_checkpoint::Context& checkpoin
             array_found[i] = rc == 1 ? ECM_FACTOR_FOUND_STEP1 : ECM_NO_FACTOR_FOUND;
             if (rc == 1 && !validate_stage1_factor(N, factors[i]))
                 return ECM_ERROR;
-            if (done_ctr)
-                done_ctr->fetch_add(1, std::memory_order_relaxed);
+            complete_progress(i, 1);
         }
         return 0;
     };
     if (exceptional)
         return run_exceptional();
     if (first_ready == count) {
-        if (done_ctr)
-            done_ctr->fetch_add(count, std::memory_order_relaxed);
         return 0;
     }
     ed_soa_ctx_t ctx;
@@ -730,8 +723,6 @@ static int edwards_run_batch_simd_impl(ecm_stage1_checkpoint::Context& checkpoin
 
     EdSimdProg pr;
     pr.seeds = seeds.data();
-    pr.done_ctr = done_ctr;
-    pr.curves = (done_ctr && opt.stage1_curves) ? opt.stage1_curves : count;
     pr.batch_first = first;
     pr.batch_count = count;
     pr.s_bits = mpz_sizeinbase(s, 2);
@@ -789,6 +780,8 @@ static int edwards_run_batch_simd_impl(ecm_stage1_checkpoint::Context& checkpoin
             }
             const int rr = ed_soa_set_resume(&ctx, common_bitnum, (int)count, rxs.data(),
                                              rys.data(), rzs.data());
+            if (rr == 0)
+                restore_progress(first, count, double(common_bitnum) / naf.size(), inactive.data());
             std::lock_guard<std::mutex> lk(g_stage1_out_mutex);
             ecm_ts_fprintf(stdout, "simd batch %u: resume from .ckpt @ bitnum=%u (%u lane(s))%s\n",
                            first, common_bitnum, count,
@@ -838,11 +831,6 @@ static int edwards_run_batch_simd_impl(ecm_stage1_checkpoint::Context& checkpoin
         mpz_clears(Qx[k], Qz[k], fac[k], NULL);
     ed_soa_clear(&ctx);
 
-    if (done_ctr) {
-        const uint32_t done = done_ctr->fetch_add(count, std::memory_order_relaxed) + count;
-        std::lock_guard<std::mutex> lk(g_stage1_out_mutex);
-        stage1_progress_set(done, opt.stage1_curves);
-    }
     (void)s;
     return rc;
 }
@@ -852,7 +840,7 @@ static int edwards_run_batch_ibdwt_impl(ecm_stage1_checkpoint::Context& checkpoi
                                         double B1, double B2, uint32_t first, uint32_t count,
                                         uint32_t exponent, uint32_t lanes,
                                         const uint64_t* sigmas, mpz_t* factors, int* array_found,
-                                        std::atomic<uint32_t>* done_ctr, CurveOutcome* outcomes,
+                                        CurveOutcome* outcomes,
                                         const EdwardsNafPlan& naf, int window) {
     if (!opt.persistence.tmp_dir.empty()) {
         bool completed = true;
@@ -866,8 +854,7 @@ static int edwards_run_batch_ibdwt_impl(ecm_stage1_checkpoint::Context& checkpoi
         if (completed) {
             for (uint32_t k = 0; k < count; ++k)
                 array_found[first + k] = statuses[k] ? ECM_FACTOR_FOUND_STEP1 : ECM_NO_FACTOR_FOUND;
-            if (done_ctr)
-                done_ctr->fetch_add(count, std::memory_order_relaxed);
+            complete_progress(first, count, true);
             return 0;
         }
     }
@@ -922,16 +909,13 @@ static int edwards_run_batch_ibdwt_impl(ecm_stage1_checkpoint::Context& checkpoi
             array_found[i] = rc == 1 ? ECM_FACTOR_FOUND_STEP1 : ECM_NO_FACTOR_FOUND;
             if (rc == 1 && !validate_stage1_factor(N, factors[i]))
                 return ECM_ERROR;
-            if (done_ctr)
-                done_ctr->fetch_add(1, std::memory_order_relaxed);
+            complete_progress(i, 1);
         }
         return 0;
     };
     if (exceptional)
         return run_exceptional();
     if (first_ready == count) {
-        if (done_ctr)
-            done_ctr->fetch_add(count, std::memory_order_relaxed);
         return 0;
     }
 
@@ -987,8 +971,6 @@ static int edwards_run_batch_ibdwt_impl(ecm_stage1_checkpoint::Context& checkpoi
 
     EdSimdProg pr;
     pr.seeds = seeds.data();
-    pr.done_ctr = done_ctr;
-    pr.curves = (done_ctr && opt.stage1_curves) ? opt.stage1_curves : count;
     pr.batch_first = first;
     pr.batch_count = count;
     pr.s_bits = mpz_sizeinbase(s, 2);
@@ -1008,6 +990,9 @@ static int edwards_run_batch_ibdwt_impl(ecm_stage1_checkpoint::Context& checkpoi
     for (uint32_t k = 0; k < lanes; ++k)
         mpz_inits(Qx[k], Qz[k], fac[k], NULL);
 
+    if (common_bitnum)
+        restore_progress(first, count, double(common_bitnum) / naf.size(), inactive.data());
+    const long long batch_t0_ms = stage1_now_ms();
     IbdwtEdwardsRunInfo run_info{};
     const int run_rc = ibdwt_edwards_run_batch(
         N, exponent, initial, lanes, naf,
@@ -1062,11 +1047,41 @@ static int edwards_run_batch_ibdwt_impl(ecm_stage1_checkpoint::Context& checkpoi
     for (uint32_t k = 0; k < lanes; ++k)
         mpz_clears(Qx[k], Qz[k], fac[k], NULL);
 
-    if (done_ctr) {
-        const uint32_t done = done_ctr->fetch_add(count, std::memory_order_relaxed) + count;
-        std::lock_guard<std::mutex> lk(g_stage1_out_mutex);
-        stage1_progress_set(done, opt.stage1_curves);
+    if (rc == 0 && common_bitnum == 0 && !opt.execution.ntt.tune_file.empty()) {
+        uint32_t active_count = 0;
+        bool all_clean = true;
+        for (uint32_t k = 0; k < count; ++k) {
+            if (inactive[k]) continue;
+            const uint32_t i = first + k;
+            ++active_count;
+            if (array_found[i] != ECM_NO_FACTOR_FOUND ||
+                outcomes[i].kind != CurveKind::Stage2Point) {
+                all_clean = false;
+                break;
+            }
+        }
+        const double elapsed_s = double(stage1_now_ms() - batch_t0_ms) / 1000.0;
+        if (all_clean && active_count > 0 && elapsed_s >= 0.05) {
+            ecm_cpu_stage1_runtime::Row row;
+            row.cpu = get_cpu_name();
+            row.impl = "simd_ibdwt";
+            row.curve = "edwards";
+            row.reference_bits = mpz_sizeinbase(N, 2);
+            row.arithmetic_bits = exponent ? uint64_t(exponent) : row.reference_bits;
+            row.b1 = uint64_t(B1);
+            row.threads = 1u;
+            row.lanes = lanes;
+            row.seconds_per_curve = elapsed_s / double(active_count);
+            row.curves = active_count;
+            try {
+                ecm_cpu_stage1_runtime::record(std::filesystem::u8path(opt.execution.ntt.tune_file), row);
+            } catch (const std::exception& e) {
+                std::lock_guard<std::mutex> lk(g_stage1_out_mutex);
+                ecm_ts_fprintf(stderr, "WARNING: failed to record cpu_stage1_runtime tune: %s\n", e.what());
+            }
+        }
     }
+
     return rc;
 }
 
@@ -1107,7 +1122,7 @@ static void edwards_worker(EdwardsWorkerCtx* ctx) {
             const int rc = edwards_run_batch_ibdwt_impl(
                 checkpoint, *ctx->opt, ctx->N, ctx->s, ctx->B1, ctx->B2, i, n,
                 ctx->ibdwt_exponent, ctx->ibdwt_lanes, ctx->sigmas,
-                ctx->factors, ctx->array_found, ctx->done_ctr, ctx->outcomes,
+                ctx->factors, ctx->array_found, ctx->outcomes,
                 *ctx->naf, ctx->window);
             if (rc == 2) {
                 ctx->aborted->fetch_or(1, std::memory_order_relaxed);
@@ -1128,7 +1143,7 @@ static void edwards_worker(EdwardsWorkerCtx* ctx) {
             // single explicitly selected SIMD curve stay on IFMA.
             const int rc = edwards_run_batch_simd_impl(
                 checkpoint, *ctx->opt, ctx->N, ctx->s, ctx->B1, ctx->B2, i, n, ctx->sigmas,
-                ctx->factors, ctx->array_found, ctx->done_ctr, ctx->outcomes, ctx->wide_ifma,
+                ctx->factors, ctx->array_found, ctx->outcomes, ctx->wide_ifma,
                 *ctx->naf, ctx->window);
             if (rc == 2) {
                 ctx->aborted->fetch_or(1, std::memory_order_relaxed);
@@ -1174,12 +1189,8 @@ static void edwards_worker(EdwardsWorkerCtx* ctx) {
                 ctx->aborted->fetch_or(1, std::memory_order_relaxed);
                 break;
             }
-            if (ctx->done_ctr) {
-                const uint32_t done = ctx->done_ctr->fetch_add(1, std::memory_order_relaxed) + 1;
-                std::lock_guard<std::mutex> lk(g_stage1_out_mutex);
-                stage1_progress_set(done, ctx->opt->stage1_curves);
-            }
         }
+        complete_progress(i, n);
         if (ctx->opt->batch_completed && !ctx->opt->batch_completed(ctx->outcomes, i, n)) {
             ctx->aborted->fetch_or(2, std::memory_order_relaxed);
             break;
@@ -1272,7 +1283,8 @@ static std::optional<EdwardsCpuPlan> choose_edwards_cpu_plan(
 }
 
 static std::optional<int> saved_edwards_cpu_window(ecm_stage1_checkpoint::Context& checkpoint,
-                                                    uint32_t curves, uint64_t b1, size_t scalar_bits) {
+                                                    uint32_t curves, uint64_t b1, size_t scalar_bits,
+                                                    std::vector<uint32_t>& saved_steps) {
     int window = 0;
     for (uint32_t i = 0; i < curves; ++i) {
         uint64_t sigma = 0;
@@ -1292,6 +1304,8 @@ static std::optional<int> saved_edwards_cpu_window(ecm_stage1_checkpoint::Contex
         if (candidate > 12 || (window && window != candidate))
             return std::nullopt;
         window = candidate;
+        if (saved_steps.empty()) saved_steps.resize(curves);
+        saved_steps[i] = cursor;
     }
     return window;
 }
@@ -1429,10 +1443,11 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
         return result;
     }
     const auto shared_bytes = ecm_edwards_memory::batch_host_bytes(curves, modulus_bits);
+    std::vector<uint32_t> saved_steps;
     int initial_window = requested_window;
     int minimum_window = needs_naf ? 3 : initial_window;
     if (needs_naf && !checkpoint.path().empty()) {
-        const auto saved_window = saved_edwards_cpu_window(checkpoint, curves, uint64_t(B1), scalar_bits);
+        const auto saved_window = saved_edwards_cpu_window(checkpoint, curves, uint64_t(B1), scalar_bits, saved_steps);
         if (!saved_window) {
             ecm_ts_fprintf(stderr, "ERROR: CPU Edwards partial checkpoint has an incompatible NAF window\n");
             return result;
@@ -1617,8 +1632,32 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
     Stage1Progress progress;
     opt.stage1_t0_ms = stage1_now_ms();
     opt.stage1_curves = curves;
-    g_stage1_done.store(0);
-    stage1_progress_set(0, curves);
+    reset_progress(curves);
+    // A restart with fewer threads can leave valid saved batches waiting in
+    // the queue. Credit those before sampling the first live batch. Mixed
+    // groups are credited only when their execution path accepts the resume.
+    if (use_ckpt && any_resumed) {
+        const uint32_t width = use_ibdwt ? ibdwt_lanes : use_simd ? IFMA_LANES : 1;
+        CurveOutcome scratch;
+        ecm_edwards::Integer factor;
+        for (uint32_t first = 0; first < curves;) {
+            const auto count = (std::min)(width, curves - first);
+            const auto cursor = saved_steps.empty() ? 0 : saved_steps[first];
+            if (cursor && naf && cursor < naf->size()) {
+                const auto begin = saved_steps.begin() + first;
+                if (std::all_of(begin, begin + count, [cursor](auto value){return value == cursor;}))
+                    restore_progress(first, count, double(cursor) / naf->size());
+            } else {
+                uint32_t k = 0;
+                int status = 0;
+                while (k < count && edwards_completed_read(checkpoint, first+k, sigmas[first+k],
+                            N, uint64_t(B1), factor.v, status, scratch)) ++k;
+                if (k == count) complete_progress(first, count, true);
+            }
+            first += count;
+        }
+    }
+    std::vector<uint32_t>().swap(saved_steps);
     bool aborted = false;
     bool failed = false;
     if (curves == 1 && !use_simd && !use_gwnum && !use_ibdwt) {
@@ -1648,6 +1687,7 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
                 break;
             }
         }
+        if (!aborted) complete_progress(0, 1);
     } else {
         EdwardsWorkerCtx wctx;
         wctx.N = N;
@@ -1663,10 +1703,7 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
         wctx.gw_target = use_gwnum ? &target : nullptr;
         wctx.wide_ifma = use_simd && wide;
         /* ---- backend startup information ---- */
-        g_stage1_done.store(0, std::memory_order_relaxed);
-        std::atomic<uint32_t>& done_ctr = g_stage1_done;
         {
-            wctx.done_ctr = &done_ctr;
             char sbuf[160];
             if (use_ibdwt) {
                 snprintf(sbuf, sizeof(sbuf),
@@ -1710,7 +1747,6 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
         /* 进度条: 照 CUDA stage-1 host 的样式, prefix 换成 stage1 */
         opt.stage1_t0_ms = stage1_now_ms();
         opt.stage1_curves = curves;
-        stage1_progress_set(0, curves);
         wctx.B1 = B1;
         wctx.B2 = B2;
         wctx.curves = curves;
@@ -1728,7 +1764,7 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
         pool.reserve(nthreads);
         for (uint32_t t = 0; t < nthreads; t++)
             pool.push_back(std::async(std::launch::async, [&wctx, t]() {
-                apply_thread_affinity(wctx.opt->execution.affinity_cpus, t);
+                const ecm_platform::ScopedBatchAffinity binding(wctx.opt->execution.affinity_cpus, t);
                 try {
                     edwards_worker(&wctx);
                 } catch (const std::bad_alloc&) {
@@ -1749,7 +1785,7 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
 
     if (use_gwnum) target.report_loop("e", nthreads, window);
     if (!aborted)
-        stage1_progress_set(curves, curves);
+        report_progress();
     progress.finish();
     if (aborted) {
         ecm_ts_fprintf(stdout, "stage-1 incomplete; checkpoints retained\n");
@@ -1764,7 +1800,7 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
     result.legacy_code = ECM_NO_FACTOR_FOUND;
     result.validate(N);
 
-    if (!any_resumed && curves > 0 && B1 >= 2 && !opt.execution.ntt.tune_file.empty()) {
+    if (!use_ibdwt && !any_resumed && curves > 0 && B1 >= 2 && !opt.execution.ntt.tune_file.empty()) {
         const bool all_clean = std::all_of(statuses.begin(), statuses.end(),
                                            [](int st) { return st == ECM_NO_FACTOR_FOUND; }) &&
                                std::all_of(result.curves.begin(), result.curves.end(),

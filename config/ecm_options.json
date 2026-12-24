@@ -615,8 +615,8 @@
       "fx": "worker_CPU_affinity",
       "parser": "strict",
       "description": [
-        "Logical CPUs for the worker process, including host work for GPU backends. Use zero-based indices and inclusive ranges, e.g. 0,2,4-7. Empty or auto lets CPU Stage2 select one logical CPU per physical core, preferring performance cores. An explicit list allows SMT if the requested thread count needs siblings in that list. none leaves CPU Stage2 unbound and disables its tune reuse and collection. For other backends, empty, auto and none leave affinity unchanged. A worker may override the shared list for both stages.",
-        "worker 进程使用的逻辑 CPU，包括 GPU 后端的主机工作。编号从 0 开始，范围含两端，例如 0,2,4-7。空值或 auto 让 CPU Stage2 每个物理核选一个逻辑 CPU，优先选性能核。显式列表中的不同物理核用完后，可以使用列表内的 SMT 兄弟线程。none 由系统调度，CPU Stage2 停用调优复用和采样。其他后端遇到空值、auto 或 none 时沿用已有亲和性。可按 worker 同时覆盖两阶段。"
+        "Logical CPUs for the worker process, including host work for GPU backends. CPU ECM Stage1 pins batch threads in list order, skipping duplicate CPUs and cycling when needed. Use zero-based indices and inclusive ranges, e.g. 0,2,4-7. Empty or auto lets CPU Stage2 select one logical CPU per physical core, preferring performance cores. An explicit list allows SMT if the requested thread count needs siblings in that list. none leaves CPU Stage2 unbound and disables its tune reuse and collection. For other backends, empty, auto and none leave affinity unchanged. A worker may override the shared list for both stages.",
+        "worker 进程使用的逻辑 CPU，包括 GPU 后端的主机工作。CPU ECM Stage1 按列表顺序逐线程绑定，忽略重复编号，线程较多时循环分配。编号从 0 开始，范围含两端，例如 0,2,4-7。空值或 auto 让 CPU Stage2 每个物理核选一个逻辑 CPU，优先选性能核。显式列表中的不同物理核用完后，可以使用列表内的 SMT 兄弟线程。none 由系统调度，CPU Stage2 停用调优复用和采样。其他后端遇到空值、auto 或 none 时沿用已有亲和性。可按 worker 同时覆盖两阶段。"
       ]
     },
     {
@@ -1380,9 +1380,11 @@
       "fx": "execution_target(S1)",
       "parser": "legacy",
       "description": [
-        "Select CPU, GPU, or Windows AMD XDNA NPU for Stage1. The flat worker override remains target. The old [stage1] target key is accepted when hardware is absent. stage1_gpu_backend selects CUDA or desktop OpenCL. The NPU route uses Montgomery PARAM3 and an activated IRON runtime. CLI: --hardware cpu|gpu|npu.",
-        "选择 CPU、GPU 或 Windows AMD XDNA NPU 执行 Stage1。扁平 worker 覆盖仍用 target。未指定 hardware 时兼容 [stage1] 下的旧键 target。stage1_gpu_backend 选择 CUDA 或桌面 OpenCL。NPU 路线使用 Montgomery PARAM3 和已激活的 IRON 运行环境。命令行使用 --hardware cpu|gpu|npu。"
-      ]
+        "Select CPU, GPU, or Windows AMD XDNA NPU for Stage1. Worker stage1_hardware overrides hardware. Legacy target is accepted. The old [stage1] target key is accepted when hardware is absent. stage1_gpu_backend selects CUDA or desktop OpenCL. The NPU route uses Montgomery PARAM3 and an activated IRON runtime. CLI: --hardware cpu|gpu|npu.",
+        "选择 CPU、GPU 或 Windows AMD XDNA NPU 执行 Stage1。Worker 优先使用 stage1_hardware，兼容旧键 target，其次使用 hardware。未指定 hardware 时兼容 [stage1] 下的旧键 target。stage1_gpu_backend 选择 CUDA 或桌面 OpenCL。NPU 路线使用 Montgomery PARAM3 和已激活的 IRON 运行环境。命令行使用 --hardware cpu|gpu|npu。"
+      ],
+      "toml_key": "stage1_hardware",
+      "previous_toml_key": "target"
     },
     {
       "owner": "stage1",
@@ -2506,11 +2508,11 @@
     {
       "owner": "stage2",
       "key": "stage2_execution_device",
-      "toml_key": "hardware",
+      "toml_key": "stage2_hardware",
       "template_level": "core",
       "field": "execution_device",
       "type": "string",
-      "default": "auto",
+      "default": "cpu",
       "domain": "[auto|cpu|gpu]",
       "fx": "Stage2_device",
       "parser": "strict",
@@ -2522,10 +2524,11 @@
       ],
       "case_insensitive": true,
       "description": [
-        "Stage2 execution hardware. auto routes by stage2_algorithm; cpu and gpu select a hardware class explicitly. CPU supports Edwards saves. CLI: --hardware auto|cpu|gpu.",
-        "Stage2 执行硬件。auto 按 stage2_algorithm 路由，cpu 和 gpu 明确选择硬件类型。CPU 支持 Edwards 存档。命令行使用 --hardware auto|cpu|gpu。"
+        "Worker stage2_hardware overrides hardware. Legacy device is accepted. Stage2 execution hardware. auto routes by stage2_algorithm; cpu and gpu select a hardware class explicitly. CPU supports Edwards saves. CLI: --hardware auto|cpu|gpu.",
+        "Worker 优先使用 stage2_hardware，其次使用 hardware，兼容旧键 device。Stage2 执行硬件。auto 按 stage2_algorithm 路由，cpu 和 gpu 明确选择硬件类型。CPU 支持 Edwards 存档。命令行使用 --hardware auto|cpu|gpu。"
       ],
-      "previous_toml_key": "device"
+      "previous_toml_key": "device",
+      "global_toml_key": "hardware"
     },
     {
       "owner": "stage2",
@@ -4097,6 +4100,21 @@
       "description": [
         "Maximum wait in milliseconds after requesting a safe worker stop. Process exit ends the wait; workers still running at the deadline are terminated. Allow enough time for Stage1 checkpoint writes or the full current Stage2 curve. Stage2 curve counters are not intermediate arithmetic saves.",
         "请求安全停止后等待的最长时间，单位毫秒。进程退出结束等待；到期仍运行的worker强制终止。应为Stage1检查点写入或当前Stage2整条曲线留足时间；Stage2曲线计数不是中间算术存档。"
+      ]
+    },
+    {
+      "owner": "worker",
+      "key": "hardware",
+      "template_level": "advanced",
+      "field": "hardware",
+      "type": "string",
+      "default": "",
+      "domain": "[cpu|gpu|auto|empty]",
+      "fx": "worker_hardware",
+      "parser": "gui",
+      "description": [
+        "Shared CPU or GPU selection for both stages. Omit to inherit each global stage setting. A legacy auto value only affects Stage2.",
+        "两个阶段共用的 CPU 或 GPU 设置。省略时分别继承各阶段全局配置。旧值 auto 只作用于 Stage2。"
       ]
     },
     {
