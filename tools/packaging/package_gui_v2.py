@@ -66,7 +66,7 @@ def main():
         shutil.copy2(ROOT/'third_party/pari-2.17.3/COPYING',licenses/'PARI-GPL-2.0.txt')
         shutil.copy2(ROOT/'src/gui/v2/GROUP_ORDER_DEPENDENCY.md',licenses/'PARI-NOTICE.md')
     (package/'docs').mkdir();shutil.copy2(ROOT/'docs/usage/GUI_V2.md',package/'docs/GUI_V2.md')
-    shutil.copy2(ROOT/'config/ecm.toml.example',package/'ecm.toml.example')
+    shutil.copy2(ROOT/'config/ecm.readme.toml',package/'ecm.readme.toml')
     (package/LAYOUT['example']).mkdir(parents=True,exist_ok=True)
     for name, source in LAYOUT['example_files'].items():
         shutil.copy2(ROOT/source,package/LAYOUT['example']/name)
@@ -90,7 +90,7 @@ def main():
                     and not any(p.startswith('_') for p in Path(n).parts[1:-1]))
     selected.update(f'docs/{filename}' for filename in CONFIG_REFERENCES)
     selected.update(LAYOUT['example_files'].values())
-    selected.update(('config/ecm.cpu.default', 'config/ecm.gpu.default'))
+    selected.update(('config/ecm.cpu.default', 'config/ecm.gpu.default', 'config/ecm.readme.toml'))
     # This is a local working-tree snapshot, not an export of HEAD. Include the
     # exact frozen build inputs even when optional art is deliberately ignored.
     selected.update(identity['source_catalog_sha256'])
@@ -172,6 +172,7 @@ UI translations are external UTF-8 XML files under localization/v2/.
 Edit english.xml/chineseSimplified.xml and use Language > Reload localization.
 The options.*.xml files are generated from the configuration schema.
 Use --diagnostics to choose a writable log path if the current directory is read-only.
+See ecm.readme.toml for all options and example/ecm.example.toml for a commented template.
 Copy example/ecm.cpu.toml or example/ecm.gpu.toml to ecm.toml
 for a new workflow with one worker. Copy selected lines from example/worktodo.txt
 to your own queue. Keep existing workflows when upgrading.

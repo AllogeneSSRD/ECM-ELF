@@ -2,12 +2,25 @@
 import copy
 import importlib.util
 from pathlib import Path
+import tomllib
 import unittest
 from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[2]
 spec=importlib.util.spec_from_file_location('generate_ecm_config',ROOT/'tools/gen/generate_ecm_config.py')
 gen=importlib.util.module_from_spec(spec);spec.loader.exec_module(gen)
+
+
+class ReferenceMetadata(unittest.TestCase):
+    def test_reference_covers_every_public_key(self):
+        schema = gen.load_schema()
+        reference = tomllib.loads((ROOT / "config/ecm.readme.toml").read_text(encoding="utf-8"))
+        self.assertEqual(reference.pop("config_version"), schema["config_version"])
+        self.assertEqual(set(reference["worker"]), {"1"})
+        reference["worker.1"] = reference.pop("worker")["1"]
+        actual = {(table, key) for table, options in reference.items() for key in options}
+        expected = {(gen.toml_table(o), gen.global_toml_key(o)) for o in gen.public_options(schema)}
+        self.assertEqual(actual, expected)
 
 
 class BooleanMetadata(unittest.TestCase):

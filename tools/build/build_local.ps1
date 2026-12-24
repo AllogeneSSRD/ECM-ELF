@@ -226,7 +226,8 @@ try {
     $receiptPath = Join-Path $bin 'build-manifest.json'
     $previousReceiptPath = if ([IO.File]::Exists($receiptPath)) { $receiptPath }
         elseif ($Component -eq 'All') { Join-Path $root 'local-build.json' }
-    $retired = [ordered]@{}
+    # Older Local builds copied this generated file outside the payload manifest.
+    $retired = [ordered]@{ 'ecm.toml.example' = (Get-FileHash -LiteralPath (Join-Path $repo 'config/ecm.toml.example')).Hash }
     if ($previousReceiptPath -and [IO.File]::Exists($previousReceiptPath)) {
         try {
             $previous = Get-Content -LiteralPath $previousReceiptPath -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -251,7 +252,6 @@ try {
     if ($LASTEXITCODE) { throw 'Installed local runtime verification failed' }
     Remove-RetiredLocalFiles $bin $retired
 
-    Copy-LocalFile (Join-Path $repo 'config/ecm.toml.example') (Join-Path $bin 'ecm.toml.example')
     Initialize-EcmWorkingConfig $repo $bin $Component
     $queue = Join-Path $bin 'worktodo.txt'
     if (-not [IO.File]::Exists($queue)) { [IO.File]::WriteAllText($queue, "# Add ECM, ECMSTAGE2, Pminus1, PRP or PRPDC tasks here.`r`n") }

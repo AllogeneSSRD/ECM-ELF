@@ -282,6 +282,14 @@ int main(int argc, char** argv) {
         expect(stage2.execution_device == "auto" && stage2.device == -1 &&
                stage2.groot_balanced == "auto" && stage2.cpu_tune_repeat_min == 3 &&
                stage2.cpu_tune_repeat_max == 10, "unexpected default Stage2 selection");
+        for (const char* name : {"ecm.readme.toml", "ecm.toml.example"}) {
+            const auto path = fs::path(argv[1]).parent_path() / name;
+            std::vector<ecm_config::TomlLine> reference;
+            expect(ecm_config::read_toml(path.string(), reference), name);
+            const auto entries = ecm_config::cli_entries(reference, 1);
+            (void)ecm_config::read_stage1(entries);
+            (void)ecm_config::read_stage2(entries);
+        }
         for (const std::string hardware : {"cpu", "gpu"}) {
             for (const std::string suffix : {".toml", ".default"}) {
                 const auto preset = fs::path(argv[1]).parent_path() / ("ecm." + hardware + suffix);

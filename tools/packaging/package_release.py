@@ -25,7 +25,7 @@ def read(path):return json.loads(Path(path).read_text(encoding='utf-8-sig'))
 def copy_workflow(root, folder, hardware, copy):
     for name, source in LAYOUT['example_files'].items():
         copy(root / source, folder / LAYOUT['example'] / name)
-    copy(root / 'config/ecm.toml.example', folder / 'ecm.toml.example')
+    copy(root / 'config/ecm.readme.toml', folder / 'ecm.readme.toml')
     copy(root / 'config' / f'ecm.{hardware}.default', folder / 'ecm.toml')
 
 
@@ -66,7 +66,7 @@ def source_paths():
         # Include only generator-owned TOML files, never local workflows.
         if parts[:1] == ('config',) and len(parts) == 2 and path.name in (
                 'ecm.cpu.toml', 'ecm.gpu.toml', 'ecm.cpu.default', 'ecm.gpu.default',
-                'ecm.toml.default', 'ecm.toml.example'):
+                'ecm.toml.default', 'ecm.toml.example', 'ecm.readme.toml'):
             return True
         private_test=parts[:1]==('test',) and any(part.startswith('_') for part in parts[1:-1])
         return not private_test and '__pycache__' not in parts and (path.suffix.lower() in extensions or path.name in notices)

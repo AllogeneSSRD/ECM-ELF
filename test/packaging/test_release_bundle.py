@@ -62,9 +62,16 @@ def main():
             unified_payload(files)
         else:
             assert 'ecm_cuda.exe' in files and stage2 in files
-        for name in ('ecm_gui_v2.exe','ecm_diagnostics_host.exe','gmp-10.dll','ecm.toml','ecm.toml.example','worktodo.txt','source/release-source.zip'):
+        for name in ('ecm_gui_v2.exe','ecm_diagnostics_host.exe','gmp-10.dll','ecm.toml','worktodo.txt','source/release-source.zip'):
             assert name in files,('missing required payload',profile,name)
-        if 'example' in manifest.get('resource_layout', {}):
+        layout = manifest.get('resource_layout', {})
+        if 'ecm.example.toml' in layout.get('example_files', {}):
+            assert files['ecm.readme.toml'] == sha(ROOT/'config/ecm.readme.toml')
+            assert files['example/ecm.example.toml'] == sha(ROOT/'config/ecm.toml.example')
+            assert 'ecm.toml.example' not in files and 'ecm.example.toml' not in files
+        else:
+            assert 'ecm.toml.example' in files, ('missing legacy example', profile)
+        if 'example' in layout:
             assert manifest['resource_layout']['example'] == 'example'
             assert not any(name.startswith('resource/config/') for name in files)
             assert files['example/worktodo.txt'] == sha(ROOT/'config/worktodo.example.txt')

@@ -63,7 +63,7 @@ python -B test/run.py standard --bin build_local/bin
 |---|---|---|---|
 | [`support.runner`](support/test_runner.py) | 任务名和脚本存在性、集合选择、列出任务时不写报告、重试范围、独立目录、环境隔离、日志和超时 | 任务重名或脚本移动后未更新，空清单或零用例误报通过，重试覆盖旧证据，二进制日志损坏或超时丢失输出 | 支持 |
 | [`architecture.boundaries`](architecture/test_main_flow_boundaries.py) | 扫描头文件包含关系、循环依赖、公开接口、阶段入口归属、GUI 控制器与测试目标隔离 | 公共头泄露 CUDA 或 Windows 私有类型，生产代码引入测试文件，非 GUI 目标依赖 GUI，队列实现重新混入 `main.cpp` | — |
-| [`io.config.metadata`](io/test_ecm_config_bool_domains.py) | 核对所有布尔及自动布尔选项的合法值，检查默认值注释，并故意构造误导性的取值范围 | 文档漏写 `0/1` 或 `auto`，内部整数解析导致布尔默认值被写成数字，生成器接受错误的取值声明 | 支持 |
+| [`io.config.metadata`](io/test_ecm_config_bool_domains.py) | 逐表比对 `ecm.readme.toml` 与全部公开键，核对布尔及自动布尔选项的合法值，检查默认值注释，并故意构造误导性的取值范围 | 文档漏写 `0/1` 或 `auto`，内部整数解析导致布尔默认值被写成数字，生成器接受错误的取值声明 | 支持 |
 | [`io.config.migration`](io/test_ecm_config_migration.py) | 将旧配置转换为当前格式，检查硬件、业务与 GUI 键的归属、覆盖优先级、引号、注释、重复迁移和导出保护 | Worker 的值迁移到全局，旧别名覆盖显式设置，非法键被接受，第二次迁移又改写内容，预览或导出破坏原文件 | 支持 |
 | [`io.generated`](../tools/gen/generate_ecm_config.py) | 根据配置源定义重新计算配置头、默认值、TOML 模板与示例、中英文参考文档及摘要，逐项比对 | 修改默认值却漏更模板，生成头或某一语言文档被手改，已登记的生成文件缺失或过期 | — |
 | [`gui.v2.state`](../tools/gen/generate_gui_v2_state.py) | 核对界面状态和业务选项生成头、中英文选项说明 XML 及对应摘要 | 配置新增字段后 GUI 业务选项未同步，选项说明只更新一种语言，生成头仍保留旧定义 | — |
@@ -79,11 +79,11 @@ python -B test/run.py standard --bin build_local/bin
 |---|---|---|---|
 | [`application.cli`](application/test_stage_cli.py) | 复制宿主及运行库到含空格的隔离目录。对宿主、Stage1、CPU Stage2 各执行 `--version`、`--help`、`--gui-queue-protocol`。用精简 CPU 配置验证 M127 的无参数队列、Stage2 接力和直接输入，覆盖省略曲线数、显式指定 2 条和拒绝 0 条 | 默认队列未交接、单次运行误改队列、默认曲线数为零、阶段分派返回非零，帮助输出为空，版本缺少产品标识，队列协议不再精确返回 `ECM_QUEUE_OWNER=1` | — |
 | [`gui.v2.prebuild`](gui/v2/test_gui_v2_prebuild.py) | 检查 GUI 偏好和默认值，用模拟生成器验证同步顺序、构建工作目录和异常退出 | 在解析依赖或冻结输入后才生成配置，从构建目录运行时找错文件，生成器失败后仍继续后续步骤 | 支持 |
-| [`io.toml`](io/test_ecm_toml.ps1) | 用 MSVC 编译 [C++ 夹具](io/ecm_toml_fixture.cpp)，校验内嵌模板、CPU 和 GPU 根配置与示例模板的单 Worker 默认值和两阶段硬件选择、全局与 Worker 覆盖、阶段隔离、旧键兼容、非法输入及编辑后重读 | Stage2 设置污染 Stage1，同一表中旧键压过新键，小数或空路径丢失，非法 CPU 分片被接受，编辑器覆盖另一处无关修改 | — |
+| [`io.toml`](io/test_ecm_toml.ps1) | 用 MSVC 编译 [C++ 夹具](io/ecm_toml_fixture.cpp)，读取完整参考和注释示例，校验内嵌模板、CPU 和 GPU 根配置与示例模板的单 Worker 默认值和两阶段硬件选择、全局与 Worker 覆盖、阶段隔离、旧键兼容、非法输入及编辑后重读 | Stage2 设置污染 Stage1，同一表中旧键压过新键，小数或空路径丢失，非法 CPU 分片被接受，编辑器覆盖另一处无关修改 | — |
 | [`primenet.simulation`](primenet/test_primenet.py) | 用本机宿主和模拟响应验证工作分配、队列、离线状态、回执、重复提交、恢复和积压控制 | 离线模式仍尝试通信，恢复后重复领任务，未完成的曲线计作完成，提交归属冲突，积压保护不能正常解除 | 支持 |
 | [`architecture.cuda`](backend/cuda/test_cuda_boundaries.py) | 通过 CMake 生成模块清单，检查 Stage1 实例、主机分派、Stage2 依赖、设备头、使用方隔离和探针接口 | 模块漏注册或重复，主机代码包含设备私有实现，生产目标混入实验代码，探针绕开约定的模块接口 | 支持 |
 | [`build.directories`](build/test_build_directory.ps1) | 在独立 Git 仓库创建、复用和修复构建目录，检查忽略行为、源码保护及构建身份校验 | 编译产物出现在 Git 状态中，补写 `.gitignore` 破坏已有文件，脚本允许忽略源码根目录，仅凭忽略文件就接受错误的构建配置 | — |
-| [`build.local.reuse`](build/test_local_build_output.py) | 变更输入内容、成员、环境和组件，模拟构建途中变化、记录损坏、部署验证失败，检查空目录并行安装、路径越界拦截、五种 local 入口的精简配置、示例模板、示例队列隔离、升级保留、Ninja 查找和诊断输出 | 首次安装误报路径越界，文件增删后错误复用，损坏产物被视为有效，校验未完成就替换安装文件，工作数据被覆盖，错误流中的中文诊断丢失 | 支持 |
+| [`build.local.reuse`](build/test_local_build_output.py) | 变更输入内容、成员、环境和组件，模拟构建途中变化、记录损坏、部署验证失败，检查空目录并行安装、路径越界拦截、五种 local 入口的精简配置、完整参考和示例模板的部署与缺失检测、示例队列隔离、升级保留、Ninja 查找和诊断输出 | 首次安装误报路径越界，文件增删后错误复用，损坏产物被视为有效，校验未完成就替换安装文件，工作数据被覆盖，错误流中的中文诊断丢失 | 支持 |
 | [`packaging.contracts`](packaging/) | 通过 unittest 发现 `test/packaging/test_*.py` 中的用例，使用测试输入验证构建约定、资源、包结构与生成顺序 | 遗漏 DLL、许可证或模块，`resource/` 与 `localization/` 放错位置，混用运行库，源码包误收私有测试输出 | 支持 |
 
 `application.cli` 运行 `--smoke` 的 9 组查询和隔离的 CPU 工作流。版本检查只看产品标识，不能据此证明运行的是刚编译的版本。`architecture.cuda` 无需 GPU，不能验证设备计算结果。`primenet.simulation` 不连接真实服务，HTTP 适配器要用[专用夹具](#primenet-离线验证)。

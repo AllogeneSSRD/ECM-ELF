@@ -1,6 +1,7 @@
 {
   "example": "example",
   "example_files": {
+    "ecm.example.toml": "config/ecm.toml.example",
     "ecm.cpu.toml": "config/ecm.cpu.toml",
     "ecm.gpu.toml": "config/ecm.gpu.toml",
     "worktodo.txt": "config/worktodo.example.txt"

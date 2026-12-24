@@ -50,7 +50,7 @@ def main():
     files += [a.stage1.parent/'stage1_local_manifest.json', a.stage2.parent/'build_manifest.json',
               a.edwards_probe.parent/'manifest.json', a.arithmetic_probe.parent/'manifest.json',
               ROOT/'test/stage1/edwards_gpu_stage1_probe.cpp', ROOT/'test/backend/cuda/cuda_stage2_arithmetic_probe.cpp',
-              ROOT/'config/ecm_options.json', ROOT/'config/ecm.toml.example',
+              ROOT/'config/ecm_options.json', ROOT/'config/ecm.toml.example', ROOT/'config/ecm.readme.toml',
               a.preflight/'identity_preflight/result.json', a.tier_gate, Path(__file__)]
     identities = {str(path): sha(path) for path in files}
     result = dict(complete=False, device=a.device, tiers=tiers, inputs=identities,

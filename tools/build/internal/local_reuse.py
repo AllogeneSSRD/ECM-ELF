@@ -104,7 +104,7 @@ def evidence(components, install, profile):
             manifest["components"] != {k: str(v) for k, v in components.items()}):
         raise ValueError("incomplete or incompatible build manifest")
     expected = manifest["payload_sha256"]
-    state = {"manifest": sha256(receipt), "example": sha256(install / "ecm.toml.example")}
+    state = {"manifest": sha256(receipt)}
     if profile == "all" and sha256(install.parent / "local-build.json") != state["manifest"]:
         raise ValueError("local manifests disagree")
     for name, directory in components.items():

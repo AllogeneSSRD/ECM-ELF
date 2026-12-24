@@ -37,9 +37,14 @@ class LocalRuntimeTests(unittest.TestCase):
         (self.build / "CMakeCache.txt").write_bytes(b"cmake")
         for directory in (self.install, self.stage, self.build):
             (directory / "ecm.exe").write_bytes(b"image")
-        for name in ("ecm.toml", "worktodo.txt", "ecm.toml.example"):
+        for name in ("ecm.toml", "worktodo.txt"):
             (self.install / name).write_text(name)
         self.hashes = {"ecm.exe": sha256(self.install / "ecm.exe")}
+        for name in ("ecm.readme.toml", "example/ecm.example.toml"):
+            for directory in (self.install, self.stage):
+                (directory / name).parent.mkdir(exist_ok=True)
+                (directory / name).write_text(name)
+            self.hashes[name] = sha256(self.install / name)
         self.receipt = self.install / "build-manifest.json"
         self.receipt.write_text(json.dumps(dict(schema=2, complete=True, component="cpu",
             components={"cpu": str(self.build)}, payload_sha256=self.hashes)))
@@ -111,7 +116,9 @@ foreach ($component in 'All','Cpu','GuiV2','OpenCl','Cuda') {
     [void][IO.Directory]::CreateDirectory($dir)
     [IO.File]::WriteAllText((Join-Path $dir 'worktodo.txt'), 'private queue')
     $files = @(Copy-EcmWorkflowExamples $Repo $dir)
-    if ($files.Count -ne 3) { throw 'Expected two presets and one sample queue' }
+    if ($files.Count -ne 5 -or 'ecm.readme.toml' -notin $files -or 'example/ecm.example.toml' -notin $files) {
+        throw 'Expected the root reference, commented example, two presets and sample queue'
+    }
     Initialize-EcmWorkingConfig $Repo $dir $component
     $live = Join-Path $dir 'ecm.toml'
     [IO.File]::Copy($live, (Join-Path $dir 'first.toml'))
@@ -126,6 +133,11 @@ foreach ($component in 'All','Cpu','GuiV2','OpenCl','Cuda') {
             folder = self.root / component
             hardware = "gpu" if component in ("OpenCl", "Cuda") else "cpu"
             with self.subTest(component=component):
+                self.assertEqual((folder / "ecm.readme.toml").read_bytes(),
+                                 (ROOT / "config/ecm.readme.toml").read_bytes())
+                self.assertEqual((folder / "example/ecm.example.toml").read_bytes(),
+                                 (ROOT / "config/ecm.toml.example").read_bytes())
+                self.assertFalse((folder / "ecm.toml.example").exists())
                 for name in ("ecm.cpu.toml", "ecm.gpu.toml"):
                     self.assertEqual((folder / "example" / name).read_bytes(),
                                      (ROOT / "config" / name).read_bytes())
@@ -171,6 +183,11 @@ foreach ($component in 'All','Cpu','GuiV2','OpenCl','Cuda') {
         for name in ("ecm.toml", "worktodo.txt"):
             (self.install / name).write_bytes(b"user data")
         self.assertEqual(self.call("probe", "--jobs", "1"), 0)
+        for name in ("ecm.readme.toml", "example/ecm.example.toml"):
+            (self.install / name).unlink()
+            self.assertEqual(self.call("probe"), 3)
+            check_payload(self.install, self.hashes, 2, 1, self.hashes, self.stage, quiet=True)
+            self.seed()
         (self.install / "ecm.exe").write_bytes(b"wrong")
         self.assertEqual(self.call("probe"), 3)
         check_payload(self.install, self.hashes, 2, 1, self.hashes, self.stage, quiet=True)

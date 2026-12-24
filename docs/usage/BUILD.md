@@ -42,7 +42,16 @@ Windows 本机构建按后端组织。入口均使用同一个 CMake 宿主和 G
 | Linux 完整包 | CPU 版。随包的 `ecm_stage2` 是 CPU 程序 |
 | 仅含 GUI v2 的独立包 | 提供两版模板，不创建工作流或安装计算程序 |
 
-两版均使用相对路径，不包含账号、计算机名、令牌或个人目录。默认关闭 PrimeNet 和 GUI 的 Worker 自动启动。`example/` 下的两份配置另列常用项，行末保留类型、取值范围和内置默认值。完整说明见[配置参考](../ECM_TOML_REFERENCE.zh-CN.md)。
+CPU 和 GPU 模板均使用相对路径，默认关闭 PrimeNet 和 GUI 的 Worker 自动启动。构建时会刷新以下参考文件和示例，请把自己的配置和队列保存在根目录的 `ecm.toml` 和 `worktodo.txt` 中。
+
+| 包内路径 | 用途 |
+|---|---|
+| [`ecm.readme.toml`](../../config/ecm.readme.toml) | 列出全部公开配置项，行末标明类型、取值范围和内置默认值。建议按需复制单项，整份替换会把原本隐式的选项设为显式值 |
+| [`example/ecm.example.toml`](../../config/ecm.toml.example) | 通用示例，可选键已注释，按需取消注释 |
+| [`example/ecm.cpu.toml`](../../config/ecm.cpu.toml)、[`example/ecm.gpu.toml`](../../config/ecm.gpu.toml) | 单 Worker 的常用配置 |
+| [`example/worktodo.txt`](../../config/worktodo.example.txt) | 供挑选的示例任务，不会自动加入工作队列 |
+
+逐项说明见[配置参考](../ECM_TOML_REFERENCE.zh-CN.md)。
 
 **试用队列**时，打开随包的 [`example/worktodo.txt`](../../config/worktodo.example.txt)，挑选需要的任务行复制到包根的 `worktodo.txt`。已有队列请将任务行放入相应的 Worker 分区。首次部署不会自动加入示例任务。
 

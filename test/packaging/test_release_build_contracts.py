@@ -162,7 +162,8 @@ class Contracts(unittest.TestCase):
         (self.out/'.gitignore').write_text('/test/_*\n/third_party/*\n')
         templates = {'config/ecm.cpu.toml', 'config/ecm.gpu.toml',
                      'config/ecm.cpu.default', 'config/ecm.gpu.default',
-                     'config/ecm.toml.default', 'config/ecm.toml.example', 'config/worktodo.example.txt'}
+                     'config/ecm.toml.default', 'config/ecm.toml.example', 'config/ecm.readme.toml',
+                     'config/worktodo.example.txt'}
         for name in [*templates,'config/personal.toml','test/_run/worktodo.txt','test/new_gate.py','test/gui/v2/check.cjs','test/io/_tmp/fake.py','third_party/cgbn/include/cgbn.h','src/opencl/resources/test.cl']:
             path=self.out/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text('fixture\n')
         original=package_release.ROOT

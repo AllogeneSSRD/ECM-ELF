@@ -368,7 +368,7 @@ def toml_assignment(option, value):
     return f"{global_toml_key(option)} = {value}  # {kind}: {domain} | default={default}"
 
 
-def toml_template(schema, *, hardware=None, example=False, minimal=False):
+def toml_template(schema, *, hardware=None, mode="preset"):
     # Use public table/key pairs. The worker override for Stage1 is still called target.
     active = {
         "shared": {"worker_count", "worktodo_file"},
@@ -383,9 +383,11 @@ def toml_template(schema, *, hardware=None, example=False, minimal=False):
         active["stage2"].add("stage2_gpu_backend")
     if hardware == "cpu":
         active["stage1"].add("cpu_implementation")
-    if minimal:
+    if mode == "minimal":
         active = {"shared": {"worker_count"}, "stage1": {"hardware"}, "stage2": {"hardware"}}
     out = [f"config_version = {schema['config_version']}"]
+    if mode == "reference":
+        out.insert(0, "# Reference only. Copy selected keys to ecm.toml to keep implicit defaults.")
     options = list(public_options(schema))
     for table, keys in active.items():
         lines = []
@@ -393,12 +395,18 @@ def toml_template(schema, *, hardware=None, example=False, minimal=False):
             if toml_table(option) != table:
                 continue
             key = global_toml_key(option)
-            if key not in keys and not example:
+            if mode == "reference":
+                line = toml_assignment(option, toml_literal(option))
+                if key != toml_key(option):
+                    line += f" | [worker.N] {toml_key(option)}"
+                lines.append(line)
+                continue
+            if key not in keys and mode != "example":
                 continue
             value = toml_literal(option, example=True)
             if hardware and key == "hardware" and table in ("stage1", "stage2"):
                 value = json.dumps(hardware)
-            if minimal:
+            if mode == "minimal":
                 _, domain = toml_description_type(option)
                 lines.append(f"{key} = {value}  # {domain}")
             else:
@@ -534,17 +542,18 @@ def template_header(value):
 
 
 def products(schema):
-    default = toml_template(schema, minimal=True)
+    default = toml_template(schema, mode="minimal")
     files = {"src/io/generated/ecm_config_generated.h": header(schema),
              "src/platform/generated/configuration_defaults.h": defaults_header(schema),
              "src/io/generated/ecm_toml_schema.h": toml_schema_header(schema),
              "src/io/generated/ecm_toml_template.h": template_header(default),
              "config/ecm.toml.default": default,
-             "config/ecm.cpu.default": toml_template(schema, hardware="cpu", minimal=True),
-             "config/ecm.gpu.default": toml_template(schema, hardware="gpu", minimal=True),
+             "config/ecm.cpu.default": toml_template(schema, hardware="cpu", mode="minimal"),
+             "config/ecm.gpu.default": toml_template(schema, hardware="gpu", mode="minimal"),
              "config/ecm.cpu.toml": toml_template(schema, hardware="cpu"),
              "config/ecm.gpu.toml": toml_template(schema, hardware="gpu"),
-             "config/ecm.toml.example": toml_template(schema, example=True)}
+             "config/ecm.readme.toml": toml_template(schema, mode="reference"),
+             "config/ecm.toml.example": toml_template(schema, mode="example")}
     files.update({f"docs/ECM_TOML_REFERENCE.{language}.md": toml_reference(schema, language)
                   for language in REFERENCE_TEXT})
     hashes = {name: hashlib.sha256(content.encode()).hexdigest() for name, content in files.items()}

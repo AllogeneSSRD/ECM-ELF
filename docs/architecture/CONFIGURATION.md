@@ -10,7 +10,7 @@
 
 独立 Stage1 程序在队列模式下找不到配置时，仍使用[内嵌默认模板](../../config/ecm.toml.default)，保留 Stage1 的 `gpu` 和 Stage2 的 `auto`。这条路径与构建时第一次部署工作目录分开处理。
 
-[完整示例](../../config/ecm.toml.example)另列可选键。每行末尾的 `#` 注释依次标出类型、取值范围和配置项的内置默认值。显式设置优先。例如 CPU 模板写入 `hardware = "cpu"` 时，行末的 `default="gpu"` 说明省略该键时的内置行为。`default=@…` 表示默认值由其他设置决定。长说明留在逐键参考中。
+根目录的 [`ecm.readme.toml`](../../config/ecm.readme.toml) 列出全部公开键，[`example/ecm.example.toml`](../../config/ecm.toml.example) 将可选键保留为注释。每行末尾的 `#` 注释依次标出类型、取值范围和配置项的内置默认值。显式设置优先。例如 CPU 模板写入 `hardware = "cpu"` 时，行末的 `default="gpu"` 说明省略该键时的内置行为。`default=@…` 表示默认值由其他设置决定。长说明留在逐键参考中。
 
 配置定义还用于生成 C++ 绑定、[默认值头](../../src/platform/generated/configuration_defaults.h)、一致性清单和逐键参考。[中文](../ECM_TOML_REFERENCE.zh-CN.md) · [English](../ECM_TOML_REFERENCE.en.md)
 

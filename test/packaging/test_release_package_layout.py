@@ -80,7 +80,7 @@ class ReleaseLayout(unittest.TestCase):
                      'third_party/gui_v2_vulkan/volk/LICENSE.md','third_party/gui_v2_vulkan/LICENSE.md',
                      'tools/build/build_release.ps1']:
             self.put(self.repo/name)
-        for name in ('ecm.cpu.toml','ecm.gpu.toml','ecm.cpu.default','ecm.gpu.default','worktodo.example.txt'):
+        for name in ('ecm.cpu.toml','ecm.gpu.toml','ecm.toml.example','ecm.readme.toml','ecm.cpu.default','ecm.gpu.default','worktodo.example.txt'):
             shutil.copyfile(ROOT/'config'/name, self.repo/'config'/name)
         self.put(self.gmp/'bin/gmp-10.dll')
         for name in ('ecm.h.in','COPYING','COPYING.LIB'):
@@ -200,6 +200,9 @@ class ReleaseLayout(unittest.TestCase):
         workflow = self.root / 'unified-workflow'
         packaging.copy_workflow(self.repo, workflow, 'cpu', unified.verified_copy)
         self.assertEqual((workflow/'ecm.toml').read_bytes(), (ROOT/'config/ecm.cpu.default').read_bytes())
+        self.assertEqual((workflow/'ecm.readme.toml').read_bytes(), (ROOT/'config/ecm.readme.toml').read_bytes())
+        self.assertEqual((workflow/'example/ecm.example.toml').read_bytes(), (ROOT/'config/ecm.toml.example').read_bytes())
+        self.assertFalse((workflow/'ecm.toml.example').exists())
         for name in ('ecm.cpu.toml','ecm.gpu.toml'):
             self.assertEqual((workflow/'example'/name).read_bytes(), (ROOT/'config'/name).read_bytes())
         self.assertEqual((workflow/'example/worktodo.txt').read_bytes(),

@@ -8,8 +8,7 @@ if(Test-Path -LiteralPath $Output){throw 'Use a fresh output directory'}
 . (Join-Path $repo 'tools/build/internal/release_payload.ps1')
 $package=Join-Path $Output 'diagnostic-candidate'
 $files=@(Copy-EcmDiagnosticsPayload $repo $Build $package)
-Copy-Item -LiteralPath (Join-Path $repo 'config/ecm.toml.example') -Destination $package
-$files+='ecm.toml.example'
+$files+=@(Copy-EcmWorkflowExamples $repo $package)
 $files+=@(Copy-EcmReleaseConfigReferences $repo $package)
 [IO.File]::WriteAllText((Join-Path $package 'ecm.toml'),'private-existing-config-sentinel')
 [IO.File]::WriteAllText((Join-Path $package 'worktodo.txt'),'private-existing-queue-sentinel')

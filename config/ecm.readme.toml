@@ -1,0 +1,304 @@
+# Reference only. Copy selected keys to ecm.toml to keep implicit defaults.
+config_version = 4
+
+[shared]
+worker_count = 1  # int: <x:Z,1..64> | default=1
+log_file = "ecm.log"  # string: <path> | default="ecm.log"
+finished_file = "worktodo.finished.txt"  # string: <path> | default="worktodo.finished.txt"
+log_file_max_kb = 10000  # u64: [1000..1000000] | default=10000
+cpu_affinity = ""  # string: [none|auto|<n>,...|<a>-<b>] | default=""
+cpu_isa = "auto"  # string: [auto|none|scalar|<[+|-]isa>,...|<isa>=on|off,...] | default="auto"
+tune_file = "tune.toml"  # string: <path> | default="tune.toml"
+worktodo_file = "worktodo.txt"  # string: <path> | default="worktodo.txt"
+queue_order = "file_order"  # string|string_array: file_order | stage1_first | stage2_first | [prp, prpdc, pminus1, stage1, stage2] | default="file_order"
+queue_skip = "none"  # string: [none|stage1|stage2] | default="none"
+user = ""  # string: <local-user-id> | default=""
+computer = ""  # string: <local-computer-name> | default=""
+
+[stage1]
+param = "auto"  # string: [auto|e|m0|m2|m3] | default="auto"
+handoff_mode = "ecm-elf"  # string: [off|ecm-elf|prime95] | default="ecm-elf"
+prp_cf_auto = false  # bool: [false|true|0|1] | default=false
+prp_cf_proof = true  # bool: [false|true|0|1] | default=true
+prp_cf_cert = false  # bool: [false|true|0|1] | default=false
+prp_cf_power = "auto"  # int|string: [auto|1..10|+0..+9|-0..-9] | default="auto"
+prp_cf_keep_points = false  # bool: [false|true|0|1] | default=false
+prp_cf_cache = "prpcf"  # string: <path> | default="prpcf"
+prp_cf_output = "prpcf"  # string: <path> | default="prpcf"
+handoff_mode_pm1 = "prime95"  # string: [off|prime95] | default="prime95"
+handoff_partial = true  # bool: [false|true|0|1] | default=true
+handoff_rebalance = false  # bool: [false|true|0|1] | default=false
+handoff_unsupported = "ecm-elf"  # string: [ecm-elf|keep-save] | default="ecm-elf"
+handoff_workers = ""  # string: [<n>[slice]|<a>-<b>[slice]|comma list|auto] | default=""
+handoff_worktodo_file = ""  # string: <path> | default=""
+stage1_save_dir = "."  # string: <path> | default="."
+backup_directory_1 = ""  # string: <path> | default=""
+backup_directory_2 = ""  # string: <path> | default=""
+backup_mode = "incremental"  # string: [incremental|full] | default="incremental"
+prime95_save_dir = ""  # string: <path> | default=""
+prime95_worktodo_file = ""  # string: <path> | default=""
+prime95_workers = ""  # string: [<n>|<n>,...|<a>-<b>|auto] | default=""
+prime95_keep_aid = true  # bool: [false|true|0|1] | default=true
+prime95_recover_lost = true  # bool: [false|true|0|1] | default=true
+cuda_montgomery_chain = "ladder"  # string: [ladder|prac] | default="ladder"
+cuda_prac_search = 7  # int: [1..50] | default=7
+cuda_slice_depth = 3  # int: [2|3|8] | default=3
+cuda_low_cpu = false  # bool: [false|true|0|1] | default=false
+progress_color = "cyan"  # string: [none|red|green|yellow|blue|magenta|cyan|white|grey] | default="cyan"
+progress_log_seconds = 60  # double: <x:R,finite> | default=60
+progress_average_seconds = 0  # double: [0..60] | default=0
+verbose = true  # bool: [false|true|0|1] | default=true
+curve = ""  # string: [mont|ed|empty] | default=""
+stage1_gpu_backend = "auto"  # string: [auto|cuda|opencl] | default="auto"
+hardware = "gpu"  # string: [cpu|gpu|npu] | default="gpu" | [worker.N] target
+cpu_implementation = "auto"  # string: [auto|simd|scalar|gwnum|simd_ibdwt|slice list|empty] | default="auto"
+cpu_simd_reduction = "auto"  # string: [auto|montgomery|mersenne-fold] | default="auto"
+cpu_montgomery_chain = "ladder"  # string: [ladder|prac] | default="ladder"
+cpu_prac_search = 7  # int: [1..50] | default=7
+stage1_cpu_threads = 0  # u32: <x:Z,0..2^32-1> | default=0
+gpu_init_threads = 0  # u32: <x:Z,0..2^32-1> | default=0
+curve_prefetch = true  # bool: [false|true|0|1] | default=true
+save_name_pattern = "{curve}_{target}_{b1}.save"  # string: <pattern> | default="{curve}_{target}_{b1}.save"
+exponent_cache_dir = ""  # string: [off|none|0|-|<dir>] | default=""
+edwards_naf_window_bits = 0  # int: [0|2..12]; CPU: [0|3..12] | default=0
+edwards_doubling = 1  # int: [0|1] | default=1
+naf_memory_mb = 0  # int: [0|1..1048576] | default=0
+ntt_naf_gpu_min_bits = "auto"  # int|string: [auto|0..5242881] | default="auto"
+montgomery_lcm_multiplier = "1"  # string: [1|12] | default="1"
+sigma = 0  # u64: <x:Z,0..2^64-1> | default=0
+checkpoint_backups = 3  # int: <x:Z,0..16> | default=3
+checkpoint_interval_seconds = 600  # double: <x:R,finite,x>=0> | default=600
+stage1_gpu_device = 0  # int: <x:Z,0..device_count-1> | default=0
+gpu_algorithm = "ntt[8192:], cgbn[]"  # int|string: [1|2|3|4|cgbn|ntt|thread|param3|slice list] | default="ntt[8192:], cgbn[]"
+random_sigma = true  # bool: [false|true|0|1] | default=true
+thread_block_size = 128  # int: [32|64|128|256] | default=128
+ntt_convolution = "auto"  # string: [auto|linear|weighted|13|20|21|prpll-3161|prpll-323161] | default="auto"
+ntt_curve_init = "auto"  # string: auto|gmp|gwnum|gpu|backend[lower:upper],... | default="auto"
+ntt_allow_known_factors = 1  # int: [0|1] | default=1
+ntt_pad_batch = 0  # int: [0|1] | default=0
+ntt_tight_weighted_bound = true  # bool: [false|true|0|1] | default=true
+ntt_max_batch = 512  # int: [1,512] | default=512
+ntt_type_pm1 = 1  # int: 0|1|12|71|74 | default=1
+ntt_max_batch_pm1 = 0  # int: [0,512] | default=0
+ntt_batch_policy = "target"  # string: [target|throughput|balanced|latency] | default="target"
+ntt_batch_penalty = 0.1  # double: [0,1] | default=0.1
+ntt_batch_max_latency_factor = 0  # double: <x:R,finite,x=0 or x>=1> | default=0
+ntt_batch_target_percent = 95  # int: [1,100] | default=95
+ntt_memory_mib = 0  # int: [0,1048576] | default=0
+ntt_length = 0  # int: 0, 2^k in [2,1048576], 192 or 384 (types 20 and 21), 3*2^k in [768,786432] (weighted), 5*2^k in [2560,655360] (weighted), or PRPLL lengths from 131072 to 8388608 (PRPLL) | default=0
+ntt_bits_per_word = 0  # int: 0 or [16,31] | default=0
+ntt_profile = 0  # int: [0|1|2] | default=0
+ntt_tile = 0  # int: [0,12] | default=0
+ntt_outer_radix_limit = 0  # int: [0,4] | default=0
+ntt_window_bits = -1  # int: [-1,64] | default=-1
+ntt_warp_tail = "auto"  # bool|string: [auto|false|true|0|1] | default="auto"
+opencl_threads_per_integer = 8  # u32: [1|2|4|8|16|32] | default=8
+opencl_workgroup_size = 0  # int: <x:Z,x>=0> | default=0
+opencl_kernel_mul = ""  # string: [auto|<id>|<alias>] | default=""
+opencl_kernel_sqr = ""  # string: [auto|<id>|<alias>] | default=""
+opencl_kernel_add = ""  # string: [auto|<id>|<alias>] | default=""
+opencl_kernel_sub = ""  # string: [auto|<id>|<alias>] | default=""
+opencl_kernel_special_mult = ""  # string: [auto|<id>|<alias>] | default=""
+stage1_submission_file = "results.json.txt"  # string: <path> | default="results.json.txt"
+stage1_results_file = "stage1_results.jsonl"  # string: <path> | default="stage1_results.jsonl"
+
+[stage2]
+b2_ratio = 0  # u64: [0|1..1000000] | default=0
+stage2_submission_file = "results.json.txt"  # string: <path> | default="results.json.txt"
+stage2_results_file = ""  # string: <path> | default=""
+debug_log_file = ""  # string: <path> | default=""
+checkpoint_legacy_file = ""  # string: <path> | default=""
+checkpoint_dir = ""  # string: <dir> | default=""
+stage2_save_dir = ""  # string: <dir> | default=""
+debug_log = false  # bool: [false|true|0|1] | default=false
+stage2_after_factored = false  # bool: [false|true|0|1] | default=false
+hardware = "auto"  # string: [auto|cpu|gpu] | default="auto"
+stage2_algorithm = "gwnum[4096:], gpu[:16385], cpu[]"  # string: [gwnum|cpu-ntt|cpu-plain|cpu|gpu|cuda|opencl|slice list] | default="gwnum[4096:], gpu[:16385], cpu[]"
+stage2_gpu_device = -1  # int: [-1|0..2^31-1] | default=@device
+log_level = -1  # int|string: [quiet|curve|phases|batches|debug|0..4] | default=@verbose?phases:curve
+ntt_length_counts = false  # bool: [false|true|0|1] | default=false
+stage2_gpu_backend = "auto"  # string: [auto|cuda|opencl] | default="auto"
+cpu_backend = "auto"  # string: [auto|gwpoly|eds-gw|ntt|plain] | default="auto"
+cpu_eds_interleave = "auto"  # int|string: [auto|0|1] | default="auto"
+stage2_cpu_threads = 1  # u64: [1,1024] | default=1
+cpu_memory_mib = 512  # u64: [1,1048576] | default=512
+cpu_tune_candidates = 5  # u64: [1,16] | default=5
+cpu_tune_repeat_min = 3  # u64: [1..1000] | default=3
+cpu_tune_repeat_max = 10  # u64: [1..1000] | default=10
+cpu_tune_time_gap = 0.1  # double: [0..1] | default=0.1
+cpu_tune_dense_d = true  # bool: [false|true|0|1] | default=true
+opencl_point_plan = "auto"  # string: [auto|device|chain|cpu] | default="auto"
+opencl_point_chunk = 0  # u64: [0..4096] | default=0
+opencl_point_group = 0  # u64: [0..4096] | default=0
+opencl_point_window = 0  # u64: [0..65536] | default=0
+opencl_short_point_batch = true  # bool: [false|true|0|1] | default=true
+opencl_tune_file = "stage2_opencl_tune.toml"  # string: <path> | default="stage2_opencl_tune.toml"
+baby_backend = "coop32"  # string: [auto|scalar|coop32] | default="coop32"
+giant_backend = "coop32"  # string: [auto|scalar|coop16|coop32] | default="coop32"
+seed_backend = "coop32"  # string: [auto|scalar|coop32] | default="coop32"
+reduce_backend = "auto"  # string: [auto|scalar|coop32] | default="auto"
+groot_balanced = "auto"  # bool|string: [auto|false|true|0|1] | default="auto"
+groot_subtree = "1[:3072], 0[8192:], auto[]"  # int|string: [auto|-1|0|1|slice list] | default="1[:3072], 0[8192:], auto[]"
+giant_tail_balance = false  # bool: [false|true|0|1] | default=false
+b2_round_chain = true  # bool: [false|true|0|1] | default=true
+giant_chain = "64"  # string: [64|32|auto] | default="64"
+relocation = false  # bool: [false|true|0|1] | default=false
+b2 = 0  # u64: <x:Z,x=0|B1<x<=2^63-1-8192> | default=0
+d = 0  # u64: <x:Z,x=0|x>=6,x%2=0> | default=0
+s4_batch_mib = 64  # u64: <x:Z,1..2^20> | default=64
+gpu_workspace_mib = 0  # u64: <x:Z,0..2^20> | default=0
+fold_resident_mib = 640  # u64: <x:Z,0..2^20> | default=640
+decompose_factors = false  # bool: [false|true|0|1] | default=false
+skip_prime_attribution = false  # bool: [false|true|0|1] | default=false
+auto_b2 = false  # bool: [false|true|0|1] | default=false
+gp = ""  # string: <exe> | default=""
+factor_timeout_seconds = 30  # u64: <x:Z,1..600> | default=30
+auto_carrier = true  # bool: [false|true|0|1] | default=true
+prediction_policy = "model"  # string: [model|paired] | default="model"
+tune_arithmetic = "both"  # string: [both|generic|mersenne] | default="both"
+tune_runtime_enabled = true  # bool: [false|true|0|1] | default=true
+curve_concurrency = "serial"  # string: [auto|serial|dual] | default="serial"
+workspace_policy = "auto"  # string: [auto|independent|leased] | default="auto"
+parallel_tune_curves = 5  # u64: [2..16] | default=5
+short_ntt_batch_tune = false  # bool: [false|true|0|1] | default=false
+low_cpu_wait = false  # bool: [false|true|0|1] | default=false
+pack_zero = true  # bool: [false|true|0|1] | default=true
+type20_products = false  # bool: [false|true|0|1] | default=false
+type20_ladder = false  # bool: [false|true|0|1] | default=false
+weighted_ntt = false  # bool: [false|true|0|1] | default=false
+ntt_two_axis = true  # bool: [false|true|0|1] | default=true
+auto_min_b2 = 0  # u64: <x:Z,0..2^63-8193> | default=0
+auto_max_b2 = 0  # u64: <x:Z,0..2^63-8193> | default=0
+stage1_tune_file = ""  # string: <path> | default=""
+cpu_stage2_cost_weight = 0  # double: <x:R,finite,x>=0> | default=0
+ecm_stage2_time_ratio_min = 0  # double: <x:R,finite,x>=0> | default=0
+ecm_stage2_time_ratio_max = 0  # double: <x:R,finite,x>=0> | default=0
+ecm_stage2_adjust = true  # bool: [false|true|0|1] | default=true
+ecm_stage2_adjust_ratio = 1  # double: <x:R,finite,x>0> | default=1
+tune_ignore = "gpu,driver,cuda,backend,environment"  # string: [gpu|driver|cuda|backend|memory|environment],... | default="gpu,driver,cuda,backend,environment"
+tune_budget_seconds = 1800  # u64: <x:Z,1..86400> | default=1800
+tune_warmup = false  # bool: [false|true|0|1] | default=false
+short_calibration = true  # bool: [false|true|0|1] | default=true
+short_calibration_seconds = 10  # u64: <x:Z,1..600> | default=10
+tune_error_limit = 0.08  # double: <x:R,0<x<=1> | default=0.08
+target_factor_bits = 0  # u64: <x:Z,0|2..16384> | default=0
+tune_condition_tag = ""  # string: <text> | default=""
+
+[primenet]
+enabled = false  # bool: [false|true|0|1] | default=false
+transport = "simulation"  # string: [simulation|https] | default="simulation"
+communication_mode = "auto"  # string: [auto|manual] | default="auto"
+computer_update_hours = 24  # int: [1..168] | default=24
+user_id = ""  # string: <string> | default=""
+auto_fetch = true  # bool: [false|true|0|1] | default=true
+auto_upload = true  # bool: [false|true|0|1] | default=true
+auto_upload_proofs = true  # bool: [false|true|0|1] | default=true
+proof_chunk_mib = 7  # int: [1..8] | default=7
+prp_checkin_minutes = 60  # int: [5..1440] | default=60
+upload_types = ["F", "NF", "PRP"]  # string_array: [F,NF,PRP,S1-NF] | default=["F", "NF", "PRP"]
+computer_guid = ""  # string: <string> | default=""
+last_sync_utc = ""  # string: <string> | default=""
+keep_running = false  # bool: [false|true|0|1] | default=false
+work_preference = 8  # int: [5|8|150|151|160|161] | default=8
+assignment_guard = "off"  # string: [off|normal|strict] | default="off"
+min_exponent = 0  # int: [0..2147483647] | default=0
+max_exponent = 0  # int: [0..2147483647] | default=0
+ecm_bounds_multiplier = 1.0  # double: [1..20] | default=1.0
+ecm_b1_map = "builtin"  # string: [builtin|custom|off] | default="builtin"
+ecm_b1_levels = []  # u64_array: <positive integers> | default=[]
+ecm_b1_min_ratio = 0.5  # double: [0.001..1] | default=0.5
+ecm_b1_max_ratio = 2.0  # double: [1..1000] | default=2.0
+ecm_b1_fallback = "builtin"  # string: [builtin|keep] | default="builtin"
+ecm_min_curves = 0  # u32: [0..4294967295] | default=0
+ecm_max_curves = 0  # u32: [0..4294967295] | default=0
+max_assignments = 2  # int: [1..1000] | default=2
+work_cache_hours = 12  # int: [0..4320] | default=12
+stage2_backlog_guard = "off"  # string: [off|normal|strict] | default="off"
+stage2_backlog_hours = 24  # int: [1..4320] | default=24
+checkin_hours = 1  # int: [1..24] | default=1
+
+[gui]
+gpu_clock_ranges = ""  # string: <GPU-UUID:minMHz-maxMHz[:auto];...> | default=""
+pause_schedule = []  # string_array: ["application, Worker, weekday, time", ...] | default=[]
+web_autostart = false  # bool: [false|true|0|1] | default=false
+web_bind = "0.0.0.0"  # string: <numeric IPv4 or IPv6> | default="0.0.0.0"
+web_port = 32500  # int: <x:Z,1..65535> | default=32500
+web_token = ""  # string: <6..128 ASCII letters, digits, hyphens or underscores> | default=""
+web_https = false  # bool: [false|true|0|1] | default=false
+web_tls_cert = "worker-web.crt"  # string: <PEM file> | default="worker-web.crt"
+web_tls_key = "worker-web.key"  # string: <PEM file> | default="worker-web.key"
+results_last_copy_utc = ""  # string: <YYYY-MM-DD HH:MM:SS UTC> | default=""
+stage1_exe = ""  # string: <exe> | default=""
+stage2_exe = ""  # string: <exe> | default=""
+language = "english"  # string: <xml-stem> | default="english"
+localization_dir = ""  # string: <dir> | default=""
+font = ""  # string: <ttf|ttc> | default=""
+font_size = 0  # float|string: [auto|<x:R,6..96>] | default="auto"
+font_snap = true  # bool: [false|true|0|1] | default=true
+refresh_hz = 10  # int: <x:Z,1..60> | default=10
+gpu_poll_ms = 500  # int: <x:Z,100..2^31-1> | default=500
+process_priority = "below_normal"  # string: [idle|below_normal|normal|above_normal|high] | default="below_normal"
+window = [120, 80, 1500, 900]  # rect: <x:Z>,<y:Z>,<w:Z>,<h:Z> | default=[120, 80, 1500, 900]
+dock_layout = ""  # string: <escaped_blob> | default=""
+dock_layout_ver = 0  # int: <x:Z,x>=0> | default=0
+start_tab = "workers"  # string: [workers|detail|gen|prob] | default="workers"
+exit_confirm = "ask"  # string: [ask|stop|kill] | default="ask"
+graceful_stop_ms = 300000  # i64: <x:Z,1000..3600000> | default=300000
+group_order_gp = ""  # string: <path-to-gp.exe|empty> | default=""
+theme = "dark"  # string: [dark|light] | default="dark"
+display_language = "en"  # string: [en|zh] | default="en"
+language_file = ""  # string: <string, up to 255 bytes> | default=""
+scale = 0  # float: [0..4] | default=0
+body_font_size = 15  # int: [10..30] | default=15
+primary_font_offset = 1  # int: [0..6] | default=1
+secondary_font_offset = -2  # int: [-6..0] | default=-2
+worker_chart_columns = 1  # int: [1|2] | default=1
+probability_auto = true  # bool: [false|true] | default=true
+probability_mode = 0  # int: [0..2] | default=0
+probability_profile = 0  # int: [0..7] | default=0
+probability_ratio = true  # bool: [false|true] | default=true
+probability_digits = false  # bool: [false|true] | default=false
+probability_t_level_digits = true  # bool: [false|true] | default=true
+probability_chart = 0  # int: [0..2] | default=0
+gpu_history_seconds = 60  # int: [15|30|60|120] | default=60
+stage2_timing_source = "auto"  # string: [auto|previous|tune] | default="auto"
+stage2_timing_profile = ""  # string: <string, up to 4096 bytes> | default=""
+nav_order = "012374568"  # string: <string, up to 9 bytes> | default="012374568"
+page = 0  # int: [0..8] | default=0
+selected_worker = 1  # int: [1..1024] | default=1
+inspector = true  # bool: [false|true] | default=true
+logs = true  # bool: [false|true] | default=true
+follow_log = true  # bool: [false|true] | default=true
+raw_log = false  # bool: [false|true] | default=false
+workspace_layout = ""  # string: <string, up to 524288 bytes> | default=""
+window_x = -2147483648  # int: [-2147483648..2147483647] | default=-2147483648
+window_y = -2147483648  # int: [-2147483648..2147483647] | default=-2147483648
+window_width = 1280  # int: [480..16384] | default=1280
+window_height = 850  # int: [360..16384] | default=850
+window_title_bar = false  # bool: [false|true] | default=false
+window_maximized = false  # bool: [false|true] | default=false
+pet_enabled = false  # bool: [false|true] | default=false
+pet_animate = true  # bool: [false|true] | default=true
+pet_left = 72  # float: [0..16384] | default=72
+pet_skin = "classic"  # string: [classic|miss_pink_elf|herrscher_of_human_ego|hi_love_elf] | default="classic"
+right_pages = 0  # int: [0..510] | default=0
+right_page = 4  # int: [0..8] | default=4
+right_visible = true  # bool: [false|true] | default=true
+smooth_scroll = true  # bool: [false|true] | default=true
+toasts = true  # bool: [false|true] | default=true
+external_windows = false  # bool: [false|true] | default=false
+worker_chart_auto_y = false  # bool: [false|true] | default=false
+logs_keep_visible = false  # bool: [false|true] | default=false
+nav_collapsed = false  # bool: [false|true] | default=false
+nav_expanded_width = 0  # int: [0..16384] | default=0
+nav_hide_tab_bar = true  # bool: [false|true] | default=true
+workspace_hide_tab_bar = true  # bool: [false|true] | default=true
+right_hide_tab_bar = false  # bool: [false|true] | default=false
+
+[worker.1]
+name = "Worker #{N}"  # string: <text> | default="Worker #{N}"
+autostart = false  # bool: [false|true] | default=false
+extra_args = ""  # string: <argv> | default=""
+stage1_extra_args = ""  # string: <argv> | default=""
+stage2_extra_args = ""  # string: <argv> | default=""
+gpucurves = 0  # int: <x:Z,x>=0> | default=0

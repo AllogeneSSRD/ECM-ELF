@@ -29,6 +29,7 @@ config/ecm.toml.default text eol=lf
 config/ecm.cpu.default text eol=lf
 config/ecm.gpu.default text eol=lf
 config/ecm.toml.example text eol=lf
+config/ecm.readme.toml text eol=lf
 docs/ECM_TOML_REFERENCE.en.md text eol=lf
 docs/ECM_TOML_REFERENCE.zh-CN.md text eol=lf
 tools/gen/generate_ecm_config.py text eol=lf

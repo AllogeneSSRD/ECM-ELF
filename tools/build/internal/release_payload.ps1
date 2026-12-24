@@ -1,10 +1,12 @@
 # Shared policy: only the TOML references are distributed as user documentation.
 $script:EcmReleaseConfigReferences = @('ECM_TOML_REFERENCE.en.md','ECM_TOML_REFERENCE.zh-CN.md')
 
-# Only the examples belong to the managed payload. A live workflow is user data.
+# Manage the reference and examples separately from the user's workflow.
 function Copy-EcmWorkflowExamples([string]$Repo, [string]$Directory) {
     $layout = Get-Content -LiteralPath (Join-Path $Repo 'config/resource_layout.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     [void][IO.Directory]::CreateDirectory((Join-Path $Directory $layout.example))
+    [IO.File]::Copy((Join-Path $Repo 'config/ecm.readme.toml'), (Join-Path $Directory 'ecm.readme.toml'), $true)
+    'ecm.readme.toml'
     foreach ($file in $layout.example_files.PSObject.Properties) {
         $relative = "$($layout.example)/$($file.Name)"
         [IO.File]::Copy((Join-Path $Repo $file.Value), (Join-Path $Directory $relative), $true)
