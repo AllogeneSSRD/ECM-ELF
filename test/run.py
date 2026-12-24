@@ -73,7 +73,7 @@ CASES = (
         '--manifest', '{manifest}', '--static-only', '--output', '{out}'), ('package',)),
     Case('build.linux.identity', 'manual', PYTHON + (
         '{root}/test/build/test_linux_release_identity.py',), ('linux', 'cmake', 'make'), True),
-    Case('io.worktodo.sections', 'manual', ('{native}/worktodo_sections_test.exe',),
+    Case('io.worktodo.sections', 'manual', ('{native}/worktodo_sections_test.exe', '{root}/config/worktodo.example.txt'),
          ('windows', 'native-bin')),
     Case('gui.legacy.generator', 'manual', ('{native}/ecm_gui_gen_test.exe',),
          ('windows', 'native-bin')),

@@ -44,6 +44,18 @@ Type `string` · Range `[none|auto|<n>,...|<a>-<b>]` · Worker override `[worker
 
 Logical CPUs for the worker process, including host work for GPU backends. Use zero-based indices and inclusive ranges, e.g. 0,2,4-7. Empty or auto lets CPU Stage2 select one logical CPU per physical core, preferring performance cores. An explicit list allows SMT if the requested thread count needs siblings in that list. none leaves CPU Stage2 unbound and disables its tune reuse and collection. For other backends, empty, auto and none leave affinity unchanged. A worker may override the shared list for both stages.
 
+<a id="shared_cpu_isa"></a>
+
+### cpu_isa
+
+```toml
+cpu_isa = "auto"
+```
+
+Type `string` · Range `[auto|none|scalar|<[+|-]isa>,...|<isa>=on|off,...]` · Worker override `[worker.N] cpu_isa` · Level `advanced`.
+
+Explicitly enable or disable CPU SIMD instruction sets across all supported CPU backends (Stage1 IFMA simd, simd_ibdwt, GWNUM Stage1 and GWNUM/polymult/EDS-GW Stage2). Supported tokens: auto, none/scalar, sse2, avx, fma/fma3, avx2, avx512, avx512f, avx512dq, avx512vl, avx512ifma/ifma. Tokens are evaluated left to right using bare/+X/X=on to enable (with prerequisite lower ISAs) and -X/!X/no-X/X=off to disable (with dependent higher ISAs), e.g. avx2, -avx512, avx512=on,ifma=off. Effective features are always intersected with host CPU capabilities. A worker may override this setting for both stages; CLI --cpu-isa overrides TOML.
+
 <a id="shared_finished_file"></a>
 
 ### finished_file

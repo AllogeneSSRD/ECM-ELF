@@ -80,6 +80,8 @@ class ReleaseLayout(unittest.TestCase):
                      'third_party/gui_v2_vulkan/volk/LICENSE.md','third_party/gui_v2_vulkan/LICENSE.md',
                      'tools/build/build_release.ps1']:
             self.put(self.repo/name)
+        for name in ('ecm.cpu.toml','ecm.gpu.toml','ecm.cpu.default','ecm.gpu.default','worktodo.example.txt'):
+            shutil.copyfile(ROOT/'config'/name, self.repo/'config'/name)
         self.put(self.gmp/'bin/gmp-10.dll')
         for name in ('ecm.h.in','COPYING','COPYING.LIB'):
             self.put(self.repo/'.refactor/gmp-ecm'/name)
@@ -194,6 +196,14 @@ class ReleaseLayout(unittest.TestCase):
                         worker_tls_files_sha256=self.gui_tls)
         with patch.object(unified, 'ROOT', self.repo), patch.object(unified, 'gui_identity', return_value=identity):
             files, hashes = unified.shared_payload(plan)
+        # Unified bundles start on CPU even though both GPU modules are included.
+        workflow = self.root / 'unified-workflow'
+        packaging.copy_workflow(self.repo, workflow, 'cpu', unified.verified_copy)
+        self.assertEqual((workflow/'ecm.toml').read_bytes(), (ROOT/'config/ecm.cpu.default').read_bytes())
+        for name in ('ecm.cpu.toml','ecm.gpu.toml'):
+            self.assertEqual((workflow/'example'/name).read_bytes(), (ROOT/'config'/name).read_bytes())
+        self.assertEqual((workflow/'example/worktodo.txt').read_bytes(),
+                         (ROOT/'config/worktodo.example.txt').read_bytes())
         expected = {*pari, 'resource/opencl/test.cl', 'resource/gui/assets/pet_ely.png',
                     'resource/xdna/stage1/montgomery/worker.py', 'localization/v2/en.xml'}
         self.assertTrue(expected <= files.keys())

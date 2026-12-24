@@ -2,6 +2,8 @@
 
 使用 [GUI v2 生成器](GUI_V2.md#worktodo-生成器) 可以预览并按 Worker 分配任务。ECM、ECM2、PRP、PRPDC 和 Pminus1 允许可选的 `FFT=` 或 `FFT2=` 字段，位置在可选 AID 之后、`k` 之前。字段随队列文本保留，ECM-ELF 仍按本机配置选择计算长度。
 
+直接启动 `ecm` 会按默认配置读取 `worktodo.txt`。单次运行时从标准输入提供数字，并在命令行给出 B1。省略 `-gpucurves` 时 CPU 和 GPU 使用 1 条曲线，XDNA 使用 1,024 条。队列模式采用任务行的数量和相应格式的默认值。参见[初始工作流](BUILD.md#初始工作流)。
+
 ## 梅森余因子检验
 
 Stage1 可直接执行 `PRP=` 或 `PRPDC=`。设置 `[stage1].prp_cf_auto = true` 后，ECM 或 P−1 报告新因子时还会追加本地任务。输入、缓存复算和 proof 配置见 [PRP-CF](PRP_CF.md)。

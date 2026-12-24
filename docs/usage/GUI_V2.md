@@ -441,7 +441,7 @@ GP证明模数及分解因子素性，检查点消去及最小性；GUI独立检
 
 GUI v2 本机的对象缓存保存在 `build_local/gui-v2/objects/`。需要测试程序时，运行 `tools/build/internal/build_gui_v2.ps1 -BuildDir <独立目录> -TestHelpers`。
 
-双击 `test\gui\v2\run_all.bat`，默认测试 `build_local\gui-v2\ecm_gui_v2.exe`。需要 Windows、Python 3.11+，以及同目录的 `ecm_gui_v2_state_test.exe`、`ecm_gui_v2_app_test.exe`、`ecm_gui_v2_owner_probe.exe`、`ecm_gui_v2_fake_worker.exe`；缺少时入口会列出文件及测试 helper 构建命令，不自动重建程序。
+双击 `test\gui\v2\run_all.bat`，默认测试 `build_dev\build_gui_v2_test\ecm_gui_v2.exe`。使用其他构建目录时传 `--exe`，或通过仓库调度器传 `--gui-bin`，见[GUI v2 模拟与桌面](../../test/README.md#gui-v2-模拟与桌面)。需要 Windows、Python 3.11+，以及同目录的 `ecm_gui_v2_state_test.exe`、`ecm_gui_v2_app_test.exe`、`ecm_gui_v2_owner_probe.exe`、`ecm_gui_v2_fake_worker.exe`；缺少时入口会列出文件及测试 helper 构建命令，不自动重建程序。
 
 流程按顺序执行状态、App、队列拥有权、启动分派、NTT Stage1 总进度/批次/ETA、DX11窗口、全部页面、交互、易用性、独立面板、中文/英文与明暗主题的任务及日志展示、宠物定位/皮肤、单窗口/独立面板图表拖动和最小化采样。可用 `--only ntt-progress` 单独检查 NTT 进度。只使用DX11，不运行Vulkan专项；旧GUI回归、真实计算/性能对照、打包及浏览器素材测试仍使用各自专项入口，不包含在此流程。
 

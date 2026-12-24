@@ -43,6 +43,8 @@ struct Options {
     std::string ini, save, worktodo, results, log, debug_file, receipt,submission,submission_aid;
     std::string projection_target;
     std::string worker_cpu_affinity;
+    std::string worker_cpu_isa;
+    std::string cli_cpu_isa;
     std::string result_user, result_computer;
     bool frozen_publication = false;
     uint64_t submission_exponent=0;

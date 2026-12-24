@@ -64,6 +64,21 @@ def main():
             assert 'ecm_cuda.exe' in files and stage2 in files
         for name in ('ecm_gui_v2.exe','ecm_diagnostics_host.exe','gmp-10.dll','ecm.toml','ecm.toml.example','worktodo.txt','source/release-source.zip'):
             assert name in files,('missing required payload',profile,name)
+        if 'example' in manifest.get('resource_layout', {}):
+            assert manifest['resource_layout']['example'] == 'example'
+            assert not any(name.startswith('resource/config/') for name in files)
+            assert files['example/worktodo.txt'] == sha(ROOT/'config/worktodo.example.txt')
+            assert not any(line.strip() and not line.lstrip().startswith(('#',';'))
+                           for line in (folder/'worktodo.txt').read_text(encoding='utf-8-sig').splitlines())
+            for hardware in ('cpu','gpu'):
+                preset = f'example/ecm.{hardware}.toml'
+                assert preset in files, ('missing workflow preset',profile,preset)
+                config = tomllib.loads((folder/preset).read_text(encoding='utf-8'))
+                assert config['shared']['worker_count'] == 1 and set(config['worker']) == {'1'}
+                assert config['primenet'] == {'enabled':False} and not config['worker']['1']['autostart']
+                assert config['stage1']['hardware'] == config['stage2']['hardware'] == hardware
+            default = 'cpu' if unified else 'gpu'
+            assert files['ecm.toml'] == sha(ROOT/f'config/ecm.{default}.default'), profile
         if manifest['schema']>=3:
             for name in ('ecm.exe','libcrypto-3-x64.dll','libssl-3-x64.dll','licenses/OpenSSL.txt'):assert name in files,('missing OpenCL payload',profile,name)
             assert any(name.startswith(kernels) for name in files),'Missing OpenCL resources'

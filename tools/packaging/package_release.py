@@ -22,6 +22,13 @@ GUI_TLS_FILES=('libssl-3-x64.dll','libcrypto-3-x64.dll','licenses/OpenSSL.txt')
 def read(path):return json.loads(Path(path).read_text(encoding='utf-8-sig'))
 
 
+def copy_workflow(root, folder, hardware, copy):
+    for name, source in LAYOUT['example_files'].items():
+        copy(root / source, folder / LAYOUT['example'] / name)
+    copy(root / 'config/ecm.toml.example', folder / 'ecm.toml.example')
+    copy(root / 'config' / f'ecm.{hardware}.default', folder / 'ecm.toml')
+
+
 def release_paths(out,version,profile):
     folder=out/f'ecm-elf-{version}-{profile}'
     archive=out/f'{folder.name}-win-x64.zip'
@@ -56,6 +63,11 @@ def source_paths():
     notices={'LICENSE','COPYING','COPYRIGHT','NOTICE'}
     def allowed(path):
         parts=path.relative_to(ROOT).parts
+        # Include only generator-owned TOML files, never local workflows.
+        if parts[:1] == ('config',) and len(parts) == 2 and path.name in (
+                'ecm.cpu.toml', 'ecm.gpu.toml', 'ecm.cpu.default', 'ecm.gpu.default',
+                'ecm.toml.default', 'ecm.toml.example'):
+            return True
         private_test=parts[:1]==('test',) and any(part.startswith('_') for part in parts[1:-1])
         return not private_test and '__pycache__' not in parts and (path.suffix.lower() in extensions or path.name in notices)
     return sorted((p for p in paths if allowed(p)),key=lambda p:p.as_posix())
@@ -411,7 +423,7 @@ def main(plan):
         languages=Path(LAYOUT['localization'])/'v2'
         shutil.copytree(gui/languages,folder/languages)
         copy(gmp/'bin/gmp-10.dll',folder/'gmp-10.dll')
-        for filename in ['ecm.toml','ecm.toml.example']:copy(ROOT/'config/ecm.toml.example',folder/filename)
+        copy_workflow(ROOT, folder, 'gpu', copy)
         (folder/'worktodo.txt').write_text('# Add ECM or ECMSTAGE2 tasks here.\n',encoding='utf-8')
         for filename in CONFIG_REFERENCES:
             copy(ROOT/'docs'/filename,folder/filename)

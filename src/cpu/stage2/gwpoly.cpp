@@ -18,6 +18,7 @@ extern "C" {
 #include <limits>
 #include <memory>
 #include <map>
+#include <mutex>
 #include <numeric>
 #include <optional>
 #include <stdexcept>
@@ -27,6 +28,7 @@ extern "C" {
 #include <utility>
 #include <vector>
 #include "../gwnum/gwnum_fft_layout.h"
+#include "../gwnum/gwnum_isa_mask.h"
 
 namespace ecm_gwpoly {
 namespace {
@@ -105,12 +107,14 @@ struct Context {
             bool preflight=false,size_t max_short_poly=0)
         :o(opt),stats(s),n(modulus),factor(f){
         try {
-        guessCpuType();
-        int available_flags=CPU_FLAGS;
+        ecm_gwnum_isa::ensure_cpu_detected();
+        int available_flags=ecm_gwnum_isa::effective_cpu_flags(CPU_FLAGS);
 #ifdef ECM_GWPOLY_TEST_NO_AVX512
         // Qualification build: exercise the normal dispatch under an AVX2/FMA3 ceiling.
         available_flags &= ~(CPU_AVX512F | CPU_AVX512PF | CPU_AVX512DQ | CPU_AVX512VL);
 #endif
+        if ((available_flags & CPU_SSE2) == 0)
+            throw std::runtime_error(ecm_gwnum_isa::kSse2DisabledMessage);
         if(o.exponent){Integer m;mpz_set_ui(m.v,1);mpz_mul_2exp(m.v,m.v,o.exponent);mpz_sub_ui(m.v,m.v,1);
             if(!mpz_divisible_p(m.v,n))throw std::runtime_error("GW carrier does not contain actual N");}
         const auto margin=polymult_safety_margin((max_short_poly?max_short_poly:max_poly)+1,max_poly+1)+0.25f;
@@ -1325,22 +1329,39 @@ std::unique_ptr<Context> prepare_plan(mpz_srcptr n,mpz_ptr factor,uint64_t b1,ui
 }
 
 const char* cpu() {
-    static const std::string description = [] {
-        guessCpuType();
+    static std::mutex cpu_mutex;
+    static char description[256]{};
+    const auto refresh = [](uint32_t) {
+        std::lock_guard<std::mutex> lock(cpu_mutex);
+        ecm_gwnum_isa::ensure_cpu_detected();
+        int flags = ecm_gwnum_isa::effective_cpu_flags(CPU_FLAGS);
+#ifdef ECM_GWPOLY_TEST_NO_AVX512
+        flags &= ~(CPU_AVX512F | CPU_AVX512PF | CPU_AVX512DQ | CPU_AVX512VL);
+#endif
         std::string name(CPU_BRAND);
-        name.erase(name.find_last_not_of(' ') + 1);
+        const auto last = name.find_last_not_of(' ');
+        if (last != std::string::npos) name.erase(last + 1);
+        else name.clear();
         name += " supported:";
-        if (CPU_FLAGS & CPU_SSE2) name += " SSE2";
-        if (CPU_FLAGS & CPU_AVX) name += " AVX";
-        if (CPU_FLAGS & CPU_FMA3) name += " FMA3";
-        if (CPU_FLAGS & CPU_AVX2) name += " AVX2";
-        if (CPU_FLAGS & CPU_AVX512F) name += " AVX-512F";
-        return name;
+        if (flags & CPU_SSE2) name += " SSE2";
+        if (flags & CPU_AVX) name += " AVX";
+        if (flags & CPU_FMA3) name += " FMA3";
+        if (flags & CPU_AVX2) name += " AVX2";
+        if (flags & CPU_AVX512F) name += " AVX-512F";
+        std::snprintf(description, sizeof(description), "%s", name.c_str());
+    };
+    static const bool registered = [&] {
+        ecm_platform::register_cpu_isa_observer(refresh);
+        return true;
     }();
-    return description.c_str();
+    (void)registered;
+    refresh(ecm_platform::current_cpu_isa_allowed_mask());
+    return description;
 }
 const char* identity(){return "static gwpoly";}
-const char* load_error(){return nullptr;}
+const char* load_error(){
+    return ecm_gwnum_isa::sse2_allowed() ? nullptr : ecm_gwnum_isa::kSse2DisabledMessage;
+}
 unsigned stage2_abi(){return 5;}
 const ecm_gw_fft_api* fft_api(){return nullptr;}
 const char *version(){return GWNUM_VERSION;}

@@ -4,6 +4,7 @@
 #include "../../common/curve/edwards_init.h"
 
 #include "ecm/integer.h"
+#include "ecm/platform/cpu_isa.h"
 #include "ecm/platform/logging.h"
 #include "ecm/stage1/gwnum_abi.h"
 #include <algorithm>
@@ -14,6 +15,7 @@
 #endif
 #include <windows.h>
 
+#include <atomic>
 #include <exception>
 #include <filesystem>
 #include <iterator>
@@ -25,6 +27,14 @@
 namespace {
 
 using Info = uint32_t (*)(void*, int, double*);
+using SetCpuIsaMask = uint32_t (*)(uint32_t);
+std::atomic<SetCpuIsaMask> g_gwnum_set_cpu_isa_mask{nullptr};
+
+void sync_gwnum_cpu_isa(uint32_t allowed_mask) {
+    if (const auto fn = g_gwnum_set_cpu_isa_mask.load(std::memory_order_acquire))
+        (void)fn(allowed_mask);
+}
+
 struct Plugin {
     Info info = nullptr;
     GetStage1Plan inspect = nullptr;
@@ -53,6 +63,11 @@ struct Plugin {
                     std::to_string(code) + ")";
             return;
         }
+        if (const auto set_isa = reinterpret_cast<SetCpuIsaMask>(
+                GetProcAddress(module, ECM_GWNUM_SET_CPU_ISA_MASK_SYMBOL))) {
+            g_gwnum_set_cpu_isa_mask.store(set_isa, std::memory_order_release);
+            ecm_platform::register_cpu_isa_observer(sync_gwnum_cpu_isa);
+        }
         const auto get_api = reinterpret_cast<ecm_gwnum_get_api_fn>(
             GetProcAddress(module, ECM_GWNUM_GET_API_SYMBOL));
         const auto* table = get_api ? get_api(ECM_GWNUM_ABI_VERSION) : nullptr;
@@ -60,6 +75,7 @@ struct Plugin {
             table->struct_size < sizeof(ecm_gwnum_api) || !table->gwnum_version ||
             std::string_view(table->gwnum_version) != "31.6" || !table->create ||
             !table->advance || !table->read || !table->destroy) {
+            g_gwnum_set_cpu_isa_mask.store(nullptr, std::memory_order_release);
             FreeLibrary(module);
             module = nullptr;
             error = "GWNUM Stage1: gwnum.dll must provide ECM-ELF ABI 1 and GWNUM 31.6";
@@ -86,6 +102,7 @@ struct Plugin {
     }
 
     ~Plugin() {
+        g_gwnum_set_cpu_isa_mask.store(nullptr, std::memory_order_release);
         if (module) FreeLibrary(module);
     }
 };
@@ -163,7 +180,7 @@ namespace ecm_edwards {
 
 bool gwnum_initialization_available() {
 #ifdef _WIN64
-    return gwnum_plugin().edwards != nullptr;
+    return ecm_platform::cpu_isa_allows(ecm_platform::kCpuIsaSse2) && gwnum_plugin().edwards != nullptr;
 #else
     return false;
 #endif
@@ -171,7 +188,7 @@ bool gwnum_initialization_available() {
 
 GwnumInitialization::GwnumInitialization(mpz_srcptr n, unsigned carrier_exponent, bool enabled) : modulus(n) {
 #ifdef _WIN64
-    if (!enabled) return;
+    if (!enabled || !ecm_platform::cpu_isa_allows(ecm_platform::kCpuIsaSse2)) return;
     api = gwnum_plugin().edwards;
     if (!api || mpz_cmp_ui(n, 3) <= 0 || mpz_even_p(n)) return;
     const auto bits = carrier_exponent ? carrier_exponent : mpz_sizeinbase(n, 2);
@@ -267,6 +284,8 @@ GwnumTarget::GwnumTarget(mpz_srcptr n, const ecm_stage1::Stage1Identity& identit
 
 const char* mont_stage1_gwnum_load_error() {
 #ifdef _WIN64
+    if (!ecm_platform::cpu_isa_allows(ecm_platform::kCpuIsaSse2))
+        return "GWNUM Stage1 requires SSE2, which is disabled by cpu_isa";
     const auto& plugin = gwnum_plugin();
     return plugin.api ? nullptr : plugin.error.c_str();
 #else

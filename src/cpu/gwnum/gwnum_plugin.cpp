@@ -1,6 +1,7 @@
 #include "ecm/stage1/gwnum_abi.h"
 
 #include "gwnum_fft_layout.h"
+#include "gwnum_isa_mask.h"
 #include "stage1_layout.h"
 
 #include <algorithm>
@@ -42,10 +43,14 @@ struct Point {
 // Ask Stage1 itself for admissible FFT lengths. Never apply a length from
 // a file as the lower bound of the search. Called under setup_mutex.
 void stage1_lengths(uint32_t exponent, GwnumPlanInfo& out) {
+    ecm_gwnum_isa::ensure_cpu_detected();
+    const int available_flags = ecm_gwnum_isa::effective_cpu_flags(CPU_FLAGS);
+    if ((available_flags & CPU_SSE2) == 0) return;
     uint32_t minimum = 0;
     for (auto& length : out.lengths) {
         gwhandle probe{};
         gwinit(&probe);
+        probe.cpu_flags &= available_flags;
         gwset_num_threads(&probe, 1);
         gwclear_use_benchmarks(&probe);
         gwset_will_error_check(&probe);
@@ -155,12 +160,9 @@ public:
     explicit Arithmetic(uint32_t width) : words(width) {
         // Stage1 uses CPU features, not GWNUM's clock-based time estimates.
         // Detect once before gwinit to avoid its all-core speed calibration.
-        static const bool cpu_ready = [] {
-            guessCpuType();
-            return true;
-        }();
-        (void)cpu_ready;
+        ecm_gwnum_isa::ensure_cpu_detected();
         gwinit(&gw);
+        gw.cpu_flags &= ecm_gwnum_isa::effective_cpu_flags(CPU_FLAGS);
     }
 
     ~Arithmetic() {
@@ -172,6 +174,8 @@ public:
 
     bool setup_arithmetic(const uint32_t* modulus, uint32_t exponent, ErrorBuffer error,
                           const ecm_gw_fft_layout* layout = nullptr) {
+        if ((gw.cpu_flags & CPU_SSE2) == 0)
+            return error.report("%s", ecm_gwnum_isa::kSse2DisabledMessage);
         gwset_num_threads(&gw, 1);
         gwclear_use_benchmarks(&gw);
         gwset_will_error_check(&gw);
@@ -985,5 +989,14 @@ extern "C" __declspec(dllexport) int ecm_gwnum_edwards_retry_v1(
         return static_cast<EdwardsNaf*>(plan)->retry_layout(exponent, *out);
     } catch (...) {
         return 0;
+    }
+}
+
+extern "C" __declspec(dllexport) uint32_t ecm_gwnum_set_cpu_isa_mask_v1(
+    uint32_t allowed_mask) noexcept {
+    try {
+        return ecm_platform::set_cpu_isa_allowed_mask(allowed_mask);
+    } catch (...) {
+        return 0u;
     }
 }

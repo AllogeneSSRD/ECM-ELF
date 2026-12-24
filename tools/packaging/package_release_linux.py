@@ -132,7 +132,8 @@ def runtime_files(state, build, folder, libecm_source):
         ("LICENSE", "LICENSE"),
         ("third_party/cgbn/LICENSE", "licenses/CGBN-LICENSE.txt"),
         ("third_party/prpll/LICENSE", "licenses/PRPLL-GPL-3.0.txt"),
-        ("config/ecm.toml.default", "ecm.toml"),
+        ("config/ecm.cpu.default", "ecm.toml"),
+        *((source, LAYOUT["example"] + "/" + name) for name, source in LAYOUT["example_files"].items()),
         ("docs/ECM_TOML_REFERENCE.en.md", "ECM_TOML_REFERENCE.en.md"),
         ("docs/ECM_TOML_REFERENCE.zh-CN.md", "ECM_TOML_REFERENCE.zh-CN.md"),
     ):
@@ -151,6 +152,9 @@ def project_sources(state, folder):
     (folder / "sources").mkdir(parents=True, exist_ok=True)
     with tarfile.open(folder / "sources/ecm-elf.tar.gz", "w:gz", dereference=True) as archive:
         for path in sorted(source_files()):
+            if path.suffix.lower() == ".toml" and path.relative_to(ROOT).as_posix() not in (
+                    "config/ecm.cpu.toml", "config/ecm.gpu.toml"):
+                continue
             with path.open("rb") as stream:
                 # Read exactly the bytes that go into the source archive.
                 data = stream.read()

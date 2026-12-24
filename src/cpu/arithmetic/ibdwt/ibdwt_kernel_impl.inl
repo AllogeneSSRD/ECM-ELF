@@ -24,7 +24,19 @@ namespace ecm_cpu::ibdwt::detail {
 constexpr double kC1_16 = 0.9238795325112867; // cos(pi/8)
 constexpr double kS1_16 = 0.3826834323650898; // sin(pi/8)
 constexpr double kSqrt1_2 = 0.70710678118654752440;
-constexpr double kSqrt3_2 = 0.86602540378443864676; // sqrt(3)/2
+constexpr double kSqrt3_2 = 0.86602540378443864676;  // sqrt(3)/2
+constexpr double kSqrt5_4 = 0.55901699437494742410;  // sqrt(5)/4
+constexpr double kSin2Pi_5 = 0.95105651629515357212; // sin(2*pi/5)
+constexpr double kSin4Pi_5 = 0.58778525229247312917; // sin(4*pi/5)
+constexpr double kCos2Pi_7 = 0.62348980185873359439;  // cos(2*pi/7)
+constexpr double kCos4Pi_7 = -0.22252093395631433737; // cos(4*pi/7)
+constexpr double kCos6Pi_7 = -0.90096886790241903498; // cos(6*pi/7)
+constexpr double kSin2Pi_7 = 0.78183148246802980363;  // sin(2*pi/7)
+constexpr double kSin4Pi_7 = 0.97492791218182361934;  // sin(4*pi/7)
+constexpr double kSin6Pi_7 = 0.43388373911755823142;  // sin(6*pi/7)
+constexpr DoublePair kW9_1 = {0.76604444311897803520, -0.64278760968653932632};  // e^{-i 2pi/9}
+constexpr DoublePair kW9_2 = {0.17364817766693034885, -0.98480775301220805937};  // e^{-i 4pi/9}
+constexpr DoublePair kW9_4 = {-0.93969262078590838405, -0.34202014332566873304}; // e^{-i 8pi/9}
 
 // Memory storage slot: plain aligned double arrays so MSVC never emits aggregate
 // struct-copy stack round-trips or split YMM+vextractf64x4 stores on ZMM vectors.
@@ -143,6 +155,24 @@ struct alignas(64) ColTap3 {
     DoublePair w[3];
 };
 
+struct alignas(64) ColTap5 {
+    uint32_t offs[5];
+    uint32_t pad[3];
+    DoublePair w[5];
+};
+
+struct alignas(64) ColTap7 {
+    uint32_t offs[7];
+    uint32_t pad;
+    DoublePair w[7];
+};
+
+struct alignas(64) ColTap9 {
+    uint32_t offs[9];
+    uint32_t pad[3];
+    DoublePair w[9];
+};
+
 template <class Traits>
 struct DevicePlan {
     using Vec = typename Traits::Vec;
@@ -150,10 +180,14 @@ struct DevicePlan {
     SimdDwtShape shape{};
     Vec inv_bases[2];
     Vec neg_bases[2];
-    std::vector<uint32_t> col_input_off; // byte offsets for ODD_M == 3
+    std::vector<uint32_t> col_input_off;   // byte offsets for ODD_M > 1
+    std::vector<uint32_t> col_inv_odd_off; // byte offsets for fused odd_m-band inverse
     std::vector<ColTap3> col_taps3;
+    std::vector<ColTap5> col_taps5;
+    std::vector<ColTap7> col_taps7;
+    std::vector<ColTap9> col_taps9;
     std::vector<std::array<uint32_t, 2>> bin_offs; // byte offsets
-    std::array<std::pair<uint8_t, uint8_t>, 4> bnd_wide_flag{};
+    std::array<std::pair<uint8_t, uint8_t>, 9> bnd_wide_flag{};
 
     explicit DevicePlan(const DwtScalarPlan& s) : scalar(&s), shape(s.shape) {
         constexpr size_t cv_bytes = sizeof(ComplexSlot<Traits>);
@@ -163,21 +197,57 @@ struct DevicePlan {
         neg_bases[1] = Traits::splat(-s.b1);
         bnd_wide_flag = s.bnd_wide_flag;
 
-        if (shape.odd_m == 3) {
+        if (shape.odd_m > 1) {
             col_input_off.resize(shape.half);
             for (size_t i = 0; i < shape.half; ++i) {
                 col_input_off[i] = static_cast<uint32_t>(s.col_input_idx[i] * cv_bytes);
             }
-            col_taps3.resize(shape.pow2_m);
-            for (size_t col = 0; col < shape.pow2_m; ++col) {
-                const size_t base = col * 3;
-                col_taps3[col].offs[0] = col_input_off[base];
-                col_taps3[col].offs[1] = col_input_off[base + 1];
-                col_taps3[col].offs[2] = col_input_off[base + 2];
-                col_taps3[col].pad = 0;
-                col_taps3[col].w[0] = s.weights_col[base];
-                col_taps3[col].w[1] = s.weights_col[base + 1];
-                col_taps3[col].w[2] = s.weights_col[base + 2];
+            col_inv_odd_off.resize(shape.pow2_m);
+            for (size_t t = 0; t < shape.pow2_m; ++t) {
+                col_inv_odd_off[t] = static_cast<uint32_t>(s.col_inv_odd_idx[t] * cv_bytes);
+            }
+            if (shape.odd_m == 3) {
+                col_taps3.resize(shape.pow2_m);
+                for (size_t col = 0; col < shape.pow2_m; ++col) {
+                    const size_t base = col * 3;
+                    col_taps3[col].offs[0] = col_input_off[base];
+                    col_taps3[col].offs[1] = col_input_off[base + 1];
+                    col_taps3[col].offs[2] = col_input_off[base + 2];
+                    col_taps3[col].pad = 0;
+                    col_taps3[col].w[0] = s.weights_col[base];
+                    col_taps3[col].w[1] = s.weights_col[base + 1];
+                    col_taps3[col].w[2] = s.weights_col[base + 2];
+                }
+            } else if (shape.odd_m == 5) {
+                col_taps5.resize(shape.pow2_m);
+                for (size_t col = 0; col < shape.pow2_m; ++col) {
+                    const size_t base = col * 5;
+                    for (size_t r = 0; r < 5; ++r) {
+                        col_taps5[col].offs[r] = col_input_off[base + r];
+                        col_taps5[col].w[r] = s.weights_col[base + r];
+                    }
+                    col_taps5[col].pad[0] = col_taps5[col].pad[1] = col_taps5[col].pad[2] = 0;
+                }
+            } else if (shape.odd_m == 7) {
+                col_taps7.resize(shape.pow2_m);
+                for (size_t col = 0; col < shape.pow2_m; ++col) {
+                    const size_t base = col * 7;
+                    for (size_t r = 0; r < 7; ++r) {
+                        col_taps7[col].offs[r] = col_input_off[base + r];
+                        col_taps7[col].w[r] = s.weights_col[base + r];
+                    }
+                    col_taps7[col].pad = 0;
+                }
+            } else if (shape.odd_m == 9) {
+                col_taps9.resize(shape.pow2_m);
+                for (size_t col = 0; col < shape.pow2_m; ++col) {
+                    const size_t base = col * 9;
+                    for (size_t r = 0; r < 9; ++r) {
+                        col_taps9[col].offs[r] = col_input_off[base + r];
+                        col_taps9[col].w[r] = s.weights_col[base + r];
+                    }
+                    col_taps9[col].pad[0] = col_taps9[col].pad[1] = col_taps9[col].pad[2] = 0;
+                }
             }
         }
 
@@ -278,6 +348,7 @@ struct ExecState {
         half = h;
         const size_t byte_len = half * sizeof(ComplexSlot<Traits>);
         stride = (byte_len >= 1024 && (byte_len % 1024) == 0) ? (half + 1) : half;
+        if ((stride & 1u) == 0 && half >= 32) stride += 1;
         max_roundoff = Traits::zero();
         return arena.allocate(9 * stride);
     }
@@ -331,6 +402,130 @@ IBDWT_FORCEINLINE void radix3(const ComplexV<Traits>& x0, const ComplexV<Traits>
         y1 = {Traits::add(mid.re, diff.im), Traits::sub(mid.im, diff.re)};
         y2 = {Traits::sub(mid.re, diff.im), Traits::add(mid.im, diff.re)};
     }
+}
+
+template <class Traits, bool Inverse>
+IBDWT_FORCEINLINE void radix5(const ComplexV<Traits>& x0, const ComplexV<Traits>& x1,
+                              const ComplexV<Traits>& x2, const ComplexV<Traits>& x3,
+                              const ComplexV<Traits>& x4,
+                              typename Traits::Vec neg_quarter, typename Traits::Vec u1,
+                              typename Traits::Vec s1, typename Traits::Vec s2,
+                              ComplexV<Traits>& y0, ComplexV<Traits>& y1,
+                              ComplexV<Traits>& y2, ComplexV<Traits>& y3,
+                              ComplexV<Traits>& y4) noexcept {
+    const auto t1 = x1.add(x4);
+    const auto t2 = x2.add(x3);
+    const auto t3 = x1.sub(x4);
+    const auto t4 = x2.sub(x3);
+    const auto t5 = t1.add(t2);
+    y0 = x0.add(t5);
+    const ComplexV<Traits> m0{
+        Traits::fmadd(t5.re, neg_quarter, x0.re),
+        Traits::fmadd(t5.im, neg_quarter, x0.im),
+    };
+    const auto m1 = t1.sub(t2).scale(u1);
+    const auto p1 = m0.add(m1);
+    const auto p2 = m0.sub(m1);
+    const ComplexV<Traits> q1{
+        Traits::fmadd(t3.re, s1, Traits::mul(t4.re, s2)),
+        Traits::fmadd(t3.im, s1, Traits::mul(t4.im, s2)),
+    };
+    const ComplexV<Traits> q2{
+        Traits::fmsub(t3.re, s2, Traits::mul(t4.re, s1)),
+        Traits::fmsub(t3.im, s2, Traits::mul(t4.im, s1)),
+    };
+    if constexpr (Inverse) {
+        y1 = {Traits::sub(p1.re, q1.im), Traits::add(p1.im, q1.re)};
+        y4 = {Traits::add(p1.re, q1.im), Traits::sub(p1.im, q1.re)};
+        y2 = {Traits::sub(p2.re, q2.im), Traits::add(p2.im, q2.re)};
+        y3 = {Traits::add(p2.re, q2.im), Traits::sub(p2.im, q2.re)};
+    } else {
+        y1 = {Traits::add(p1.re, q1.im), Traits::sub(p1.im, q1.re)};
+        y4 = {Traits::sub(p1.re, q1.im), Traits::add(p1.im, q1.re)};
+        y2 = {Traits::add(p2.re, q2.im), Traits::sub(p2.im, q2.re)};
+        y3 = {Traits::sub(p2.re, q2.im), Traits::add(p2.im, q2.re)};
+    }
+}
+
+template <class Traits, bool Inverse>
+IBDWT_FORCEINLINE void radix7(const ComplexV<Traits>& x0, const ComplexV<Traits>& x1,
+                              const ComplexV<Traits>& x2, const ComplexV<Traits>& x3,
+                              const ComplexV<Traits>& x4, const ComplexV<Traits>& x5,
+                              const ComplexV<Traits>& x6,
+                              typename Traits::Vec c1, typename Traits::Vec c2, typename Traits::Vec c3,
+                              typename Traits::Vec s1, typename Traits::Vec s2, typename Traits::Vec s3,
+                              ComplexV<Traits>& y0, ComplexV<Traits>& y1, ComplexV<Traits>& y2,
+                              ComplexV<Traits>& y3, ComplexV<Traits>& y4, ComplexV<Traits>& y5,
+                              ComplexV<Traits>& y6) noexcept {
+    const auto t1 = x1.add(x6);
+    const auto t2 = x2.add(x5);
+    const auto t3 = x3.add(x4);
+    const auto d1 = x1.sub(x6);
+    const auto d2 = x2.sub(x5);
+    const auto d3 = x3.sub(x4);
+    y0 = x0.add(t1.add(t2.add(t3)));
+
+    const ComplexV<Traits> p1{
+        Traits::fmadd(t3.re, c3, Traits::fmadd(t2.re, c2, Traits::fmadd(t1.re, c1, x0.re))),
+        Traits::fmadd(t3.im, c3, Traits::fmadd(t2.im, c2, Traits::fmadd(t1.im, c1, x0.im))),
+    };
+    const ComplexV<Traits> p2{
+        Traits::fmadd(t3.re, c1, Traits::fmadd(t2.re, c3, Traits::fmadd(t1.re, c2, x0.re))),
+        Traits::fmadd(t3.im, c1, Traits::fmadd(t2.im, c3, Traits::fmadd(t1.im, c2, x0.im))),
+    };
+    const ComplexV<Traits> p3{
+        Traits::fmadd(t3.re, c2, Traits::fmadd(t2.re, c1, Traits::fmadd(t1.re, c3, x0.re))),
+        Traits::fmadd(t3.im, c2, Traits::fmadd(t2.im, c1, Traits::fmadd(t1.im, c3, x0.im))),
+    };
+    const ComplexV<Traits> q1{
+        Traits::fmadd(d3.re, s3, Traits::fmadd(d2.re, s2, Traits::mul(d1.re, s1))),
+        Traits::fmadd(d3.im, s3, Traits::fmadd(d2.im, s2, Traits::mul(d1.im, s1))),
+    };
+    const ComplexV<Traits> q2{
+        Traits::fnmadd(d3.re, s1, Traits::fnmadd(d2.re, s3, Traits::mul(d1.re, s2))),
+        Traits::fnmadd(d3.im, s1, Traits::fnmadd(d2.im, s3, Traits::mul(d1.im, s2))),
+    };
+    const ComplexV<Traits> q3{
+        Traits::fmadd(d3.re, s2, Traits::fnmadd(d2.re, s1, Traits::mul(d1.re, s3))),
+        Traits::fmadd(d3.im, s2, Traits::fnmadd(d2.im, s1, Traits::mul(d1.im, s3))),
+    };
+
+    if constexpr (Inverse) {
+        y1 = {Traits::sub(p1.re, q1.im), Traits::add(p1.im, q1.re)};
+        y6 = {Traits::add(p1.re, q1.im), Traits::sub(p1.im, q1.re)};
+        y2 = {Traits::sub(p2.re, q2.im), Traits::add(p2.im, q2.re)};
+        y5 = {Traits::add(p2.re, q2.im), Traits::sub(p2.im, q2.re)};
+        y3 = {Traits::sub(p3.re, q3.im), Traits::add(p3.im, q3.re)};
+        y4 = {Traits::add(p3.re, q3.im), Traits::sub(p3.im, q3.re)};
+    } else {
+        y1 = {Traits::add(p1.re, q1.im), Traits::sub(p1.im, q1.re)};
+        y6 = {Traits::sub(p1.re, q1.im), Traits::add(p1.im, q1.re)};
+        y2 = {Traits::add(p2.re, q2.im), Traits::sub(p2.im, q2.re)};
+        y5 = {Traits::sub(p2.re, q2.im), Traits::add(p2.im, q2.re)};
+        y3 = {Traits::add(p3.re, q3.im), Traits::sub(p3.im, q3.re)};
+        y4 = {Traits::sub(p3.re, q3.im), Traits::add(p3.im, q3.re)};
+    }
+}
+
+template <class Traits, bool Inverse>
+IBDWT_FORCEINLINE void radix9(const ComplexV<Traits>& x0, const ComplexV<Traits>& x1,
+                              const ComplexV<Traits>& x2, const ComplexV<Traits>& x3,
+                              const ComplexV<Traits>& x4, const ComplexV<Traits>& x5,
+                              const ComplexV<Traits>& x6, const ComplexV<Traits>& x7,
+                              const ComplexV<Traits>& x8,
+                              typename Traits::Vec neg_half, typename Traits::Vec s3_2,
+                              ComplexV<Traits>& y0, ComplexV<Traits>& y1, ComplexV<Traits>& y2,
+                              ComplexV<Traits>& y3, ComplexV<Traits>& y4, ComplexV<Traits>& y5,
+                              ComplexV<Traits>& y6, ComplexV<Traits>& y7, ComplexV<Traits>& y8) noexcept {
+    ComplexV<Traits> a0, a1, a2, b0, b1, b2, c0, c1, c2;
+    radix3<Traits, Inverse>(x0, x3, x6, neg_half, s3_2, a0, a1, a2);
+    radix3<Traits, Inverse>(x1, x4, x7, neg_half, s3_2, b0, b1, b2);
+    radix3<Traits, Inverse>(x2, x5, x8, neg_half, s3_2, c0, c1, c2);
+    radix3<Traits, Inverse>(a0, b0, c0, neg_half, s3_2, y0, y3, y6);
+    radix3<Traits, Inverse>(a1, b1.template mul_tw<Inverse>(kW9_1),
+                            c1.template mul_tw<Inverse>(kW9_2), neg_half, s3_2, y1, y4, y7);
+    radix3<Traits, Inverse>(a2, b2.template mul_tw<Inverse>(kW9_2),
+                            c2.template mul_tw<Inverse>(kW9_4), neg_half, s3_2, y2, y5, y8);
 }
 
 template <class Traits, bool Inverse>
@@ -436,29 +631,50 @@ IBDWT_FORCEINLINE void fft4(ComplexSlot<Traits>* IBDWT_RESTRICT row) noexcept {
 }
 
 template <class Traits, bool Inverse>
-IBDWT_FORCEINLINE void fft8(ComplexSlot<Traits>* IBDWT_RESTRICT row) noexcept {
+IBDWT_FORCEINLINE void fft8_regs(const ComplexV<Traits>& x0, const ComplexV<Traits>& x1,
+                                 const ComplexV<Traits>& x2, const ComplexV<Traits>& x3,
+                                 const ComplexV<Traits>& x4, const ComplexV<Traits>& x5,
+                                 const ComplexV<Traits>& x6, const ComplexV<Traits>& x7,
+                                 ComplexV<Traits>& y0, ComplexV<Traits>& y1,
+                                 ComplexV<Traits>& y2, ComplexV<Traits>& y3,
+                                 ComplexV<Traits>& y4, ComplexV<Traits>& y5,
+                                 ComplexV<Traits>& y6, ComplexV<Traits>& y7) noexcept {
     const auto s2 = Traits::splat(kSqrt1_2);
     const auto neg_s2 = Traits::splat(-kSqrt1_2);
     ComplexV<Traits> e0, e1, e2, e3, o0, o1r, o2, o3r;
-    radix4<Traits, Inverse>(load_cv(row + 0), load_cv(row + 2), load_cv(row + 4), load_cv(row + 6),
-                            e0, e1, e2, e3);
-    radix4<Traits, Inverse>(load_cv(row + 1), load_cv(row + 3), load_cv(row + 5), load_cv(row + 7),
-                            o0, o1r, o2, o3r);
+    radix4<Traits, Inverse>(x0, x2, x4, x6, e0, e1, e2, e3);
+    radix4<Traits, Inverse>(x1, x3, x5, x7, o0, o1r, o2, o3r);
     const auto o1 = rot2<Traits, Inverse>(o1r, s2);
     const auto o3 = rot6<Traits, Inverse>(o3r, s2, neg_s2);
-    store_cv(row + 0, e0.add(o0));
-    store_cv(row + 4, e0.sub(o0));
-    store_cv(row + 1, e1.add(o1));
-    store_cv(row + 5, e1.sub(o1));
+    y0 = e0.add(o0);
+    y4 = e0.sub(o0);
+    y1 = e1.add(o1);
+    y5 = e1.sub(o1);
     if constexpr (Inverse) {
-        store_cv(row + 2, Traits::sub(e2.re, o2.im), Traits::add(e2.im, o2.re));
-        store_cv(row + 6, Traits::add(e2.re, o2.im), Traits::sub(e2.im, o2.re));
+        y2 = {Traits::sub(e2.re, o2.im), Traits::add(e2.im, o2.re)};
+        y6 = {Traits::add(e2.re, o2.im), Traits::sub(e2.im, o2.re)};
     } else {
-        store_cv(row + 2, Traits::add(e2.re, o2.im), Traits::sub(e2.im, o2.re));
-        store_cv(row + 6, Traits::sub(e2.re, o2.im), Traits::add(e2.im, o2.re));
+        y2 = {Traits::add(e2.re, o2.im), Traits::sub(e2.im, o2.re)};
+        y6 = {Traits::sub(e2.re, o2.im), Traits::add(e2.im, o2.re)};
     }
-    store_cv(row + 3, e3.add(o3));
-    store_cv(row + 7, e3.sub(o3));
+    y3 = e3.add(o3);
+    y7 = e3.sub(o3);
+}
+
+template <class Traits, bool Inverse>
+IBDWT_FORCEINLINE void fft8(ComplexSlot<Traits>* IBDWT_RESTRICT row) noexcept {
+    ComplexV<Traits> y0, y1, y2, y3, y4, y5, y6, y7;
+    fft8_regs<Traits, Inverse>(load_cv(row + 0), load_cv(row + 1), load_cv(row + 2), load_cv(row + 3),
+                               load_cv(row + 4), load_cv(row + 5), load_cv(row + 6), load_cv(row + 7),
+                               y0, y1, y2, y3, y4, y5, y6, y7);
+    store_cv(row + 0, y0);
+    store_cv(row + 1, y1);
+    store_cv(row + 2, y2);
+    store_cv(row + 3, y3);
+    store_cv(row + 4, y4);
+    store_cv(row + 5, y5);
+    store_cv(row + 6, y6);
+    store_cv(row + 7, y7);
 }
 
 template <class Traits, bool Inverse>
@@ -684,7 +900,8 @@ IBDWT_NOINLINE void fft_pow2_rec(ComplexSlot<Traits>* IBDWT_RESTRICT row, size_t
 template <class Traits>
 IBDWT_FORCEINLINE void weighted_radix4_forward(const ComplexSlot<Traits>* IBDWT_RESTRICT input,
                                                const DoublePair* IBDWT_RESTRICT weights,
-                                               const Radix4Twiddle* IBDWT_RESTRICT twp, size_t q,
+                                               const Radix4Twiddle* IBDWT_RESTRICT twp,
+                                               size_t q,
                                                ComplexSlot<Traits>* IBDWT_RESTRICT sp) noexcept {
     const ComplexSlot<Traits>* IBDWT_RESTRICT in1 = input + q;
     const ComplexSlot<Traits>* IBDWT_RESTRICT in2 = input + 2 * q;
@@ -799,8 +1016,7 @@ IBDWT_FORCEINLINE void forward_inline(const DevicePlan<Traits>& plan,
             return;
         }
         }
-    } else {
-        static_assert(OddM == 3, "Only OddM in {1, 3} is instantiated");
+    } else if constexpr (OddM == 3) {
         const auto neg_half = Traits::splat(-0.5);
         const auto s3_2 = Traits::splat(kSqrt3_2);
         ComplexSlot<Traits>* IBDWT_RESTRICT r0 = sp;
@@ -841,6 +1057,153 @@ IBDWT_FORCEINLINE void forward_inline(const DevicePlan<Traits>& plan,
         } else {
             for (size_t r = 0; r < 3; ++r) fft_pow2_rec<Traits, false>(sp + r * pow2_m, pow2_m, 0, s);
         }
+    } else if constexpr (OddM == 5) {
+        const auto neg_q = Traits::splat(-0.25);
+        const auto u1 = Traits::splat(kSqrt5_4);
+        const auto s1 = Traits::splat(kSin2Pi_5);
+        const auto s2 = Traits::splat(kSin4Pi_5);
+        ComplexSlot<Traits>* IBDWT_RESTRICT r0 = sp;
+        ComplexSlot<Traits>* IBDWT_RESTRICT r1 = sp + pow2_m;
+        ComplexSlot<Traits>* IBDWT_RESTRICT r2 = sp + 2 * pow2_m;
+        ComplexSlot<Traits>* IBDWT_RESTRICT r3 = sp + 3 * pow2_m;
+        ComplexSlot<Traits>* IBDWT_RESTRICT r4 = sp + 4 * pow2_m;
+        const ColTap5* IBDWT_RESTRICT taps = plan.col_taps5.data();
+        for (size_t col = 0; col < pow2_m; ++col) {
+            const auto& tap = taps[col];
+            const auto d0 = load_off(in_ptr, tap.offs[0]);
+            const auto d1 = load_off(in_ptr, tap.offs[1]);
+            const auto d2 = load_off(in_ptr, tap.offs[2]);
+            const auto d3 = load_off(in_ptr, tap.offs[3]);
+            const auto d4 = load_off(in_ptr, tap.offs[4]);
+            const ComplexV<Traits> x0{Traits::mul(d0.re, Traits::splat(tap.w[0].first)),
+                                      Traits::mul(d0.im, Traits::splat(tap.w[0].second))};
+            const ComplexV<Traits> x1{Traits::mul(d1.re, Traits::splat(tap.w[1].first)),
+                                      Traits::mul(d1.im, Traits::splat(tap.w[1].second))};
+            const ComplexV<Traits> x2{Traits::mul(d2.re, Traits::splat(tap.w[2].first)),
+                                      Traits::mul(d2.im, Traits::splat(tap.w[2].second))};
+            const ComplexV<Traits> x3{Traits::mul(d3.re, Traits::splat(tap.w[3].first)),
+                                      Traits::mul(d3.im, Traits::splat(tap.w[3].second))};
+            const ComplexV<Traits> x4{Traits::mul(d4.re, Traits::splat(tap.w[4].first)),
+                                      Traits::mul(d4.im, Traits::splat(tap.w[4].second))};
+            ComplexV<Traits> y0, y1, y2, y3, y4;
+            radix5<Traits, false>(x0, x1, x2, x3, x4, neg_q, u1, s1, s2, y0, y1, y2, y3, y4);
+            store_cv(r0 + col, y0);
+            store_cv(r1 + col, y1);
+            store_cv(r2 + col, y2);
+            store_cv(r3 + col, y3);
+            store_cv(r4 + col, y4);
+        }
+        if (pow2_m == 16) {
+            for (size_t r = 0; r < 5; ++r) fft16<Traits, false>(sp + r * 16);
+        } else if (pow2_m == 32) {
+            for (size_t r = 0; r < 5; ++r) fft32<Traits, false>(sp + r * 32, s.tw_r4_32.data());
+        } else if (pow2_m == 64) {
+            const auto& tw = s.tw_r4_stages[0];
+            for (size_t r = 0; r < 5; ++r) {
+                ComplexSlot<Traits>* row = sp + r * 64;
+                radix4_stage_inline<Traits, false>(row, tw.data(), 16);
+                fft16<Traits, false>(row);
+                fft16<Traits, false>(row + 16);
+                fft16<Traits, false>(row + 32);
+                fft16<Traits, false>(row + 48);
+            }
+        } else {
+            for (size_t r = 0; r < 5; ++r) fft_pow2_rec<Traits, false>(sp + r * pow2_m, pow2_m, 0, s);
+        }
+    } else if constexpr (OddM == 7) {
+        const auto c1 = Traits::splat(kCos2Pi_7);
+        const auto c2 = Traits::splat(kCos4Pi_7);
+        const auto c3 = Traits::splat(kCos6Pi_7);
+        const auto s1 = Traits::splat(kSin2Pi_7);
+        const auto s2 = Traits::splat(kSin4Pi_7);
+        const auto s3 = Traits::splat(kSin6Pi_7);
+        const ColTap7* IBDWT_RESTRICT taps = plan.col_taps7.data();
+        for (size_t col = 0; col < pow2_m; ++col) {
+            const auto& tap = taps[col];
+            auto load_w = [&](size_t r) {
+                const auto d = load_off(in_ptr, tap.offs[r]);
+                return ComplexV<Traits>{Traits::mul(d.re, Traits::splat(tap.w[r].first)),
+                                        Traits::mul(d.im, Traits::splat(tap.w[r].second))};
+            };
+            ComplexV<Traits> y0, y1, y2, y3, y4, y5, y6;
+            radix7<Traits, false>(load_w(0), load_w(1), load_w(2), load_w(3),
+                                  load_w(4), load_w(5), load_w(6),
+                                  c1, c2, c3, s1, s2, s3,
+                                  y0, y1, y2, y3, y4, y5, y6);
+            store_cv(sp + 0 * pow2_m + col, y0);
+            store_cv(sp + 1 * pow2_m + col, y1);
+            store_cv(sp + 2 * pow2_m + col, y2);
+            store_cv(sp + 3 * pow2_m + col, y3);
+            store_cv(sp + 4 * pow2_m + col, y4);
+            store_cv(sp + 5 * pow2_m + col, y5);
+            store_cv(sp + 6 * pow2_m + col, y6);
+        }
+        if (pow2_m == 16) {
+            for (size_t r = 0; r < 7; ++r) fft16<Traits, false>(sp + r * 16);
+        } else if (pow2_m == 32) {
+            for (size_t r = 0; r < 7; ++r) fft32<Traits, false>(sp + r * 32, s.tw_r4_32.data());
+        } else if (pow2_m == 64) {
+            const auto& tw = s.tw_r4_stages[0];
+            for (size_t r = 0; r < 7; ++r) {
+                ComplexSlot<Traits>* row = sp + r * 64;
+                radix4_stage_inline<Traits, false>(row, tw.data(), 16);
+                fft16<Traits, false>(row);
+                fft16<Traits, false>(row + 16);
+                fft16<Traits, false>(row + 32);
+                fft16<Traits, false>(row + 48);
+            }
+        } else {
+            for (size_t r = 0; r < 7; ++r) fft_pow2_rec<Traits, false>(sp + r * pow2_m, pow2_m, 0, s);
+        }
+    } else {
+        static_assert(OddM == 9, "Only OddM in {1, 3, 5, 7, 9} is instantiated");
+        const auto neg_half = Traits::splat(-0.5);
+        const auto s3_2 = Traits::splat(kSqrt3_2);
+        const ColTap9* IBDWT_RESTRICT taps = plan.col_taps9.data();
+        for (size_t col = 0; col < pow2_m; ++col) {
+            const auto& tap = taps[col];
+            auto load_w = [&](size_t r) {
+                const auto d = load_off(in_ptr, tap.offs[r]);
+                return ComplexV<Traits>{Traits::mul(d.re, Traits::splat(tap.w[r].first)),
+                                        Traits::mul(d.im, Traits::splat(tap.w[r].second))};
+            };
+            ComplexV<Traits> a0, a1, a2, b0, b1, b2, c0, c1, c2;
+            radix3<Traits, false>(load_w(0), load_w(3), load_w(6), neg_half, s3_2, a0, a1, a2);
+            radix3<Traits, false>(load_w(1), load_w(4), load_w(7), neg_half, s3_2, b0, b1, b2);
+            radix3<Traits, false>(load_w(2), load_w(5), load_w(8), neg_half, s3_2, c0, c1, c2);
+            ComplexV<Traits> y0, y3, y6, y1, y4, y7, y2, y5, y8;
+            radix3<Traits, false>(a0, b0, c0, neg_half, s3_2, y0, y3, y6);
+            store_cv(sp + 0 * pow2_m + col, y0);
+            store_cv(sp + 3 * pow2_m + col, y3);
+            store_cv(sp + 6 * pow2_m + col, y6);
+            radix3<Traits, false>(a1, b1.template mul_tw<false>(kW9_1),
+                                  c1.template mul_tw<false>(kW9_2), neg_half, s3_2, y1, y4, y7);
+            store_cv(sp + 1 * pow2_m + col, y1);
+            store_cv(sp + 4 * pow2_m + col, y4);
+            store_cv(sp + 7 * pow2_m + col, y7);
+            radix3<Traits, false>(a2, b2.template mul_tw<false>(kW9_2),
+                                  c2.template mul_tw<false>(kW9_4), neg_half, s3_2, y2, y5, y8);
+            store_cv(sp + 2 * pow2_m + col, y2);
+            store_cv(sp + 5 * pow2_m + col, y5);
+            store_cv(sp + 8 * pow2_m + col, y8);
+        }
+        if (pow2_m == 16) {
+            for (size_t r = 0; r < 9; ++r) fft16<Traits, false>(sp + r * 16);
+        } else if (pow2_m == 32) {
+            for (size_t r = 0; r < 9; ++r) fft32<Traits, false>(sp + r * 32, s.tw_r4_32.data());
+        } else if (pow2_m == 64) {
+            const auto& tw = s.tw_r4_stages[0];
+            for (size_t r = 0; r < 9; ++r) {
+                ComplexSlot<Traits>* row = sp + r * 64;
+                radix4_stage_inline<Traits, false>(row, tw.data(), 16);
+                fft16<Traits, false>(row);
+                fft16<Traits, false>(row + 16);
+                fft16<Traits, false>(row + 32);
+                fft16<Traits, false>(row + 48);
+            }
+        } else {
+            for (size_t r = 0; r < 9; ++r) fft_pow2_rec<Traits, false>(sp + r * pow2_m, pow2_m, 0, s);
+        }
     }
 }
 
@@ -874,17 +1237,16 @@ IBDWT_NOINLINE void prepare_into(const DevicePlan<Traits>& plan,
 template <class Traits>
 IBDWT_NOINLINE bool repair_bands_slow(const DevicePlan<Traits>& plan,
                                       ComplexSlot<Traits>* IBDWT_RESTRICT buf,
-                                      typename Traits::Vec r0, typename Traits::Vec r1,
-                                      typename Traits::Vec r2, typename Traits::Vec r3,
+                                      const typename Traits::Vec* carries,
+                                      size_t num_bands,
                                       double* err_out) noexcept {
     const size_t half = plan.shape.half;
-    const size_t pairs = half / 4;
+    const size_t band_len = half / num_bands;
     const auto zero = Traits::zero();
     const uint8_t* wflags = plan.scalar->widths_flag.data();
-    typename Traits::Vec carries[4] = {r0, r1, r2, r3};
-    for (size_t band = 0; band < 4; ++band) {
+    for (size_t band = 0; band < num_bands; ++band) {
         auto carry = carries[band];
-        size_t i = ((band + 1) * pairs + 1) % half;
+        size_t i = ((band + 1) * band_len + 1) % half;
         for (size_t step = 0; step <= half; ++step) {
             if (Traits::all_eq(carry, zero)) break;
             const auto old = load_cv(buf + i);
@@ -958,6 +1320,185 @@ IBDWT_FORCEINLINE void norm_val_inline(const ComplexV<Traits>& r,
     store_cv(dst, d_re, d_im);
 }
 
+template <class Traits, bool CheckErr, int Rot>
+IBDWT_FORCEINLINE void radix3_norm_step(const ComplexSlot<Traits>* IBDWT_RESTRICT r0,
+                                        const ComplexSlot<Traits>* IBDWT_RESTRICT r1,
+                                        const ComplexSlot<Traits>* IBDWT_RESTRICT r2,
+                                        size_t col_off,
+                                        typename Traits::Vec neg_half,
+                                        typename Traits::Vec s3_2,
+                                        const double* IBDWT_RESTRICT sc,
+                                        const DoublePair* IBDWT_RESTRICT inv_neg,
+                                        typename Traits::Vec& c0,
+                                        typename Traits::Vec& c1,
+                                        typename Traits::Vec& c2,
+                                        typename Traits::Vec& err_re,
+                                        typename Traits::Vec& err_im,
+                                        ComplexSlot<Traits>* IBDWT_RESTRICT out0,
+                                        ComplexSlot<Traits>* IBDWT_RESTRICT out1,
+                                        ComplexSlot<Traits>* IBDWT_RESTRICT out2) noexcept {
+    ComplexV<Traits> y0, y1, y2;
+    radix3<Traits, true>(load_off(r0, col_off), load_off(r1, col_off), load_off(r2, col_off),
+                         neg_half, s3_2, y0, y1, y2);
+    if constexpr (Rot == 0) {
+        norm_val_inline<Traits, CheckErr>(y0, sc + 0, inv_neg + 0, c0, err_re, err_im, out0);
+        norm_val_inline<Traits, CheckErr>(y1, sc + 2, inv_neg + 2, c1, err_re, err_im, out1);
+        norm_val_inline<Traits, CheckErr>(y2, sc + 4, inv_neg + 4, c2, err_re, err_im, out2);
+    } else if constexpr (Rot == 1) {
+        norm_val_inline<Traits, CheckErr>(y2, sc + 0, inv_neg + 0, c0, err_re, err_im, out0);
+        norm_val_inline<Traits, CheckErr>(y0, sc + 2, inv_neg + 2, c1, err_re, err_im, out1);
+        norm_val_inline<Traits, CheckErr>(y1, sc + 4, inv_neg + 4, c2, err_re, err_im, out2);
+    } else {
+        norm_val_inline<Traits, CheckErr>(y1, sc + 0, inv_neg + 0, c0, err_re, err_im, out0);
+        norm_val_inline<Traits, CheckErr>(y2, sc + 2, inv_neg + 2, c1, err_re, err_im, out1);
+        norm_val_inline<Traits, CheckErr>(y0, sc + 4, inv_neg + 4, c2, err_re, err_im, out2);
+    }
+}
+
+template <class Traits, bool CheckErr, int Rot>
+IBDWT_FORCEINLINE void radix5_norm_step(const ComplexSlot<Traits>* IBDWT_RESTRICT r0,
+                                        const ComplexSlot<Traits>* IBDWT_RESTRICT r1,
+                                        const ComplexSlot<Traits>* IBDWT_RESTRICT r2,
+                                        const ComplexSlot<Traits>* IBDWT_RESTRICT r3,
+                                        const ComplexSlot<Traits>* IBDWT_RESTRICT r4,
+                                        size_t col_off,
+                                        typename Traits::Vec neg_q, typename Traits::Vec u1,
+                                        typename Traits::Vec s1, typename Traits::Vec s2,
+                                        const double* IBDWT_RESTRICT sc,
+                                        const DoublePair* IBDWT_RESTRICT inv_neg,
+                                        typename Traits::Vec& c0, typename Traits::Vec& c1,
+                                        typename Traits::Vec& c2, typename Traits::Vec& c3,
+                                        typename Traits::Vec& c4,
+                                        typename Traits::Vec& err_re, typename Traits::Vec& err_im,
+                                        ComplexSlot<Traits>* IBDWT_RESTRICT out0,
+                                        ComplexSlot<Traits>* IBDWT_RESTRICT out1,
+                                        ComplexSlot<Traits>* IBDWT_RESTRICT out2,
+                                        ComplexSlot<Traits>* IBDWT_RESTRICT out3,
+                                        ComplexSlot<Traits>* IBDWT_RESTRICT out4) noexcept {
+    ComplexV<Traits> y[5];
+    radix5<Traits, true>(load_off(r0, col_off), load_off(r1, col_off),
+                         load_off(r2, col_off), load_off(r3, col_off), load_off(r4, col_off),
+                         neg_q, u1, s1, s2, y[0], y[1], y[2], y[3], y[4]);
+    norm_val_inline<Traits, CheckErr>(y[(0 + Rot) % 5], sc + 0, inv_neg + 0, c0, err_re, err_im, out0);
+    norm_val_inline<Traits, CheckErr>(y[(1 + Rot) % 5], sc + 2, inv_neg + 2, c1, err_re, err_im, out1);
+    norm_val_inline<Traits, CheckErr>(y[(2 + Rot) % 5], sc + 4, inv_neg + 4, c2, err_re, err_im, out2);
+    norm_val_inline<Traits, CheckErr>(y[(3 + Rot) % 5], sc + 6, inv_neg + 6, c3, err_re, err_im, out3);
+    norm_val_inline<Traits, CheckErr>(y[(4 + Rot) % 5], sc + 8, inv_neg + 8, c4, err_re, err_im, out4);
+}
+
+template <class Traits, bool CheckErr, int Step>
+IBDWT_NOINLINE void radix5_norm_loop(size_t pow2_m,
+                                     const ComplexSlot<Traits>* IBDWT_RESTRICT sp,
+                                     const uint32_t* IBDWT_RESTRICT col_offs,
+                                     const double* IBDWT_RESTRICT scales,
+                                     const DoublePair* IBDWT_RESTRICT inv_neg,
+                                     ComplexSlot<Traits>* IBDWT_RESTRICT out_ptr,
+                                     typename Traits::Vec* out_carries,
+                                     typename Traits::Vec& out_err_re,
+                                     typename Traits::Vec& out_err_im) noexcept {
+    const auto zero_v = Traits::zero();
+    const auto neg_q = Traits::splat(-0.25);
+    const auto u1 = Traits::splat(kSqrt5_4);
+    const auto s1 = Traits::splat(kSin2Pi_5);
+    const auto s2 = Traits::splat(kSin4Pi_5);
+    auto c0 = zero_v;
+    auto c1 = zero_v;
+    auto c2 = zero_v;
+    auto c3 = zero_v;
+    auto c4 = zero_v;
+    auto err_re = zero_v;
+    auto err_im = zero_v;
+    const ComplexSlot<Traits>* IBDWT_RESTRICT r0 = sp;
+    const ComplexSlot<Traits>* IBDWT_RESTRICT r1 = sp + pow2_m;
+    const ComplexSlot<Traits>* IBDWT_RESTRICT r2 = sp + 2 * pow2_m;
+    const ComplexSlot<Traits>* IBDWT_RESTRICT r3 = sp + 3 * pow2_m;
+    const ComplexSlot<Traits>* IBDWT_RESTRICT r4 = sp + 4 * pow2_m;
+    ComplexSlot<Traits>* IBDWT_RESTRICT out0 = out_ptr;
+    ComplexSlot<Traits>* IBDWT_RESTRICT out1 = out_ptr + pow2_m;
+    ComplexSlot<Traits>* IBDWT_RESTRICT out2 = out_ptr + 2 * pow2_m;
+    ComplexSlot<Traits>* IBDWT_RESTRICT out3 = out_ptr + 3 * pow2_m;
+    ComplexSlot<Traits>* IBDWT_RESTRICT out4 = out_ptr + 4 * pow2_m;
+    constexpr int R1 = Step % 5;
+    constexpr int R2 = (2 * Step) % 5;
+    constexpr int R3 = (3 * Step) % 5;
+    constexpr int R4 = (4 * Step) % 5;
+    size_t t = 0;
+    for (; t + 4 < pow2_m; t += 5) {
+        radix5_norm_step<Traits, CheckErr, 0>(r0, r1, r2, r3, r4, col_offs[t + 0], neg_q, u1, s1, s2,
+                                              scales + (t + 0) * 10, inv_neg + (t + 0) * 10,
+                                              c0, c1, c2, c3, c4, err_re, err_im,
+                                              out0 + t + 0, out1 + t + 0, out2 + t + 0, out3 + t + 0, out4 + t + 0);
+        radix5_norm_step<Traits, CheckErr, R1>(r0, r1, r2, r3, r4, col_offs[t + 1], neg_q, u1, s1, s2,
+                                               scales + (t + 1) * 10, inv_neg + (t + 1) * 10,
+                                               c0, c1, c2, c3, c4, err_re, err_im,
+                                               out0 + t + 1, out1 + t + 1, out2 + t + 1, out3 + t + 1, out4 + t + 1);
+        radix5_norm_step<Traits, CheckErr, R2>(r0, r1, r2, r3, r4, col_offs[t + 2], neg_q, u1, s1, s2,
+                                               scales + (t + 2) * 10, inv_neg + (t + 2) * 10,
+                                               c0, c1, c2, c3, c4, err_re, err_im,
+                                               out0 + t + 2, out1 + t + 2, out2 + t + 2, out3 + t + 2, out4 + t + 2);
+        radix5_norm_step<Traits, CheckErr, R3>(r0, r1, r2, r3, r4, col_offs[t + 3], neg_q, u1, s1, s2,
+                                               scales + (t + 3) * 10, inv_neg + (t + 3) * 10,
+                                               c0, c1, c2, c3, c4, err_re, err_im,
+                                               out0 + t + 3, out1 + t + 3, out2 + t + 3, out3 + t + 3, out4 + t + 3);
+        radix5_norm_step<Traits, CheckErr, R4>(r0, r1, r2, r3, r4, col_offs[t + 4], neg_q, u1, s1, s2,
+                                               scales + (t + 4) * 10, inv_neg + (t + 4) * 10,
+                                               c0, c1, c2, c3, c4, err_re, err_im,
+                                               out0 + t + 4, out1 + t + 4, out2 + t + 4, out3 + t + 4, out4 + t + 4);
+    }
+    if constexpr (Step == 1) {
+        radix5_norm_step<Traits, CheckErr, 0>(r0, r1, r2, r3, r4, col_offs[t], neg_q, u1, s1, s2,
+                                              scales + t * 10, inv_neg + t * 10,
+                                              c0, c1, c2, c3, c4, err_re, err_im,
+                                              out0 + t, out1 + t, out2 + t, out3 + t, out4 + t);
+    } else if constexpr (Step == 3) {
+        radix5_norm_step<Traits, CheckErr, 0>(r0, r1, r2, r3, r4, col_offs[t + 0], neg_q, u1, s1, s2,
+                                              scales + (t + 0) * 10, inv_neg + (t + 0) * 10,
+                                              c0, c1, c2, c3, c4, err_re, err_im,
+                                              out0 + t + 0, out1 + t + 0, out2 + t + 0, out3 + t + 0, out4 + t + 0);
+        radix5_norm_step<Traits, CheckErr, R1>(r0, r1, r2, r3, r4, col_offs[t + 1], neg_q, u1, s1, s2,
+                                               scales + (t + 1) * 10, inv_neg + (t + 1) * 10,
+                                               c0, c1, c2, c3, c4, err_re, err_im,
+                                               out0 + t + 1, out1 + t + 1, out2 + t + 1, out3 + t + 1, out4 + t + 1);
+    } else if constexpr (Step == 2) {
+        radix5_norm_step<Traits, CheckErr, 0>(r0, r1, r2, r3, r4, col_offs[t + 0], neg_q, u1, s1, s2,
+                                              scales + (t + 0) * 10, inv_neg + (t + 0) * 10,
+                                              c0, c1, c2, c3, c4, err_re, err_im,
+                                              out0 + t + 0, out1 + t + 0, out2 + t + 0, out3 + t + 0, out4 + t + 0);
+        radix5_norm_step<Traits, CheckErr, R1>(r0, r1, r2, r3, r4, col_offs[t + 1], neg_q, u1, s1, s2,
+                                               scales + (t + 1) * 10, inv_neg + (t + 1) * 10,
+                                               c0, c1, c2, c3, c4, err_re, err_im,
+                                               out0 + t + 1, out1 + t + 1, out2 + t + 1, out3 + t + 1, out4 + t + 1);
+        radix5_norm_step<Traits, CheckErr, R2>(r0, r1, r2, r3, r4, col_offs[t + 2], neg_q, u1, s1, s2,
+                                               scales + (t + 2) * 10, inv_neg + (t + 2) * 10,
+                                               c0, c1, c2, c3, c4, err_re, err_im,
+                                               out0 + t + 2, out1 + t + 2, out2 + t + 2, out3 + t + 2, out4 + t + 2);
+    } else {
+        radix5_norm_step<Traits, CheckErr, 0>(r0, r1, r2, r3, r4, col_offs[t + 0], neg_q, u1, s1, s2,
+                                              scales + (t + 0) * 10, inv_neg + (t + 0) * 10,
+                                              c0, c1, c2, c3, c4, err_re, err_im,
+                                              out0 + t + 0, out1 + t + 0, out2 + t + 0, out3 + t + 0, out4 + t + 0);
+        radix5_norm_step<Traits, CheckErr, R1>(r0, r1, r2, r3, r4, col_offs[t + 1], neg_q, u1, s1, s2,
+                                               scales + (t + 1) * 10, inv_neg + (t + 1) * 10,
+                                               c0, c1, c2, c3, c4, err_re, err_im,
+                                               out0 + t + 1, out1 + t + 1, out2 + t + 1, out3 + t + 1, out4 + t + 1);
+        radix5_norm_step<Traits, CheckErr, R2>(r0, r1, r2, r3, r4, col_offs[t + 2], neg_q, u1, s1, s2,
+                                               scales + (t + 2) * 10, inv_neg + (t + 2) * 10,
+                                               c0, c1, c2, c3, c4, err_re, err_im,
+                                               out0 + t + 2, out1 + t + 2, out2 + t + 2, out3 + t + 2, out4 + t + 2);
+        radix5_norm_step<Traits, CheckErr, R3>(r0, r1, r2, r3, r4, col_offs[t + 3], neg_q, u1, s1, s2,
+                                               scales + (t + 3) * 10, inv_neg + (t + 3) * 10,
+                                               c0, c1, c2, c3, c4, err_re, err_im,
+                                               out0 + t + 3, out1 + t + 3, out2 + t + 3, out3 + t + 3, out4 + t + 3);
+    }
+    out_carries[0] = c0;
+    out_carries[1] = c1;
+    out_carries[2] = c2;
+    out_carries[3] = c3;
+    out_carries[4] = c4;
+    out_err_re = err_re;
+    out_err_im = err_im;
+}
+
 template <class Traits>
 IBDWT_FORCEINLINE typename Traits::Vec bnd_step_inline(const DevicePlan<Traits>& plan,
                                                        size_t band, typename Traits::Vec carry,
@@ -985,17 +1526,16 @@ IBDWT_NOINLINE bool inverse_and_normalize(const DevicePlan<Traits>& plan,
     const auto& s = *plan.scalar;
     const size_t pow2_m = plan.shape.pow2_m;
     const size_t half = plan.shape.half;
-    const size_t pairs = half / 4;
     const DoublePair* IBDWT_RESTRICT inv_neg = s.norm_inv_neg.data();
 
-    ComplexSlot<Traits>* IBDWT_RESTRICT out0 = out_ptr;
-    ComplexSlot<Traits>* IBDWT_RESTRICT out1 = out_ptr + pairs;
-    ComplexSlot<Traits>* IBDWT_RESTRICT out2 = out_ptr + 2 * pairs;
-    ComplexSlot<Traits>* IBDWT_RESTRICT out3 = out_ptr + 3 * pairs;
-
-    typename Traits::Vec c0, c1, c2, c3, err_re, err_im;
-
     if constexpr (OddM == 1) {
+        const size_t pairs = half / 4;
+        ComplexSlot<Traits>* IBDWT_RESTRICT out0 = out_ptr;
+        ComplexSlot<Traits>* IBDWT_RESTRICT out1 = out_ptr + pairs;
+        ComplexSlot<Traits>* IBDWT_RESTRICT out2 = out_ptr + 2 * pairs;
+        ComplexSlot<Traits>* IBDWT_RESTRICT out3 = out_ptr + 3 * pairs;
+        typename Traits::Vec c0, c1, c2, c3, err_re, err_im;
+
         if (pow2_m >= 32) {
             const size_t q = pow2_m >> 2;
             const Radix4Twiddle* IBDWT_RESTRICT twp = nullptr;
@@ -1073,8 +1613,36 @@ IBDWT_NOINLINE bool inverse_and_normalize(const DevicePlan<Traits>& plan,
                                                   inv_neg + base_off + 6, c3, err_re, err_im, out3 + pair);
             }
         }
-    } else {
-        static_assert(OddM == 3, "Only OddM in {1, 3} is instantiated");
+
+        const auto zero = Traits::zero();
+        const auto carry_sum = Traits::add(Traits::add(c0, c1), Traits::add(c2, c3));
+        if constexpr (CheckErr) {
+            const auto err_vec = Traits::vmax(err_re, err_im);
+            const auto limit = Traits::splat(0.25);
+            if (!Traits::all_lt_and_finite(err_vec, limit, carry_sum)) {
+                *err_out = extract_roundoff_error<Traits>(err_vec, carry_sum);
+                return false;
+            }
+            max_roundoff = Traits::vmax(max_roundoff, err_vec);
+        } else {
+            if (!Traits::all_finite(carry_sum)) {
+                *err_out = std::numeric_limits<double>::infinity();
+                return false;
+            }
+        }
+
+        const auto r0 = bnd_step_inline(plan, 0, c0, out1);
+        const auto r1 = bnd_step_inline(plan, 1, c1, out2);
+        const auto r2 = bnd_step_inline(plan, 2, c2, out3);
+        const auto r3 = bnd_step_inline(plan, 3, c3, out0);
+        const auto rem_abs = Traits::add(Traits::add(Traits::abs(r0), Traits::abs(r1)),
+                                         Traits::add(Traits::abs(r2), Traits::abs(r3)));
+        if (!Traits::all_eq(rem_abs, zero)) {
+            const typename Traits::Vec rem[4] = {r0, r1, r2, r3};
+            return repair_bands_slow<Traits>(plan, out_ptr, rem, 4, err_out);
+        }
+        return true;
+    } else if constexpr (OddM == 3) {
         if (pow2_m == 16) {
             for (size_t r = 0; r < 3; ++r) fft16<Traits, true>(sp + r * 16);
         } else if (pow2_m == 32) {
@@ -1092,63 +1660,409 @@ IBDWT_NOINLINE bool inverse_and_normalize(const DevicePlan<Traits>& plan,
         } else {
             for (size_t r = 0; r < 3; ++r) fft_pow2_rec<Traits, true>(sp + r * pow2_m, pow2_m, 0, s);
         }
+
+        // Single-pass fused radix-3 + 3-band sequential carry normalization.
         const auto zero_v = Traits::zero();
-        c0 = zero_v; c1 = zero_v; c2 = zero_v; c3 = zero_v;
-        err_re = zero_v; err_im = zero_v;
         const auto neg_half = Traits::splat(-0.5);
         const auto s3_2 = Traits::splat(kSqrt3_2);
-        const uint32_t* IBDWT_RESTRICT offs = plan.col_input_off.data();
+        auto c0 = zero_v;
+        auto c1 = zero_v;
+        auto c2 = zero_v;
+        auto err_re = zero_v;
+        auto err_im = zero_v;
+
+        const uint32_t* IBDWT_RESTRICT col_offs = plan.col_inv_odd_off.data();
+        const ComplexSlot<Traits>* IBDWT_RESTRICT r0 = sp;
         const ComplexSlot<Traits>* IBDWT_RESTRICT r1 = sp + pow2_m;
         const ComplexSlot<Traits>* IBDWT_RESTRICT r2 = sp + 2 * pow2_m;
-        for (size_t col = 0; col < pow2_m; ++col) {
-            ComplexV<Traits> y0, y1, y2;
-            radix3<Traits, true>(load_cv(sp + col), load_cv(r1 + col), load_cv(r2 + col),
-                                 neg_half, s3_2, y0, y1, y2);
-            const size_t base = col * 3;
-            store_off(out_ptr, offs[base], y0);
-            store_off(out_ptr, offs[base + 1], y1);
-            store_off(out_ptr, offs[base + 2], y2);
-        }
-        for (size_t pair = 0; pair < pairs; ++pair) {
-            const size_t base_off = pair * 8;
-            norm_val_inline<Traits, CheckErr>(load_cv(out0 + pair), scales + base_off,
-                                              inv_neg + base_off, c0, err_re, err_im, out0 + pair);
-            norm_val_inline<Traits, CheckErr>(load_cv(out1 + pair), scales + base_off + 2,
-                                              inv_neg + base_off + 2, c1, err_re, err_im, out1 + pair);
-            norm_val_inline<Traits, CheckErr>(load_cv(out2 + pair), scales + base_off + 4,
-                                              inv_neg + base_off + 4, c2, err_re, err_im, out2 + pair);
-            norm_val_inline<Traits, CheckErr>(load_cv(out3 + pair), scales + base_off + 6,
-                                              inv_neg + base_off + 6, c3, err_re, err_im, out3 + pair);
-        }
-    }
+        ComplexSlot<Traits>* IBDWT_RESTRICT out0 = out_ptr;
+        ComplexSlot<Traits>* IBDWT_RESTRICT out1 = out_ptr + pow2_m;
+        ComplexSlot<Traits>* IBDWT_RESTRICT out2 = out_ptr + 2 * pow2_m;
 
-    const auto zero = Traits::zero();
-    const auto carry_sum = Traits::add(Traits::add(c0, c1), Traits::add(c2, c3));
-    if constexpr (CheckErr) {
-        const auto err_vec = Traits::vmax(err_re, err_im);
-        const auto limit = Traits::splat(0.25);
-        if (!Traits::all_lt_and_finite(err_vec, limit, carry_sum)) {
-            *err_out = extract_roundoff_error<Traits>(err_vec, carry_sum);
-            return false;
+        if ((pow2_m % 3) == 1) {
+            size_t t = 0;
+            for (; t + 2 < pow2_m; t += 3) {
+                radix3_norm_step<Traits, CheckErr, 0>(r0, r1, r2, col_offs[t + 0], neg_half, s3_2,
+                                                      scales + (t + 0) * 6, inv_neg + (t + 0) * 6,
+                                                      c0, c1, c2, err_re, err_im,
+                                                      out0 + t + 0, out1 + t + 0, out2 + t + 0);
+                radix3_norm_step<Traits, CheckErr, 2>(r0, r1, r2, col_offs[t + 1], neg_half, s3_2,
+                                                      scales + (t + 1) * 6, inv_neg + (t + 1) * 6,
+                                                      c0, c1, c2, err_re, err_im,
+                                                      out0 + t + 1, out1 + t + 1, out2 + t + 1);
+                radix3_norm_step<Traits, CheckErr, 1>(r0, r1, r2, col_offs[t + 2], neg_half, s3_2,
+                                                      scales + (t + 2) * 6, inv_neg + (t + 2) * 6,
+                                                      c0, c1, c2, err_re, err_im,
+                                                      out0 + t + 2, out1 + t + 2, out2 + t + 2);
+            }
+            // pow2_m % 3 == 1 leaves exactly 1 tail element (rot == 0).
+            radix3_norm_step<Traits, CheckErr, 0>(r0, r1, r2, col_offs[t], neg_half, s3_2,
+                                                  scales + t * 6, inv_neg + t * 6,
+                                                  c0, c1, c2, err_re, err_im,
+                                                  out0 + t, out1 + t, out2 + t);
+        } else {
+            size_t t = 0;
+            for (; t + 2 < pow2_m; t += 3) {
+                radix3_norm_step<Traits, CheckErr, 0>(r0, r1, r2, col_offs[t + 0], neg_half, s3_2,
+                                                      scales + (t + 0) * 6, inv_neg + (t + 0) * 6,
+                                                      c0, c1, c2, err_re, err_im,
+                                                      out0 + t + 0, out1 + t + 0, out2 + t + 0);
+                radix3_norm_step<Traits, CheckErr, 1>(r0, r1, r2, col_offs[t + 1], neg_half, s3_2,
+                                                      scales + (t + 1) * 6, inv_neg + (t + 1) * 6,
+                                                      c0, c1, c2, err_re, err_im,
+                                                      out0 + t + 1, out1 + t + 1, out2 + t + 1);
+                radix3_norm_step<Traits, CheckErr, 2>(r0, r1, r2, col_offs[t + 2], neg_half, s3_2,
+                                                      scales + (t + 2) * 6, inv_neg + (t + 2) * 6,
+                                                      c0, c1, c2, err_re, err_im,
+                                                      out0 + t + 2, out1 + t + 2, out2 + t + 2);
+            }
+            // pow2_m % 3 == 2 leaves exactly 2 tail elements (rot == 0, rot == 1).
+            radix3_norm_step<Traits, CheckErr, 0>(r0, r1, r2, col_offs[t + 0], neg_half, s3_2,
+                                                  scales + (t + 0) * 6, inv_neg + (t + 0) * 6,
+                                                  c0, c1, c2, err_re, err_im,
+                                                  out0 + t + 0, out1 + t + 0, out2 + t + 0);
+            radix3_norm_step<Traits, CheckErr, 1>(r0, r1, r2, col_offs[t + 1], neg_half, s3_2,
+                                                  scales + (t + 1) * 6, inv_neg + (t + 1) * 6,
+                                                  c0, c1, c2, err_re, err_im,
+                                                  out0 + t + 1, out1 + t + 1, out2 + t + 1);
         }
-        max_roundoff = Traits::vmax(max_roundoff, err_vec);
+
+        const auto carry_sum = Traits::add(Traits::add(c0, c1), c2);
+        if constexpr (CheckErr) {
+            const auto err_vec = Traits::vmax(err_re, err_im);
+            const auto limit = Traits::splat(0.25);
+            if (!Traits::all_lt_and_finite(err_vec, limit, carry_sum)) {
+                *err_out = extract_roundoff_error<Traits>(err_vec, carry_sum);
+                return false;
+            }
+            max_roundoff = Traits::vmax(max_roundoff, err_vec);
+        } else {
+            if (!Traits::all_finite(carry_sum)) {
+                *err_out = std::numeric_limits<double>::infinity();
+                return false;
+            }
+        }
+
+        const auto rem0 = bnd_step_inline(plan, 0, c0, out1);
+        const auto rem1 = bnd_step_inline(plan, 1, c1, out2);
+        const auto rem2 = bnd_step_inline(plan, 2, c2, out0);
+        const auto rem_abs = Traits::add(Traits::add(Traits::abs(rem0), Traits::abs(rem1)),
+                                         Traits::abs(rem2));
+        if (!Traits::all_eq(rem_abs, zero_v)) {
+            const typename Traits::Vec rem[3] = {rem0, rem1, rem2};
+            return repair_bands_slow<Traits>(plan, out_ptr, rem, 3, err_out);
+        }
+        return true;
+    } else if constexpr (OddM == 5) {
+        if (pow2_m == 16) {
+            for (size_t r = 0; r < 5; ++r) fft16<Traits, true>(sp + r * 16);
+        } else if (pow2_m == 32) {
+            for (size_t r = 0; r < 5; ++r) fft32<Traits, true>(sp + r * 32, s.tw_r4_32.data());
+        } else if (pow2_m == 64) {
+            const auto& tw = s.tw_r4_stages[0];
+            for (size_t r = 0; r < 5; ++r) {
+                ComplexSlot<Traits>* row = sp + r * 64;
+                fft16<Traits, true>(row);
+                fft16<Traits, true>(row + 16);
+                fft16<Traits, true>(row + 32);
+                fft16<Traits, true>(row + 48);
+                radix4_stage_inline<Traits, true>(row, tw.data(), 16);
+            }
+        } else {
+            for (size_t r = 0; r < 5; ++r) fft_pow2_rec<Traits, true>(sp + r * pow2_m, pow2_m, 0, s);
+        }
+
+        // Single-pass fused Winograd radix-5 + 5-band sequential carry normalization.
+        const auto zero_v = Traits::zero();
+        typename Traits::Vec carries[5];
+        typename Traits::Vec err_re = zero_v;
+        typename Traits::Vec err_im = zero_v;
+
+        const uint32_t* IBDWT_RESTRICT col_offs = plan.col_inv_odd_off.data();
+        const size_t rem5 = pow2_m % 5;
+        if (rem5 == 1) {
+            radix5_norm_loop<Traits, CheckErr, 1>(pow2_m, sp, col_offs, scales, inv_neg, out_ptr,
+                                                  carries, err_re, err_im);
+        } else if (rem5 == 2) {
+            radix5_norm_loop<Traits, CheckErr, 3>(pow2_m, sp, col_offs, scales, inv_neg, out_ptr,
+                                                  carries, err_re, err_im);
+        } else if (rem5 == 3) {
+            radix5_norm_loop<Traits, CheckErr, 2>(pow2_m, sp, col_offs, scales, inv_neg, out_ptr,
+                                                  carries, err_re, err_im);
+        } else {
+            radix5_norm_loop<Traits, CheckErr, 4>(pow2_m, sp, col_offs, scales, inv_neg, out_ptr,
+                                                  carries, err_re, err_im);
+        }
+
+        const auto carry_sum = Traits::add(
+            Traits::add(Traits::add(carries[0], carries[1]), Traits::add(carries[2], carries[3])),
+            carries[4]);
+        if constexpr (CheckErr) {
+            const auto err_vec = Traits::vmax(err_re, err_im);
+            const auto limit = Traits::splat(0.25);
+            if (!Traits::all_lt_and_finite(err_vec, limit, carry_sum)) {
+                *err_out = extract_roundoff_error<Traits>(err_vec, carry_sum);
+                return false;
+            }
+            max_roundoff = Traits::vmax(max_roundoff, err_vec);
+        } else {
+            if (!Traits::all_finite(carry_sum)) {
+                *err_out = std::numeric_limits<double>::infinity();
+                return false;
+            }
+        }
+
+        const auto rem0 = bnd_step_inline(plan, 0, carries[0], out_ptr + pow2_m);
+        const auto rem1 = bnd_step_inline(plan, 1, carries[1], out_ptr + 2 * pow2_m);
+        const auto rem2 = bnd_step_inline(plan, 2, carries[2], out_ptr + 3 * pow2_m);
+        const auto rem3 = bnd_step_inline(plan, 3, carries[3], out_ptr + 4 * pow2_m);
+        const auto rem4 = bnd_step_inline(plan, 4, carries[4], out_ptr);
+        const auto rem_abs = Traits::add(
+            Traits::add(Traits::add(Traits::abs(rem0), Traits::abs(rem1)),
+                        Traits::add(Traits::abs(rem2), Traits::abs(rem3))),
+            Traits::abs(rem4));
+        if (!Traits::all_eq(rem_abs, zero_v)) {
+            const typename Traits::Vec rem[5] = {rem0, rem1, rem2, rem3, rem4};
+            return repair_bands_slow<Traits>(plan, out_ptr, rem, 5, err_out);
+        }
+        return true;
+    } else if constexpr (OddM == 7) {
+        if (pow2_m == 16) {
+            for (size_t r = 0; r < 7; ++r) fft16<Traits, true>(sp + r * 16);
+        } else if (pow2_m == 32) {
+            for (size_t r = 0; r < 7; ++r) fft32<Traits, true>(sp + r * 32, s.tw_r4_32.data());
+        } else if (pow2_m == 64) {
+            const auto& tw = s.tw_r4_stages[0];
+            for (size_t r = 0; r < 7; ++r) {
+                ComplexSlot<Traits>* row = sp + r * 64;
+                fft16<Traits, true>(row);
+                fft16<Traits, true>(row + 16);
+                fft16<Traits, true>(row + 32);
+                fft16<Traits, true>(row + 48);
+                radix4_stage_inline<Traits, true>(row, tw.data(), 16);
+            }
+        } else {
+            for (size_t r = 0; r < 7; ++r) fft_pow2_rec<Traits, true>(sp + r * pow2_m, pow2_m, 0, s);
+        }
+
+        // Single-pass fused radix-7 + 7-band sequential carry normalization.
+        const auto zero_v = Traits::zero();
+        const auto c1 = Traits::splat(kCos2Pi_7);
+        const auto c2 = Traits::splat(kCos4Pi_7);
+        const auto c3 = Traits::splat(kCos6Pi_7);
+        const auto s1 = Traits::splat(kSin2Pi_7);
+        const auto s2 = Traits::splat(kSin4Pi_7);
+        const auto s3 = Traits::splat(kSin6Pi_7);
+        auto k0 = zero_v, k1 = zero_v, k2 = zero_v, k3 = zero_v;
+        auto k4 = zero_v, k5 = zero_v, k6 = zero_v;
+        auto err_re = zero_v;
+        auto err_im = zero_v;
+
+        static constexpr uint8_t kInvPow2Mod7[7] = {0, 1, 4, 5, 2, 3, 6};
+        const size_t rot_step = kInvPow2Mod7[pow2_m % 7];
+        const uint32_t* IBDWT_RESTRICT col_offs = plan.col_inv_odd_off.data();
+        alignas(64) ComplexSlot<Traits> ybuf[7];
+
+        size_t rot = 0;
+        for (size_t t = 0; t < pow2_m; ++t) {
+            const size_t col_off = col_offs[t];
+            ComplexV<Traits> y0, y1, y2, y3, y4, y5, y6;
+            radix7<Traits, true>(load_off(sp + 0 * pow2_m, col_off),
+                                 load_off(sp + 1 * pow2_m, col_off),
+                                 load_off(sp + 2 * pow2_m, col_off),
+                                 load_off(sp + 3 * pow2_m, col_off),
+                                 load_off(sp + 4 * pow2_m, col_off),
+                                 load_off(sp + 5 * pow2_m, col_off),
+                                 load_off(sp + 6 * pow2_m, col_off),
+                                 c1, c2, c3, s1, s2, s3,
+                                 y0, y1, y2, y3, y4, y5, y6);
+            store_cv(ybuf + 0, y0);
+            store_cv(ybuf + 1, y1);
+            store_cv(ybuf + 2, y2);
+            store_cv(ybuf + 3, y3);
+            store_cv(ybuf + 4, y4);
+            store_cv(ybuf + 5, y5);
+            store_cv(ybuf + 6, y6);
+
+            const double* sc = scales + t * 14;
+            const DoublePair* in_p = inv_neg + t * 14;
+            size_t idx = rot;
+            auto step_band = [&](size_t band, typename Traits::Vec& carry) {
+                norm_val_inline<Traits, CheckErr>(load_cv(ybuf + idx), sc + band * 2, in_p + band * 2,
+                                                  carry, err_re, err_im, out_ptr + band * pow2_m + t);
+                if (++idx == 7) idx = 0;
+            };
+            step_band(0, k0);
+            step_band(1, k1);
+            step_band(2, k2);
+            step_band(3, k3);
+            step_band(4, k4);
+            step_band(5, k5);
+            step_band(6, k6);
+
+            rot += rot_step;
+            if (rot >= 7) rot -= 7;
+        }
+
+        const auto carry_sum = Traits::add(
+            Traits::add(Traits::add(k0, k1), Traits::add(k2, k3)),
+            Traits::add(Traits::add(k4, k5), k6));
+        if constexpr (CheckErr) {
+            const auto err_vec = Traits::vmax(err_re, err_im);
+            const auto limit = Traits::splat(0.25);
+            if (!Traits::all_lt_and_finite(err_vec, limit, carry_sum)) {
+                *err_out = extract_roundoff_error<Traits>(err_vec, carry_sum);
+                return false;
+            }
+            max_roundoff = Traits::vmax(max_roundoff, err_vec);
+        } else {
+            if (!Traits::all_finite(carry_sum)) {
+                *err_out = std::numeric_limits<double>::infinity();
+                return false;
+            }
+        }
+
+        const typename Traits::Vec rem[7] = {
+            bnd_step_inline(plan, 0, k0, out_ptr + 1 * pow2_m),
+            bnd_step_inline(plan, 1, k1, out_ptr + 2 * pow2_m),
+            bnd_step_inline(plan, 2, k2, out_ptr + 3 * pow2_m),
+            bnd_step_inline(plan, 3, k3, out_ptr + 4 * pow2_m),
+            bnd_step_inline(plan, 4, k4, out_ptr + 5 * pow2_m),
+            bnd_step_inline(plan, 5, k5, out_ptr + 6 * pow2_m),
+            bnd_step_inline(plan, 6, k6, out_ptr),
+        };
+        auto rem_abs = Traits::abs(rem[0]);
+        for (size_t b = 1; b < 7; ++b) rem_abs = Traits::add(rem_abs, Traits::abs(rem[b]));
+        if (!Traits::all_eq(rem_abs, zero_v)) {
+            return repair_bands_slow<Traits>(plan, out_ptr, rem, 7, err_out);
+        }
+        return true;
     } else {
-        if (!Traits::all_finite(carry_sum)) {
-            *err_out = std::numeric_limits<double>::infinity();
-            return false;
+        static_assert(OddM == 9, "Only OddM in {1, 3, 5, 7, 9} is instantiated");
+        if (pow2_m == 16) {
+            for (size_t r = 0; r < 9; ++r) fft16<Traits, true>(sp + r * 16);
+        } else if (pow2_m == 32) {
+            for (size_t r = 0; r < 9; ++r) fft32<Traits, true>(sp + r * 32, s.tw_r4_32.data());
+        } else if (pow2_m == 64) {
+            const auto& tw = s.tw_r4_stages[0];
+            for (size_t r = 0; r < 9; ++r) {
+                ComplexSlot<Traits>* row = sp + r * 64;
+                fft16<Traits, true>(row);
+                fft16<Traits, true>(row + 16);
+                fft16<Traits, true>(row + 32);
+                fft16<Traits, true>(row + 48);
+                radix4_stage_inline<Traits, true>(row, tw.data(), 16);
+            }
+        } else {
+            for (size_t r = 0; r < 9; ++r) fft_pow2_rec<Traits, true>(sp + r * pow2_m, pow2_m, 0, s);
         }
-    }
 
-    const auto r0 = bnd_step_inline(plan, 0, c0, out1);
-    const auto r1 = bnd_step_inline(plan, 1, c1, out2);
-    const auto r2 = bnd_step_inline(plan, 2, c2, out3);
-    const auto r3 = bnd_step_inline(plan, 3, c3, out0);
-    const auto rem_abs = Traits::add(Traits::add(Traits::abs(r0), Traits::abs(r1)),
-                                     Traits::add(Traits::abs(r2), Traits::abs(r3)));
-    if (!Traits::all_eq(rem_abs, zero)) {
-        return repair_bands_slow<Traits>(plan, out_ptr, r0, r1, r2, r3, err_out);
+        // Single-pass fused 3x3 radix-9 + 9-band sequential carry normalization.
+        const auto zero_v = Traits::zero();
+        const auto neg_half = Traits::splat(-0.5);
+        const auto s3_2 = Traits::splat(kSqrt3_2);
+        auto c0 = zero_v, c1 = zero_v, c2 = zero_v;
+        auto c3 = zero_v, c4 = zero_v, c5 = zero_v;
+        auto c6 = zero_v, c7 = zero_v, c8 = zero_v;
+        auto err_re = zero_v;
+        auto err_im = zero_v;
+
+        static constexpr uint8_t kInvPow2Mod9[9] = {0, 1, 5, 0, 7, 2, 0, 4, 8};
+        const size_t rot_step = kInvPow2Mod9[pow2_m % 9];
+        const uint32_t* IBDWT_RESTRICT col_offs = plan.col_inv_odd_off.data();
+        alignas(64) ComplexSlot<Traits> ybuf[9];
+
+        size_t rot = 0;
+        for (size_t t = 0; t < pow2_m; ++t) {
+            const size_t col_off = col_offs[t];
+            ComplexV<Traits> a0, a1, a2, b0, b1, b2, d0, d1, d2;
+            radix3<Traits, true>(load_off(sp + 0 * pow2_m, col_off),
+                                 load_off(sp + 3 * pow2_m, col_off),
+                                 load_off(sp + 6 * pow2_m, col_off),
+                                 neg_half, s3_2, a0, a1, a2);
+            radix3<Traits, true>(load_off(sp + 1 * pow2_m, col_off),
+                                 load_off(sp + 4 * pow2_m, col_off),
+                                 load_off(sp + 7 * pow2_m, col_off),
+                                 neg_half, s3_2, b0, b1, b2);
+            radix3<Traits, true>(load_off(sp + 2 * pow2_m, col_off),
+                                 load_off(sp + 5 * pow2_m, col_off),
+                                 load_off(sp + 8 * pow2_m, col_off),
+                                 neg_half, s3_2, d0, d1, d2);
+            ComplexV<Traits> y0, y3, y6, y1, y4, y7, y2, y5, y8;
+            radix3<Traits, true>(a0, b0, d0, neg_half, s3_2, y0, y3, y6);
+            store_cv(ybuf + 0, y0);
+            store_cv(ybuf + 3, y3);
+            store_cv(ybuf + 6, y6);
+            radix3<Traits, true>(a1, b1.template mul_tw<true>(kW9_1),
+                                 d1.template mul_tw<true>(kW9_2), neg_half, s3_2, y1, y4, y7);
+            store_cv(ybuf + 1, y1);
+            store_cv(ybuf + 4, y4);
+            store_cv(ybuf + 7, y7);
+            radix3<Traits, true>(a2, b2.template mul_tw<true>(kW9_2),
+                                 d2.template mul_tw<true>(kW9_4), neg_half, s3_2, y2, y5, y8);
+            store_cv(ybuf + 2, y2);
+            store_cv(ybuf + 5, y5);
+            store_cv(ybuf + 8, y8);
+
+            const double* sc = scales + t * 18;
+            const DoublePair* in_p = inv_neg + t * 18;
+            size_t idx = rot;
+            auto step_band = [&](size_t band, typename Traits::Vec& carry) {
+                norm_val_inline<Traits, CheckErr>(load_cv(ybuf + idx), sc + band * 2, in_p + band * 2,
+                                                  carry, err_re, err_im, out_ptr + band * pow2_m + t);
+                if (++idx == 9) idx = 0;
+            };
+            step_band(0, c0);
+            step_band(1, c1);
+            step_band(2, c2);
+            step_band(3, c3);
+            step_band(4, c4);
+            step_band(5, c5);
+            step_band(6, c6);
+            step_band(7, c7);
+            step_band(8, c8);
+
+            rot += rot_step;
+            if (rot >= 9) rot -= 9;
+        }
+
+        const auto carry_sum = Traits::add(
+            Traits::add(Traits::add(Traits::add(c0, c1), Traits::add(c2, c3)),
+                        Traits::add(Traits::add(c4, c5), Traits::add(c6, c7))),
+            c8);
+        if constexpr (CheckErr) {
+            const auto err_vec = Traits::vmax(err_re, err_im);
+            const auto limit = Traits::splat(0.25);
+            if (!Traits::all_lt_and_finite(err_vec, limit, carry_sum)) {
+                *err_out = extract_roundoff_error<Traits>(err_vec, carry_sum);
+                return false;
+            }
+            max_roundoff = Traits::vmax(max_roundoff, err_vec);
+        } else {
+            if (!Traits::all_finite(carry_sum)) {
+                *err_out = std::numeric_limits<double>::infinity();
+                return false;
+            }
+        }
+
+        const typename Traits::Vec rem[9] = {
+            bnd_step_inline(plan, 0, c0, out_ptr + 1 * pow2_m),
+            bnd_step_inline(plan, 1, c1, out_ptr + 2 * pow2_m),
+            bnd_step_inline(plan, 2, c2, out_ptr + 3 * pow2_m),
+            bnd_step_inline(plan, 3, c3, out_ptr + 4 * pow2_m),
+            bnd_step_inline(plan, 4, c4, out_ptr + 5 * pow2_m),
+            bnd_step_inline(plan, 5, c5, out_ptr + 6 * pow2_m),
+            bnd_step_inline(plan, 6, c6, out_ptr + 7 * pow2_m),
+            bnd_step_inline(plan, 7, c7, out_ptr + 8 * pow2_m),
+            bnd_step_inline(plan, 8, c8, out_ptr),
+        };
+        auto rem_abs = Traits::abs(rem[0]);
+        for (size_t b = 1; b < 9; ++b) rem_abs = Traits::add(rem_abs, Traits::abs(rem[b]));
+        if (!Traits::all_eq(rem_abs, zero_v)) {
+            return repair_bands_slow<Traits>(plan, out_ptr, rem, 9, err_out);
+        }
+        return true;
     }
-    return true;
 }
 
 // ============================================================================
@@ -1244,15 +2158,15 @@ IBDWT_NOINLINE void prepared_product_into(const DevicePlan<Traits>& plan,
 }
 
 template <class Traits>
-IBDWT_NOINLINE void combine_squares_and_xy(const DevicePlan<Traits>& plan,
-                                           const ComplexSlot<Traits>* IBDWT_RESTRICT spec_x,
-                                           const ComplexSlot<Traits>* IBDWT_RESTRICT spec_y,
-                                           ComplexSlot<Traits>* IBDWT_RESTRICT sp,
-                                           ComplexSlot<Traits>* IBDWT_RESTRICT dp,
-                                           ComplexSlot<Traits>* IBDWT_RESTRICT xyp) noexcept {
+IBDWT_NOINLINE void combine_squares_and_xy_raw(const DevicePlan<Traits>& plan,
+                                               const ComplexSlot<Traits>* IBDWT_RESTRICT raw_x,
+                                               const ComplexSlot<Traits>* IBDWT_RESTRICT raw_y,
+                                               ComplexSlot<Traits>* IBDWT_RESTRICT sp,
+                                               ComplexSlot<Traits>* IBDWT_RESTRICT dp,
+                                               ComplexSlot<Traits>* IBDWT_RESTRICT xyp) noexcept {
     const auto four = Traits::splat(4.0);
-    const auto x0 = load_cv(spec_x + 0);
-    const auto y0 = load_cv(spec_y + 0);
+    const auto x0 = load_cv(raw_x + 0);
+    const auto y0 = load_cv(raw_y + 0);
     const auto x2_dc = real_product(x0, x0, four);
     const auto y2_dc = real_product(y0, y0, four);
     const auto xy_dc = real_product(x0, y0, four);
@@ -1263,15 +2177,19 @@ IBDWT_NOINLINE void combine_squares_and_xy(const DevicePlan<Traits>& plan,
     const size_t pair_count = plan.bin_offs.size();
     const auto* IBDWT_RESTRICT offs = plan.bin_offs.data();
     const auto* IBDWT_RESTRICT tws = plan.scalar->bin_tws.data();
-    const ComplexSlot<Traits>* IBDWT_RESTRICT xp = spec_x + 2;
-    const ComplexSlot<Traits>* IBDWT_RESTRICT yp = spec_y + 2;
     for (size_t slot = 0; slot < pair_count; ++slot) {
-        const auto x_s = load_cv(xp + 0);
-        const auto x_d = load_cv(xp + 1);
-        xp += 2;
-        const auto y_s = load_cv(yp + 0);
-        const auto y_d = load_cv(yp + 1);
-        yp += 2;
+        const size_t lo_off = offs[slot][0];
+        const size_t hi_off = offs[slot][1];
+        const auto xl = load_off(raw_x, lo_off);
+        const auto xr = load_off(raw_x, hi_off);
+        const ComplexV<Traits> x_s{Traits::add(xl.re, xr.re), Traits::sub(xl.im, xr.im)};
+        const ComplexV<Traits> x_d{Traits::sub(xl.re, xr.re), Traits::add(xl.im, xr.im)};
+
+        const auto yl = load_off(raw_y, lo_off);
+        const auto yr = load_off(raw_y, hi_off);
+        const ComplexV<Traits> y_s{Traits::add(yl.re, yr.re), Traits::sub(yl.im, yr.im)};
+        const ComplexV<Traits> y_d{Traits::sub(yl.re, yr.re), Traits::add(yl.im, yr.im)};
+
         const double tw_re = tws[slot].first;
         const double tw_im = tws[slot].second;
 
@@ -1290,8 +2208,6 @@ IBDWT_NOINLINE void combine_squares_and_xy(const DevicePlan<Traits>& plan,
         emit_folded(fy.add(fx), hy.add(hx), s_lo, s_hi);
         emit_folded(fy.sub(fx), hy.sub(hx), d_lo, d_hi);
         emit_folded(fxy, hxy, xy_lo, xy_hi);
-        const size_t lo_off = offs[slot][0];
-        const size_t hi_off = offs[slot][1];
         store_off(sp, lo_off, s_lo);
         store_off(sp, hi_off, s_hi);
         store_off(dp, lo_off, d_lo);
@@ -1300,27 +2216,27 @@ IBDWT_NOINLINE void combine_squares_and_xy(const DevicePlan<Traits>& plan,
         store_off(xyp, hi_off, xy_hi);
     }
 
-    const auto x_m = load_cv(spec_x + 1);
-    const auto y_m = load_cv(spec_y + 1);
+    const size_t mid = plan.scalar->mid_idx;
+    const auto x_m = load_cv(raw_x + mid);
+    const auto y_m = load_cv(raw_y + mid);
     const auto x2_mid = x_m.square().scale(four);
     const auto y2_mid = y_m.square().scale(four);
     const auto xy_mid = x_m.mul(y_m).scale(four);
-    const size_t mid = plan.scalar->mid_idx;
     store_cv(sp + mid, y2_mid.add(x2_mid));
     store_cv(dp + mid, y2_mid.sub(x2_mid));
     store_cv(xyp + mid, xy_mid);
 }
 
 template <class Traits, bool IsNeg>
-IBDWT_NOINLINE void combine_madd_eh(const DevicePlan<Traits>& plan,
-                                    const ComplexSlot<Traits>* IBDWT_RESTRICT spec_x,
-                                    const ComplexSlot<Traits>* IBDWT_RESTRICT spec_y,
-                                    const ComplexSlot<Traits>* IBDWT_RESTRICT entry,
-                                    ComplexSlot<Traits>* IBDWT_RESTRICT ep,
-                                    ComplexSlot<Traits>* IBDWT_RESTRICT hp) noexcept {
+IBDWT_NOINLINE void combine_madd_eh_raw(const DevicePlan<Traits>& plan,
+                                        const ComplexSlot<Traits>* IBDWT_RESTRICT raw_x,
+                                        const ComplexSlot<Traits>* IBDWT_RESTRICT raw_y,
+                                        const ComplexSlot<Traits>* IBDWT_RESTRICT entry,
+                                        ComplexSlot<Traits>* IBDWT_RESTRICT ep,
+                                        ComplexSlot<Traits>* IBDWT_RESTRICT hp) noexcept {
     const auto four = Traits::splat(4.0);
-    const auto sx_dc = load_cv(spec_x + 0);
-    const auto sy_dc = load_cv(spec_y + 0);
+    const auto sx_dc = load_cv(raw_x + 0);
+    const auto sy_dc = load_cv(raw_y + 0);
     const auto ex_dc = load_cv(entry + 0);
     const auto ey_dc = load_cv(entry + 1);
     const auto p_xy = real_product(sx_dc, ey_dc, four);
@@ -1338,23 +2254,25 @@ IBDWT_NOINLINE void combine_madd_eh(const DevicePlan<Traits>& plan,
     const size_t pair_count = plan.bin_offs.size();
     const auto* IBDWT_RESTRICT offs = plan.bin_offs.data();
     const auto* IBDWT_RESTRICT tws = plan.scalar->bin_tws.data();
-    const ComplexSlot<Traits>* IBDWT_RESTRICT xp = spec_x + 2;
-    const ComplexSlot<Traits>* IBDWT_RESTRICT yp = spec_y + 2;
     const ComplexSlot<Traits>* IBDWT_RESTRICT qp = entry + 4;
     for (size_t slot = 0; slot < pair_count; ++slot) {
-        const auto x0 = load_cv(xp + 0);
-        const auto x1 = load_cv(xp + 1);
-        const auto y0 = load_cv(yp + 0);
-        const auto y1 = load_cv(yp + 1);
+        const size_t lo_off = offs[slot][0];
+        const size_t hi_off = offs[slot][1];
+        const auto xl = load_off(raw_x, lo_off);
+        const auto xr = load_off(raw_x, hi_off);
+        const ComplexV<Traits> x0{Traits::add(xl.re, xr.re), Traits::sub(xl.im, xr.im)};
+        const ComplexV<Traits> x1{Traits::sub(xl.re, xr.re), Traits::add(xl.im, xr.im)};
+
+        const auto yl = load_off(raw_y, lo_off);
+        const auto yr = load_off(raw_y, hi_off);
+        const ComplexV<Traits> y0{Traits::add(yl.re, yr.re), Traits::sub(yl.im, yr.im)};
+        const ComplexV<Traits> y1{Traits::sub(yl.re, yr.re), Traits::add(yl.im, yr.im)};
+
         const auto qx0 = load_cv(qp + 0);
         const auto qx1 = load_cv(qp + 1);
         const auto qy0 = load_cv(qp + 2);
         const auto qy1 = load_cv(qp + 3);
-        xp += 2;
-        yp += 2;
         qp += 4;
-        const size_t lo_off = offs[slot][0];
-        const size_t hi_off = offs[slot][1];
         const double tw_re = tws[slot].first;
         const double tw_im = tws[slot].second;
 
@@ -1400,11 +2318,11 @@ IBDWT_NOINLINE void combine_madd_eh(const DevicePlan<Traits>& plan,
         }
     }
 
-    const auto sx_m = load_cv(spec_x + 1);
-    const auto sy_m = load_cv(spec_y + 1);
+    const size_t mid = plan.scalar->mid_idx;
+    const auto sx_m = load_cv(raw_x + mid);
+    const auto sy_m = load_cv(raw_y + mid);
     const auto ex_m = load_cv(entry + 2);
     const auto ey_m = load_cv(entry + 3);
-    const size_t mid = plan.scalar->mid_idx;
     if constexpr (IsNeg) {
         store_cv(ep + mid, sy_m.fnmadd(ex_m, sx_m.mul(ey_m)).scale(four));
         store_cv(hp + mid, sx_m.fmadd(ex_m, sy_m.mul(ey_m)).scale(four));
@@ -1527,6 +2445,12 @@ BatchStatus mul_mod_mersenne_impl(const DwtScalarPlan& scalar, mpz_srcptr ring_m
         return mul_mod_mersenne_odd<Traits, 1>(scalar, ring_mod, a, b, out, max_roundoff);
     if (scalar.shape.odd_m == 3)
         return mul_mod_mersenne_odd<Traits, 3>(scalar, ring_mod, a, b, out, max_roundoff);
+    if (scalar.shape.odd_m == 5)
+        return mul_mod_mersenne_odd<Traits, 5>(scalar, ring_mod, a, b, out, max_roundoff);
+    if (scalar.shape.odd_m == 7)
+        return mul_mod_mersenne_odd<Traits, 7>(scalar, ring_mod, a, b, out, max_roundoff);
+    if (scalar.shape.odd_m == 9)
+        return mul_mod_mersenne_odd<Traits, 9>(scalar, ring_mod, a, b, out, max_roundoff);
     return BatchStatus::InvalidArgument;
 }
 
@@ -1537,6 +2461,12 @@ BatchStatus sqr_mod_mersenne_impl(const DwtScalarPlan& scalar, mpz_srcptr ring_m
         return sqr_mod_mersenne_odd<Traits, 1>(scalar, ring_mod, a, out, max_roundoff);
     if (scalar.shape.odd_m == 3)
         return sqr_mod_mersenne_odd<Traits, 3>(scalar, ring_mod, a, out, max_roundoff);
+    if (scalar.shape.odd_m == 5)
+        return sqr_mod_mersenne_odd<Traits, 5>(scalar, ring_mod, a, out, max_roundoff);
+    if (scalar.shape.odd_m == 7)
+        return sqr_mod_mersenne_odd<Traits, 7>(scalar, ring_mod, a, out, max_roundoff);
+    if (scalar.shape.odd_m == 9)
+        return sqr_mod_mersenne_odd<Traits, 9>(scalar, ring_mod, a, out, max_roundoff);
     return BatchStatus::InvalidArgument;
 }
 
@@ -1561,35 +2491,45 @@ IBDWT_NOINLINE bool ed_dbl(const DevicePlan<Traits>& plan, ExecState<Traits>& st
     auto* tmp = st.slot(ExecState<Traits>::TMP);
     auto mr = st.max_roundoff;
 
-    prepare_into<Traits, OddM>(plan, rx, tmp, s0);
-    prepare_into<Traits, OddM>(plan, ry, tmp, s1);
-    combine_squares_and_xy(plan, s0, s1, tmp, ry, rt);
+    forward<Traits, OddM>(plan, rx, s0);
+    forward<Traits, OddM>(plan, ry, s1);
+    combine_squares_and_xy_raw(plan, s0, s1, tmp, ry, rt);
 
     if (!inverse_and_normalize<Traits, OddM, CheckErr>(plan, sc1, tmp, rx, mr, err_out)) return false;
     prepare_into<Traits, OddM>(plan, rx, tmp, s2);
 
+    // G = Y^2 - X^2 -> immediately compute Y3 = H * G while s2 = prep(H) is hot.
     if (!inverse_and_normalize<Traits, OddM, CheckErr>(plan, sc1, ry, rx, mr, err_out)) return false;
-    prepare_into<Traits, OddM>(plan, rx, tmp, s3);
+    if constexpr (!NeedT) {
+        forward<Traits, OddM>(plan, rx, tmp);
+        spectral_mul_prepared(plan, tmp, s2);
+        if (!inverse_and_normalize<Traits, OddM, CheckErr>(plan, sc1, tmp, ry, mr, err_out)) return false;
+    } else {
+        prepare_into<Traits, OddM>(plan, rx, tmp, s3);
+        prepared_product_into(plan, s2, s3, tmp);
+        if (!inverse_and_normalize<Traits, OddM, CheckErr>(plan, sc1, tmp, ry, mr, err_out)) return false;
+    }
 
-    if (!inverse_and_normalize<Traits, OddM, CheckErr>(plan, sc2, rt, rx, mr, err_out)) return false;
-    prepare_into<Traits, OddM>(plan, rx, tmp, s0);
-
+    // F = 2*Z^2 - H -> s1 = prep(2*Z^2) - s2, then Z3 = H * F.
     forward<Traits, OddM>(plan, rz, tmp);
     spectral_square(plan, tmp);
     if (!inverse_and_normalize<Traits, OddM, CheckErr>(plan, sc2, tmp, rx, mr, err_out)) return false;
     prepare_into<Traits, OddM>(plan, rx, tmp, s1);
     sub_spectrum_in_place(s1, s2, half);
 
-    prepared_product_into(plan, s2, s3, tmp);
-    if (!inverse_and_normalize<Traits, OddM, CheckErr>(plan, sc1, tmp, ry, mr, err_out)) return false;
-
     prepared_product_into(plan, s2, s1, tmp);
     if (!inverse_and_normalize<Traits, OddM, CheckErr>(plan, sc1, tmp, rz, mr, err_out)) return false;
 
-    prepared_product_into(plan, s0, s1, tmp);
-    if (!inverse_and_normalize<Traits, OddM, CheckErr>(plan, sc1, tmp, rx, mr, err_out)) return false;
-
-    if constexpr (NeedT) {
+    // E = 2*X*Y -> X3 = E * F (and T3 = E * G when NeedT).
+    if (!inverse_and_normalize<Traits, OddM, CheckErr>(plan, sc2, rt, rx, mr, err_out)) return false;
+    if constexpr (!NeedT) {
+        forward<Traits, OddM>(plan, rx, tmp);
+        spectral_mul_prepared(plan, tmp, s1);
+        if (!inverse_and_normalize<Traits, OddM, CheckErr>(plan, sc1, tmp, rx, mr, err_out)) return false;
+    } else {
+        prepare_into<Traits, OddM>(plan, rx, tmp, s0);
+        prepared_product_into(plan, s0, s1, tmp);
+        if (!inverse_and_normalize<Traits, OddM, CheckErr>(plan, sc1, tmp, rx, mr, err_out)) return false;
         prepared_product_into(plan, s0, s3, tmp);
         if (!inverse_and_normalize<Traits, OddM, CheckErr>(plan, sc1, tmp, rt, mr, err_out)) return false;
     }
@@ -1615,31 +2555,30 @@ IBDWT_NOINLINE bool ed_madd(const DevicePlan<Traits>& plan, ExecState<Traits>& s
     auto* tmp = st.slot(ExecState<Traits>::TMP);
     auto mr = st.max_roundoff;
 
-    prepare_into<Traits, OddM>(plan, rx, tmp, s0);
-    prepare_into<Traits, OddM>(plan, ry, tmp, s1);
-    combine_madd_eh<Traits, IsNeg>(plan, s0, s1, entry, tmp, ry);
+    forward<Traits, OddM>(plan, rx, s0);
+    forward<Traits, OddM>(plan, ry, s1);
+    combine_madd_eh_raw<Traits, IsNeg>(plan, s0, s1, entry, tmp, s2);
 
     if (!inverse_and_normalize<Traits, OddM, true>(plan, sc1, tmp, rx, mr, err_out)) return false;
-    prepare_into<Traits, OddM>(plan, rx, tmp, s0);
-
-    if (!inverse_and_normalize<Traits, OddM, true>(plan, sc1, ry, rx, mr, err_out)) return false;
-    prepare_into<Traits, OddM>(plan, rx, tmp, s1);
+    if (!inverse_and_normalize<Traits, OddM, true>(plan, sc1, s2, ry, mr, err_out)) return false;
 
     forward<Traits, OddM>(plan, rt, tmp);
     spectral_mul_prepared(plan, tmp, entry_c);
-    if (!inverse_and_normalize<Traits, OddM, true>(plan, sc1, tmp, rx, mr, err_out)) return false;
+    if (!inverse_and_normalize<Traits, OddM, true>(plan, sc1, tmp, rt, mr, err_out)) return false;
 
     prepare_into<Traits, OddM>(plan, rz, tmp, s2);
-    prepare_into<Traits, OddM>(plan, rx, tmp, s3);
+    prepare_into<Traits, OddM>(plan, rt, tmp, s3);
     butterfly_spectra<Traits, IsNeg>(s2, s3, half);
-
-    prepared_product_into(plan, s1, s3, tmp);
-    if (!inverse_and_normalize<Traits, OddM, true>(plan, sc1, tmp, ry, mr, err_out)) return false;
 
     prepared_product_into(plan, s2, s3, tmp);
     if (!inverse_and_normalize<Traits, OddM, true>(plan, sc1, tmp, rz, mr, err_out)) return false;
 
-    prepared_product_into(plan, s0, s2, tmp);
+    forward<Traits, OddM>(plan, ry, tmp);
+    spectral_mul_prepared(plan, tmp, s3);
+    if (!inverse_and_normalize<Traits, OddM, true>(plan, sc1, tmp, ry, mr, err_out)) return false;
+
+    forward<Traits, OddM>(plan, rx, tmp);
+    spectral_mul_prepared(plan, tmp, s2);
     if (!inverse_and_normalize<Traits, OddM, true>(plan, sc1, tmp, rx, mr, err_out)) return false;
 
     st.max_roundoff = mr;
@@ -1665,9 +2604,9 @@ IBDWT_NOINLINE bool ed_add_fixed_proj(const DevicePlan<Traits>& plan, ExecState<
     auto* tmp = st.slot(ExecState<Traits>::TMP);
     auto mr = st.max_roundoff;
 
-    prepare_into<Traits, OddM>(plan, rx, tmp, s0);
-    prepare_into<Traits, OddM>(plan, ry, tmp, s1);
-    combine_madd_eh<Traits, false>(plan, s0, s1, p2_xy, tmp, ry);
+    forward<Traits, OddM>(plan, rx, s0);
+    forward<Traits, OddM>(plan, ry, s1);
+    combine_madd_eh_raw<Traits, false>(plan, s0, s1, p2_xy, tmp, ry);
 
     if (!inverse_and_normalize<Traits, OddM, true>(plan, sc1, tmp, rx, mr, err_out)) return false;
     prepare_into<Traits, OddM>(plan, rx, tmp, s0);
@@ -2082,6 +3021,9 @@ BatchStatus edwards_stage1_impl(const EdwardsBatchRequest& req, EdwardsBatchMetr
     if (!req.plan) return BatchStatus::InvalidArgument;
     if (req.plan->shape.odd_m == 1) return edwards_stage1_odd<Traits, 1>(req, metrics);
     if (req.plan->shape.odd_m == 3) return edwards_stage1_odd<Traits, 3>(req, metrics);
+    if (req.plan->shape.odd_m == 5) return edwards_stage1_odd<Traits, 5>(req, metrics);
+    if (req.plan->shape.odd_m == 7) return edwards_stage1_odd<Traits, 7>(req, metrics);
+    if (req.plan->shape.odd_m == 9) return edwards_stage1_odd<Traits, 9>(req, metrics);
     return BatchStatus::InvalidArgument;
 }
 

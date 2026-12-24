@@ -1,0 +1,22 @@
+config_version = 4
+
+[shared]
+worker_count = 1  # int: <x:Z,1..64> | default=1
+worktodo_file = "worktodo.txt"  # string: <path> | default="worktodo.txt"
+
+[stage1]
+stage1_save_dir = "."  # string: <path> | default="."
+verbose = true  # bool: [false|true|0|1] | default=true
+stage1_gpu_backend = "auto"  # string: [auto|cuda|opencl] | default="auto"
+hardware = "gpu"  # string: [cpu|gpu|npu] | default="gpu"
+stage1_gpu_device = 0  # int: <x:Z,0..device_count-1> | default=0
+
+[stage2]
+hardware = "gpu"  # string: [auto|cpu|gpu] | default="auto"
+stage2_gpu_backend = "auto"  # string: [auto|cuda|opencl] | default="auto"
+
+[primenet]
+enabled = false  # bool: [false|true|0|1] | default=false
+
+[worker.1]
+autostart = false  # bool: [false|true] | default=false

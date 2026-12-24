@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ecm/gwnum_fft_abi.h"
+#include "ecm/platform/cpu_isa.h"
 #include "io/tune_file.h"
 #include "io/json.h"
 #include "../stage2/thread_layout.h"
@@ -393,6 +394,9 @@ inline int run(const std::string& spec, const fs::path& directory, const fs::pat
         const auto module = LoadLibraryExW(dll.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (!module) throw std::runtime_error("Cannot load adjacent gwnum.dll, Windows error " + std::to_string(GetLastError()));
         struct Module { HMODULE handle; ~Module() { FreeLibrary(handle); } } loaded{module};
+        if (const auto set_isa = reinterpret_cast<uint32_t (*)(uint32_t)>(
+                GetProcAddress(module, ECM_GWNUM_SET_CPU_ISA_MASK_SYMBOL)))
+            (void)set_isa(ecm_platform::current_cpu_isa_allowed_mask());
         const auto api = plugin_api(module);
         if (!api) throw std::runtime_error("Adjacent gwnum.dll lacks the GWNUM FFT benchmark API");
         const auto work = workloads(config, module);

@@ -39,6 +39,7 @@ inline constexpr BusinessOption business_options[]={
     {"shared","shared_finished_file","<path>","option_shared_shared_finished_file","string",false,false,0,0},
     {"shared","log_file_max_KB","[1000..1000000]","option_shared_log_file_max_KB","u64",true,true,1000,1000000},
     {"shared","shared_cpu_affinity","[none|auto|<n>,...|<a>-<b>]","option_shared_shared_cpu_affinity","string",false,false,0,0},
+    {"shared","shared_cpu_isa","[auto|none|scalar|<[+|-]isa>,...|<isa>=on|off,...]","option_shared_shared_cpu_isa","string",false,false,0,0},
     {"shared","shared_tune_file","<path>","option_shared_shared_tune_file","string",false,false,0,0},
     {"stage1","param","[auto|e|m0|m2|m3]","option_stage1_param","string",false,false,0,0},
     {"stage1","handoff_mode","[off|ecm-elf|prime95]","option_stage1_handoff_mode","string",false,false,0,0},

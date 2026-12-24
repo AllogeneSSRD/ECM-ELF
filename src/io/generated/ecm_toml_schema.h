@@ -40,6 +40,7 @@ inline constexpr TomlOptionMeta toml_options[]={
     {"shared","shared_finished_file","string","<path>","shared","finished_file","",true},
     {"shared","log_file_max_KB","u64","[1000..1000000]","shared","log_file_max_kb","",true},
     {"shared","shared_cpu_affinity","string","[none|auto|<n>,...|<a>-<b>]","shared","cpu_affinity","",false},
+    {"shared","shared_cpu_isa","string","[auto|none|scalar|<[+|-]isa>,...|<isa>=on|off,...]","shared","cpu_isa","",false},
     {"shared","shared_tune_file","string","<path>","shared","tune_file","",false},
     {"stage1","param","string","[auto|e|m0|m2|m3]","stage1","param","",false},
     {"stage1","handoff_mode","string","[off|ecm-elf|prime95]","stage1","handoff_mode","",false},

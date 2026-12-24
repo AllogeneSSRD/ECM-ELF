@@ -44,6 +44,18 @@ cpu_affinity = ""
 
 worker 进程使用的逻辑 CPU，包括 GPU 后端的主机工作。编号从 0 开始，范围含两端，例如 0,2,4-7。空值或 auto 让 CPU Stage2 每个物理核选一个逻辑 CPU，优先选性能核。显式列表中的不同物理核用完后，可以使用列表内的 SMT 兄弟线程。none 由系统调度，CPU Stage2 停用调优复用和采样。其他后端遇到空值、auto 或 none 时沿用已有亲和性。可按 worker 同时覆盖两阶段。
 
+<a id="shared_cpu_isa"></a>
+
+### cpu_isa
+
+```toml
+cpu_isa = "auto"
+```
+
+类型 `string` · 范围 `[auto|none|scalar|<[+|-]isa>,...|<isa>=on|off,...]` · Worker 覆盖 `[worker.N] cpu_isa` · 级别 `高级`。
+
+显式启用或关闭 CPU SIMD 指令集，统一作用于所有支持的 CPU 后端（Stage1 IFMA simd、simd_ibdwt、GWNUM Stage1 及 GWNUM/polymult/EDS-GW Stage2）。支持指令集名：auto、none/scalar、sse2、avx、fma/fma3、avx2、avx512、avx512f、avx512dq、avx512vl、avx512ifma/ifma。多个逗号分隔项按从左到右顺序求值：X/+X/X=on 启用（含所需前置指令集），-X/!X/no-X/X=off 关闭（含依赖该指令集的更高层扩展），例如 avx2、-avx512、avx512=on,ifma=off。实际生效指令集始终与宿主 CPU 硬件能力取交集。可按 worker 同时覆盖两阶段，命令行 --cpu-isa 覆盖 TOML 配置。
+
 <a id="shared_finished_file"></a>
 
 ### finished_file

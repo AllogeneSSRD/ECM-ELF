@@ -42,17 +42,17 @@ foreach ($arch in $Archs.Split(',')) {
     Copy-Item -LiteralPath $exe -Destination (Join-Path $package 'ecm_cuda.exe') -Force
     Copy-Item -LiteralPath (Join-Path $Gmp 'bin/gmp-10.dll') -Destination $package -Force
     foreach ($dll in $runtime) { Copy-Item -LiteralPath $dll.FullName -Destination $package -Force }
-    Copy-Item -LiteralPath (Join-Path $repo 'config/ecm.toml.example') -Destination $package -Force
+    $examples = @(Copy-EcmWorkflowExamples $repo $package)
+    Initialize-EcmWorkingConfig $repo $package 'Cuda'
+    Copy-Item -LiteralPath (Join-Path $repo 'config/ecm.gpu.default') -Destination (Join-Path $package 'ecm.toml.example') -Force
     $references = @(Copy-EcmReleaseConfigReferences $repo $package)
     Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination $package -Force
     Copy-Item -LiteralPath $gmpDependency.Copyright -Destination (Join-Path $package 'GMP-COPYRIGHT.txt') -Force
-    $ini = Join-Path $package 'ecm.toml'
-    if (-not (Test-Path -LiteralPath $ini)) { Copy-Item -LiteralPath (Join-Path $package 'ecm.toml.example') -Destination $ini }
     $queue = Join-Path $package 'worktodo.txt'
     if (-not (Test-Path -LiteralPath $queue)) {
         [IO.File]::WriteAllText($queue, '# Add Stage1 ECM worktodo assignments here.' + [Environment]::NewLine, (New-Object Text.UTF8Encoding $false))
     }
-    $files = @('ecm_cuda.exe','gmp-10.dll','ecm.toml.example','LICENSE','GMP-COPYRIGHT.txt') + @($runtime.Name) + $references
+    $files = @('ecm_cuda.exe','gmp-10.dll','ecm.toml.example','LICENSE','GMP-COPYRIGHT.txt') + @($runtime.Name) + $references + $examples
     $files = @($files + @(Copy-EcmDiagnosticsPayload $repo $BuildDir $package) | Select-Object -Unique)
     $hashes = [ordered]@{}
     foreach ($file in $files) { $hashes[$file] = (Get-FileHash -LiteralPath (Join-Path $package $file)).Hash }

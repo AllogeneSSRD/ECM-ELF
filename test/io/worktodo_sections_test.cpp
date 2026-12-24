@@ -16,6 +16,8 @@
 
 #include <cstdio>
 #include <fstream>
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -222,9 +224,62 @@ static void test_toml_priority_sections() {
     std::remove(path.c_str());
 }
 
-int main() try {
+static void test_example_queue(const char* path) {
+    std::ifstream input(path);
+    check(input.is_open(), "open example worktodo", path);
+    if (!input) return;
+    std::map<std::string, std::set<unsigned long>> exponents;
+    mpz_t target;
+    mpz_init(target);
+    bool worker_one = false;
+    std::string line;
+    while (std::getline(input, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty() || line.front() == '#') continue;
+        if (line == "[Worker #1]") {
+            worker_one = true;
+            continue;
+        }
+        const auto type = line.substr(0, line.find('='));
+        std::string error;
+        Ecm2Task direct;
+        EcmStage2Task saved;
+        Pm1Task pm1;
+        unsigned long exponent = 0;
+        bool valid = false;
+        if (type == "ECM" || type == "ECM2") {
+            valid = ecm_parse_ecm2_line(line, direct, error);
+            exponent = direct.n;
+        } else if (type == "ECMSTAGE1") {
+            valid = ecm_parse_stage1_line(line, saved, error);
+            exponent = saved.n;
+        } else if (type == "Pminus1") {
+            valid = ecm_parse_pm1_line(line, pm1, error);
+            exponent = pm1.p;
+        }
+        const auto label = "example " + type + " M" + std::to_string(exponent);
+        check(worker_one && valid, label + " under Worker 1", error);
+        if (!valid) continue;
+        const bool in_range = exponent >= 1500 && exponent <= (type == "Pminus1" ? 20000000 : 500000);
+        check(in_range, label + " in sample range");
+        if (!in_range) continue;
+        check(exponents[type].insert(exponent).second, label + " is distinct");
+        // Validate the supplied factors without starting a worker.
+        if (type == "Pminus1") valid = ecm_compute_pm1_target(pm1, target, error);
+        else if (type == "ECMSTAGE1") valid = ecm_compute_stage2_n(saved, target, error);
+        else valid = ecm_compute_ecm2_n(direct, target, error);
+        check(valid, label + " known factors", error);
+    }
+    mpz_clear(target);
+    check(input.eof(), "read complete example queue");
+    for (const std::string type : {"ECM", "ECM2", "ECMSTAGE1", "Pminus1"})
+        check(exponents[type].size() >= 2, type + " has multiple example exponents");
+}
+
+int main(int argc, char** argv) try {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     test_header_syntax();
+    if (argc == 2) test_example_queue(argv[1]);
     {
         const std::string id(32, '1');
         Ecm2Task direct;

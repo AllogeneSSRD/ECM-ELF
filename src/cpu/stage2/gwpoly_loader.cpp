@@ -1,8 +1,10 @@
 #include "gwpoly.h"
+#include "ecm/platform/cpu_isa.h"
 #ifdef _WIN32
 #include <windows.h>
 #endif
 #include <algorithm>
+#include <atomic>
 #include <filesystem>
 #include <stdexcept>
 #include <string>
@@ -10,6 +12,14 @@
 
 namespace ecm_gwpoly {
 namespace {
+using SetCpuIsaMask = uint32_t (*)(uint32_t);
+std::atomic<SetCpuIsaMask> g_gwpoly_set_cpu_isa_mask{nullptr};
+
+void sync_gwpoly_cpu_isa(uint32_t allowed_mask) {
+    if (const auto fn = g_gwpoly_set_cpu_isa_mask.load(std::memory_order_acquire))
+        (void)fn(allowed_mask);
+}
+
 struct Plugin {
 #ifdef _WIN32
     HMODULE module{};
@@ -38,6 +48,11 @@ struct Plugin {
         auto path = std::filesystem::path(executable).parent_path() / L"gwnum.dll";
         module = LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (!module) { error = "Cannot load adjacent gwnum.dll, Windows error " + std::to_string(GetLastError()); return; }
+        if (const auto set_isa = reinterpret_cast<SetCpuIsaMask>(
+                GetProcAddress(module, ECM_GWNUM_SET_CPU_ISA_MASK_SYMBOL))) {
+            g_gwpoly_set_cpu_isa_mask.store(set_isa, std::memory_order_release);
+            ecm_platform::register_cpu_isa_observer(sync_gwpoly_cpu_isa);
+        }
         eds = reinterpret_cast<ecm_gw_eds_run_fn>(GetProcAddress(module, "ecm_gw_eds_run_v1"));
         eds_search=reinterpret_cast<ecm_gw_eds_search_fn>(GetProcAddress(module,"ecm_gw_eds_search_v2"));
         eds_run_plan=reinterpret_cast<ecm_gw_eds_run_plan_fn>(GetProcAddress(module,"ecm_gw_eds_run_plan_v2"));
@@ -82,7 +97,10 @@ struct Plugin {
         const auto bench = get_fft ? get_fft(1) : nullptr;
         if (bench && bench->abi == 1 && bench->size >= sizeof(*bench) && bench->build && bench->cpu) fft = bench;
     }
-    ~Plugin() { if (module) FreeLibrary(module); }
+    ~Plugin() {
+        g_gwpoly_set_cpu_isa_mask.store(nullptr, std::memory_order_release);
+        if (module) FreeLibrary(module);
+    }
 #else
     Plugin() : error("The GWNUM Stage2 plugin is available on Windows") {}
 #endif
@@ -103,7 +121,11 @@ std::vector<uint32_t> encode(mpz_srcptr z, uint32_t words) {
     return result;
 }
 }
-const char* load_error() { return plugin().api ? nullptr : plugin().error.c_str(); }
+const char* load_error() {
+    if (!ecm_platform::cpu_isa_allows(ecm_platform::kCpuIsaSse2))
+        return "GWNUM Stage2 requires SSE2, which is disabled by cpu_isa";
+    return plugin().api ? nullptr : plugin().error.c_str();
+}
 const char* eds_load_error() {
     if (const auto missing=load_error()) return missing;
     return plugin().eds ? nullptr : "gwnum.dll lacks the GWNUM EDS-BGS v1 entry point";

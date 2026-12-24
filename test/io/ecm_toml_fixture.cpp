@@ -43,6 +43,8 @@ static void versions_and_addresses(const fs::path& path) {
             "config_version=4\n[workers.2]\nautostart=true\n",
             "config_version=4\n[worker.0]\nautostart=true\n",
             "config_version=4\n[worker.1000001]\nautostart=true\n",
+            "config_version=4\n[shared]\ncpu_isa='unknown'\n",
+            "config_version=4\n[worker.2]\ncpu_isa='avx2=maybe'\n",
             "config_version=4\n[worker.2]\nworker_count=2\n",
             "config_version=4\n[worker.2]\nlog_file='override.log'\n",
             "config_version=4\n[stage1]\ntune_file='wrong.toml'\n",
@@ -113,6 +115,7 @@ static void stage2_renames(const fs::path& path) {
 static void projection(const fs::path& path) {
     write(path,
         "config_version=4\n[shared]\nworker_count=3\nworktodo_file='queue#1.txt' # preserved\n"
+        "cpu_isa='avx2,-avx512'\n"
         "log_file='common.log'\nfinished_file='done.txt'\nlog_file_max_kb=1000\ntune_file='shared.toml'\n"
         "[stage1]\nparam='m0'\nstage1_gpu_device=0\nhandoff_mode='off'\n"
         "cpu_implementation='simd[:6144], scalar[:4096], gwnum[4096:], auto[]'\n"
@@ -120,7 +123,7 @@ static void projection(const fs::path& path) {
         "[stage2]\ndevice='gpu'\nstage2_gpu_device=1\ncurve_concurrency='auto'\nb2_ratio=20\n"
         "ecm_stage2_time_ratio_max=48.78\necm_stage2_adjust=0\necm_stage2_adjust_ratio=1.5\n"
         "[gui]\nstage2_exe='ecm_stage2.exe'\n"
-        "[worker.2]\nautostart=true\nparam='e'\nstage1_gpu_device=2\nntt_length=1024\n"
+        "[worker.2]\ncpu_isa='avx2=off'\nautostart=true\nparam='e'\nstage1_gpu_device=2\nntt_length=1024\n"
         "cpu_implementation=''\ncuda_slice_depth=8\ncuda_low_cpu=0\nedwards_doubling=1\ncpu_prac_search=1\n"
         "cuda_prac_search=12\ntune_file='worker.toml'\ndevice='cPu'\nstage2_gpu_device=3\nb2_ratio=30\n"
         "ecm_stage2_time_ratio_max=0.0\necm_stage2_adjust=true\n"
@@ -150,6 +153,8 @@ static void projection(const fs::path& path) {
     expect(read_config(path.string(), parsed), "Stage1 did not read v4 config");
     EcmQueueConfig stage1;
     project_stage1_config(parsed, 1, stage1);
+    expect(stage1.shared_cpu_isa == "avx2,-avx512" && stage2_base.shared_cpu_isa == stage1.shared_cpu_isa,
+           "shared CPU ISA settings differ across stages");
     expect(stage1.device == 0 && stage1.param == "m0" && stage1.handoff_mode == "off" &&
            stage1.shared_log_file == "common.log" && stage1.shared_finished_file == "done.txt" &&
            stage1.log_file_max_kb == 1000 && stage1.ntt_tune_file == "shared.toml",
@@ -160,6 +165,8 @@ static void projection(const fs::path& path) {
            stage1.edwards_doubling == 0 && stage1.cpu_prac_search == 50,
            "Stage1 host/GPU fields lost");
     project_stage1_config(parsed, 2, stage1);
+    expect(stage1.shared_cpu_isa == "avx2=off" && stage2_worker.shared_cpu_isa == stage1.shared_cpu_isa,
+           "worker CPU ISA override lost across stages");
     expect(stage1.device == 2 && stage1.param == "e" && stage1.ntt_length == 1024 &&
            stage1.cuda_slice_depth == 8 && !stage1.cuda_low_cpu && stage1.edwards_doubling == 1 &&
            stage1.cpu_prac_search == 1 && stage1.cuda_prac_search == 12 &&
@@ -275,6 +282,19 @@ int main(int argc, char** argv) {
         expect(stage2.execution_device == "auto" && stage2.device == -1 &&
                stage2.groot_balanced == "auto" && stage2.cpu_tune_repeat_min == 3 &&
                stage2.cpu_tune_repeat_max == 10, "unexpected default Stage2 selection");
+        for (const std::string hardware : {"cpu", "gpu"}) {
+            for (const std::string suffix : {".toml", ".default"}) {
+                const auto preset = fs::path(argv[1]).parent_path() / ("ecm." + hardware + suffix);
+                std::vector<ecm_config::TomlLine> workflow;
+                expect(ecm_config::read_toml(preset.string(), workflow), "missing workflow preset");
+                expect(ecm_config::configured_workflow_worker_count(workflow, preset.string()) == 1,
+                       "preset must configure one worker");
+                const auto entries = ecm_config::cli_entries(workflow, 1);
+                expect(ecm_config::read_stage1(entries).execution_target == hardware &&
+                       ecm_config::read_stage2(entries).execution_device == hardware,
+                       "workflow preset selects inconsistent hardware");
+            }
+        }
         const fs::path temp = argv[2];
         versions_and_addresses(temp);
         schema_addresses();

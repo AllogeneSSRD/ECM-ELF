@@ -37,15 +37,83 @@ def check_stage1_tune_lengths(run, work, entry):
     print("PASS tune length units, bounds, and three-line CLI errors", flush=True)
 
 
+def check_gpu_stage2_cli(run, bundle, work, host, backend):
+    # Query the real module in isolation. No queue, device enumeration or work.
+    shutil.copy2(bundle / f"ecm_{backend}.dll", work)
+    if backend == "cuda":
+        for runtime in bundle.glob("nvrtc*64_*.dll"):
+            shutil.copy2(runtime, work)
+    command = [host, "stage2", "--hardware", "gpu", "--gpu-backend", backend, "--help"]
+    config = work / "ecm.toml"
+    for label, settings, options, expected in (
+        ("no-config", None, [], None),
+        ("empty-config", "", [], b"missing config_version"),
+        ("bad-config", "config_version = 4\n[shared]\ncpu_isa = 'unknown'\n", [], b"cpu_isa"),
+        ("mixed", "config_version = 4\n[shared]\ncpu_isa = 'auto'\n",
+         ["--cpu-isa", "avx2,-avx512", "--record-index", "2", "--worker", "1",
+          "--once", "--queue-cpu-isa", "avx512=off"], None),
+        ("bad-isa", None, ["--cpu-isa", "invalid"], b"unknown CPU ISA"),
+        ("bad-worker-isa", None, ["--queue-cpu-isa", "avx2=invalid"], b"invalid cpu_isa state"),
+        ("missing-isa", None, ["--cpu-isa"], b"missing value for --cpu-isa"),
+        ("missing-index", None, ["--record-index"], b"missing value for --record-index"),
+        ("missing-last", None, ["--projection-target"], b"missing value for --projection-target"),
+        ("unknown", None, ["--bad-option"], b"unknown option: --bad-option"),
+    ):
+        if settings is not None:
+            config.write_text(settings, encoding="utf-8")
+        code, output, error = run(work, f"{backend}-{label}", command + options, b"")
+        if expected is None:
+            assert code == 0 and b"GPU worker:" in output and b"--cpu-isa" in output, (label, code, error)
+        else:
+            assert code != 0 and expected in error, (label, code, error)
+        print("PASS", backend, label, flush=True)
+        if settings is not None:
+            config.unlink()
+
+
+def check_default_workflow(run, work, host):
+    # Only use a disposable workflow next to the isolated host.
+    config = Path(__file__).resolve().parents[2] / "config/ecm.cpu.default"
+    shutil.copy2(config, work / "ecm.toml")
+    queue = work / "worktodo.txt"
+    queue.write_bytes(b"[Worker #1]\nECM=1,2,127,-1,20,40000,1\n")
+    code, output, error = run(work, "default-queue", [host], b"")
+    assert code == 0 and b"1 task(s) processed" in output, (code, output, error)
+    pending = queue.read_bytes()
+    assert b"ECMSTAGE2=1,2,127,-1," in pending, pending
+    print("PASS default queue and Stage2 handoff", flush=True)
+
+    code, output, error = run(work, "default-stdin", [host, "20"], b"2^127-1\n")
+    assert code == 0 and b"gpucurves=1," in output, (code, output, error)
+    assert queue.read_bytes() == pending, "direct run changed the queue"
+    assert (work / "ecm.toml").read_bytes() == config.read_bytes()
+    print("PASS direct input with B1 only", flush=True)
+
+    code, _, error = run(work, "invalid-count", [host, "-gpucurves", "0", "20"], b"2^127-1\n")
+    assert code != 0 and b"-gpucurves" in error, (code, error)
+    code, output, error = run(work, "explicit-count", [host, "-gpucurves", "2", "20"], b"2^127-1\n")
+    assert code == 0 and b"gpucurves=2," in output, (code, output, error)
+    assert queue.read_bytes() == pending, "curve count checks changed the queue"
+    print("PASS explicit count and rejected zero", flush=True)
+
+    code, output, error = run(work, "default-stage2", [host, "stage2"], b"")
+    assert code == 0 and b"ECMSTAGE2=" not in queue.read_bytes(), (code, output, error)
+    print("PASS Stage2 queue with no flags", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle", type=Path, required=True,
                         help="directory containing ecm and the canonical CPU-capable ecm_stage2")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--smoke", action="store_true",
-                        help="Only query the isolated unified host. No work or device probes.")
+                        help="Check the isolated host and a tiny local CPU workflow without GPU computation.")
+    parser.add_argument("--gpu-backend", choices=("opencl", "cuda"),
+                        help="Also check the selected Windows Stage2 DLL with --smoke")
     parser.add_argument("--cuda-device", type=int, help="also exercise the CUDA Stage2 curve process")
     args = parser.parse_args()
+    if args.gpu_backend and (not args.smoke or os.name != "nt"):
+        parser.error("--gpu-backend requires --smoke on Windows")
     bundle, out = args.bundle.resolve(), args.output.resolve()
     out.mkdir(parents=True)
     suffix = ".exe" if os.name == "nt" else ""
@@ -79,6 +147,9 @@ def main():
                 if flag == '--gui-queue-protocol':
                     assert output.strip() == b'ECM_QUEUE_OWNER=1', (label, output)
                 print('PASS', label, flush=True)
+        if args.gpu_backend:
+            check_gpu_stage2_cli(run, bundle, work, host, args.gpu_backend)
+        check_default_workflow(run, work, host)
         return
     check_stage1_tune_lengths(run, work, entry)
     (work / Path(worker).name).write_text("working-directory decoy", encoding="ascii")

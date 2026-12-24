@@ -2,6 +2,7 @@
 
 // Shared TOML reader. The supported value types are the scalar and array
 // types used by the generated ECM schema. GUI edits retain untouched source lines.
+#include "ecm/platform/cpu_isa.h"
 #include "generated/ecm_toml_schema.h"
 #include "io/json.h"
 #include <algorithm>
@@ -408,6 +409,8 @@ inline std::string toml_binding_value(const TomlLine& line, const TomlOptionMeta
         auto value = checked_toml_value(source, option);
         if (std::string_view(option.key) == "shared_cpu_affinity")
             (void)affinity_indices(value);
+        else if (std::string_view(option.key) == "shared_cpu_isa")
+            ecm_platform::validate_cpu_isa_spec(value);
         return value;
     }
     char kind = 0;

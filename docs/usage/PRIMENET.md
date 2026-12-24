@@ -448,10 +448,10 @@ ecm primenet history --config demo.toml --from 2026-01-01T00:00:00Z --to 2026-01
 
 两种模式各自的 `state.json` 保存实例身份、任务、启用基线和待发结果，`status.json` 提供界面摘要。仅模拟模式使用 `server.json` 保存模拟服务端记录并在 `requests.jsonl` 保存请求参数和编码后的查询串。文件可能含用户名、电脑名和完整结果。请勿公开这些文件或在运行中手动改写账本。换账号应使用独立的配置、队列和状态目录。
 
-用桌面 CMake 工程单独构建 `ecm_primenet_fixture` 目标。在 Windows MSVC 下，该目标编译正式 HTTPS 适配器，链接到[模拟 WinHTTP 函数](../../test/primenet/primenet_winhttp_fixture.cpp)。其他构建在 HTTPS 适配器入口替换网络。所有测试都由[本地脚本](../../test/primenet/primenet_http_fixture.cpp)提供响应。以下两个测试套件都可以运行在该程序上。第二个套件会检查文件名和测试程序身份，防止把联网请求交给正式程序。可选的 `--worker-exe` 只在独立的禁用同步配置下执行本地 CPU 工作，生成实际 PRP-3 结果和 proof。所有网络请求仍由测试程序截获。
+常规离线流程由 `python -B test/run.py primenet.simulation` 覆盖。要单独验证 HTTP 适配器，按[测试指南](../../test/README.md#primenet-离线验证)构建 `ecm_primenet_fixture`。在 Windows MSVC 下，该目标编译正式 HTTPS 适配器，链接到[模拟 WinHTTP 函数](../../test/primenet/primenet_winhttp_fixture.cpp)。其他构建在 HTTPS 适配器入口替换网络。所有测试都由[本地脚本](../../test/primenet/primenet_http_fixture.cpp)提供响应。以下两个测试套件都可以运行在该程序上。第二个套件会检查文件名和测试程序身份，防止把联网请求交给正式程序。可选的 `--worker-exe` 只在独立的禁用同步配置下执行本地 CPU 工作，生成实际 PRP-3 结果和 proof。所有网络请求仍由测试程序截获。
 
 ```powershell
-$fixture = 'build_local/primenet-test-098/ecm_primenet_fixture.exe'
+$fixture = 'build_local/test-system/ecm_primenet_fixture.exe'
 python -B test/primenet/test_primenet.py --exe $fixture
 python -B test/primenet/test_primenet_http.py --fixture $fixture --worker-exe build_local/bin/ecm.exe
 ```

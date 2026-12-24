@@ -21,6 +21,7 @@
 #include "io/files.h"
 #include "normalize.h"
 #include "platform/cpu_affinity.h"
+#include "ecm/platform/cpu_isa.h"
 #include "cpu/gwnum/gwnum_fft_tune.h"
 #include "cpu/stage2/polymult_tune.h"
 #include "cpu/gwnum/stage1_tune.h"
@@ -375,6 +376,13 @@ int ecm_stage1_app::run(int argc, char** argv, [[maybe_unused]] bool explicit_st
             for (auto id : input.affinity_cpus)
                 config.shared_cpu_affinity += (config.shared_cpu_affinity.empty() ? "" : ",") + std::to_string(id);
         }
+        if (input.has("--cpu-isa")) config.shared_cpu_isa = input.cpu_isa;
+        try {
+            ecm_platform::apply_worker_cpu_isa(config.shared_cpu_isa);
+        } catch (const std::exception& failure) {
+            std::cerr << failure.what() << '\n';
+            return 1;
+        }
         if (config.shared_tune_file.empty()) {
             std::cerr << "CPU tune requires shared.tune_file\n";
             return 1;
@@ -426,6 +434,7 @@ int ecm_stage1_app::run(int argc, char** argv, [[maybe_unused]] bool explicit_st
     try {
         settings.options.execution.worker_cpu_count =
             ecm_platform::apply_worker_cpu_affinity(settings.config.shared_cpu_affinity);
+        ecm_platform::apply_worker_cpu_isa(settings.config.shared_cpu_isa);
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;
@@ -531,15 +540,6 @@ int ecm_stage1_app::run(int argc, char** argv, [[maybe_unused]] bool explicit_st
     auto go_settings = input.go_settings;
     go_settings.gp = ecm_diagnostics::resolve_gp_path(go_settings.gp);
     ecm_diagnostics::Session go_session(go_settings);
-    const auto& execution = settings.options.execution;
-    std::cout << "ecm driver starting\n  curve_model: "
-              << ecm_stage1::curve_model_name(execution.selection.curve) << ", execution_target: "
-              << ecm_stage1::execution_target_name(execution.selection.target)
-              << ", gpucurves=" << input.gpucurves
-              << ", ckpt=" << settings.options.persistence.ckpt_ms / 1000.0
-              << "s, device=" << execution.device_index
-              << ", group_order=" << (input.print_group_order ? "on" : "off") << std::endl;
-
     // read N from stdin
     std::string nline;
     {
@@ -563,6 +563,15 @@ int ecm_stage1_app::run(int argc, char** argv, [[maybe_unused]] bool explicit_st
         return 1;
     }
     const auto& opt = task.options;
+    const auto& execution = opt.execution;
+    std::cout << "ecm driver starting\n  curve_model: "
+              << ecm_stage1::curve_model_name(execution.selection.curve) << ", execution_target: "
+              << ecm_stage1::execution_target_name(execution.selection.target)
+              << ", gpucurves=" << task.curves
+              << ", ckpt=" << opt.persistence.ckpt_ms / 1000.0
+              << "s, device=" << execution.device_index
+              << ", group_order=" << (input.print_group_order ? "on" : "off") << std::endl;
+
     if ((shared_output || opt.execution.selection.gpu_algorithm == ecm_stage1::GpuAlgorithm::Ntt) &&
         !open_direct_log({task.save_file, opt.persistence.results_file, opt.persistence.submission_file,
                           opt.execution.ntt.tune_file}))

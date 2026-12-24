@@ -39,6 +39,7 @@
       <Item id="option_shared_shared_finished_file" name="两阶段共用的完成记录。相对路径基于配置目录。" />
       <Item id="option_shared_log_file_max_KB" name="共享运行日志超过此上限后归档。1 KB 等于 1000 字节。" />
       <Item id="option_shared_shared_cpu_affinity" name="worker 进程使用的逻辑 CPU，包括 GPU 后端的主机工作。编号从 0 开始，范围含两端，例如 0,2,4-7。空值或 auto 让 CPU Stage2 每个物理核选一个逻辑 CPU，优先选性能核。显式列表中的不同物理核用完后，可以使用列表内的 SMT 兄弟线程。none 由系统调度，CPU Stage2 停用调优复用和采样。其他后端遇到空值、auto 或 none 时沿用已有亲和性。可按 worker 同时覆盖两阶段。" />
+      <Item id="option_shared_shared_cpu_isa" name="显式启用或关闭 CPU SIMD 指令集，统一作用于所有支持的 CPU 后端（Stage1 IFMA simd、simd_ibdwt、GWNUM Stage1 及 GWNUM/polymult/EDS-GW Stage2）。支持指令集名：auto、none/scalar、sse2、avx、fma/fma3、avx2、avx512、avx512f、avx512dq、avx512vl、avx512ifma/ifma。多个逗号分隔项按从左到右顺序求值：X/+X/X=on 启用（含所需前置指令集），-X/!X/no-X/X=off 关闭（含依赖该指令集的更高层扩展），例如 avx2、-avx512、avx512=on,ifma=off。实际生效指令集始终与宿主 CPU 硬件能力取交集。可按 worker 同时覆盖两阶段，命令行 --cpu-isa 覆盖 TOML 配置。" />
       <Item id="option_shared_shared_tune_file" name="CUDA Stage1、CUDA Stage2 和 CPU GWNUM Stage2 共用此文件，默认使用 ecm.toml 同目录的 tune.toml。worker 可覆盖路径。显式留空时关闭自动持久化。" />
       <Item id="option_stage1_param" name="Stage1 曲线构造。auto 时，队列任务默认用 Edwards，直接输入在 CPU 上默认用 m0，在 GPU 上默认用 m3。curve 可在 auto 时指定曲线。ECMSTAGE1 的存档类型前缀优先。" />
       <Item id="option_stage1_handoff_mode" name="Stage1 无因子完成且有可用保存点时，默认在原 worker 队列末尾追加 ECM-ELF Stage2 任务。可配置其他接收方。off 只保留存档，prime95 交给 Prime95。" />

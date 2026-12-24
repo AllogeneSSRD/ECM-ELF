@@ -13,7 +13,6 @@ import json
 from pathlib import Path
 import re
 import sys
-import unicodedata
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = ROOT / "config/ecm_options.json"
@@ -358,27 +357,7 @@ def toml_literal(option, *, example=False):
     return str(value)
 
 
-def wrap_toml_comment(description, width=100):
-    line = ""
-    columns = 2  # '# '
-    space = ""
-    for token in re.findall(r"\s+|[\u3000-\u9fff][，。；：！？、）】》」』]*|[^\s\u3000-\u9fff]+", description):
-        if token.isspace():
-            space = " "
-            continue
-        length = sum(2 if unicodedata.east_asian_width(char) in "WF" else 1 for char in token)
-        if line and columns + len(space) + length > width:
-            yield "# " + line
-            line, columns = "", 2
-        separator = space if line else ""
-        line += separator + token
-        columns += len(separator) + length
-        space = ""
-    if line:
-        yield "# " + line
-
-
-def toml_option_lines(option, assignment, languages=(0, 1), inline_comment=""):
+def toml_assignment(option, value):
     kind, domain = toml_description_type(option)
     if "implicit" in option:
         default = "@" + option["implicit"]
@@ -386,37 +365,47 @@ def toml_option_lines(option, assignment, languages=(0, 1), inline_comment=""):
         default = json.dumps(option["default_display"], ensure_ascii=False)
     else:
         default = toml_literal(option)
-    metadata = f"{kind}: {domain} | default={default}"
-    if inline_comment:
-        metadata += " | " + inline_comment
-    yield f"{assignment}  # {metadata}"
-    for language in languages:
-        for paragraph in option["description"][language].splitlines():
-            yield from wrap_toml_comment(paragraph)
+    return f"{global_toml_key(option)} = {value}  # {kind}: {domain} | default={default}"
 
 
-def toml_template(schema, example):
-    out = ["# GENERATED from config/ecm_options.json / 由 config/ecm_options.json 生成",
-           "# ECM_TOML_REFERENCE.en.md lists advanced settings and worker overrides.",
-           "# 高级设置和 worker 覆盖见 ECM_TOML_REFERENCE.zh-CN.md。",
-           f"config_version = {schema['config_version']}", ""]
-    originals = list(public_options(schema))
-    for table in ("shared", "stage1", "stage2", "primenet", "gui", "worker.1"):
-        out.append(f"[{table}]")
-        for option in (o for o in originals if toml_key(o) and toml_table(o) == table and
-                       (example or o.get("template_level") == "core")):
-            # Direct Stage1 uses different defaults when tmp_dir or verbose is absent.
-            active = option["key"] in ("worktodo", "curve", "target", "tmp_dir", "verbose", "autostart")
-            assignment = ("" if active else "# ") + f"{global_toml_key(option)} = {toml_literal(option, example=True)}"
-            out.extend(toml_option_lines(option, assignment))
-            out.append("")
-    if example:
-        out.extend(["# Worker 1 overrides / worker 1 覆盖",
-                    '# queue_order = "stage1_first"', "# stage1_gpu_device = 0",
-                    "# stage2_gpu_device = 0", '# tune_file = "tune_gpu0.toml"', "",
-                    "# [worker.2]", "# stage1_gpu_device = 1", "# stage2_gpu_device = 1",
-                    '# tune_file = "tune_gpu1.toml"'])
-    return "\n".join(out).rstrip() + "\n\n"
+def toml_template(schema, *, hardware=None, example=False, minimal=False):
+    # Use public table/key pairs. The worker override for Stage1 is still called target.
+    active = {
+        "shared": {"worker_count", "worktodo_file"},
+        "stage1": {"stage1_save_dir", "verbose", "hardware"},
+        "stage2": {"hardware"},
+        "primenet": {"enabled"},
+        "gui": set(),
+        "worker.1": {"autostart"},
+    }
+    if hardware == "gpu":
+        active["stage1"].update(("stage1_gpu_backend", "stage1_gpu_device"))
+        active["stage2"].add("stage2_gpu_backend")
+    if hardware == "cpu":
+        active["stage1"].add("cpu_implementation")
+    if minimal:
+        active = {"shared": {"worker_count"}, "stage1": {"hardware"}, "stage2": {"hardware"}}
+    out = [f"config_version = {schema['config_version']}"]
+    options = list(public_options(schema))
+    for table, keys in active.items():
+        lines = []
+        for option in options:
+            if toml_table(option) != table:
+                continue
+            key = global_toml_key(option)
+            if key not in keys and not example:
+                continue
+            value = toml_literal(option, example=True)
+            if hardware and key == "hardware" and table in ("stage1", "stage2"):
+                value = json.dumps(hardware)
+            if minimal:
+                _, domain = toml_description_type(option)
+                lines.append(f"{key} = {value}  # {domain}")
+            else:
+                lines.append(("" if key in keys else "# ") + toml_assignment(option, value))
+        if lines:
+            out.extend(["", f"[{table}]", *lines])
+    return "\n".join(out) + "\n"
 
 
 REFERENCE_TEXT = {
@@ -545,13 +534,17 @@ def template_header(value):
 
 
 def products(schema):
-    default = toml_template(schema, False)
+    default = toml_template(schema, minimal=True)
     files = {"src/io/generated/ecm_config_generated.h": header(schema),
              "src/platform/generated/configuration_defaults.h": defaults_header(schema),
              "src/io/generated/ecm_toml_schema.h": toml_schema_header(schema),
              "src/io/generated/ecm_toml_template.h": template_header(default),
              "config/ecm.toml.default": default,
-             "config/ecm.toml.example": toml_template(schema, True)}
+             "config/ecm.cpu.default": toml_template(schema, hardware="cpu", minimal=True),
+             "config/ecm.gpu.default": toml_template(schema, hardware="gpu", minimal=True),
+             "config/ecm.cpu.toml": toml_template(schema, hardware="cpu"),
+             "config/ecm.gpu.toml": toml_template(schema, hardware="gpu"),
+             "config/ecm.toml.example": toml_template(schema, example=True)}
     files.update({f"docs/ECM_TOML_REFERENCE.{language}.md": toml_reference(schema, language)
                   for language in REFERENCE_TEXT})
     hashes = {name: hashlib.sha256(content.encode()).hexdigest() for name, content in files.items()}

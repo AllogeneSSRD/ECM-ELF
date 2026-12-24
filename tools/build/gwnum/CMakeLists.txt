@@ -21,7 +21,8 @@ string(SUBSTRING "${_fft_build}" 0 16 _fft_build)
 target_compile_definitions(ecm_gwnum PRIVATE "ECM_GW_FFT_BUILD=\"${_fft_build}\"")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ECM_GWNUM_ROOT}/gwnum64.lib")
 set(_loop_identity "${_fft_build}")
-foreach(_file "src/cpu/gwnum/gwnum_plugin.cpp" "src/cpu/gwnum/gwnum_curve.cpp"
+foreach(_file "src/cpu/gwnum/gwnum_plugin.cpp" "src/cpu/gwnum/gwnum_curve.cpp" "src/cpu/gwnum/gwnum_isa_mask.h"
+              "include/ecm/platform/cpu_isa.h"
               "src/cpu/gwnum/stage1_layout.h" "src/cpu/gwnum/stage1_profile.h"
               "src/cpu/gwnum/gwnum_curve.h" "src/cpu/gwnum/stage1_tune.h" "src/cpu/stage1/edwards/ecm_edwards_cpu.cpp")
     file(SHA256 "${ECM_ROOT}/${_file}" _hash)
@@ -47,6 +48,7 @@ if(ECM_GW_STAGE2)
                   "${_cpu}/polymult_probe.inc" "${ECM_ROOT}/include/ecm/polymult_abi.h"
                   "${_cpu}/eds_gw_core.inc" "${_cpu}/eds.c" "${_cpu}/eds.h"
                   "${ECM_ROOT}/include/ecm/stage2_gw_abi.h" "${ECM_ROOT}/include/ecm/gwnum_fft_abi.h"
+                  "${ECM_ROOT}/include/ecm/platform/cpu_isa.h" "${ECM_ROOT}/src/cpu/gwnum/gwnum_isa_mask.h"
                   "${ECM_ROOT}/src/cpu/gwnum/gwnum_fft_layout.h" "${ECM_GWNUM_ROOT}/gwnum64.lib"
                   "${ECM_GWNUM_ROOT}/polymult64.lib")
         file(SHA256 "${_file}" _hash)

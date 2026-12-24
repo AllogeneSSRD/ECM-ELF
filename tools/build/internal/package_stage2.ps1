@@ -79,9 +79,9 @@ New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 Remove-EcmReleaseMetadata $OutDir
 Copy-Item -LiteralPath $exe -Destination $OutDir -Force
 Copy-Item -LiteralPath (Join-Path $Build 'gmp-10.dll') -Destination $OutDir -Force
-Copy-Item -LiteralPath (Join-Path $repo 'config/ecm.toml.example') -Destination $OutDir -Force
-$ini = Join-Path $OutDir 'ecm.toml'
-if (-not (Test-Path -LiteralPath $ini)) { Copy-Item -LiteralPath (Join-Path $repo 'config/ecm.toml.example') -Destination $ini }
+$examples = @(Copy-EcmWorkflowExamples $repo $OutDir)
+Initialize-EcmWorkingConfig $repo $OutDir 'Cuda'
+Copy-Item -LiteralPath (Join-Path $repo 'config/ecm.gpu.default') -Destination (Join-Path $OutDir 'ecm.toml.example') -Force
 $queue = Join-Path $OutDir 'worktodo.txt'
 if (-not (Test-Path -LiteralPath $queue)) {
     $queueHeader = '# Add ECMSTAGE2=k,b,n,c,filename[,B2-or-zero][,skip_curves][,num_curves][,"known-factors"].'
@@ -100,7 +100,7 @@ if ($Stage1Exe) {
     Copy-Item -LiteralPath $Stage1Exe -Destination (Join-Path $OutDir 'ecm_cuda.exe') -Force
 }
 $hashes = [ordered]@{}
-$files = @('ecm_stage2.exe','gmp-10.dll','ecm.toml.example','LICENSE','GMP-COPYRIGHT.txt',$source) + $references
+$files = @('ecm_stage2.exe','gmp-10.dll','ecm.toml.example','LICENSE','GMP-COPYRIGHT.txt',$source) + $references + $examples
 foreach ($name in @('COPYING','COPYING.LIB')) {
     $notice = "GMP-ECM-$name.txt"
     Copy-Item -LiteralPath (Join-Path $repo ".refactor/gmp-ecm/$name") -Destination (Join-Path $OutDir $notice) -Force

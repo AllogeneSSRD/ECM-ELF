@@ -141,8 +141,10 @@ int run_gpu(int argc, char** argv, const ecm_stage2::LaunchConfig* launch) {
             snapshot += '\n';
         }
     }
+    // The host already rejected empty or invalid TOML files. No lines means
+    // the optional default file was absent, so there is no snapshot to parse.
     const ecm_stage2_module_request request{sizeof(request), static_cast<uint32_t>(argc), argv,
-        launch ? path.c_str() : nullptr, snapshot.data(), snapshot.size(), launch ? launch->worker : 0};
+        snapshot.empty() ? nullptr : path.c_str(), snapshot.data(), snapshot.size(), launch ? launch->worker : 0};
     return api->run(&request);
 }
 }

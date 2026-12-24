@@ -42,8 +42,9 @@ void fail(const char* msg) {
 void check_ring_arithmetic(SimdIsa isa) {
     const uint32_t lanes = isa_lanes(isa);
     const uint32_t exponents[] = {
-        61, 127, 233, 461, 521, 919, 1279, 1789, 2539,
-        3391, 5003, 7001, 8191, 14401, 19937
+        61, 127, 233, 461, 521, 757, 919, 1051, 1279, 1361, 1511, 1789, 2111,
+        2539, 2713, 3001, 3391, 4001, 5003, 5303, 6011, 7001, 8009, 8191,
+        10267, 11987, 14401, 16001, 19937, 21701, 23209
     };
     Rng rng;
     mpz_t ring, expected;
@@ -104,8 +105,8 @@ void check_ring_arithmetic(SimdIsa isa) {
 
     for (uint32_t l = 0; l < lanes; ++l) mpz_clears(a[l], b[l], out[l], NULL);
     mpz_clears(ring, expected, NULL);
-    std::printf("[ok] ring mul/sqr (%s, %u lanes, 15 Mersenne widths 61..19937)\n",
-                isa_name(isa), lanes);
+    std::printf("[ok] ring mul/sqr (%s, %u lanes, %zu Mersenne widths 61..23209)\n",
+                isa_name(isa), lanes, sizeof(exponents) / sizeof(exponents[0]));
 }
 
 void set_override_isa(const char* name) {
@@ -297,15 +298,23 @@ int main() {
         : std::vector<const char*>{"avx2"};
 
     for (const char* isa : isas) {
-        check_edwards_case(isa, 127,  nullptr, 256, 6, false);      // FFT=8 (ODD_M=1)
-        check_edwards_case(isa, 251,  "503",   256, 6, true);       // FFT=16 cofactor + resume
-        check_edwards_case(isa, 461,  nullptr, 256, 6, false);      // FFT=24 (ODD_M=3)
-        check_edwards_case(isa, 919,  nullptr, 256, 6, false);      // FFT=48 (ODD_M=3)
-        check_edwards_case(isa, 1789, nullptr, 256, 7, false);      // FFT=96 (ODD_M=3)
-        check_edwards_case(isa, 3391, nullptr, 256, 7, false);      // FFT=192 (ODD_M=3)
-        check_edwards_case(isa, 5003, "10007", 256, 8, true);       // FFT=256 cofactor + resume
-        check_edwards_case(isa, 7001, nullptr, 256, 8, false);      // FFT=384 (ODD_M=3)
+        check_edwards_case(isa, 127,   nullptr, 256, 6, false);     // FFT=8 (ODD_M=1)
+        check_edwards_case(isa, 251,   "503",   256, 6, true);      // FFT=16 cofactor + resume
+        check_edwards_case(isa, 461,   nullptr, 256, 6, false);     // FFT=24 (ODD_M=3)
+        check_edwards_case(isa, 919,   nullptr, 256, 6, false);     // FFT=48 (ODD_M=3)
+        check_edwards_case(isa, 1789,  nullptr, 256, 7, false);     // FFT=96 (ODD_M=3)
+        check_edwards_case(isa, 3001,  nullptr, 256, 7, false);     // FFT=160 (ODD_M=5, pow2=16)
+        check_edwards_case(isa, 3391,  nullptr, 256, 7, false);     // FFT=192 (ODD_M=3)
+        check_edwards_case(isa, 4001,  nullptr, 256, 7, false);     // FFT=224 (ODD_M=7, pow2=16)
+        check_edwards_case(isa, 5003,  "10007", 256, 8, true);      // FFT=256 cofactor + resume
+        check_edwards_case(isa, 5303,  nullptr, 256, 7, false);     // FFT=288 (ODD_M=9, pow2=16)
+        check_edwards_case(isa, 6011,  nullptr, 256, 7, false);     // FFT=320 (ODD_M=5, pow2=32)
+        check_edwards_case(isa, 7001,  nullptr, 256, 8, false);     // FFT=384 (ODD_M=3)
+        check_edwards_case(isa, 8009,  nullptr, 256, 7, false);     // FFT=448 (ODD_M=7, pow2=32)
+        check_edwards_case(isa, 10267, nullptr, 128, 6, false);     // FFT=576 (ODD_M=9, pow2=32)
+        check_edwards_case(isa, 11987, nullptr, 128, 6, false);     // FFT=640 (ODD_M=5, pow2=64)
         check_edwards_case(isa, 14401, nullptr, 128, 6, false);     // FFT=768 (ODD_M=3)
+        check_edwards_case(isa, 16001, nullptr, 128, 6, false);     // FFT=896 (ODD_M=7, pow2=64)
     }
 
     set_override_isa("");

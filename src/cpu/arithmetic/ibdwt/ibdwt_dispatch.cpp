@@ -1,4 +1,5 @@
 #include "ibdwt_dispatch.h"
+#include "ecm/platform/cpu_isa.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -75,22 +76,28 @@ const IsaCaps& cached_caps() noexcept {
 } // namespace
 
 bool has_avx2_fma() noexcept {
-    return cached_caps().avx2_fma;
+    constexpr uint32_t kRequired =
+        ecm_platform::kCpuIsaAvx | ecm_platform::kCpuIsaFma | ecm_platform::kCpuIsaAvx2;
+    return cached_caps().avx2_fma && ecm_platform::cpu_isa_allows(kRequired);
 }
 
 bool has_avx512_f_dq() noexcept {
-    return cached_caps().avx512_f_dq;
+    constexpr uint32_t kRequired = ecm_platform::kCpuIsaAvx | ecm_platform::kCpuIsaFma |
+                                   ecm_platform::kCpuIsaAvx2 | ecm_platform::kCpuIsaAvx512F |
+                                   ecm_platform::kCpuIsaAvx512Dq;
+    return cached_caps().avx512_f_dq && ecm_platform::cpu_isa_allows(kRequired);
 }
 
 SimdIsa detect_isa() noexcept {
-    const auto& c = cached_caps();
+    const bool allow_avx512 = has_avx512_f_dq();
+    const bool allow_avx2 = has_avx2_fma();
     // Optional diagnostic/benchmark override: ECM_IBDWT_ISA=avx2|avx512
     if (const char* env = std::getenv("ECM_IBDWT_ISA")) {
-        if (std::strcmp(env, "avx2") == 0 && c.avx2_fma) return SimdIsa::Avx2;
-        if (std::strcmp(env, "avx512") == 0 && c.avx512_f_dq) return SimdIsa::Avx512;
+        if (std::strcmp(env, "avx2") == 0 && allow_avx2) return SimdIsa::Avx2;
+        if (std::strcmp(env, "avx512") == 0 && allow_avx512) return SimdIsa::Avx512;
     }
-    if (c.avx512_f_dq) return SimdIsa::Avx512;
-    if (c.avx2_fma) return SimdIsa::Avx2;
+    if (allow_avx512) return SimdIsa::Avx512;
+    if (allow_avx2) return SimdIsa::Avx2;
     return SimdIsa::None;
 }
 

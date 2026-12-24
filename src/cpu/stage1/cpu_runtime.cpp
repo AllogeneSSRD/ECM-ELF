@@ -4,6 +4,7 @@
 #include "../gwnum/gwnum_curve.h"
 #include "edwards/ibdwt_edwards.h"
 #include "cpu/arithmetic/ifma/modular_ifma.h"
+#include "ecm/platform/cpu_isa.h"
 #include "ecm/platform/logging.h"
 #include "../../../include/indicators/indicators.hpp"
 #include <chrono>
@@ -239,6 +240,11 @@ static void stage1_bar_destroy(indicators::ProgressBar* bar) {
 // 必须在基线 TU 里探测: simd_*.cpp 是 /arch:AVX512 编的, 在它内部执行任何代码都可能
 // 让编译器在探测前就发出 AVX512 指令。
 int driver_simd_isa_ok(void) {
+    constexpr uint32_t kRequired = ecm_platform::kCpuIsaAvx | ecm_platform::kCpuIsaAvx2 |
+                                   ecm_platform::kCpuIsaAvx512F | ecm_platform::kCpuIsaAvx512Dq |
+                                   ecm_platform::kCpuIsaAvx512Ifma;
+    if (!ecm_platform::cpu_isa_allows(kRequired))
+        return 0;
     int r[4] = {0, 0, 0, 0};
     __cpuid(r, 0);
     if (r[0] < 7)

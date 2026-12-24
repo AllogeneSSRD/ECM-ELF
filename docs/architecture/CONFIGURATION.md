@@ -4,7 +4,13 @@
 
 [config/ecm_options.json](../../config/ecm_options.json) 定义键名、所属表、类型、默认值、取值范围和双语说明。TOML 键名与 C++ 内部绑定名独立。修改定义后，依次运行 `tools/gen/generate_ecm_config.py`、`tools/gen/generate_gui_v2_state.py` 和 `tools/gen/generate_gui_v2_localization.py`。发布构建同步生成物，`-SkipBuild` 检查现有文件。CMake 用一致性清单核对输入和生成物。[业务构建检查](../../tools/build/internal/check_ecm_config.cmake) · [GUI v2 构建检查](../../tools/build/internal/check_gui_v2_config.cmake)
 
-程序新建文件时使用[默认模板](../../config/ecm.toml.default)，其中列出常用设置。[完整示例](../../config/ecm.toml.example)列出所有配置键，高级选项默认注释。每行键值后的 `#` 注释依次标出类型、取值范围和默认值。`default=@…` 表示默认值由其他设置决定。下方是双语说明。取消行首注释会让该项成为显式设置。
+首次部署的根配置由生成器输出为 [CPU 默认配置](../../config/ecm.cpu.default)和 [GPU 默认配置](../../config/ecm.gpu.default)。每份只写 `config_version`、`[shared] worker_count = 1` 和两阶段的 `hardware`。显式指定数量可以把自动交接限定在 Worker 1。省略队列路径时使用配置目录的 `worktodo.txt`。打包和 local 部署分别选择对应文件，已有工作配置不被 local 覆盖。
+
+`example/` 里的 [CPU 模板](../../config/ecm.cpu.toml)和 [GPU 模板](../../config/ecm.gpu.toml)由同一生成器按公开表名和键名生成。两版都使用 `[shared] worker_count = 1` 和唯一的 `[worker.1]`，以 `[stage1] hardware`、`[stage2] hardware` 指定两阶段的设备。部署选择和切换方式见[初始工作流](../usage/BUILD.md#初始工作流)。
+
+独立 Stage1 程序在队列模式下找不到配置时，仍使用[内嵌默认模板](../../config/ecm.toml.default)，保留 Stage1 的 `gpu` 和 Stage2 的 `auto`。这条路径与构建时第一次部署工作目录分开处理。
+
+[完整示例](../../config/ecm.toml.example)另列可选键。每行末尾的 `#` 注释依次标出类型、取值范围和配置项的内置默认值。显式设置优先。例如 CPU 模板写入 `hardware = "cpu"` 时，行末的 `default="gpu"` 说明省略该键时的内置行为。`default=@…` 表示默认值由其他设置决定。长说明留在逐键参考中。
 
 配置定义还用于生成 C++ 绑定、[默认值头](../../src/platform/generated/configuration_defaults.h)、一致性清单和逐键参考。[中文](../ECM_TOML_REFERENCE.zh-CN.md) · [English](../ECM_TOML_REFERENCE.en.md)
 

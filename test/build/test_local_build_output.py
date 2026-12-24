@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -99,6 +100,59 @@ class LocalRuntimeTests(unittest.TestCase):
                 self.seed()
                 path.write_bytes(b"{")
                 self.assertEqual(self.call("probe"), 3)
+
+    def test_workflow_presets_and_upgrade(self):
+        script = self.root / "presets.ps1"
+        script.write_text("""param($Repo, $Root)
+$ErrorActionPreference = 'Stop'
+. (Join-Path $Repo 'tools/build/internal/release_payload.ps1')
+foreach ($component in 'All','Cpu','GuiV2','OpenCl','Cuda') {
+    $dir = Join-Path $Root $component
+    [void][IO.Directory]::CreateDirectory($dir)
+    [IO.File]::WriteAllText((Join-Path $dir 'worktodo.txt'), 'private queue')
+    $files = @(Copy-EcmWorkflowExamples $Repo $dir)
+    if ($files.Count -ne 3) { throw 'Expected two presets and one sample queue' }
+    Initialize-EcmWorkingConfig $Repo $dir $component
+    $live = Join-Path $dir 'ecm.toml'
+    [IO.File]::Copy($live, (Join-Path $dir 'first.toml'))
+    [IO.File]::WriteAllText($live, 'user data')
+    Copy-EcmWorkflowExamples $Repo $dir | Out-Null
+    Initialize-EcmWorkingConfig $Repo $dir $component
+}
+""", encoding="utf-8")
+        subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                        str(script), str(ROOT), str(self.root)], check=True)
+        for component in ("All", "Cpu", "GuiV2", "OpenCl", "Cuda"):
+            folder = self.root / component
+            hardware = "gpu" if component in ("OpenCl", "Cuda") else "cpu"
+            with self.subTest(component=component):
+                for name in ("ecm.cpu.toml", "ecm.gpu.toml"):
+                    self.assertEqual((folder / "example" / name).read_bytes(),
+                                     (ROOT / "config" / name).read_bytes())
+                self.assertEqual((folder / "example/worktodo.txt").read_bytes(),
+                                 (ROOT / "config/worktodo.example.txt").read_bytes())
+                self.assertEqual((folder / "worktodo.txt").read_bytes(), b"private queue")
+                self.assertFalse((folder / "resource/config").exists())
+                raw = (folder / "first.toml").read_bytes()
+                self.assertEqual(raw, (ROOT / "config" / f"ecm.{hardware}.default").read_bytes())
+                self.assertEqual(tomllib.loads(raw.decode("utf-8")), {
+                    "config_version": 4, "shared": {"worker_count": 1},
+                    "stage1": {"hardware": hardware}, "stage2": {"hardware": hardware},
+                })
+                self.assertEqual(raw.count(b"  # "), 3)
+                self.assertEqual((folder / "ecm.toml").read_bytes(), b"user data")
+                text = (folder / "example" / f"ecm.{hardware}.toml").read_text(encoding="utf-8")
+                data = tomllib.loads(text)
+                self.assertEqual(data["shared"], {"worker_count": 1, "worktodo_file": "worktodo.txt"})
+                self.assertEqual(data["worker"], {"1": {"autostart": False}})
+                self.assertEqual(data["primenet"], {"enabled": False})
+                self.assertEqual(data["stage1"]["hardware"], hardware)
+                self.assertEqual(data["stage2"]["hardware"], hardware)
+                self.assertEqual(data["stage1"]["stage1_save_dir"], ".")
+                for line in text.splitlines():
+                    self.assertFalse(line.strip().startswith("#"), line)
+                    if "=" in line and not line.startswith("config_version"):
+                        self.assertRegex(line, r"  # .+: .+ \| default=.+", line)
 
     def test_working_data_and_corrupt_output(self):
         self.seed()

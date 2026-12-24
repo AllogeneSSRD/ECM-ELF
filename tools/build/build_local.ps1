@@ -32,6 +32,7 @@ $logs = Join-Path $root 'logs'
 . (Join-Path $PSScriptRoot 'internal/gmp_dependency.ps1')
 . (Join-Path $PSScriptRoot 'internal/diagnostics_payload.ps1')
 . (Join-Path $PSScriptRoot 'internal/local_backend.ps1')
+. (Join-Path $PSScriptRoot 'internal/release_payload.ps1')
 
 function Write-LocalJson([string]$Path, $Value) {
     $temporary = "$Path.tmp"
@@ -155,6 +156,7 @@ try {
     Copy-LocalFile (Join-Path $components.gwnum 'gwnum.dll') (Join-Path $staging 'gwnum.dll')
     $assemblyFiles = @('ecm.exe','gmp-10.dll','gwnum.dll') + @(Copy-EcmDiagnosticsPayload $repo $components.cpu $staging)
     $layout = Get-Content -LiteralPath (Join-Path $repo 'config/resource_layout.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $assemblyFiles += @(Copy-EcmWorkflowExamples $repo $staging)
     foreach ($file in $layout.xdna_files) {
         $name = "$($layout.xdna)/$file"
         Copy-LocalFile (Join-Path $components.cpu $name) (Join-Path $staging $name) `
@@ -246,16 +248,8 @@ try {
     if ($LASTEXITCODE) { throw 'Installed local runtime verification failed' }
     Remove-RetiredLocalFiles $bin $retired
 
-    $example = Join-Path $repo 'config/ecm.toml.example'
-    $exampleText = [IO.File]::ReadAllText($example)
-    # Default to CPU on hosts without a GPU or optional runtime installed.
-    $exampleText = [regex]::new('(?m)^target = "gpu"(?=\s|$)').Replace($exampleText, 'target = "cpu"', 1)
-    $examplePath = Join-Path $staging 'ecm.toml.example'
-    [IO.File]::WriteAllText($examplePath, $exampleText, [Text.UTF8Encoding]::new($false))
-    Copy-LocalFile $examplePath (Join-Path $bin 'ecm.toml.example')
-    if (-not [IO.File]::Exists((Join-Path $bin 'ecm.toml'))) {
-        Copy-LocalFile $examplePath (Join-Path $bin 'ecm.toml')
-    }
+    Copy-LocalFile (Join-Path $repo 'config/ecm.toml.example') (Join-Path $bin 'ecm.toml.example')
+    Initialize-EcmWorkingConfig $repo $bin $Component
     $queue = Join-Path $bin 'worktodo.txt'
     if (-not [IO.File]::Exists($queue)) { [IO.File]::WriteAllText($queue, "# Add ECM, ECMSTAGE2, Pminus1, PRP or PRPDC tasks here.`r`n") }
     $receipt.complete = $true

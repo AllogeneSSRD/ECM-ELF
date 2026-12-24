@@ -7,6 +7,7 @@
 #include "ecm/io/results.h"
 #include "common/curve/edwards.h"
 #include "common/curve/edwards_init.h"
+#include "ecm/platform/cpu_isa.h"
 #include "ecm/platform/stop.h"
 #include "io/generated/ecm_config_generated.h"
 #include "ecm/platform/program_version.h"
@@ -74,7 +75,7 @@ struct Options {
     std::optional<uint64_t> dispatch_row;
     std::vector<std::string> known;uint64_t b2=0,skip=0,count=UINT64_MAX,exponent=0,memory=512,threads=1;
     uint64_t b2_min=0;
-    std::string worktodo,log,cpu_affinity;
+    std::string worktodo,log,cpu_affinity,cpu_isa;
     fs::path tune_profile, fft_profile;
     std::string tune_command;
     std::vector<ecm_pm::Sample> polymult;
@@ -195,22 +196,21 @@ Options options(int argc,char **argv,const ecm_stage2::LaunchConfig& launch) {
     const auto &tune_name=settings.tune_profile.empty()?settings.shared_tune_file:settings.tune_profile;
     if(!tune_name.empty())o.tune_profile=s2prod::absolute_from(fs::u8path(o.ini).parent_path(),tune_name);
     o.cpu_affinity=settings.shared_cpu_affinity;
+    o.cpu_isa=settings.shared_cpu_isa;
     o.user=settings.result_user;o.computer=settings.result_computer;
     if(settings.has_submission && settings.submission.empty())throw std::runtime_error("empty submission path");
     const auto filename=settings.has_submission?settings.submission:ecm_config::worker_file(settings.submission,o.worker);
     o.submission=(ini.parent_path()/fs::u8path(filename)).u8string();
+    bool show_version=false;
     for(int i=1;i<argc;++i) {
         std::string key=argv[i];
         if(key=="--version") {
-            std::cout << ecm_program::name << ' ' << ecm_program::version << " CPU Stage2 " << ECM_BUILD_ID << '\n';
-            if (const char* error = ecm_gwpoly::load_error()) std::cout << error << '\n';
-            else std::cout << ecm_gwpoly::identity() << " GWNUM=" << ecm_gwpoly::version()
-                           << " CPU=" << ecm_gwpoly::cpu() << '\n';
-            std::exit(0);
+            show_version=true;
+            continue;
         }
         if(key=="--help" || key=="-h") {
             std::cout<<"CPU Edwards Stage2\n[--hardware cpu|auto] [--config FILE] [--worker N] [--worktodo FILE] [--once] [--stage2-stop-handle HANDLE]\n--save FILE --b2 [B2min-]B2 [--backend auto|ntt|plain|gwpoly|eds|eds-gw] [--memory-mib MIB]\n"
-                "[--threads 1] [--b2-round-chain 0|1] [--results INTERNAL.jsonl] [--submission results.json.txt] [--config FILE] [--worker N]\n"
+                "[--threads 1] [--cpu-isa SPEC] [--b2-round-chain 0|1] [--results INTERNAL.jsonl] [--submission results.json.txt] [--config FILE] [--worker N]\n"
                 "[--skip N] [--curves N] [--dry-run] [--d D (gwpoly, eds, eds-gw)] [--eds-length L (eds-gw with --save --d --b2)] [--gw-check] [--selftest-gwpoly]\n"
                 "[-tune cpu_polymult[,bits=17807][,threads=4][,b1=44000000,b2=100000000000-1000000000000,preview=1 | ,eds=102400x34560,tree=16384][,repeat=3][,memory_mib=4060]]\n"
                 "[-tune gwnum[,length=1152K:192K][,threads=1:2:4:8][,time=0.25][,repeat=2][,exp=P|A-B]]\n"
@@ -250,6 +250,10 @@ Options options(int argc,char **argv,const ecm_stage2::LaunchConfig& launch) {
         }
         else if(key=="--memory-mib"){o.memory=decimal(value);explicit_memory=true;}
         else if(key=="--threads")o.threads=decimal(value);
+        else if(key=="--cpu-isa" || key=="--queue-cpu-isa"){
+            ecm_platform::validate_cpu_isa_spec(value);
+            o.cpu_isa=value;
+        }
         else if(key=="--skip" || key=="--skip-curves")o.skip=decimal(value);else if(key=="--curves")o.count=decimal(value);
         else if(key=="--stage2-dispatch-row")o.dispatch_row=decimal(value);
         else if(key=="--b2-round-chain"){
@@ -302,6 +306,14 @@ Options options(int argc,char **argv,const ecm_stage2::LaunchConfig& launch) {
         else if(key=="--user")o.user=value;else if(key=="--computer")o.computer=value;else if(key=="--aid")o.aid=value;
         else if((key=="--stop-handle" || key=="--stage2-stop-handle"))o.stop_handle=decimal(value);
         else throw std::runtime_error("unknown option: "+key);
+    }
+    ecm_platform::apply_worker_cpu_isa(o.cpu_isa, !show_version && argc > 1);
+    if(show_version) {
+        std::cout << ecm_program::name << ' ' << ecm_program::version << " CPU Stage2 " << ECM_BUILD_ID << '\n';
+        if (const char* error = ecm_gwpoly::load_error()) std::cout << error << '\n';
+        else std::cout << ecm_gwpoly::identity() << " GWNUM=" << ecm_gwpoly::version()
+                       << " CPU=" << ecm_gwpoly::cpu() << '\n';
+        std::exit(0);
     }
     if(o.fixed_eds_length){
         if(o.backend!="eds-gw" || !o.d || o.save.empty() || !o.b2 || !o.tune_command.empty() ||

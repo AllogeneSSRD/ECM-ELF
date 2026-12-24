@@ -26,7 +26,35 @@ Windows 本机构建按后端组织。入口均使用同一个 CMake 宿主和 G
 
 [PRP-CF](PRP_CF.md) 随 Stage1 构建。各 local 入口部署前都用暂存的 `ecm.exe prpcf --check` 预检固定的 Type 5 任务。开发验证直接使用同一目录下的宿主、后端模块和运行时资源。
 
-首次部署创建 `ecm.toml` 和 `worktodo.txt`，已有工作文件继续保留。初始工作流默认使用 CPU Stage1。CUDA DLL 编入完整的 CGBN Edwards 与 Montgomery PARAM0/2/3 档位、PARAM0 PRAC、Edwards thread 和 CUDA NTT，随包部署 FFT3161 需要的 NVRTC 运行库。OpenCL DLL 支持原生 Edwards 和 Montgomery PARAM3。两份 DLL 均可执行 Stage1 直接任务、队列和续算，也包含对应的 Stage2 引擎。CPU、CUDA 和 OpenCL 均从 `ecm.exe` 进入，GPU 使用 `--hardware gpu --gpu-backend cuda|opencl`。 [模块边界](../architecture/OVERVIEW.md#windows-本机两阶段-dll) · [Stage1 使用](STAGE1.md) · [Stage2 使用](STAGE2.md)
+### 初始工作流
+
+首次部署时，根目录的 `ecm.toml` 只写配置版本、`worker_count = 1` 和两阶段的 `hardware`，行末标出可选值。程序默认从配置目录的 `worktodo.txt` 读取任务。重复 local 构建保留这两个文件。新发布包请解压到新目录，升级时保留自己的配置和队列。
+
+以 Windows 统一包为例，以下两种用法都无需指定配置路径、Worker 或设备。
+
+- **队列运行**。将任务写入 `worktodo.txt` 后执行 `.\ecm.exe`。Stage1 自动读取 Worker 1 的任务，队列为空时正常退出。需要继续处理交接的 `ECMSTAGE2` 行时，运行 `.\ecm.exe stage2`。
+- **单次运行**。在 PowerShell 执行 `'2^127-1' | .\ecm.exe 20`。数字从标准输入读取，`20` 是必填的 B1。CPU 和 GPU 默认运行 1 条曲线，单次命令不消费队列。
+
+| 构建或包型 | 初始 `ecm.toml` |
+|---|---|
+| Windows 完整 local、CPU local、GUI v2 local、统一 DLL 发布包 | [CPU 版](../../config/ecm.cpu.default)，两阶段均使用 CPU |
+| Windows CUDA local、OpenCL local、独立 CUDA 阶段包和分离式 CUDA 发布包 | [GPU 版](../../config/ecm.gpu.default)，两阶段均使用 GPU，默认选择设备 0，后端自动选择 |
+| Linux 完整包 | CPU 版。随包的 `ecm_stage2` 是 CPU 程序 |
+| 仅含 GUI v2 的独立包 | 提供两版模板，不创建工作流或安装计算程序 |
+
+两版均使用相对路径，不包含账号、计算机名、令牌或个人目录。默认关闭 PrimeNet 和 GUI 的 Worker 自动启动。`example/` 下的两份配置另列常用项，行末保留类型、取值范围和内置默认值。完整说明见[配置参考](../ECM_TOML_REFERENCE.zh-CN.md)。
+
+**试用队列**时，打开随包的 [`example/worktodo.txt`](../../config/worktodo.example.txt)，挑选需要的任务行复制到包根的 `worktodo.txt`。已有队列请将任务行放入相应的 Worker 分区。首次部署不会自动加入示例任务。
+
+示例使用 `[Worker #1]`，每组按梅森指数由小到大排列。三种 ECM 格式各 5 条，合计覆盖 1,511～479,971 位。`Pminus1=`（PM1）另有 6 条，覆盖 2,003～19,590,839 位，需要 GPU。三种 ECM 格式均写明 B2，便于 OpenCL Stage2 直接读取。建议先选一条较小的任务。大指数样本的运行时间和内存需求因设备而异。
+
+指数和部分已知因子来自[本地测试数据集](../../tools/ecm_dataset/README.md)、[任务样本](../../tools/ecm_worktodo/assignment_sample.csv)、[Prime95 基准](../../tools/benchmarks/prime95/)、[Stage1 基准日志](../performance/STAGE1.md#按版本比较-gpu-stage1-吞吐)和[完整梅森数测试记录](../performance/STAGE1_MERSENNE_NTT.md)。其中 14 条任务附有已核对的因子，7 条使用完整梅森数。示例统一采用小批量参数，不含分配 ID。行末的引号字段可列出一个或多个已知因子。省略该字段仅表示本行没有提供因子。
+
+**切换模板**时先停止 Worker。全新工作流可将 `example/ecm.cpu.toml` 或 `example/ecm.gpu.toml` 复制为程序目录的 `ecm.toml`。已有工作流要保留其他设置时，只修改 `[stage1]` 和 `[stage2]` 下的 `hardware`，并检查现有 Worker 的覆盖项。构建会刷新 `example/` 下的配置和队列示例，请把自己的设置和任务保存在包根目录。GPU 版需要相应的模块、驱动和设备。仅有 CPU 程序时不能通过换模板获得 GPU 支持。
+
+### 本机后端与开发入口
+
+CUDA DLL 编入完整的 CGBN Edwards 与 Montgomery PARAM0/2/3 档位、PARAM0 PRAC、Edwards thread 和 CUDA NTT，随包部署 FFT3161 需要的 NVRTC 运行库。OpenCL DLL 支持原生 Edwards 和 Montgomery PARAM3。两份 DLL 均可执行 Stage1 直接任务、队列和续算，也包含对应的 Stage2 引擎。CPU、CUDA 和 OpenCL 均从 `ecm.exe` 进入，GPU 使用 `--hardware gpu --gpu-backend cuda|opencl`。 [模块边界](../architecture/OVERVIEW.md#windows-本机两阶段-dll) · [Stage1 使用](STAGE1.md) · [Stage2 使用](STAGE2.md)
 
 独立开发和发布仍有 `build_stage1_dev.ps1/.bat`、`build_stage2_dev.ps1/.bat`、`build_stage1_release.ps1/.bat`、`build_stage2_release.ps1/.bat`。完整发布用 `build_release_cu11.8.bat`、`build_release_cu12.6.bat` 或双包入口 `build_release.ps1/.bat`。两阶段发布子入口均构建共用的 CUDA DLL。独立 worker 的构建实现位于 `tools/build/internal/`，供开发和专项诊断使用。
 
@@ -42,6 +70,7 @@ Windows 本机构建按后端组织。入口均使用同一个 CMake 宿主和 G
 
 | 目录 | 用途 |
 | --- | --- |
+| `example/` | [CPU 和 GPU 单 Worker 配置与示例队列](#初始工作流)。实际配置和工作队列保留在包根目录。 |
 | `resource/opencl/` | OpenCL 内核。Stage1 支持 `--kernel-root`。独立 Stage2 只需对应子集。 |
 | `resource/xdna/` | worker、相邻脚本和算术头文件，保留内部相对路径。 |
 | `resource/pari/` | `libpari.dll`、`provenance.json` 和 `data/seadata/`。仅使用 SEA 表的模式无需 DLL。 |
@@ -52,11 +81,11 @@ Windows 本机构建按后端组织。入口均使用同一个 CMake 宿主和 G
 
 ### 运行测试
 
-从仓库根目录运行 `python -B test/run.py quick`。准备好本机程序后，运行 `python -B test/run.py standard --bin build_local/bin`。两组均使用离线输入。专用测试、运行条件和结果状态见[测试入口](../../test/README.md)。
+从仓库根目录运行 `python -B test/run.py quick`。构建宿主后，用 `--bin` 指向实际部署目录，例如 `python -B test/run.py standard --bin build_local/cpu/bin`。各集合的覆盖、运行条件和失败排查见[测试指南](../../test/README.md)。
 
-`ECM_BUILD_TESTS` 控制 `test/CMakeLists.txt` 中的原生测试目标及 OpenCL PRPLL 探针。首次配置时默认跟随 `ECM_BUILD_TOOLS`，复用已有构建目录时可分别显式指定。独立 GUI 与 PrimeNet 测试目标仍需显式构建。测试源按被测领域放在根目录 `test/`，构建产物放在已有构建目录体系，日志和样本放在 `data/experiments/`。
+`ECM_BUILD_TESTS` 控制 [test/CMakeLists.txt](../../test/CMakeLists.txt) 中的原生目标及 OpenCL PRPLL 探针。首次配置时默认跟随 `ECM_BUILD_TOOLS`，复用构建目录时可分别显式指定。独立 GUI 与 PrimeNet 夹具需显式构建，见[编译原生测试程序](../../test/README.md#编译原生测试程序)。
 
-发布测试位于 `test/packaging/`。在仓库根目录运行 `python -B -m unittest discover -s test/packaging`，可检查打包清单、依赖身份、包内路径和归档结构。硬件及正式发布验证另行执行。
+修改打包脚本可运行 `python -B test/run.py packaging.contracts`。生成正式包后，按[发布包验证](../../test/README.md#发布包验证)核对实际目录、ZIP 和配套清单。
 
 ## WSL 2 本机构建
 
@@ -298,7 +327,7 @@ dev、local、release 和测试构建入口在写入产物前，为输出目录�
 
 共享入口为 `tools/build/internal/build_directory.ps1` 的 `Initialize-EcmBuildDirectory`；部分测试入口直接写入同一规则。已有正确标记不必重写，缺失或含其他规则的构建标记会补为 `*`。该操作不清空目录，也不修改 `profile.json`、对象、可执行文件或依赖身份记录。仓库根及源码目录不能作为忽略全部内容的构建输出。只有 `.gitignore` 的目录可用于首次正式构建；已有其他产物时仍须通过旧目录身份核对，`-SkipBuild` 仍要求已有匹配的 `profile.json`，要求新目录的测试仍拒绝复用。
 
-目录行为与真实 Git 忽略检查使用 `test/build/test_build_directory.ps1 -Output <新证据目录>`；它也检查补齐标记不会放宽 profile / SkipBuild 门禁。
+用 `python -B test/run.py build.directories` 检查目录保护和真实 Git 忽略行为，包括补齐标记时保持 profile 与 `SkipBuild` 校验。用 `build.local.reuse` 检查本地构建复用和部署。
 
 测试与实验构建默认放在 `build_dev/` 下，例如 `build_dev/build_cuda_cmake/`；正式 local/release 目录保留各自入口。`test/build/native/move_root_test_builds.ps1` 默认只生成迁移计划，传 `-Apply` 后按绝对路径逐目录移动，保留已跟踪脚本与正式目录。`-PromoteStage2 <明确的旧后缀目录>` 可验证 profile 和 EXE 摘要后将指定本机产物提升至固定 Stage2 目录，原固定目录先归档；不按时间戳自动选程序。迁移清单保存在忽略的 `build_dev/migrations/`。缓存内的原绝对路径保留作证据，重新编译时须通过正常依赖／对象／链接校验；CMake 缓存可能需要重新配置。迁移、忽略及路径边界由 `test/build/test_build_migration.ps1` 验证。
 
@@ -328,17 +357,15 @@ GUI 只有一个 BAT 入口：`tools/build/build_gui.bat`，不分 dev/local/rel
 
 `tools/build/dev/` 保留本机开发与性能实验入口，正式构建不依赖此目录。受版本控制的共享诊断、GUI 和 OpenCL 构建依赖位于 `tools/build/internal/`。测试专用脚本位于 `test/build/native/`。参阅[构建工具](../../tools/build/README.md)与[配置维护](../architecture/CONFIGURATION.md)。
 
-`build_cuda_p2_arithmetic_probe.ps1 -WorkerBuild <生产目录>` 将独立 GMP 检查器链接到经过身份验证的生产对象。`build_ntt_graph_probe.ps1 -WorkerBuild <生产目录>` 同样复用真实 NTT 对象。需要选择目标的探针使用 `test/build/native/build_ntt_probe.ps1 -Target <名称>` 或 `test/build/native/build_stage2_experiment.ps1 -Target <名称>`。各目标保留指定的编译选项和默认流设置，详见[测试入口](../../test/README.md#专项测试)。
+`build_cuda_p2_arithmetic_probe.ps1 -WorkerBuild <生产目录>` 将独立 GMP 检查器链接到经过身份验证的生产对象。`build_ntt_graph_probe.ps1 -WorkerBuild <生产目录>` 同样复用真实 NTT 对象。`test/build/native/` 下使用 `-Target` 的脚本及可选目标见[构建探针](../../test/README.md#构建探针)。
 
-Stage2 的 CPU 分配测试使用 `test/stage2/test_stage2_memory.py --case <initial|owner|workspace> --output <新目录>`。三个场景独立编译，分别检查启动分配、所有权和工作区。日志、报告和测试构建都保存在所选目录。
-
-需要核对分配事件时，用 `test/stage2/test_stage2_allocation_events.py --case <ntt|s4|giant> --output <新目录>`。其他 Stage2 主机夹具用 `test/stage2/test_stage2_host_fixtures.py --fixture <场景> --output <新目录>`。两个入口均支持 `--vcvars` 指定 MSVC 环境。Stage1 和 Stage2 的场景、程序与输入要求见[阶段专项入口](../../test/README.md#stage1-与-stage2-专项入口)。
+Stage2 的 CPU 分配、事件核对和主机夹具均可独立编译。可选场景、输入和 `--vcvars` 用法见[阶段专项入口](../../test/README.md#stage1-与-stage2-专项入口)。
 
 `test_cuda_p3_runtime.py` 继续消费冻结旧程序、独立验证的存档和新程序，比较完整叶指纹、稳定结果字段、计划查询、分配/预算回退及各日志级别的损坏拒绝。资源测试通过 `stage2_native_source.py` 读取实际模块的声明和方法，不使用另一份手写资源实现。依赖关系收缩后，构建可能因旧编译依赖记录拒绝收缩后的依赖；保留该记录，使用新构建目录完整编译，再验证复用。
 
 实验完整模块由 `internal/cuda_experiment_probe.ps1` 构建，记录递归源码闭包、命令、对象和程序摘要；入口不再截取 `.cu` 正文。GMP/测试夹具仍位于 `test/`。pack 探针以原 per-thread ABI 独立编译同一生产模块；常规生产对象为 legacy，复用时会拒绝该差异。giant 可通过 `-WorkerBuild` 链接验证过的生产算术对象，其旋转及未注册容量单独编译。host-wait 探针通过显式适配编译真实 Edwards 运行时和设备模块。`build_stage2_d_model_probe.ps1` 默认保留旧实验表，`-Profiles frozen-production` 显式测试冻结的生产候选表。`build_cufft_probe.ps1` 从实验源组构建完整 cuFFT 候选并记录源码、命令、库和对象身份。冻结源码审计由 `internal/cuda_frozen_ntt_probe.ps1` 保留旧快照身份及其完整实现，不能用历史实验脚本的路径推断当前生产闭包。
 
-Stage1 主机合同测试使用 `test/build/native/build_stage1_task_contract.ps1 -WorkerBuild <Stage1生产目录> -Build <新目录>` 构建单任务夹具。队列夹具在另一新目录构建，并增加 `-QueueWorkflow`。构建读取正式 MSVC/GMP 身份，使用普通 CXX，检查编译器依赖记录未使用 CUDA SDK 头。用 `python -B test/stage1/test_stage1_contract.py --contract task --exe <夹具> --output <新目录>` 运行单任务场景，队列夹具选择 `--contract queue`。两个夹具都替换计算回调，分别验证 24 个单任务场景和 15 个队列场景，每个场景有独立日志。
+Stage1 单任务和队列测试复用正式工作程序的 MSVC 与 GMP 构建身份，独立编译时检查依赖记录中未引入 CUDA SDK 头。构建选项与运行参数见[任务与队列夹具](../../test/README.md#任务与队列夹具)。
 
 `test/build/test_cuda_target_graph.ps1 -WorkerBuild <Stage1生产目录> -Output <证据目录>` 使用真实 CMake 目标收集器做五项 configure 检查，覆盖源目录与目标同名、显式对象库、直接/条件静态链接及 imported 排除。只有链接属性中的目标引用参与依赖图；普通源码路径的目录名不视为目标。
 

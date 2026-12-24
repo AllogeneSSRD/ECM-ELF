@@ -92,7 +92,7 @@ def check_stage2():
     # Direct request fields must retain their identity across the worker boundary.
     projection = task.split('CurveProcessRequest curve_request(', 1)[1].split('int child_run(', 1)[0]
     pairs = set(re.findall(r'request\.(\w+)\s*=\s*o\.(\w+)\s*;', projection))
-    assert len(pairs) == 65 and all(dst == src for dst, src in pairs), sorted(pairs)
+    assert len(pairs) == 66 and all(dst == src for dst, src in pairs), sorted(pairs)
 
 
 def check_stage1():

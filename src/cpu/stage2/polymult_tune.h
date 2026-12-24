@@ -396,6 +396,9 @@ inline int run(const std::string& spec,const fs::path& directory,const fs::path&
         const auto module=LoadLibraryExW(dll.c_str(),nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
         if(!module)throw std::runtime_error("Cannot load adjacent gwnum.dll");
         struct Module {HMODULE handle;~Module(){FreeLibrary(handle);}} loaded{module};
+        if(const auto set_isa=reinterpret_cast<uint32_t(*)(uint32_t)>(
+               GetProcAddress(module,ECM_GWNUM_SET_CPU_ISA_MASK_SYMBOL)))
+            (void)set_isa(ecm_platform::current_cpu_isa_allowed_mask());
         const auto get=reinterpret_cast<ecm_gw_stage2_get_api_fn>(GetProcAddress(module,"ecm_gw_stage2_get_api"));
         const auto measure=reinterpret_cast<Measure>(GetProcAddress(module,"ecm_gw_polymult_measure_v1"));
         const auto api=get?get(1):nullptr;

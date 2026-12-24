@@ -123,13 +123,19 @@ def main():
         archive = Path(str(folder)+'.zip')
         assert Path(str(archive)+'.sha256').read_text().split()[0].lower() == sha(archive)
         expected = set(manifest['hashes']) | {'ecm.toml', 'worktodo.txt'}
-        assert len(expected) == 8
+        examples = load(ROOT/'config/resource_layout.json')['example_files']
+        assert {exe.name, 'gmp-10.dll', 'LICENSE', 'GMP-COPYRIGHT.txt', 'ecm.toml.example',
+                'ECM_TOML_REFERENCE.en.md', 'ECM_TOML_REFERENCE.zh-CN.md'} <= expected
+        assert {name for name in expected if name.startswith('example/')} == {
+            'example/' + name for name in examples}
         with zipfile.ZipFile(archive) as z:
             assert set(z.namelist()) == expected, ('archive payload', archive, z.namelist())
             for name, digest in manifest['hashes'].items():
                 assert sha(folder/name) == digest.lower()
                 assert hashlib.sha256(z.read(name)).hexdigest() == digest.lower()
-            assert z.read('ecm.toml') == z.read('ecm.toml.example')
+            for name, source in examples.items():
+                assert z.read('example/' + name) == (ROOT/source).read_bytes()
+            assert z.read('ecm.toml') == z.read('ecm.toml.example') == (ROOT/'config/ecm.gpu.default').read_bytes()
             assert z.read('worktodo.txt').decode('utf-8').startswith('# Add ')
             assert len(z.read('worktodo.txt').decode('utf-8').splitlines()) == 1
             assert hashlib.sha256(z.read(exe.name)).hexdigest() == sha(exe)

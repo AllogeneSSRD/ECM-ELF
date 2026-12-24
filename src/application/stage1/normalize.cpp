@@ -234,8 +234,9 @@ bool normalize_direct(const ParsedCli& input, const ecm_stage1::Stage1Options& d
         out.options = defaults;
         auto& opt = out.options;
         const auto& selection = opt.execution.selection;
-        if (!out.curves && selection.target == ecm_stage1::ExecutionTarget::Npu)
-            out.curves = ecm_xdna_stage1::default_curves;
+        if (!out.curves)
+            out.curves = selection.target == ecm_stage1::ExecutionTarget::Npu
+                             ? ecm_xdna_stage1::default_curves : 1u;
         if (selection.curve == ecm_stage1::CurveModel::Edwards && input.has("--cpu-mont-chain") &&
             selection.cpu_montgomery_chain == ecm_stage1::CpuMontgomeryChain::Prac)
             throw std::runtime_error("--cpu-mont-chain prac requires Montgomery");
@@ -455,6 +456,8 @@ bool normalize_settings(const ParsedConfig& parsed, const ParsedCli& input, cons
             cfg.shared_cpu_affinity.clear();
             cfg.affinity_cpus = input.affinity_cpus;
         }
+        if (input.has("--cpu-isa"))
+            cfg.shared_cpu_isa = input.cpu_isa;
         if (input.has("--ckpt"))
             cfg.ckpt_seconds = input.ckpt_seconds;
         if (input.has("--exp-cache"))

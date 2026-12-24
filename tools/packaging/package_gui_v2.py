@@ -69,6 +69,9 @@ def main():
         shutil.copy2(ROOT/'src/gui/v2/GROUP_ORDER_DEPENDENCY.md',licenses/'PARI-NOTICE.md')
     (package/'docs').mkdir();shutil.copy2(ROOT/'docs/usage/GUI_V2.md',package/'docs/GUI_V2.md')
     shutil.copy2(ROOT/'config/ecm.toml.example',package/'ecm.toml.example')
+    (package/LAYOUT['example']).mkdir(parents=True,exist_ok=True)
+    for name, source in LAYOUT['example_files'].items():
+        shutil.copy2(ROOT/source,package/LAYOUT['example']/name)
     for filename in CONFIG_REFERENCES:
         shutil.copy2(ROOT/'docs'/filename,package/filename)
     # Keep the standalone target rebuildable alongside the binary, without private
@@ -88,6 +91,8 @@ def main():
     selected.update(n for n in pending if Path(n).suffix in {'.cpp','.h','.py','.ps1','.cjs','.bat','.json'}
                     and not any(p.startswith('_') for p in Path(n).parts[1:-1]))
     selected.update(f'docs/{filename}' for filename in CONFIG_REFERENCES)
+    selected.update(LAYOUT['example_files'].values())
+    selected.update(('config/ecm.cpu.default', 'config/ecm.gpu.default'))
     # This is a local working-tree snapshot, not an export of HEAD. Include the
     # exact frozen build inputs even when optional art is deliberately ignored.
     selected.update(identity['source_catalog_sha256'])
@@ -167,7 +172,9 @@ UI translations are external UTF-8 XML files under localization/v2/.
 Edit english.xml/chineseSimplified.xml and use Language > Reload localization.
 The options.*.xml files are generated from the configuration schema.
 Use --diagnostics to choose a writable log path if the current directory is read-only.
-Review ecm.toml.example before using it; it is not loaded automatically.
+Copy example/ecm.cpu.toml or example/ecm.gpu.toml to ecm.toml
+for a new workflow with one worker. Copy selected lines from example/worktodo.txt
+to your own queue. Keep existing workflows when upgrading.
 
 System fonts, Vulkan loader/driver and Microsoft runtime are not redistributed.
 Licenses and exact dependency provenance are included under licenses/.

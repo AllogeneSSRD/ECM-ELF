@@ -69,10 +69,10 @@ bool shape_eligible(size_t p, size_t n, float safety_margin) {
 const std::vector<SimdDwtShape>& dwt_ladder() {
     static const std::vector<SimdDwtShape> ladder = []() {
         std::vector<SimdDwtShape> out;
-        // ODD_M = 5 (160/320/640...) is omitted because empirical Zen 5 benchmarks show
-        // radix-5 spilling causes a 20-35% cliff versus adjacent ODD_M = 3 (192/384/768...).
-        for (const size_t odd_m : {size_t{1}, size_t{3}}) {
-            size_t pow2_m = 4;
+        for (const size_t odd_m : {size_t{1}, size_t{3}, size_t{5}, size_t{7}, size_t{9}}) {
+            // For odd_m >= 5, pow2_m < 16 (FFT 40/56/72/80/112/144) loses to adjacent
+            // pow2_m >= 16 or power-of-2 shapes (FFT 64/128) due to column overhead.
+            size_t pow2_m = (odd_m >= 5) ? size_t{16} : size_t{4};
             while (true) {
                 if (odd_m > kMaxDwtLen / 2 / pow2_m) break;
                 const size_t half = odd_m * pow2_m;
@@ -171,16 +171,26 @@ DwtScalarPlan DwtScalarPlan::build(uint32_t exponent, SimdDwtShape s) {
                 plan.weights_col.push_back({weights[2 * idx], weights[2 * idx + 1]});
             }
         }
+        uint32_t inv_odd = 1;
+        const uint32_t m32 = static_cast<uint32_t>(odd_m);
+        for (int k = 0; k < 5; ++k) inv_odd = inv_odd * (2u - m32 * inv_odd);
+        const uint32_t mask = static_cast<uint32_t>(pow2_m - 1);
+        inv_odd &= mask;
+        plan.col_inv_odd_idx.resize(pow2_m);
+        for (size_t t = 0; t < pow2_m; ++t) {
+            plan.col_inv_odd_idx[t] = (static_cast<uint32_t>(t) * inv_odd) & mask;
+        }
     }
 
-    const size_t pairs_per_band = half / 4;
+    const size_t num_bands = (odd_m == 1) ? size_t{4} : odd_m;
+    const size_t pairs_per_band = half / num_bands;
     const double inv_b[2] = {1.0 / plan.b0, 1.0 / plan.b1};
     const double neg_b[2] = {-plan.b0, -plan.b1};
     plan.norm_scales.reserve(n);
     plan.norm_scales_x2.reserve(n);
     plan.norm_inv_neg.reserve(n);
     for (size_t pair = 0; pair < pairs_per_band; ++pair) {
-        for (size_t band = 0; band < 4; ++band) {
+        for (size_t band = 0; band < num_bands; ++band) {
             const size_t i = pairs_per_band * band + pair;
             plan.norm_scales.push_back(scales[2 * i]);
             plan.norm_scales.push_back(scales[2 * i + 1]);
@@ -192,7 +202,7 @@ DwtScalarPlan DwtScalarPlan::build(uint32_t exponent, SimdDwtShape s) {
             plan.norm_inv_neg.push_back({inv_b[f1], neg_b[f1]});
         }
     }
-    for (size_t band = 0; band < 4; ++band) {
+    for (size_t band = 0; band < num_bands; ++band) {
         const size_t i = ((band + 1) * pairs_per_band) % half;
         plan.bnd_wide_flag[band] = {plan.widths_flag[2 * i], plan.widths_flag[2 * i + 1]};
     }

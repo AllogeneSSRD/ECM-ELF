@@ -15,7 +15,7 @@ from cuda_inspection_cache import InspectionCache, sha
 from gmp_payload import distribution
 from opencl_release_payload import LAYOUT, XDNA_SOURCES
 from package_release import (ROOT, TARGETS, CONFIG_REFERENCES, GUI_TLS_FILES, SHARED_STAGE2_MODULES,
-                             assert_outputs_available, compile_object, gui_identity, images, inspect_modules,
+                             assert_outputs_available, compile_object, copy_workflow, gui_identity, images, inspect_modules,
                              libecm_sources, read, release_paths, source_paths, stage1_module_labels,
                              stage2_catalog, verify_inputs, verify_stage2_membership, write_payload_archive,
                              write_release_sources)
@@ -237,10 +237,7 @@ def verify_and_package(plan, input_hash):
                     verified_copy(ROOT / 'docs' / name, folder / name)
                 verified_copy(ROOT / 'LICENSE', folder / 'LICENSE')
                 verified_copy(source_archive, folder / 'source' / source_archive.name)
-                config = (ROOT / 'config/ecm.toml.example').read_text(encoding='utf-8-sig')
-                config = re.sub(r'(?m)^target = "gpu"(?=\s|$)', 'target = "cpu"', config, count=1)
-                for name in ('ecm.toml', 'ecm.toml.example'):
-                    (folder / name).write_text(config, encoding='utf-8')
+                copy_workflow(ROOT, folder, 'cpu', verified_copy)
                 (folder / 'worktodo.txt').write_text('# Add ECM or ECMSTAGE2 tasks here.\n', encoding='utf-8')
                 files = {path.relative_to(folder).as_posix(): sha(path) for path in sorted(folder.rglob('*')) if path.is_file()}
                 manifest['profiles'][profile] = dict(directory=folder.name, archive=archive.name, files_sha256=files,

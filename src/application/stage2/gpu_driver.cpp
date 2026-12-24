@@ -4,6 +4,7 @@
 #include <windows.h>
 #include "common/stage2/gpu_engine.h"
 #include "backend.h"
+#include "ecm/platform/cpu_isa.h"
 #include "ecm/platform/gpu_worker.h"
 #include "platform/cpu_affinity.h"
 #ifdef ECM_STAGE2_OPENCL
@@ -70,13 +71,9 @@ double positive(const std::string &s,const char *name) {
 }
 Options arguments(int argc, char **argv) {
     Options o;
-    for (int i = 1; i < argc; ++i) {
-        const std::string a = argv[i];
-        auto value = [&]() -> std::string {
-            if (++i >= argc) throw std::runtime_error("missing value for " + a);
-            return argv[i];
-        };
-        auto num = [&]() { return u64(value(), a.c_str()); };
+    // MSVC counts each else-if as another nested block. Split dispatch without
+    // changing the order in which options consume argv or update the same Options.
+    const auto parse_execution_option = [&o](const std::string &a, const auto &value, const auto &num) {
         if (a == "--help" || a == "-h") o.help = true;
         else if (a == "--hardware" || a == "--target") {
             const auto target=ecm_config::lower(value());
@@ -182,7 +179,17 @@ Options arguments(int argc, char **argv) {
             o.portable_cli.insert(a);
         }
         else if (a == "--fixed-queue-route") o.fixed_queue_route=true;
+        else if (a == "--cpu-isa") {
+            const auto spec = value();
+            ecm_platform::validate_cpu_isa_spec(spec);
+            o.cli_cpu_isa = spec;
+        }
         else if (a == "--queue-cpu-affinity") o.worker_cpu_affinity=value();
+        else if (a == "--queue-cpu-isa") {
+            const auto spec = value();
+            ecm_platform::validate_cpu_isa_spec(spec);
+            o.worker_cpu_isa = spec;
+        }
         else if (a == "--queue-requested-b2") o.queue_requested_b2=num();
         else if (a == "--queue-gpu-start") o.queue_gpu_start=num();
         else if (a == "--queue-gpu-done") o.queue_gpu_done=num();
@@ -193,7 +200,20 @@ Options arguments(int argc, char **argv) {
             if(mode!=2)throw std::runtime_error("invalid Stage2 queue workspace lease");
             o.queue_workspace_lease=unsigned(mode);
         }
-        else if (a == "--tune-min-repeats") {o.tune_min_repeats=num();if(!o.tune_min_repeats || o.tune_min_repeats>1000)throw std::runtime_error("tune-min-repeats must be 1..1000");o.portable_cli.insert(a);}
+        else return false;
+        return true;
+    };
+
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        auto value = [&]() -> std::string {
+            if (++i >= argc) throw std::runtime_error("missing value for " + a);
+            return argv[i];
+        };
+        auto num = [&]() { return u64(value(), a.c_str()); };
+        if (parse_execution_option(a, value, num)) continue;
+
+        if (a == "--tune-min-repeats") {o.tune_min_repeats=num();if(!o.tune_min_repeats || o.tune_min_repeats>1000)throw std::runtime_error("tune-min-repeats must be 1..1000");o.portable_cli.insert(a);}
         else if (a == "--tune-runtime-samples") {o.runtime_samples=num();if(o.runtime_samples<1 || o.runtime_samples>1000)throw std::runtime_error("tune-runtime-samples must be 1..1000");o.portable_cli.insert(a);}
         else if (a == "--runtime-remaining-curves") {o.runtime_remaining=num();}
         else if (a == "--runtime-prepare-cache") {const auto n=num();if(n>1)throw std::runtime_error("runtime-prepare-cache must be 0 or 1");o.runtime_prepare_cache=n!=0;}
@@ -346,7 +366,8 @@ static void freeze_publication(Options &o,const Settings &settings,const fs::pat
 // The schedule bits affect CPU waits, not kernel ordering or arithmetic.
 
 void help() {
-    std::cout<<"GPU worker: --gpu-backend auto|cuda|opencl (TOML: stage2_gpu_backend)\n";
+    std::cout<<"GPU worker: --gpu-backend auto|cuda|opencl (TOML: stage2_gpu_backend)\n"
+               "  --cpu-isa SPEC  Override [shared] cpu_isa for CPU instructions (e.g. auto, -avx512).\n";
 #ifdef ECM_STAGE2_OPENCL
     std::cout<<"ecm_opencl_stage2 - native OpenCL Stage2 using the production save/queue driver\n"
         "  --list-devices (OpenCL indices; not CUDA indices or UUIDs)\n"
@@ -548,12 +569,17 @@ int driver(Options o, const ecm_stage2::LaunchConfig* launch) {
             const auto settings = ecm_config::read_stage2(ecm_config::cli_entries(child_config.lines,o.worker,true));
             freeze_publication(o,settings,child_config.path);
             if (o.worker_cpu_affinity.empty()) o.worker_cpu_affinity = settings.shared_cpu_affinity;
+            if (o.worker_cpu_isa.empty())
+                o.worker_cpu_isa = o.cli_cpu_isa.empty() ? settings.shared_cpu_isa : o.cli_cpu_isa;
             if(!o.portable_cli.count("--groot-subtree")) {
                 o.groot_subtree=settings.groot_subtree;
                 o.groot_subtree_rules=ecm_stage2::parse_groot_subtree_policy(o.groot_subtree);
             }
+        } else if (!o.cli_cpu_isa.empty()) {
+            o.worker_cpu_isa = o.cli_cpu_isa;
         }
         ecm_platform::apply_worker_cpu_affinity(o.worker_cpu_affinity, !o.frozen_publication);
+        ecm_platform::apply_worker_cpu_isa(o.worker_cpu_isa, !o.frozen_publication);
         bind_engine_options(o);
         if(o.queue_requested_b2 && (!o.fixed_queue_route || o.queue_requested_b2>o.b2))
             throw std::runtime_error("invalid requested B2 for fixed Stage2 queue route");
@@ -568,6 +594,7 @@ int driver(Options o, const ecm_stage2::LaunchConfig* launch) {
     }
     if(o.frozen_publication || o.checkpoint_outcome || o.fixed_queue_route || o.queue_requested_b2 || !o.queue_phase_gate.empty() || o.queue_workspace_lease ||
        o.queue_gpu_start || o.queue_gpu_done || o.queue_gpu_input || !o.worker_cpu_affinity.empty() ||
+       !o.worker_cpu_isa.empty() ||
        o.portable_cli.count("--stage2-worker-adjust") || o.portable_cli.count("--stage2-worker-learned-ratio"))
         throw std::runtime_error("Stage2 queue route arguments are internal to curve workers");
     if(o.stop_handle) {
@@ -608,9 +635,11 @@ int driver(Options o, const ecm_stage2::LaunchConfig* launch) {
     const auto& lines=launch->lines;
     const auto s=ecm_config::read_stage2(ecm_config::cli_entries(lines,o.worker,true));
     o.worker_cpu_affinity = s.shared_cpu_affinity;
+    o.worker_cpu_isa = o.cli_cpu_isa.empty() ? s.shared_cpu_isa : o.cli_cpu_isa;
     // The unified preplan runs CPU forecasting in this process after CUDA.
     // Leave the inherited CPU pool available for that worker's own binding.
     if(!o.preplan)ecm_platform::apply_worker_cpu_affinity(o.worker_cpu_affinity);
+    ecm_platform::apply_worker_cpu_isa(o.worker_cpu_isa);
     const bool shared_output=ecm_config::toml_document_version(lines)>=3;
     std::vector<const char*> inherited;
     if(o.save.empty())inherited.push_back("finished"); // Queue collision protection.

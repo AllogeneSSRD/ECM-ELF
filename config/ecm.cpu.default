@@ -1,0 +1,10 @@
+config_version = 4
+
+[shared]
+worker_count = 1  # <x:Z,1..64>
+
+[stage1]
+hardware = "cpu"  # [cpu|gpu|npu]
+
+[stage2]
+hardware = "cpu"  # [auto|cpu|gpu]

@@ -1,4 +1,5 @@
 #include "arguments.h"
+#include "ecm/platform/cpu_isa.h"
 #include "io/config_format.h"
 #include "platform/generated/configuration_defaults.h"
 #include "ecm/platform/program_version.h"
@@ -58,7 +59,7 @@ Curve and task:
                        Edwards uses bare S. PARAM2/3 require S+curves <= 2^32.
   -gpucurves <N>       Direct-run curve count. Queue counts come from each work line.
                        NTT: batch up to ntt_max_batch (default 512); split to fit memory.
-                       NTT defaults to one curve when this option is omitted.
+                       Direct defaults: CPU/GPU 1 curve, XDNA 1024 curves.
   --hardware <cpu|gpu|npu>  Execution hardware (default gpu). NPU runs XDNA PARAM3.
   B1 [B2]             B1 is a finite positive bound. B2 is optional, nonnegative.
                        This worker computes Stage1 and saves points for Stage2.
@@ -160,6 +161,10 @@ Edwards and CPU arithmetic:
   --stage1-threads <N> Legacy fallback for both thread counts.
                        0 selects automatically; 1 selects serial construction.
   --affinity <LIST>   Logical CPUs, e.g. 0,2,4 or 0-7.
+  --cpu-isa <SPEC>    Explicitly enable or disable CPU SIMD ISAs across backends.
+                       Tokens: auto, none/scalar, sse2, avx, fma, avx2, avx512,
+                       avx512f, avx512dq, avx512vl, avx512ifma/ifma (e.g. avx2,
+                       -avx512, avx512=on,ifma=off). Overrides [shared] cpu_isa.
 
 Saves and checkpoints:
   -save <FILE>        Publish completed Stage1 points/factors to this text save.
@@ -278,6 +283,7 @@ int parse_cli(int argc, char** argv, ParsedCli& input) {
                                                    "--help",
                                                    "/?"};
     static const std::set<std::string> values = {"--affinity",
+                                                 "--cpu-isa",
                                                  "--gpu-backend",
                                                  "--stage1-threads",
                                                  "--cpu-threads", "--gpu-init-threads",
@@ -402,6 +408,10 @@ int parse_cli(int argc, char** argv, ParsedCli& input) {
                 expected = "comma-separated CPU indices/ranges in [0,1023], at most "
                            "1024 entries";
                 input.affinity_cpus = ecm_config::affinity_indices(value);
+            } else if (key == "--cpu-isa") {
+                expected = "auto|none|scalar or comma-separated [+|-]<isa> / <isa>=on|off";
+                ecm_platform::validate_cpu_isa_spec(value);
+                input.cpu_isa = value;
             } else if (key == "--stage1-threads")
                 input.stage1_threads = uint32_t(integer(0, UINT32_MAX));
             else if (key == "--cpu-threads")

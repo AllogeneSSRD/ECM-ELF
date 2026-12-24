@@ -1,4 +1,5 @@
 #include "gwnum_fft_layout.h"
+#include "gwnum_isa_mask.h"
 
 #include <algorithm>
 #include <chrono>
@@ -6,6 +7,7 @@
 #include <cstdio>
 #include <future>
 #include <memory>
+#include <mutex>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -31,9 +33,13 @@ void configure(gwhandle& gw, uint64_t length, uint32_t threads, uint32_t ordinal
 
 uint64_t next_length(uint64_t exponent, uint64_t minimum_length) noexcept {
     if (exponent < 64 || exponent > UINT32_MAX || minimum_length > UINT32_MAX) return 0;
+    ecm_gwnum_isa::ensure_cpu_detected();
+    const int available_flags = ecm_gwnum_isa::effective_cpu_flags(CPU_FLAGS);
+    if ((available_flags & CPU_SSE2) == 0) return 0;
     Handle root;
     auto& gw = root.gw;
     gwinit(&gw);
+    gw.cpu_flags &= available_flags;
     root.ready = true;
     configure(gw, minimum_length, 1, 1);
     if (gwinfo(&gw, 1.0, 2, static_cast<unsigned long>(exponent), -1) ||
@@ -91,9 +97,14 @@ int measure(const ecm_gw_fft_request* r, ecm_gw_fft_sample* sample, char* error,
             r->concurrent > 1 || !std::isfinite(r->seconds) || r->seconds < 0 || r->seconds > 60)
             throw std::invalid_argument("Invalid GWNUM FFT benchmark request");
         *sample = {};
+        ecm_gwnum_isa::ensure_cpu_detected();
+        const int available_flags = ecm_gwnum_isa::effective_cpu_flags(CPU_FLAGS);
+        if ((available_flags & CPU_SSE2) == 0)
+            throw std::runtime_error(ecm_gwnum_isa::kSse2DisabledMessage);
         Handle root;
         auto& gw = root.gw;
         gwinit(&gw);
+        gw.cpu_flags &= available_flags;
         root.ready = true;
         configure(gw, r->length, r->concurrent ? 1 : r->threads, r->ordinal);
         if (gwsetup(&gw, 1.0, 2, static_cast<unsigned long>(r->exponent), -1) ||
@@ -145,15 +156,28 @@ int measure(const ecm_gw_fft_request* r, ecm_gw_fft_sample* sample, char* error,
 }
 
 extern "C" __declspec(dllexport) const ecm_gw_fft_api* ecm_gw_fft_get_api(uint32_t abi) noexcept {
-    guessCpuType();
-    static const std::string cpu = [] {
+    static std::mutex cpu_mutex;
+    static char cpu_buf[256]{};
+    const auto refresh_cpu = [](uint32_t) {
+        std::lock_guard<std::mutex> lock(cpu_mutex);
+        ecm_gwnum_isa::ensure_cpu_detected();
         std::string brand(CPU_BRAND);
-        brand.erase(brand.find_last_not_of(' ') + 1);
-        return brand + "/" + std::to_string(CPU_FLAGS);
+        const auto last = brand.find_last_not_of(' ');
+        if (last != std::string::npos) brand.erase(last + 1);
+        else brand.clear();
+        const int flags = ecm_gwnum_isa::effective_cpu_flags(CPU_FLAGS);
+        const std::string text = brand + "/" + std::to_string(flags);
+        std::snprintf(cpu_buf, sizeof(cpu_buf), "%s", text.c_str());
+    };
+    static const bool registered = [&] {
+        ecm_platform::register_cpu_isa_observer(refresh_cpu);
+        return true;
     }();
-    static const ecm_gw_fft_api api{1, sizeof(api), ECM_GW_FFT_BUILD, cpu.c_str(), measure};
+    (void)registered;
+    refresh_cpu(ecm_platform::current_cpu_isa_allowed_mask());
+    static const ecm_gw_fft_api api{1, sizeof(api), ECM_GW_FFT_BUILD, cpu_buf, measure};
     static const ecm_gw_fft_api_v2 api_v2{
-        {2, sizeof(api_v2), ECM_GW_FFT_BUILD, cpu.c_str(), measure}, next_length};
+        {2, sizeof(api_v2), ECM_GW_FFT_BUILD, cpu_buf, measure}, next_length};
     if (abi == 2) return &api_v2.base;
     return abi == api.abi ? &api : nullptr;
 }

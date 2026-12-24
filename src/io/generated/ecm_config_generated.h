@@ -184,6 +184,7 @@ struct Stage1Values {
     std::string shared_finished_file="worktodo.finished.txt";
     uint64_t log_file_max_kb=10000;
     std::string shared_cpu_affinity="";
+    std::string shared_cpu_isa="auto";
     std::string shared_tune_file="tune.toml";
     std::string param="auto";
     std::string handoff_mode="ecm-elf";
@@ -296,6 +297,7 @@ inline const Binding<Stage1Values> stage1_bindings[]={
     {"shared_finished_file",[](Stage1Values&c,const std::string&v){c.shared_finished_file=v;},[](Stage1Values&c,const Stage1Values&v){c.shared_finished_file=v.shared_finished_file;}},
     {"log_file_max_KB",[](Stage1Values&c,const std::string&v){c.log_file_max_kb=static_cast<uint64_t>(bounded_integer(v,"log_file_max_KB",1000,1000000));},[](Stage1Values&c,const Stage1Values&v){c.log_file_max_kb=v.log_file_max_kb;}},
     {"shared_cpu_affinity",[](Stage1Values&c,const std::string&v){c.shared_cpu_affinity=v;},[](Stage1Values&c,const Stage1Values&v){c.shared_cpu_affinity=v.shared_cpu_affinity;}},
+    {"shared_cpu_isa",[](Stage1Values&c,const std::string&v){c.shared_cpu_isa=v;},[](Stage1Values&c,const Stage1Values&v){c.shared_cpu_isa=v.shared_cpu_isa;}},
     {"shared_tune_file",[](Stage1Values&c,const std::string&v){c.shared_tune_file=v;},[](Stage1Values&c,const Stage1Values&v){c.shared_tune_file=v.shared_tune_file;}},
     {"param",[](Stage1Values&c,const std::string&v){if(v!="auto"&&v!="e"&&v!="m0"&&v!="m2"&&v!="m3")throw std::runtime_error("param must be [auto|e|m0|m2|m3]");c.param=v;},[](Stage1Values&c,const Stage1Values&v){c.param=v.param;}},
     {"handoff_mode",[](Stage1Values&c,const std::string&v){if(v!="off"&&v!="ecm-elf"&&v!="prime95")throw std::runtime_error("handoff_mode must be [off|ecm-elf|prime95]");c.handoff_mode=v;},[](Stage1Values&c,const Stage1Values&v){c.handoff_mode=v.handoff_mode;}},
@@ -490,6 +492,7 @@ struct Stage2Values {
     std::string shared_finished_file="worktodo.finished.txt";
     uint64_t log_file_max_kb=10000;
     std::string shared_cpu_affinity="";
+    std::string shared_cpu_isa="auto";
     std::string shared_tune_file="tune.toml";
     bool prp_cf_auto=false;
     std::string worktodo="worktodo.txt";
@@ -600,6 +603,7 @@ inline const Binding<Stage2Values> stage2_bindings[]={
     {"shared_finished_file",[](Stage2Values&c,const std::string&v){c.shared_finished_file=v;},[](Stage2Values&c,const Stage2Values&v){c.shared_finished_file=v.shared_finished_file;}},
     {"log_file_max_KB",[](Stage2Values&c,const std::string&v){c.log_file_max_kb=static_cast<uint64_t>(bounded_integer(v,"log_file_max_KB",1000,1000000));},[](Stage2Values&c,const Stage2Values&v){c.log_file_max_kb=v.log_file_max_kb;}},
     {"shared_cpu_affinity",[](Stage2Values&c,const std::string&v){c.shared_cpu_affinity=v;},[](Stage2Values&c,const Stage2Values&v){c.shared_cpu_affinity=v.shared_cpu_affinity;}},
+    {"shared_cpu_isa",[](Stage2Values&c,const std::string&v){c.shared_cpu_isa=v;},[](Stage2Values&c,const Stage2Values&v){c.shared_cpu_isa=v.shared_cpu_isa;}},
     {"shared_tune_file",[](Stage2Values&c,const std::string&v){c.shared_tune_file=v;},[](Stage2Values&c,const Stage2Values&v){c.shared_tune_file=v.shared_tune_file;}},
     {"prp_cf_auto",[](Stage2Values&c,const std::string&v){c.prp_cf_auto=boolean(v,"prp_cf_auto");},[](Stage2Values&c,const Stage2Values&v){c.prp_cf_auto=v.prp_cf_auto;}},
     {"worktodo",[](Stage2Values&c,const std::string&v){assign_value(c.worktodo,v);},[](Stage2Values&c,const Stage2Values&v){c.worktodo=v.worktodo;}},

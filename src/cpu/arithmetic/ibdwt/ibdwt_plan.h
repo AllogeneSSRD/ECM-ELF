@@ -31,7 +31,7 @@ enum class SimdIsa : uint8_t {
 struct SimdDwtShape {
     size_t n = 0;      // Total real DWT words: N = 2 * half
     size_t half = 0;   // Complex length: half = odd_m * pow2_m
-    size_t odd_m = 0;  // 1 or 3 (ODD_M = 5 intentionally omitted due to spill cliff)
+    size_t odd_m = 0;  // 1, 3, 5, 7, or 9
     size_t pow2_m = 0; // Power of 2 >= 4
 };
 
@@ -128,11 +128,12 @@ struct DwtScalarPlan {
     double b1 = 0.0;
     std::vector<uint8_t> widths_flag;          // len = n (0 -> base_w, 1 -> base_w + 1)
     std::vector<DoublePair> weights_col;       // len = half
-    std::vector<uint32_t> col_input_idx;       // len = half (only when odd_m == 3)
-    std::vector<double> norm_scales;           // len = n (4-band interleaved)
-    std::vector<double> norm_scales_x2;        // len = n (4-band interleaved)
-    std::vector<DoublePair> norm_inv_neg;      // len = n (4-band interleaved: inv_base, neg_base)
-    std::array<std::pair<uint8_t, uint8_t>, 4> bnd_wide_flag{};
+    std::vector<uint32_t> col_input_idx;       // len = half (when odd_m > 1)
+    std::vector<uint32_t> col_inv_odd_idx;     // len = pow2_m (col = (t * inv(odd_m)) % pow2_m, odd_m > 1)
+    std::vector<double> norm_scales;           // len = n (4-band when odd_m=1, odd_m-band when odd_m>1)
+    std::vector<double> norm_scales_x2;        // len = n (4-band when odd_m=1, odd_m-band when odd_m>1)
+    std::vector<DoublePair> norm_inv_neg;      // len = n (interleaved: inv_base, neg_base)
+    std::array<std::pair<uint8_t, uint8_t>, 9> bnd_wide_flag{};
     size_t mid_idx = 0;
     std::vector<std::pair<uint32_t, uint32_t>> bin_idx; // len = half/2 - 1 (lo_idx, hi_idx)
     std::vector<DoublePair> bin_tws;                    // len = half/2 - 1 (-cos, -sin)
@@ -142,7 +143,7 @@ struct DwtScalarPlan {
     static DwtScalarPlan build(uint32_t exponent, SimdDwtShape shape);
 };
 
-// Select the smallest eligible smooth DWT shape (ODD_M in {1, 3}) for M_p = 2^p - 1,
+// Select the smallest eligible smooth DWT shape (ODD_M in {1, 3, 5, 7, 9}) for M_p = 2^p - 1,
 // optionally advancing `larger_fft_steps` slots along the ladder for roundoff recovery.
 std::optional<SimdDwtShape> select_dwt_shape(uint32_t p, float safety_margin = 0.0f,
                                              size_t larger_fft_steps = 0);

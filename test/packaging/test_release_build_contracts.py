@@ -118,13 +118,18 @@ class Contracts(unittest.TestCase):
         import package_release
         subprocess.run(['git','init','-q',str(self.out)],check=True)
         (self.out/'.gitignore').write_text('/test/_*\n/third_party/*\n')
-        for name in ['test/_run/worktodo.txt','test/new_gate.py','test/gui/v2/check.cjs','test/io/_tmp/fake.py','third_party/cgbn/include/cgbn.h','src/opencl/resources/test.cl']:
+        templates = {'config/ecm.cpu.toml', 'config/ecm.gpu.toml',
+                     'config/ecm.cpu.default', 'config/ecm.gpu.default',
+                     'config/ecm.toml.default', 'config/ecm.toml.example', 'config/worktodo.example.txt'}
+        for name in [*templates,'config/personal.toml','test/_run/worktodo.txt','test/new_gate.py','test/gui/v2/check.cjs','test/io/_tmp/fake.py','third_party/cgbn/include/cgbn.h','src/opencl/resources/test.cl']:
             path=self.out/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text('fixture\n')
         original=package_release.ROOT
         try:
             package_release.ROOT=self.out
             paths={p.relative_to(self.out).as_posix() for p in package_release.source_paths()}
             self.assertNotIn('test/_run/worktodo.txt',paths)
+            self.assertTrue(templates <= paths)
+            self.assertNotIn('config/personal.toml',paths)
             self.assertIn('test/new_gate.py',paths)
             self.assertIn('test/gui/v2/check.cjs',paths)
             self.assertNotIn('test/io/_tmp/fake.py',paths)

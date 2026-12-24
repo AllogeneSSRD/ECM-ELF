@@ -18,6 +18,7 @@ struct ParsedCli {
     uint32_t cpu_threads = 0, gpu_init_threads = 0;
     int naf_w = 0;                       // Edwards NAF window; 0 = built-in default
     std::vector<unsigned> affinity_cpus; // Parsed --affinity indices.
+    std::string cpu_isa;                 // Parsed --cpu-isa specification.
     uint32_t gpucurves = 0;
     double ckpt_seconds = -1.0;
     bool sigma_fixed = false;

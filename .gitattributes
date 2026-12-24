@@ -19,7 +19,12 @@ tools/build/*.bat text eol=crlf
 # Config schema/generator outputs carry raw SHA256; keep checkout bytes stable.
 config/ecm_options.json text eol=lf
 config/ecm_config.generated.json text eol=lf
+config/worktodo.example.txt text eol=lf
+config/ecm.cpu.toml text eol=lf
+config/ecm.gpu.toml text eol=lf
 config/ecm.toml.default text eol=lf
+config/ecm.cpu.default text eol=lf
+config/ecm.gpu.default text eol=lf
 config/ecm.toml.example text eol=lf
 docs/ECM_TOML_REFERENCE.en.md text eol=lf
 docs/ECM_TOML_REFERENCE.zh-CN.md text eol=lf
