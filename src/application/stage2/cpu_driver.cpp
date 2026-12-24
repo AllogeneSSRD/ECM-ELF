@@ -1916,8 +1916,13 @@ uint64_t resolve_queue_b2(const Options& cpu,s2prod::Options& task,const s2prod:
                 if(auto bytes=ecm_io::read_tune_file(cpu.tune_profile))snapshots.push_back(std::move(*bytes));
             } catch(const std::exception&) {}
         }
+        const auto has_qualified=[&](const std::vector<ecm_cpu_tune::MeasuredTiming>& rows) {
+            return std::any_of(rows.begin(),rows.end(),[&](const auto& row){
+                return row.repeats>=cpu.tune_policy.repeat_min;
+            });
+        };
         const bool allow_gw_probe=window.minimum<window.maximum &&
-            feedback.measured.tree.empty() && feedback.measured.eds.empty();
+            !has_qualified(feedback.measured.tree) && !has_qualified(feedback.measured.eds);
         stage1=planner.resolve_stage1_seconds(curve,window,exponent,snapshots,eds,tree,allow_gw_probe,stage1_source);
     }
     const auto selection=planner.choose(curve,window,target,stage1,tree,eds,feedback.measured,
@@ -2068,9 +2073,14 @@ ecm_stage2::preplan::CpuForecast ecm_stage2::preplan::forecast_gw(
                     const auto resolved_exp=exponent?uint64_t(exponent):
                         (mpz_scan0(n,0)==mpz_sizeinbase(n,2)?uint64_t(mpz_sizeinbase(n,2)):0ull);
                     const auto preplan_measured=planner.measurements(curve,auto_bounds,true,can_eds);
+                    const auto has_qualified=[&](const std::vector<ecm_cpu_tune::MeasuredTiming>& rows) {
+                        return std::any_of(rows.begin(),rows.end(),[&](const auto& item){
+                            return item.repeats>=o.tune_policy.repeat_min;
+                        });
+                    };
                     const bool allow_gw_probe=(!auto_bounds.minimum || !auto_bounds.maximum ||
                         auto_bounds.minimum<auto_bounds.maximum) &&
-                        preplan_measured.tree.empty() && preplan_measured.eds.empty();
+                        !has_qualified(preplan_measured.tree) && !has_qualified(preplan_measured.eds);
                     row.stage1_seconds=planner.resolve_stage1_seconds(
                         curve,auto_bounds,resolved_exp,snapshots,can_eds,true,allow_gw_probe,row.stage1_source);
                 }
