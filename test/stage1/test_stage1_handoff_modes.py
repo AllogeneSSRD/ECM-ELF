@@ -261,6 +261,108 @@ handoff_unsupported = "{fallback}"
             assert add.read_text(encoding="utf-8").count("ECMSTAGE2=") == 1
             assert not any((bin_dir / "p95_add_pending.txt.handoff").glob("*.intent"))
 
+    def checkpoint_slots():
+        case = root / "checkpoint_slots"
+        case.mkdir()
+        for file in (worker, build / "gmp-10.dll"):
+            shutil.copy2(file, case)
+        exe = case / worker.name
+        queue = case / "worktodo.txt"
+        config = case / "ecm.toml"
+        config.write_text("""config_version = 4
+[shared]
+worker_count = 3
+worktodo_file = "worktodo.txt"
+finished_file = "finished.txt"
+log_file = ""
+[stage1]
+hardware = "cpu"
+param = "e"
+cpu_implementation = "scalar"
+exponent_cache_dir = "off"
+handoff_mode = "off"
+checkpoint_interval_seconds = 0
+""", encoding="ascii")
+        line = "ECM2=1,2,127,-1,100000,0,512"
+        first = case / ".e_s1_m127_100000.ckpt"
+        second = case / ".e_s1_m127_100000.2.ckpt"
+        queue.write_text(f"[Worker #1]\n{line}\n[Worker #2]\n{line}\n", encoding="ascii")
+
+        def command(n):
+            return [exe, "--config", config, "--worker", str(n)]
+
+        def wait_slot(proc, path, log):
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline and proc.poll() is None:
+                if Path(str(path) + ".queue").exists():
+                    return
+                time.sleep(.01)
+            raise AssertionError(log.read_text(errors="replace"))
+
+        def run(n, tag):
+            p = subprocess.run(command(n), cwd=case, capture_output=True, timeout=90)
+            data = p.stdout + p.stderr
+            (case / (tag + ".log")).write_bytes(data)
+            assert not p.returncode, data[-1500:]
+            return data.decode(errors="replace")
+
+        a, b = case / "first.log", case / "second.log"
+        with pausable_process(command(1), case, os.environ.copy(), a) as (one, stop_one):
+            wait_slot(one, first, a)
+            with pausable_process(command(2), case, os.environ.copy(), b) as (two, stop_two):
+                wait_slot(two, second, b)
+                time.sleep(.25)
+                assert one.poll() is None and two.poll() is None
+                stop_two()
+                assert two.wait(timeout=30) != 0
+            stop_one()
+            assert one.wait(timeout=30) != 0
+        assert first.exists() and second.exists(), (a.read_bytes()[-500:], b.read_bytes()[-500:])
+        queue.write_text("[Worker #1]\n" + line.replace(",512", ",1") + "\n")
+        done = run(1, "finish_first")
+        assert "Stage1 batch resume:" in done and not first.exists(), done
+        assert "unassigned Stage1 checkpoint preserved" in done and second.name in done, done
+        assert second.exists() and (case / "e_m127_1e5.save").exists()
+        # Leave only the numbered backup. The vacant default slot must
+        # not hide it, including after the original worker disappears.
+        backup = second.with_suffix(".bak.ckpt")
+        if backup.exists():
+            backup.rename(case / "prior-backup.bin")
+        second.rename(backup)
+        queue.write_text("[Worker #3]\n" + line + "\n")
+        resumed = run(3, "resume_second")
+        assert "Stage1 batch resume:" in resumed and second.name in resumed, resumed
+        assert not second.exists() and not backup.exists() and (case / "e_m127_1e5.2.save").exists()
+        assert "e_m127_1e5.2.save" in (case / "finished.txt").read_text()
+        tested.append("checkpoint_slots")
+
+        # The numeric extension is a file slot, not the bound. Exercise
+        # integer and compact scientific B1 spellings through the real parser.
+        for token, bound in [("100.2", 100), ("1e3.2", 1000), ("1.5e3.7", 1500)]:
+            name = f"e_m127_{token}.save"
+            queue.write_text(f'[Worker #1]\nECMSTAGE1=1,2,127,-1,"{name}",0,0,1\n')
+            log = run(1, "parse_" + token)
+            assert f".e_s1_m127_{bound}.ckpt" in log, log
+        tested.append("slot_names")
+
+        aid = "0123456789abcdef0123456789abcdef"
+        tagged = line.replace("ECM2=", f"ECM2={aid},")
+        queue.write_text(f"[Worker #1]\n{tagged}\n[Worker #2]\n{tagged}\n")
+        live = case / "assigned.log"
+        with pausable_process(command(1), case, os.environ.copy(), live) as (proc, stop):
+            wait_slot(proc, first, live)
+            duplicate = subprocess.run(command(2), cwd=case, capture_output=True, timeout=30)
+            (case / "duplicate.log").write_bytes(duplicate.stdout + duplicate.stderr)
+            assert duplicate.returncode and b"another worker owns" in duplicate.stdout + duplicate.stderr
+            assert proc.poll() is None and not second.exists()
+            queue.write_text(f"[Worker #1]\n{line}\n")
+            assert proc.wait(timeout=60) == 0, live.read_bytes()[-1000:]
+        assert b"Stage1 AID removed" in live.read_bytes()
+        assert line not in queue.read_text() and aid not in (case / "finished.txt").read_text()
+        tested.append("slot_aid_removed")
+
+    checkpoint_slots()
+
     for curve in ("e", "m0"):
         for label, count in (("grow", 6), ("shrink", 2)):
             scenario(f"{curve}_{label}", "ecm-elf", curve, expected="in-place", curves=4,

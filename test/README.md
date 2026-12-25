@@ -380,6 +380,8 @@ CPU Stage1 进度统计与 GPU 速度窗口共用[原生测试](stage1/stage1_gp
 | 队列 | `empty`、`read_error`、`mark`、`mark_failure` | 区分无任务和读取失败，检查任务标记，发现标记失败后仍开始执行 |
 | 队列 | `complete`、`factor`、`auto_stage2` | 检查完成、提前收尾和自动交接，发现后续分派与当前结果不符 |
 | 队列 | `stop_before`、`stop`、`prepare`、`device`、`persistence` | 检查开始前和运行中的停止，以及各类失败，发现停止或失败后继续消费队列 |
+同名队列回归会同时启动两个 CPU Worker，分别暂停后完成无编号任务，检查未关联提示。只保留第二份的 `.2.bak.ckpt`，由第三个 Worker 恢复无 AID 的相同请求。另查编号与整数、科学计数法 B1 的区分、重复 AID 拦截及运行中移除 AID 的最终队列和完成记录。
+
 | 队列 | `publication`、`finished_failure`、`advance_failure` | 分开验证发布、写入完成记录和推进队列失败，定位哪一步错误确认了任务 |
 
 ### 读写与并发

@@ -249,7 +249,8 @@ static std::string encode_saved_batch(const Stage1Request& request,
                                 ecm_save_modulus_expression(request.expression, request.modulus));
 }
 
-static std::string checkpoint_path(const Stage1Request& request) {
+std::string checkpoint_path(const Stage1Request& request) {
+    if (request.checkpoint_owner) return request.checkpoint_owner->checkpoint();
     if (request.options.persistence.tmp_dir.empty())
         return {};
     ecm_edwards::Integer plus;
@@ -466,7 +467,7 @@ TaskResult run_stage1_task(const Stage1Request& request, const TaskDependencies&
         if (!path.empty())
             std::filesystem::create_directories(opt.persistence.tmp_dir);
         session.set_backup_limit(opt.persistence.ckpt_backups);
-        session.set_path(path);
+        session.set_path(path, request.checkpoint_owner);
         const auto candidates = session.candidates(path);
         const auto has_arithmetic_checkpoint = [&] {
             return !path.empty() && std::any_of(candidates.begin(), candidates.end(),

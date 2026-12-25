@@ -744,7 +744,7 @@ const char *check_save_name(const std::string &name) {
         why = "save name does not match <...>_<B1>.save: '" + name + "'";
         return why.c_str();
     }
-    const std::string token = stem.substr(us + 1);
+    const std::string token = ecm_queue::save_b1_token(stem, us);
     double v = 0.0;
     if (!strtod_value(token, v) || v <= 0.0) {
         why = "cannot parse B1 from save-name token '" + token + "' (in '" + name + "')";

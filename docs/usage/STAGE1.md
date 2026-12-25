@@ -234,6 +234,12 @@ opencl_kernel_sqr = "fips_ptx"
 
 Stage1 启动器也接受 `ECMSTAGE1=` 队列，从 save 文件名末尾的 `_B1.save` 提取 B1。文件名前缀 `e_`、`m0_`、`m2_`、`m3_` 分别指定 Edwards、Montgomery PARAM0/2/3，覆盖该任务的 TOML `param`。`ed_` 兼容识别为 Edwards，并规范为 `e_`。Edwards 自动采用固定的 48·lcm 标量，忽略该任务的 Montgomery `lcm` 设置。确定实际曲线后，才应用 Edwards NAF 窗口和 CPU Montgomery 点乘链等曲线专用设置。CPU 遇到 `m2_` 或 `m3_` 等当前配置无法执行的任务会报错并保留队列。只有任务行本身无效时才将其标为 `# ERROR`。每条任务独立应用前缀，无类型前缀的旧名称沿用 TOML，并自动补充类型前缀。父目录和剩余文件名保留。
 
+**多个 Worker 使用相同任务参数。** 同一目录下，自动命名的独立 ECM 任务可使用 `e_m17579_44e6.save` 和 `e_m17579_44e6.2.save`。第二份断点为 `.e_s1_m17579_44000000.2.ckpt`，第一代备份为 `.e_s1_m17579_44000000.2.bak.ckpt`。编号不绑定 Worker。标准名称中的 `_100.2.save` 表示 B1 为 100 的第二份存档，`_1.5e3.2.save` 表示 B1 为 1500 的第二份。用户指定的 `ECMSTAGE1` 路径不会自动改名。
+
+即使无编号文件已经完成，下一条匹配任务仍会查找带编号的历史状态。无 AID 且参数和请求量相同的独立任务在无法区分归属时可互换。暂停后请保留相邻的 `.ckpt.queue` 文件。运行中在原 Worker 的唯一对应行上移除 AID 或改成 `N/A`，后续交接会复核当前行，已发布的记录保持原样。删除本地 AID 不会取消服务器分配。
+
+当前 Worker 读完队列时，日志中的 `unassigned Stage1 checkpoint preserved` 提示发现未匹配的空闲检查点。提示按当前保存目录和 Worktodo 中的指数、B1、AID 初筛，不能替代恢复校验。检查其他 Worker 的任务分区及原存档路径。程序保留文件，不据此创建新任务。详见[同名任务和编号](../architecture/CHECKPOINT.md#同名任务和编号)。
+
 控制台 `START:` 保留原始 worktodo 行；`finished` 和受支持的 Prime95 交接行使用实际 save 名称，其他字段保持原样。补前缀时，若新目标不存在或为空，将旧 save 中同曲线族、同参数化的记录复制到新文件后追加，保持原 `skip_curves` 编号；旧文件保留。记录类型冲突时停止并保留队列。新目标已有内容时不重复复制旧历史。`save_name_pattern` 只生成没有显式 save 名称的任务路径。
 
 Montgomery 路径的 `lcm=1` 使用 lcm(1…B1)，`lcm=12` 在该标量上乘 12。后者会改变保存点和因子发现范围，比较程序或生成测试存档时必须明确口径。Edwards 路径固定使用 48·lcm(1…B1)。

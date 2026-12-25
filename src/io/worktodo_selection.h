@@ -3,6 +3,7 @@
 #include "io/config_format.h"
 #include "io/prp_assignment.h"
 
+#include <charconv>
 #include <cstddef>
 #include <istream>
 #include <string>
@@ -17,6 +18,29 @@ struct WorktodoSelection {
 };
 
 namespace ecm_queue {
+// Slots use canonical decimal numbers. A decimal mantissa (1.5e6) stays intact.
+inline unsigned checkpoint_slot(std::string_view text) {
+    if (text.empty() || text.front() == '0') return 0;
+    unsigned slot = 0;
+    const auto end = text.data() + text.size();
+    const auto r = std::from_chars(text.data(), end, slot);
+    return r.ec == std::errc{} && r.ptr == end && slot >= 2 ? slot : 0;
+}
+
+inline std::string save_b1_token(const std::string& stem, size_t underscore) {
+    auto token = stem.substr(underscore + 1);
+    const auto dot = token.rfind('.');
+    if (dot == token.npos || !checkpoint_slot(std::string_view(token).substr(dot + 1))) return token;
+    const auto base = token.substr(0, dot);
+    const auto target = underscore ? stem.rfind('_', underscore - 1) : stem.npos;
+    // Integer B1 followed by .N is ambiguous with legacy decimal bounds.
+    // Reserve this spelling for the standard m<exponent>/bit<width> names.
+    if (base.find_first_of("eE.") != base.npos || (target != stem.npos &&
+        (stem.compare(target+1, 1, "m") == 0 || stem.compare(target+1, 3, "bit") == 0)))
+        return base;
+    return token;
+}
+
 enum class LineKind { Task, Comment, Header, ForeignBracket };
 
 inline std::string task_text(const std::string& raw) {

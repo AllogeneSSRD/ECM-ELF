@@ -8,6 +8,7 @@ namespace ecm_io {
 class ExclusiveLease {
     struct State;
     State* state_ = nullptr;
+    std::string checkpoint_;
     enum class Kind { Task, Checkpoint };
     bool try_open(std::filesystem::path marker, Kind);
 
@@ -21,7 +22,8 @@ class ExclusiveLease {
     // Task ownership uses <resource>.owner.lock, including maintenance.
     void acquire(const std::filesystem::path& resource);
     // Legacy direct and Stage1 batch checkpoints use <checkpoint>.lock.
-    bool try_checkpoint(const std::filesystem::path& checkpoint);
+    bool try_checkpoint(const std::filesystem::path& checkpoint, bool fail_on_error = false);
+    const std::string& checkpoint() const { return checkpoint_; }
     void release() noexcept;
 };
 } // namespace ecm_io

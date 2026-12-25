@@ -570,13 +570,28 @@ void ExclusiveLease::acquire(const std::filesystem::path& resource) {
         throw std::runtime_error("task already owned or ownership lock inaccessible: " + marker.u8string());
 }
 
-bool ExclusiveLease::try_checkpoint(const std::filesystem::path& checkpoint) {
+bool ExclusiveLease::try_checkpoint(const std::filesystem::path& checkpoint, bool fail_on_error) {
     auto marker = checkpoint;
     marker += ".lock";
-    return try_open(marker, Kind::Checkpoint);
+    if (try_open(marker, Kind::Checkpoint)) {
+        checkpoint_ = checkpoint.string();
+        return true;
+    }
+    if (fail_on_error) {
+#ifdef _WIN32
+        const auto code = GetLastError();
+        if (code != ERROR_SHARING_VIOLATION &&
+            !(code == ERROR_ACCESS_DENIED && std::filesystem::is_regular_file(marker)))
+#else
+        if (errno != EWOULDBLOCK && errno != EAGAIN)
+#endif
+            throw std::runtime_error("cannot open checkpoint lock: " + marker.u8string());
+    }
+    return false;
 }
 
 void ExclusiveLease::release() noexcept {
+    checkpoint_.clear();
     delete state_;
     state_ = nullptr;
 }

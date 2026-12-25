@@ -41,7 +41,6 @@
 #endif
 namespace ecm_stage1_app {
 
-static bool validate_stage1_task(NormalizedStage1Task&, std::string&);
 
 static std::filesystem::path stage1_checkout_root(std::filesystem::path path) {
     for (; !path.empty(); path = path.parent_path()) {
@@ -208,8 +207,7 @@ WorktodoNormalization normalize_worktodo(const std::string& line,
             queue.stage2_line.replace(0, 10, "ECMSTAGE2=");
         }
         apply_curve_preferences(out.options);
-        if (!validate_stage1_task(out, error))
-            return failure;
+        // Queue validation follows checkpoint selection so GPU policy sees the selected file.
         return WorktodoNormalization::Ready;
     } catch (const std::exception& e) {
         error = e.what();
@@ -902,7 +900,7 @@ static bool supports_opencl_goldilocks_stage1(unsigned exponent, const ecm_stage
 }
 #endif
 
-static bool validate_stage1_task(NormalizedStage1Task& task, std::string& error) {
+bool validate_stage1_task(NormalizedStage1Task& task, std::string& error) {
     using namespace ecm_stage1;
     auto& selection = task.options.execution.selection;
 #if ECM_HAS_CUDA_STAGE1 || ECM_HAS_OPENCL_STAGE1_NTT

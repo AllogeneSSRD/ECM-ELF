@@ -31,10 +31,11 @@ struct NormalizedStage1Task {
     uint32_t curves = 0;
     bool append_save = false;
     std::string save_file, expression;
+    const ecm_io::ExclusiveLease* checkpoint_owner = nullptr;
     ecm_stage1::Stage1Options options;
 
     ecm_stage1::Stage1Request request() const {
-        return {modulus, b1, b2, curves, save_file, append_save, expression, options};
+        return {modulus, b1, b2, curves, save_file, append_save, expression, options, checkpoint_owner};
     }
 
     NormalizedStage1Task() { mpz_init(modulus); }
@@ -52,6 +53,7 @@ struct WorktodoStage1Task {
     std::string ticket, published_line, stage2_line, origin;
 };
 
+bool validate_stage1_task(NormalizedStage1Task&, std::string&);
 bool normalize_direct(const ParsedCli&, const ecm_stage1::Stage1Options&,
                       const std::string& expression, NormalizedStage1Task&, std::string& error);
 enum class WorktodoNormalization {

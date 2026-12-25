@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+namespace ecm_io { class ExclusiveLease; }
 namespace ecm_save { struct Range; struct Naming; }
 
 namespace ecm_stage1 {
@@ -80,6 +81,7 @@ struct Stage1Request {
     bool append_save;
     const std::string &expression;
     const Stage1Options &options;
+    const ecm_io::ExclusiveLease* checkpoint_owner = nullptr;
 };
 
 enum class TaskStatus { Completed, Stopped, Failed };
@@ -123,6 +125,7 @@ public:
 };
 
 TaskResult run_stage1_task(const Stage1Request &, const TaskDependencies &, const PartialHandoff* = nullptr);
+std::string checkpoint_path(const Stage1Request&);
 // Used while applying a GPU range policy to retain an in-flight NTT task.
 std::optional<GpuAlgorithm> stage1_checkpoint_gpu_algorithm(const Stage1Request&);
 

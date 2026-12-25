@@ -47,6 +47,9 @@
 #include <ctime>
 #include <fstream>
 #include <future>
+#include <iomanip>
+#include <set>
+#include <map>
 #include <mutex>
 #include <iostream>
 #include <sstream>
@@ -72,6 +75,8 @@ struct QueuePaths {
 };
 
 struct QueueItem : WorktodoStage1Task {
+    std::unique_ptr<ecm_io::ExclusiveLease> lease;
+    bool sigma_conflict = false;
     long long marker = 0;
     std::string auto_stage2_line;
     bool append_stage2 = false;
@@ -98,6 +103,240 @@ static const char* prime95_unsupported(const NormalizedStage1Task& task) {
         !sigma_batch_fits(identity.fixed_sigma64, task.curves, 1, INT64_MAX))
         return "Prime95 requires sigma in 1..2^63-1";
     return nullptr;
+}
+
+// The filename selects a physical slot, never a worker or a permanent task ID.
+static std::string numbered(const std::string& path, unsigned slot) {
+    if (slot == 1) return path;
+    const std::filesystem::path p(path);
+    auto base = p;
+    base.replace_extension();
+    return base.string() + "." + std::to_string(slot) + p.extension().string();
+}
+
+struct QueueBinding {
+    int worker = 0;
+    unsigned curves = 0;
+    std::string queue, aid, parameters, save;
+};
+
+static QueueBinding read_binding(const std::string& path) {
+    QueueBinding b;
+    std::string version;
+    if (std::filesystem::file_size(path) > 1024 * 1024) throw std::runtime_error("oversized " + path);
+    std::istringstream in(ecm_io::read_file(path));
+    if (!(in >> version >> b.worker >> b.curves >> std::quoted(b.queue) >> std::quoted(b.aid)
+             >> std::quoted(b.parameters) >> std::quoted(b.save)) || version != "QUEUE1" ||
+        b.worker < 1 || !b.curves || b.queue.empty() || b.save.empty() || !(in >> std::ws).eof())
+        throw std::runtime_error("invalid Stage1 queue binding: " + path);
+    return b;
+}
+
+static QueueBinding binding_for(const QueuePaths& paths, const WorktodoStage1Task& item) {
+    const auto& input = item.input;
+    const auto& id = input.options.identity;
+    std::ostringstream key;
+    key << input.expression << '|';
+    if (item.save_assignment) {
+        EcmStage2Task saved;
+        std::string error;
+        if (!ecm_parse_stage1_line(item.ticket,saved,error)) throw std::runtime_error(error);
+        key << "explicit:" << saved.b2_text;
+    } else key << "auto:" << std::setprecision(17) << input.b2;
+    key << '|' << (id.sigma_fixed ? std::to_string(id.fixed_sigma64) : "auto");
+    return {paths.worker, input.curves, paths.worktodo, ecm_config::lower(id.result_aid),
+            key.str(), input.save_file};
+}
+
+static void reserve_checkpoint(QueueItem& item, const QueuePaths& paths) {
+    namespace fs = std::filesystem;
+    const auto base = checkpoint_path(item.input.request());
+    if (base.empty()) {
+        std::string error;
+        if (!validate_stage1_task(item.input,error)) throw std::runtime_error(error);
+        return;
+    }
+    const fs::path path(base);
+    fs::create_directories(path.parent_path());
+    // Serialize only discovery and reservation. The selected .lock stays with
+    // the queue item through completion, publication and receipt cleanup.
+    const ecm_io::FileLock gate(path.u8string() + ".queue");
+    const auto desired = binding_for(paths, item);
+    const auto prefix = path.stem().string() + ".";
+    std::set<unsigned> slots{1};
+    for (const auto& entry : fs::directory_iterator(path.parent_path())) {
+        auto name = entry.path().filename().string();
+        if (name.compare(0, prefix.size(), prefix)) continue;
+        const auto end = name.find('.', prefix.size());
+        if (end == name.npos) continue;
+        const auto n = ecm_queue::checkpoint_slot(std::string_view(name).substr(prefix.size(),end-prefix.size()));
+        if (n && (name.compare(end,5,".ckpt")==0 || name.compare(end,4,".bak")==0)) slots.insert(n);
+    }
+    unsigned selected = 0;
+    enum Priority { None, Empty, Legacy, AnonymousPeer, AidEdit, OriginalWorker, Identified };
+    Priority best = None;
+    bool ambiguous = false;
+    auto claim = [&](unsigned n) {
+        const auto file = numbered(base,n);
+        const auto save = item.save_assignment ? desired.save : numbered(desired.save,n);
+        auto lease = std::make_unique<ecm_io::ExclusiveLease>();
+        const bool free = lease->try_checkpoint(file, true);
+        const auto note = file + ".queue";
+        const bool tagged = fs::exists(note);
+        const auto old = tagged ? read_binding(note) : QueueBinding{};
+        const bool same_aid = tagged && !desired.aid.empty() && desired.aid == old.aid;
+        const bool same_save = tagged && ecm_io::same_file_resource(save, old.save);
+        const bool explicit_collision = same_save && item.save_assignment;
+        if (!free) {
+            if (same_aid || explicit_collision || (!tagged && item.save_assignment))
+                throw std::runtime_error("another worker owns this batch checkpoint: " + file);
+            return;
+        }
+        const bool receipt = tagged && fs::exists(fs::u8path(old.queue + ".stage1_completed_worker" +
+                                                   std::to_string(old.worker)));
+        bool history = fs::exists(file) || fs::exists(ecm_results::stage1_publication_checkpoint(file));
+        for (unsigned i=1; !history && i<=item.input.options.persistence.ckpt_backups; ++i)
+            history = fs::exists(ecm_stage1_backup_path(file,i));
+        if (!history) {
+            for (unsigned i=item.input.options.persistence.ckpt_backups+1; i<=ECM_STAGE1_MAX_BACKUPS; ++i)
+                if (fs::exists(ecm_stage1_backup_path(file,i)))
+                    throw std::runtime_error("Stage1 backup outside configured recovery depth: " + file);
+        }
+        Priority score = Empty;
+        bool sigma_conflict = false;
+        if (receipt) {
+            if (same_aid || explicit_collision || (old.queue == desired.queue && old.worker == paths.worker))
+                throw std::runtime_error("pending Stage1 completion receipt: " + file);
+            return;
+        }
+        if (history) {
+            if (!tagged) {
+                score = Legacy; // Legacy files still undergo full native validation.
+            } else {
+                const bool local = old.queue == desired.queue && old.worker == paths.worker;
+                const bool anon = old.aid.empty() && desired.aid.empty();
+                const bool compatible = old.parameters == desired.parameters && same_save;
+                // Preserve the existing skip repair before rejecting a changed fixed sigma.
+                sigma_conflict = local && same_save && old.aid == desired.aid && !compatible &&
+                    old.parameters.substr(0,old.parameters.rfind('|')) ==
+                    desired.parameters.substr(0,desired.parameters.rfind('|'));
+                if ((!compatible && !sigma_conflict) ||
+                    (!same_aid && !anon && !(local && (old.aid.empty() || desired.aid.empty())))) {
+                    if (same_aid || explicit_collision || (local && old.aid == desired.aid && same_save))
+                        throw std::runtime_error("Stage1 checkpoint parameters or ownership changed: " + file);
+                    return;
+                }
+                if (!local && anon && old.curves != desired.curves && !explicit_collision) return;
+                score = same_aid || explicit_collision ? Identified :
+                        local && anon ? OriginalWorker : local ? AidEdit : AnonymousPeer;
+            }
+        } else if (n > 1 && !item.save_assignment && fs::exists(save)) {
+            return; // A retained save may still be referenced by Stage2.
+        }
+        if (score > best) {
+            best = score;
+            ambiguous = false;
+            selected = n;
+            item.sigma_conflict = sigma_conflict;
+            item.lease = std::move(lease);
+        } else if (score == best && (score == Identified || score == AidEdit || score == Legacy)) {
+            ambiguous = true;
+        }
+    };
+    for (auto n : slots) claim(n);
+    if (ambiguous) throw std::runtime_error("ambiguous Stage1 checkpoints for " + base);
+    for (unsigned n=2; !selected; ++n) {
+        if (!n) throw std::runtime_error("no available Stage1 checkpoint slot");
+        if (!slots.count(n)) claim(n);
+    }
+    item.input.checkpoint_owner = item.lease.get();
+    if (!item.save_assignment && selected != 1) {
+        item.input.save_file = numbered(desired.save,selected);
+        std::string error, rewritten;
+        if (!ecm_rewrite_stage2_save(item.stage2_line,item.input.save_file,rewritten,error))
+            throw std::runtime_error(error);
+        item.stage2_line = rewritten;
+        item.published_line = rewritten.replace(0,10,"ECMSTAGE1=");
+    }
+    std::string error;
+    if (!validate_stage1_task(item.input, error)) throw std::runtime_error(error);
+    if (item.sigma_conflict) return;
+    std::ostringstream out;
+    out << "QUEUE1 " << paths.worker << ' ' << desired.curves << ' ' << std::quoted(desired.queue)
+        << ' ' << std::quoted(desired.aid) << ' ' << std::quoted(desired.parameters)
+        << ' ' << std::quoted(item.input.save_file) << '\n';
+    ecm_io::write_atomic(item.lease->checkpoint()+".queue",out.str());
+    ecm_ts_fprintf(stdout,"Stage1 queue slot %u: checkpoint=%s save=%s\n",selected,
+                   item.lease->checkpoint().c_str(), item.input.save_file.c_str());
+}
+
+// Report dormant records once when the worker drains its queue. A file is
+// never a request: this check does not enqueue or delete anything.
+static void report_unassigned(const QueuePaths& paths, const std::string& dir) try {
+    namespace fs = std::filesystem;
+    if (dir.empty() || !fs::is_directory(dir)) return;
+    std::set<std::string> checkpoints;
+    for (const auto& entry : fs::directory_iterator(dir)) {
+        auto leaf = entry.path().filename().u8string();
+        if (leaf.empty() || leaf.front() != '.' || leaf.find("_s1_") == leaf.npos ||
+            entry.path().extension() != ".ckpt" || leaf.find(".publish.") != leaf.npos) continue;
+        const auto bak = leaf.rfind(".bak");
+        if (bak != leaf.npos) {
+            const auto number = leaf.substr(bak+4,leaf.size()-bak-9);
+            if (!number.empty() && !ecm_queue::checkpoint_slot(number)) continue;
+            leaf.erase(bak,leaf.size()-bak-5);
+        }
+        checkpoints.insert((fs::path(dir)/fs::u8path(leaf)).string());
+    }
+    if (checkpoints.empty()) return;
+    // A different worker may still have a queued assignment for this family.
+    std::ifstream source(fs::u8path(paths.worktodo));
+    if (!source) return;
+    std::multimap<std::string,std::string> queued;
+    std::string raw, error;
+    while (std::getline(source,raw)) {
+        const auto line = ecm_queue::task_text(raw);
+        Ecm2Task task;
+        EcmStage2Task saved;
+        if (ecm_parse_ecm2_line(line,task,error) && task.B1 > 0 && task.B1 < 0x1p64) {
+            queued.emplace("_s1_m"+std::to_string(task.n)+"_"+std::to_string(uint64_t(task.B1)),
+                           ecm_config::lower(task.aid));
+        } else if (ecm_parse_stage1_line(line,saved,error)) {
+            double b1 = 0;
+            if (ecm_extract_b1_from_save_name(saved.save_name,&b1,error) && b1 < 0x1p64)
+                queued.emplace("_s1_m"+std::to_string(saved.n)+"_"+std::to_string(uint64_t(b1)),
+                               ecm_config::lower(saved.aid));
+        }
+    }
+    if (!source.eof()) return;
+    for (const auto& file : checkpoints) {
+        const auto leaf = fs::path(file).filename().string();
+        const auto at = leaf.find("_s1_");
+        const auto key = leaf.substr(at,leaf.find_first_of("._",at+5)-at);
+        // Do not let this read-only probe look like a competing writer.
+        auto family = fs::path(file);
+        auto stem = family.stem();
+        const auto suffix = stem.extension().u8string();
+        if (!suffix.empty() && ecm_queue::checkpoint_slot(std::string_view(suffix).substr(1)))
+            family = family.parent_path() / (stem.stem().string() + ".ckpt");
+        const ecm_io::FileLock gate(family.u8string() + ".queue");
+        ecm_io::ExclusiveLease probe;
+        if (!probe.try_checkpoint(file)) continue;
+        QueueBinding old;
+        if (fs::exists(file+".queue")) {
+            old = read_binding(file+".queue");
+            if (old.queue != paths.worktodo || fs::exists(fs::u8path(old.queue+".stage1_completed_worker"+
+                                                                  std::to_string(old.worker)))) continue;
+        }
+        const auto rows = queued.equal_range(key);
+        auto match = std::find_if(rows.first,rows.second,[&](const auto& row) {
+            return row.second == old.aid || !old.worker;
+        });
+        if (match != rows.second) queued.erase(match);
+        else ecm_ts_fprintf(stdout,"WARNING: unassigned Stage1 checkpoint preserved: %s\n",file.c_str());
+    }
+} catch (const std::exception& e) {
+    ecm_ts_fprintf(stderr,"WARNING: Stage1 checkpoint discovery: %s\n",e.what());
 }
 
 static std::string completion_receipt(const QueuePaths& paths) {
@@ -132,6 +371,7 @@ static bool finish_record(const QueuePaths& paths, const std::string& receipt,
     if (!completed.checkpoint.empty()) {
         ecm_stage1_checkpoint::Context cleanup;
         cleanup.remove(completed.checkpoint);
+        std::filesystem::remove(completed.checkpoint + ".queue");
         std::error_code publication_cleanup;
         std::filesystem::remove(ecm_results::stage1_publication_checkpoint(completed.checkpoint),
                                 publication_cleanup);
@@ -207,7 +447,8 @@ static bool run_one(const QueuePaths& paths, const QueueItem& item, int* process
     const double B1 = item.input.b1, B2 = item.input.b2;
     const auto curves = item.input.curves;
     const auto &save_name = item.input.save_file, &n_expr = item.input.expression,
-               &aid = item.input.options.identity.result_aid, &line = item.ticket;
+               &aid = item.input.options.identity.result_aid;
+    auto line = item.ticket;
     const auto& opt = item.input.options;
     auto published_line = item.published_line, stage2_line = item.stage2_line,
          auto_stage2_line = item.auto_stage2_line;
@@ -224,6 +465,38 @@ static bool run_one(const QueuePaths& paths, const QueueItem& item, int* process
         ecm_ts_fprintf(stdout, "stage1_handoff: bits=%zu worker=0\n", handoff_bits);
         std::fflush(stdout);
     }
+    // An operator can withdraw an AID while the worker runs. Accept only
+    // that edit in the same section. Do not reassign an in-flight result.
+    const auto refresh_assignment = [&] {
+        if (aid.empty() || line != item.ticket) return;
+        const auto eq = line.find('=');
+        const auto comma = line.find(',',eq);
+        if (comma == line.npos || ecm_config::trim(line.substr(eq+1,comma-eq-1)) != aid) return;
+        const auto prefix = line.substr(0,eq+1);
+        const auto tail = line.substr(comma+1);
+        std::ifstream in(std::filesystem::u8path(paths.worktodo));
+        std::string raw, match;
+        int section = 1;
+        while (std::getline(in,raw)) {
+            if (ecm_queue::classify_line(raw,&section,nullptr) != ecm_queue::LineKind::Task ||
+                !ecm_queue::worker_matches(section,worker)) continue;
+            const auto row = ecm_queue::task_text(raw);
+            if (row == line) return;
+            if (row == prefix + tail || row == prefix + "N/A," + tail) {
+                if (!match.empty()) throw std::runtime_error("ambiguous Stage1 AID removal");
+                match = row;
+            }
+        }
+        if (!in.eof() || match.empty())
+            throw std::runtime_error("Stage1 assignment changed or unavailable; verify worktodo");
+        line = match;
+        for (auto* row : {&published_line,&stage2_line,&auto_stage2_line}) {
+            const auto start = row->find('=');
+            if (start != row->npos && row->compare(start+1,aid.size()+1,aid+",") == 0)
+                row->erase(start+1,aid.size()+1);
+        }
+        ecm_ts_fprintf(stdout,"Stage1 AID removed: remaining handoff uses the current queue row\n");
+    };
     const auto send_partial = [&](const std::string& assignment) {
         std::string error;
         if (stage2) {
@@ -241,6 +514,7 @@ static bool run_one(const QueuePaths& paths, const QueueItem& item, int* process
     PartialHandoff partial{worktodo_path + '|' + std::to_string(worker) + '|' + aid, item.partial_handoff,
         [&](uint64_t skip, uint32_t count) {
             std::string assignment, error;
+            refresh_assignment();
             if (!ecm_rewrite_stage2_range(stage2_line, skip, count, assignment, error))
                 throw std::runtime_error(error);
             send_partial(ecm_stage2_part_line(assignment));
@@ -327,6 +601,7 @@ static bool run_one(const QueuePaths& paths, const QueueItem& item, int* process
     }
     bool deliver_stage2 = !found_factor;
     try {
+        refresh_assignment();
         const auto& range = result.save_range();
         uint64_t total = 0;
         (void)ecm_save::verified_snapshot(
@@ -1305,6 +1580,7 @@ int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
             ecm_ts_fprintf(stderr, "FATAL: current Stage1 configuration cannot run the selected task; worktodo retained\n");
             return QueueReadStatus::Error;
         }
+        reserve_checkpoint(item, paths);
         if (shared_output && (same_path(logpath, item.input.save_file) ||
                               same_path(finished_path, item.input.save_file))) {
             input_error("Stage1 save conflicts with the shared log or finished file");
@@ -1383,6 +1659,7 @@ int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
                 throw std::runtime_error(error);
             item.published_line = repaired;
         }
+        if (item.sigma_conflict) throw std::runtime_error("batch checkpoint sigma differs from requested sigma");
         return QueueReadStatus::Ready;
     };
     for (;;) {
@@ -1412,6 +1689,7 @@ int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
         if (!run_one(paths, item, &processed))
             return 1;
     }
+    report_unassigned(paths, opt.persistence.tmp_dir);
     ecm_ts_fprintf(stdout, "===== queue done, %d task(s) processed =====\n", processed);
     return 0;
 }

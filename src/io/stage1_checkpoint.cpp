@@ -279,6 +279,7 @@ struct Context::State {
     uint64_t batch_requested_sigma = 0;
     bool payload_validation_pending = false;
     ecm_io::ExclusiveLease batch_lock;
+    const ecm_io::ExclusiveLease* queue_owner = nullptr;
     void set_backup_limit(unsigned count);
     unsigned backup_limit();
     std::vector<std::string> candidates(const std::string& path);
@@ -428,7 +429,7 @@ void Context::State::begin(const std::string& identity, uint32_t curves, bool fi
     batch_sigmas.assign(curves, 0);
     if (batch_path.empty())
         return;
-    if (!batch_lock.try_checkpoint(std::filesystem::path(batch_path)))
+    if (queue_owner ? queue_owner->checkpoint() != batch_path : !batch_lock.try_checkpoint(std::filesystem::path(batch_path)))
         throw std::runtime_error(
             "another worker owns this batch checkpoint; use a separate checkpoint directory");
     using namespace ecm_stage1_checkpoint;
@@ -697,6 +698,7 @@ void Context::State::close(bool completed, const std::function<void()>& after_cl
     if (completed && after_cleanup)
         after_cleanup();
     nested_writer = {};
+    queue_owner = nullptr;
     batch_lock.release();
 }
 
@@ -814,8 +816,9 @@ void Context::remove(const std::string& path) {
     state_->remove(path);
 }
 
-void Context::set_path(const std::string& path) {
+void Context::set_path(const std::string& path, const ecm_io::ExclusiveLease* owner) {
     state_->set_path(path);
+    state_->queue_owner = owner;
 }
 
 const std::string& Context::path() {

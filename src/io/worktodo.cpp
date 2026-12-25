@@ -632,7 +632,7 @@ bool ecm_extract_b1_from_save_name(const std::string& save_name, double* b1_out,
         err = "save_name has no '_<B1>' token: '" + save_name + "'";
         return false;
     }
-    const std::string token = stem.substr(us + 1);
+    const std::string token = ecm_queue::save_b1_token(stem, us);
     char* end = nullptr;
     const double b1 = std::strtod(token.c_str(), &end);
     if (end == token.c_str() || *end != '\0' || !std::isfinite(b1) || b1 <= 0.0) {

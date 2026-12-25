@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include "exclusive_lease.h"
 #include <memory>
 #include "ecm/platform/stop.h"
 #include <cstdint>
@@ -61,7 +62,7 @@ public:
     void mark_bad_primary(const std::string& path);
     bool commit(const std::string& path, const std::string& temp);
     void remove(const std::string& path);
-    void set_path(const std::string& path);
+    void set_path(const std::string& path, const ecm_io::ExclusiveLease* owner = nullptr);
     const std::string& path();
     // Returns the effective count, including any retained CPU lane records.
     uint32_t begin(const std::string& identity, uint32_t curves, bool fixed, uint64_t first_sigma,
