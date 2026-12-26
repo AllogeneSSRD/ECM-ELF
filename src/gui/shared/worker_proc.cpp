@@ -9,9 +9,20 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <psapi.h>
 #endif
 
 namespace ecmgui {
+
+std::optional<unsigned long long> WorkerProc::working_set_bytes() const {
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS sample{};
+    sample.cb = sizeof(sample);
+    if (running_ && process_ && GetProcessMemoryInfo(static_cast<HANDLE>(process_), &sample, sample.cb))
+        return sample.WorkingSetSize;
+#endif
+    return std::nullopt;
+}
 
 unsigned long long mono_ms() {
 #ifdef _WIN32
@@ -238,6 +249,9 @@ bool WorkerProc::spawn_locked(std::string &err) {
             // Not fatal (a parent job may already own us), but say so.
             std::fprintf(stderr, "ecm_gui: AssignProcessToJobObject failed (%lu)\n",
                          GetLastError());
+            // stop() must target this process if the job does not own it.
+            CloseHandle(static_cast<HANDLE>(job_));
+            job_ = nullptr;
         }
     }
     SetPriorityClass(pi.hProcess, priority_class_from_name(spawn_.priority));
@@ -280,8 +294,26 @@ void WorkerProc::reader_main() {
     LineSplitter splitter;
     char buf[4096];
     DWORD got = 0;
+    // EOF is not a process-lifetime signal. A helper may still own a copy
+    // of stdout after the worker exits. Only this thread consumes the pipe.
+    const HANDLE process = static_cast<HANDLE>(process_);
+    bool draining = false;
+    DWORD remaining = 0;
     while (!reader_stop_.load()) {
-        if (!ReadFile(rd, buf, sizeof(buf), &got, nullptr) || got == 0) break;
+        if (!draining) {
+            draining = WaitForSingleObject(process, 0) == WAIT_OBJECT_0;
+            if (!PeekNamedPipe(rd, nullptr, 0, nullptr, &remaining, nullptr)) break;
+            if (!remaining && !draining) {
+                if (WaitForSingleObject(process, 25) == WAIT_FAILED) break;
+                continue;
+            }
+        }
+        // After exit, drain exactly the buffered tail, including the final
+        // queue marker. Late writes by unrelated holders cannot extend it.
+        if (!remaining) break;
+        const DWORD chunk = (std::min)(remaining, static_cast<DWORD>(sizeof(buf)));
+        if (!ReadFile(rd, buf, chunk, &got, nullptr) || got == 0) break;
+        remaining -= got;
         splitter.push(buf, got);
         std::string line;
         std::vector<std::string> batch;
@@ -309,10 +341,6 @@ void WorkerProc::stop() {
         TerminateProcess(static_cast<HANDLE>(process_), 0);
     }
     reader_stop_ = true;
-    if (pipe_read_ != nullptr) {
-        // Unblock ReadFile so the reader thread can finish.
-        CancelIoEx(static_cast<HANDLE>(pipe_read_), nullptr);
-    }
     if (reader_.joinable()) reader_.join();
     close_handles();
     running_ = false;
@@ -407,7 +435,9 @@ void WorkerProc::drain(DrainedOutput &out) {
             }
             if (pl.progress.batch>1 && pl.progress.proof_exponent)
                 out.iteration_events.push_back(pl.progress);
-            if (pl.plain.rfind("pm1_stage1_ntt:",0)==0 || pl.stage1.details.count("active")) {
+            if (pl.plain.rfind("pm1_stage1_ntt:",0)==0 || pl.stage1.details.count("active") ||
+                (pl.stage1.curve.empty() && (pl.stage1.details.count("owned_bytes") ||
+                                             pl.stage1.details.count("fft_length")))) {
                 for (const auto& [key,value]:pl.stage1.details)
                     out.stage1.details[key]=value;
                 out.stage1.backend=pl.stage1.backend;

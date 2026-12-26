@@ -1,4 +1,12 @@
 # Toolchain profiles for unified local builds. Only compile inputs select a cache.
+function Get-EcmWebViewSdk([string]$Repo, [string]$Requested) {
+    $sdk = if ($Requested) { $Requested } else { Join-Path $Repo '.refactor/WebView2' }
+    if ($sdk -match '[%"\r\n]' -or -not (Test-Path -LiteralPath (Join-Path $sdk 'build/native/include/WebView2.h') -PathType Leaf)) {
+        throw 'Set WEBVIEW2_SDK or pass -WebViewSdk pointing to an extracted Microsoft.Web.WebView2 package.'
+    }
+    return (Resolve-Path -LiteralPath $sdk).Path
+}
+
 function Get-EcmLocalVc([string]$VcVars) {
     $candidates = if ($VcVars) { @(Get-Item -LiteralPath $VcVars) } else {
         @(Get-ChildItem 'C:\Program Files*\Microsoft Visual Studio\*\*\VC\Auxiliary\Build\vcvars64.bat' -ErrorAction SilentlyContinue |

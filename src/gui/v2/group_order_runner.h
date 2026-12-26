@@ -1,6 +1,6 @@
 #pragma once
-#include <filesystem>
+#include "../shared/group_order_runner.h"
 
 namespace ecmgui_v2 {
-int run_group_order_request(const std::filesystem::path& input, const std::filesystem::path& output);
-}
+using ecmgui::run_group_order_request;
+} // namespace ecmgui_v2

@@ -1,4 +1,5 @@
 #include "app.h"
+#include "worker_web_page.h"
 #include "version.h"
 #include "ui/navigation.h"
 #include "ui/i18n.h"
@@ -11,24 +12,14 @@
 #include "ecm/platform/gpu_worker.h"
 #include "imgui_internal.h" // DockBuilder is kept in the v2 layout module.
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <thread>
 #include <cstring>
 
 namespace ecmgui_v2 {
-namespace {
-std::string executable_path(const std::string& input, const std::string& base) {
-    if (input.empty()) return {};
-    auto path = std::filesystem::u8path(input);
-    if (!path.is_absolute()) {
-        auto candidate = std::filesystem::u8path(base) / path;
-        path = std::filesystem::exists(candidate) ? candidate : std::filesystem::u8path(ecmgui::exe_dir()) / path;
-    }
-    return std::filesystem::weakly_canonical(path).u8string();
-}
-}
-App::App(UiState& value, FILE* log) : state(value), controller(config), log_(log) {
+App::App(UiState& value, FILE* log) : state(value), log_(log), worker_web_(classic_asset) {
     gen_options.curve_type = "e";
     restore_probability();
     if(state.ui_language_file.empty())state.ui_language_file=state.ui_language=="zh"?"chineseSimplified.xml":"english.xml";
@@ -86,24 +77,13 @@ bool App::load_config(const std::string& input, bool load_preferences) {
     if (controller.busy()) { status = "Stop all workers before changing workflow."; return false; }
     std::snprintf(config_input,sizeof(config_input),"%s",input.c_str());
     try {
-        const auto path = std::filesystem::weakly_canonical(std::filesystem::absolute(std::filesystem::u8path(input))).u8string();
-        ecmgui::FileStamp loaded_stamp;
-        ecmgui::stamp_file(path, loaded_stamp);
-        std::string error; ecm_config::TomlFile candidate;
-        if (!candidate.load(path, error)) throw std::runtime_error(error);
-        const int worker_count = ecm_config::configured_workflow_worker_count(candidate.lines(), path);
-        const auto pause_rows=ecm_config::toml_string_array(candidate.get("gui","pause_schedule","[]"));
-        PauseSchedule schedule;
-        PauseScheduleError schedule_error;
-        schedule.parse(pause_rows,schedule_error);
+        auto next=prepare_workflow(input);
+        const auto path=next.path;
+        const auto& candidate=next.file;
         group_order_job.cancel();
         group_order_loaded=false;
         if(config_path!=path) {
             primenet_resumable_.clear();
-            set_task_watch(false);
-            scheduled_paused_.clear();
-            scheduled_resume_.clear();
-            scheduled_autostart_.clear();
         }
         if(load_preferences) {
             if(!state.load(candidate))trace(state.notice);
@@ -121,10 +101,9 @@ bool App::load_config(const std::string& input, bool load_preferences) {
         if(config_path!=path || load_preferences)restore_probability();
         if (primenet.loaded && !primenet.step)
             primenet.manual = candidate.get("primenet", "communication_mode") == "manual";
-        config = std::move(candidate); config_path = path; workflow_worker_count = worker_count;
-        config_stamp = loaded_stamp;
-        workflow_source_ = config.workflow_source();
-        leases_.clear();log_views_.clear();log_last_worker_=-1;
+        const auto workers=next.settings;
+        activate_workflow(std::move(next),true);
+        log_views_.clear();log_last_worker_=-1;
         saved_clock_profiles.clear();saved_clock_automatic.clear();clock_drafts.clear();
         clock_profiles_valid=parse_clock_profiles(config.get("gui","gpu_clock_ranges"),saved_clock_profiles,&saved_clock_automatic);
         // Loading a different workflow does not replay startup commands. The
@@ -137,7 +116,11 @@ bool App::load_config(const std::string& input, bool load_preferences) {
         }
         if(!clock_profiles_valid)trace("Invalid gui.gpu_clock_ranges; clock profile saving disabled until corrected and reloaded.");
         std::snprintf(config_input, sizeof(config_input), "%s", path.c_str());
-        configure_workers(); ready = true;
+        worker_names_waiting_.clear();
+        save_missing_worker_names();
+        std::snprintf(stage1_input,sizeof(stage1_input),"%s",workers.worker_exe.c_str());
+        std::snprintf(stage2_input,sizeof(stage2_input),"%s",workers.stage2_exe.c_str());
+        worker_count_input=workers.num_workers;
         gen_valid = false;
         gen_preview = {};
         gen_batches.clear();
@@ -147,53 +130,12 @@ bool App::load_config(const std::string& input, bool load_preferences) {
         if (!gen_workers.count(gen_worker)) gen_worker = gen_workers.empty() ? 0 : *gen_workers.begin();
         gen_split = false;
         selected_results.clear(); result_filter=ecmgui::ResultFilter{};result_view_dirty=true;
-        autostart_pending = true;
-        results.set_paths(ecmgui::result_paths(config.lines(), config_path, static_cast<int>(controller.workers().size())));
         result_copies.load(std::filesystem::u8path(config_path),{},config.get("gui","results_last_copy_utc"));
-        workflow_load_error.clear();status = "Workflow opened."; trace("config=" + path);
-        install_pause_schedule(std::move(schedule),schedule_error,pause_rows);
-        SYSTEMTIME local_time{};
-        GetLocalTime(&local_time);
-        update_pause_schedule(local_time);
+        workflow_load_error.clear();trace("config=" + path);
         configure_worker_web();
         return true;
     } catch (const std::exception& error) { workflow_load_error=status=error.what();trace(status);return false; }
 }
-// Merge metadata only after comparing the unedited disk baseline. Reapplying local
-// edits before this comparison would hide external edits to the same field.
-bool App::refresh_workflow() {
-    ecmgui::FileStamp before, after;
-    const auto changed = [&] {
-        status = ui::text("message.workflow_changed_externally", state.ui_language == "zh");
-        return false;
-    };
-    if (!ecmgui::stamp_file(config_path, before)) return changed();
-    if (before.size == config_stamp.size && before.hash == config_stamp.hash) {
-        config_stamp = before;
-        return true;
-    }
-    ecm_config::TomlFile disk;
-    std::string error;
-    if (!disk.load(config_path, error)) { status = error; return false; }
-    if (disk.workflow_source() != workflow_source_ ||
-        !ecmgui::stamp_file(config_path, after) || before.hash != after.hash || before.size != after.size)
-        return changed();
-    config.replay_edits(disk);
-    config = std::move(disk);
-    config_stamp = after;
-    return true;
-}
-
-// After saving one GUI-owned field, keep other pending edits out of the disk baseline.
-void App::adopt_workflow(ecm_config::TomlFile disk) {
-    workflow_source_ = disk.workflow_source();
-    config.replay_edits(disk);
-    config = std::move(disk);
-    // Verify the next disk image before trusting its stamp, even if another
-    // writer managed to replace the file just after the save lock was released.
-    config_stamp = {};
-}
-
 bool App::reload_workflow(bool discard) {
     const bool zh = state.ui_language == "zh";
     if (!ready) return false;
@@ -224,84 +166,31 @@ bool App::reload_workflow(bool discard) {
     return true;
 }
 
-void App::configure_workers() {
-    auto settings = ecm_config::read_gui(ecm_config::section_entries(config.lines(), "gui"));
-    ecmgui::WorkerSettings workers;
-    workers.stage2_average=false;
-    workers.live_handoff_preview=true;
-    workers.ini_path = config_path;
-    workers.num_workers = std::max(1,workflow_worker_count);
-    const auto base = ecmgui::path_dir(config_path);
-    auto first = settings.exe;
-    auto installed = [&](const char* cuda, const char* opencl) {
-        if (ecmgui::file_exists(executable_path(cuda, base))) return cuda;
-        return ecmgui::file_exists(executable_path(opencl, base)) ? opencl : cuda;
-    };
-    if (first.empty()) {
-        const auto unified = executable_path("ecm.exe", base);
-        first = ecm_gpu::combined_stage2_worker(std::filesystem::u8path(unified)) ?
-            unified : installed("ecm_cuda.exe", "ecm.exe");
+void App::workflow_event(Event event,int index) {
+    const bool zh=state.ui_language=="zh";
+    switch(event) {
+    case Event::Started:
+        for(const auto& worker:controller.workers())
+            if(worker.index==index&&worker.autostart)primenet_resumable_.insert(index);
+        toast(ui::text("worker_started",zh)+std::to_string(index));break;
+    case Event::StartFailed: trace(status);break;
+    case Event::StartAllError: toast(status,true);break;
+    case Event::Stopped: primenet_resumable_.erase(index);break;
+    case Event::StoppedAll: primenet_resumable_.clear();break;
+    case Event::WatchChanged: worker_web_next_snapshot_=0;break;
+    case Event::PauseError:
+        status=pause_schedule_error_text(pause_schedule_error_,zh);
+        trace(status);toast(status,true);break;
+    case Event::PauseBlocked:
+        status=schedule_valid()?ui::text("worker.pause_blocked",zh):pause_schedule_error_text(pause_schedule_error_,zh);break;
+    case Event::PauseStarted: toast(ui::text("worker.pause_started",zh));break;
+    case Event::PauseEnded: toast(ui::text("worker.pause_ended",zh));break;
+    case Event::DiskChanged: status=ui::text("message.workflow_changed_externally",zh);break;
     }
-    workers.worker_exe = executable_path(first, base);
-    workers.stage2_exe = settings.stage2_exe.empty() ? ecmgui::adjacent_stage2_exe(base) : executable_path(settings.stage2_exe, base);
-    workers.priority = settings.priority; workers.exit_confirm = settings.exit_confirm;
-    workers.graceful_stop_ms = static_cast<unsigned long long>(settings.graceful_stop_ms);
-    controller.configure(workers);
-    worker_names_waiting_.clear();
-    save_missing_worker_names();
-    controller.suppress_autostart();
-    task_watch_next_scan_=0;
-    pause_schedule_.reset_selection();
-    last_pause_minute_=-1;
-    std::snprintf(stage1_input, sizeof(stage1_input), "%s", workers.worker_exe.c_str());
-    std::snprintf(stage2_input, sizeof(stage2_input), "%s", workers.stage2_exe.c_str());
-    worker_count_input = workers.num_workers;
-}
-bool App::start(int index,ecmgui::WorkerStart origin) {
-    if (!ready || controller.exit_phase() != ecmgui::WorkerController::ExitPhase::Idle) return false;
-    if (pause_schedule_error_.group != PauseScheduleError::None || scheduled_paused_.count(index)) {
-        const bool zh=state.ui_language=="zh";
-        status=pause_schedule_error_.group!=PauseScheduleError::None?pause_schedule_error_text(pause_schedule_error_,zh):ui::text("worker.pause_blocked",zh);
-        return false;
-    }
-    if (config.dirty()) { status="Save or reload workflow changes before starting workers."; return false; }
-    try {
-        for (const auto& worker : controller.workers()) if (worker.index == index) {
-            if (worker.running()) return true;
-            if (origin==ecmgui::WorkerStart::Automatic && worker.breaker_tripped()) return false;
-            // Worker binaries are assumed to implement ownership. Keep the real
-            // GUI control lease and worker-lock collision check before dispatch.
-            auto lease = std::make_unique<ecm_queue::OwnerLease>(worker.worktodo, index, ".gui-control.lock");
-            { ecm_queue::OwnerLease probe(worker.worktodo, index); }
-            if (!controller.start(index,true,origin)) return false;
-            if(origin==ecmgui::WorkerStart::Manual) task_watch_paused_workers_.erase(index);
-            if(worker.autostart) primenet_resumable_.insert(index);
-            leases_[index] = std::move(lease); toast((ecmgui_v2::ui::text("worker_started",state.ui_language=="zh"))+std::to_string(index)); return true;
-        }
-    } catch (const std::exception& error) { status = error.what(); trace(status); }
-    return false;
-}
-void App::start_all() {
-    for(const auto& worker:controller.workers())
-        if(!start(worker.index))toast(status,true);
-}
-void App::stop_all() {
-    primenet_resumable_.clear();
-    set_task_watch(false);
-    autostart_pending=false;
-    scheduled_autostart_.clear();
-    scheduled_resume_.clear();
-    controller.stop_all();
-}
-void App::stop_worker(int index) {
-    primenet_resumable_.erase(index);
-    if(task_watch_enabled_) task_watch_paused_workers_.insert(index);
-    scheduled_autostart_.erase(index);
-    scheduled_resume_.erase(index);
-    controller.request_stop(index);
 }
 void App::configure_worker_web(){
     worker_web_url_.clear();worker_web_error_.clear();worker_web_next_snapshot_=0;
+    snapshots_.reset();
     worker_web_lan_.clear();worker_web_next_lan_scan_=0;
     const auto settings=ecm_config::read_gui(ecm_config::section_entries(config.lines(),"gui"));
     if(!settings.web_autostart){worker_web_.stop();return;}
@@ -333,189 +222,18 @@ void App::configure_worker_web(){
 
 void App::tick_worker_web(unsigned long long now){
     if(!worker_web_.running())return;
+    if(!worker_web_next_snapshot_)worker_web_.attach_monitors(gpu,npu);
     const auto commands=worker_web_.take_commands();
-    const bool active=ready&&controller.exit_phase()==ecmgui::WorkerController::ExitPhase::Idle;
-    if(active)for(const auto& command:commands){
-        using Action=WorkerWeb::Action;
-        switch(command.action){
-        case Action::Start: if(!start(command.worker))toast(status,true);break;
-        case Action::Stop: stop_worker(command.worker);break;
-        case Action::StartAll: start_all();break;
-        case Action::StopAll: stop_all();break;
-        case Action::WatchOn: if(!task_watch_enabled())set_task_watch(true);break;
-        case Action::WatchOff: if(task_watch_enabled())set_task_watch(false);break;
-        }
-    }
+    for(const auto& command:commands)
+        if(!ecmgui::dispatch(*this,command)&&active())toast(status,true);
     if(commands.empty()&&now<worker_web_next_snapshot_)return;
     worker_web_next_snapshot_=now+500;
-    using Value=ecm_results::json::Value;
-    Value snapshot; snapshot.type='o';
-    Value workers; workers.type='a';
-    const auto flag=[](bool enabled){Value value;value.type='b';value.scalar=enabled?"true":"false";return value;};
     const bool zh=state.ui_language=="zh";
-    for(const auto& worker:controller.workers()){
-        Value row;row.type='o';
-        const auto progress=ui::worker_progress(worker,zh);
-        const auto run_state=worker.state();
-        const bool pm1=ecmgui::task_display(worker.task).iterations();
-        const bool busy=worker.running()||run_state==ecmgui::WorkerRunState::Restarting||run_state==ecmgui::WorkerRunState::Starting;
-        row.set("id",Value::number(std::to_string(worker.index)));
-        row.set("device",Value::string(ui::worker_device_name(worker)));
-        row.set("state",Value::string(worker.stop_requested?ui::text("status.stopping",zh):ui::message(ecmgui::state_name(run_state),zh)));
-        row.set("task",Value::string(worker.iteration_lanes.empty()?worker_summary(worker,zh):
-                                     ui::iteration_details(worker,zh,false)));
-        Value lanes;lanes.type='a';
-        for (const auto& lane:worker.iteration_lanes)
-            lanes.items.push_back(Value::string(ui::iteration_detail(lane,zh)));
-        row.set("lanes",std::move(lanes));
-        row.set("progress",Value::string(progress.label));
-        row.set("fraction",Value::number(std::to_string(progress.fraction)));
-        row.set("speed",Value::string(progress.speed));
-        row.set("rate",Value::string(pm1?progress.iterations:progress.speed));
-        row.set("rate_unit",Value::string(pm1?"iter/s":"s/curve"));
-        row.set("stage",Value::string(worker.stage2?"stage2":"stage1"));
-        row.set("state_mark",Value::string(run_state==ecmgui::WorkerRunState::Error?"error":
-            worker.stop_requested||run_state==ecmgui::WorkerRunState::Restarting?"pending":worker.running()?"active":"idle"));
-        row.set("eta",Value::string(progress.eta));
-        row.set("done",Value::number(std::to_string(worker.tasks_done)));
-        row.set("hits",Value::number(std::to_string(worker.hits)));
-        row.set("can_start",flag(active&&!busy&&!worker.stop_requested&&!config.dirty()&&
-            pause_schedule_error_.group==PauseScheduleError::None&&!scheduled_paused_.count(worker.index)));
-        row.set("can_stop",flag(active&&busy&&!worker.stop_requested));
-        Value batches;batches.type='a';
-        const auto add_batch=[&](std::string label,float fraction){
-            Value item;item.type='o';
-            item.set("label",Value::string(std::move(label)));
-            item.set("fraction",Value::number(std::to_string(fraction)));
-            batches.items.push_back(std::move(item));
-        };
-        if(worker.stage2&&worker.running()){
-            for(const auto* curve:worker.stage2_status.visible_curves())
-                add_batch("#"+std::to_string(curve->current),stage2_visual(worker,*curve).high_water);
-        }else if(!worker.stage2){
-            const auto batch=ui::worker_stage1_batch(worker,zh);
-            if(batch.visible)add_batch(batch.label,batch.fraction);
-        }
-        row.set("batches",std::move(batches));
-        const auto& samples=pm1?worker.pm1_iter_history:worker.hist_s_per_curve;
-        Value history;history.type='a';
-        constexpr size_t max_web_samples=180;
-        const auto first=samples.size()-std::min(samples.size(),max_web_samples);
-        for(size_t i=first;i<samples.size();++i){
-            const float sample=samples[i];
-            history.items.push_back(std::isfinite(sample)&&sample>0?Value::number(std::to_string(sample)):Value{});
-        }
-        row.set("history",std::move(history));
-        workers.items.push_back(std::move(row));
-    }
-    snapshot.set("workers",std::move(workers));
-    snapshot.set("control",flag(active));
-    snapshot.set("task_watch",flag(task_watch_enabled()));
+    const auto snapshot=snapshots_.build(*this,display_,now,{ui::text,zh},
+        [zh](const auto& worker)->std::string {
+            return worker.stop_requested?ui::text("status.stopping",zh):ui::message(ecmgui::state_name(worker.state()),zh);
+        },[this,zh](const auto& worker){return worker_summary(worker,zh);});
     worker_web_.publish(snapshot.dump());
-}
-void App::set_task_watch(bool enabled) {
-    task_watch_enabled_=enabled;
-    worker_web_next_snapshot_=0;
-    task_watch_next_poll_=task_watch_next_scan_=0;
-    task_watch_files_.clear();
-    task_watch_paused_workers_.clear();
-}
-void App::poll_task_watch(unsigned long long now) {
-    if(!task_watch_enabled_ || !ready || config.dirty() || pause_schedule_error_.group!=PauseScheduleError::None ||
-        controller.exit_phase()!=ecmgui::WorkerController::ExitPhase::Idle || now<task_watch_next_poll_) return;
-
-    constexpr unsigned long long poll_ms=1000, scan_ms=5*60*1000;
-    task_watch_next_poll_=now+poll_ms;
-    const bool scan_all=now>=task_watch_next_scan_;
-    if(scan_all) task_watch_next_scan_=now+scan_ms;
-
-    // Shared worktodo paths are sampled once. Only read queue contents when dispatching.
-    decltype(task_watch_files_) current;
-    std::set<std::string> seen,changed;
-    for(const auto& worker:controller.workers()){
-        if(!seen.insert(worker.worktodo).second) continue;
-        const auto path=std::filesystem::u8path(worker.worktodo);
-        std::error_code error;
-        const auto modified=std::filesystem::last_write_time(path,error);
-        if(error) continue;
-        const auto size=std::filesystem::file_size(path,error);
-        if(error) continue;
-        const auto stamp=std::make_pair(modified,size);
-        const auto old=task_watch_files_.find(worker.worktodo);
-        if(old==task_watch_files_.end() || old->second!=stamp) changed.insert(worker.worktodo);
-        current.emplace(worker.worktodo,stamp);
-    }
-    task_watch_files_.swap(current);
-
-    for(const auto& worker:controller.workers()){
-        if(!scan_all && !changed.count(worker.worktodo)) continue;
-        if(worker.running() || worker.stop_requested || worker.breaker_tripped() || task_watch_paused_workers_.count(worker.index) || scheduled_paused_.count(worker.index)) continue;
-        if(worker.state()==ecmgui::WorkerRunState::Starting || worker.state()==ecmgui::WorkerRunState::Restarting) continue;
-        if(controller.has_queued_task(worker)) start(worker.index,ecmgui::WorkerStart::Automatic);
-    }
-}
-void App::install_pause_schedule(PauseSchedule schedule,PauseScheduleError error,const std::vector<std::string>& rows) {
-    pause_schedule_=std::move(schedule);
-    pause_schedule_error_=error;
-    pause_schedule_draft_.clear();
-    for(const auto& row:rows){
-        if(!pause_schedule_draft_.empty()) pause_schedule_draft_+='\n';
-        pause_schedule_draft_+=ecm_config::trim(row).empty()?",,":row;
-    }
-    last_pause_minute_=-1;
-    if(error.group!=PauseScheduleError::None){
-        status=pause_schedule_error_text(error,state.ui_language=="zh");
-        trace(status);
-        toast(status,true);
-    }
-}
-void App::update_pause_schedule(const SYSTEMTIME& local_time) {
-    if(!ready || pause_schedule_error_.group!=PauseScheduleError::None ||
-        controller.exit_phase()!=ecmgui::WorkerController::ExitPhase::Idle) return;
-    const int weekday=(local_time.wDayOfWeek+6)%7, minute=local_time.wHour*60+local_time.wMinute;
-    const int minute_of_week=weekday*24*60+minute;
-    const bool minute_changed=last_pause_minute_!=minute_of_week;
-    const bool needs_applications=pause_schedule_.needs_applications(weekday,minute);
-    const auto now=GetTickCount64();
-    const bool poll=needs_applications&&(minute_changed||now>=next_pause_application_poll_);
-    if(!minute_changed&&!poll) return;
-    last_pause_minute_=minute_of_week;
-    if(poll){
-        next_pause_application_poll_=now+1000;
-        if(auto paths=running_application_paths()) pause_application_paths_=std::move(*paths);
-    }else if(!needs_applications) pause_application_paths_.clear();
-    std::vector<PauseWorker> workers;
-    for(const auto& worker:controller.workers())
-        workers.push_back({worker.index,!worker.stop_requested && (worker.running() || worker.state()==ecmgui::WorkerRunState::Restarting)});
-    auto paused=pause_schedule_.paused_workers(weekday,minute,workers,pause_application_paths_);
-    if(paused==scheduled_paused_) return;
-
-    bool started=false, ended=false;
-    for(const auto& worker:workers){
-        if(paused.count(worker.index) && !scheduled_paused_.count(worker.index)){
-            started=true;
-            if(worker.active){
-                scheduled_resume_.insert(worker.index);
-                controller.request_stop(worker.index);
-            }
-        }
-        if(!paused.count(worker.index) && scheduled_paused_.count(worker.index)) ended=true;
-    }
-    scheduled_paused_.swap(paused);
-    if(ended) task_watch_next_poll_=task_watch_next_scan_=0;
-    const bool zh=state.ui_language=="zh";
-    if(started) toast(ui::text("worker.pause_started",zh));
-    if(ended) toast(ui::text("worker.pause_ended",zh));
-}
-void App::resume_scheduled_workers() {
-    if((scheduled_resume_.empty() && scheduled_autostart_.empty()) || config.dirty() ||
-        pause_schedule_error_.group!=PauseScheduleError::None || controller.exit_phase()!=ecmgui::WorkerController::ExitPhase::Idle) return;
-    for(const auto& worker:controller.workers()){
-        if(worker.stop_requested || scheduled_paused_.count(worker.index)) continue;
-        const bool resume=scheduled_resume_.erase(worker.index)!=0;
-        const bool autostart=scheduled_autostart_.erase(worker.index)!=0;
-        if((resume || autostart) && controller.has_queued_task(worker)) start(worker.index,ecmgui::WorkerStart::Automatic);
-    }
 }
 void App::tick() {
     SYSTEMTIME local_time{};
@@ -525,59 +243,14 @@ void App::tick() {
 void App::tick(const SYSTEMTIME& local_time) {
     tick_gpu_clocks();
     if(group_order_job.poll())notify_group_order();
-    update_pause_schedule(local_time);
-    if (autostart_pending) {
-        autostart_pending = false;
-        for (const auto& worker : controller.workers()) if(worker.autostart) {
-            if(scheduled_paused_.count(worker.index) || pause_schedule_error_.group!=PauseScheduleError::None) scheduled_autostart_.insert(worker.index);
-            else start(worker.index,ecmgui::WorkerStart::Automatic);
-        }
-    }
-    controller.tick();
+    tick_workflow(local_time);
     if(!worker_names_waiting_.empty() && !config.dirty() &&
        std::any_of(controller.workers().begin(),controller.workers().end(),[&](const auto& worker){
            return worker_names_waiting_.count(worker.index) && worker.execution_target!="auto";
        }))save_missing_worker_names();
-    for (const auto& worker : controller.workers())
-        if (!worker.running() && worker.state() != ecmgui::WorkerRunState::Restarting && worker.state() != ecmgui::WorkerRunState::Starting) leases_.erase(worker.index);
-    resume_scheduled_workers();
-    const auto now = GetTickCount64();
-    poll_task_watch(now);
-    auto timing_file=std::filesystem::u8path(config_path);
-    if(!timing_file.empty())timing_file+=".stage2-timing.json";
-    stage2_history_.load(timing_file);
-    const bool poll_tune=now>=stage2_tune_poll_;if(poll_tune)stage2_tune_poll_=now+1000;
-    for(const auto& worker:controller.workers())if(worker.stage2){
-        const auto device=gpu_details.get(worker.device).uuid;
-        stage2_history_.observe(worker,device);
-        const auto& stage2_status=worker.stage2_status;
-        auto& views=stage2_views_[worker.index];
-        for(auto it=views.begin();it!=views.end();)
-            if(it->first&&it->first!=stage2_status.current&&!stage2_status.curves.count(it->first))it=views.erase(it);else ++it;
-        for(const auto* stage:stage2_status.visible_curves()){
-            auto& view=views[stage2_status.queue_events?stage->current:0];
-            const auto curve=stage->save+"|"+std::to_string(stage->current)+"|"+std::to_string(stage->record)+"|"+std::to_string(stage->sigma);
-            if(view.clock_curve!=curve||view.phase!=stage->phase){view.clock_curve=curve;view.phase=stage->phase;view.phase_at=view.batch_at=now;view.batch=stage->batch;}
-            if(view.batch!=stage->batch){view.batch=stage->batch;view.batch_at=now;}
-        }
-        if(poll_tune){
-            const auto base=std::filesystem::u8path(config_path).parent_path();
-            auto file=state.ui_stage2_tune_file;
-            const bool shared_tune = config.config_version() >= 3;
-            if(file.empty() && shared_tune) {
-                file=config.get("workers."+std::to_string(worker.index)+".shared","shared_tune_file",
-                    config.get("shared","shared_tune_file",ecm_config::defaults::stage2_shared_tune_file));
-            } else if(file.empty()) file=config.get("workers."+std::to_string(worker.index)+".stage2","stage2_tune_profile",config.get("stage2","stage2_tune_profile"));
-            std::filesystem::path path;
-            if(!file.empty()){path=std::filesystem::u8path(file);if(path.is_relative())path=base/path;}
-            else if(!shared_tune)for(const auto& dir:{base,std::filesystem::u8path(worker.exe).parent_path()})for(const char* name:{"tune.toml","stage2_ecm_tune.toml"}){
-                std::error_code error;const auto candidate=dir/name;if(path.empty()&&std::filesystem::is_regular_file(candidate,error))path=candidate;
-            }
-            std::error_code error;const auto stamp=std::filesystem::last_write_time(std::filesystem::u8path(worker.exe),error);
-            stage2_engine_ids_[worker.index]=error?"unknown":std::to_string(stamp.time_since_epoch().count());
-            stage2_tunes_[worker.index].refresh(path);
-        }
-    }
+    const auto now=GetTickCount64();
+    display_.tick(*this,now,[this](int index){return gpu_details.get(index).uuid;},
+                  state.ui_stage2_timing_source,state.ui_stage2_tune_file);
     if ((state.ui_page == 1 || ui::pinned(state.ui_right_pages,1)) && now - last_results >= 500) {
         last_results = now; if (results.refresh()) {
             result_view_dirty=true;
@@ -586,9 +259,10 @@ void App::tick(const SYSTEMTIME& local_time) {
         }
     }
     tick_worker_web(now);
+    // A minimized native window may not submit any ImGui frames.
+    npu.set_active(npu_page_drawn_||worker_web_.watching_performance());
     tick_primenet(now);
 }
-int App::running_count() const { int count = 0; for (const auto& worker : controller.workers()) count += worker.running(); return count; }
 const ecmgui::WorkerView* App::selected() const {
     for (const auto& worker : controller.workers()) if (worker.index == state.ui_worker) return &worker;
     return controller.workers().empty() ? nullptr : &controller.workers().front();
@@ -600,15 +274,6 @@ bool App::request_close() {
 void App::begin_exit() {
     worker_web_.stop();
     if(controller.exit_phase()!=ecmgui::WorkerController::ExitPhase::Stopping)controller.begin_graceful_exit();
-}
-void App::shutdown_workers() noexcept {
-    try {
-        if (controller.busy()) {
-            begin_exit(); const auto end = controller.exit_deadline() + 1000;
-            while (controller.busy() && GetTickCount64() < end) { controller.tick(); Sleep(20); }
-        }
-        controller.force_close(); leases_.clear();
-    } catch (...) { controller.force_close(); }
 }
 float App::navigation_width(float scale)const {
     if(state.ui_nav_collapsed)return (16+36*std::max(15,state.ui_font_size)/15.f)*scale;
@@ -1034,7 +699,6 @@ void App::draw(ui::Settings& pending, const ui::Settings& active, const ui::Font
     }
     focus_right_=false;
     for(int page:closed_pages)move_page(page,false);
-    npu.set_active(npu_page_drawn_);
     sync_dock_tabs();
     if(const auto old=ImGui::FindWindowByName("Tools###v2.tools"))right_container_present=old->Active;
     if (test_float) {
@@ -1198,6 +862,9 @@ void App::draw_workers(const ui::Settings& active, const ui::Fonts& fonts) {
     const auto show_curve_bars=[](const ecmgui::WorkerView& worker){
         return worker.stage2&&worker.stage2_status.workers==2&&worker.running()&&!worker.stage2_status.curves.empty();
     };
+    const auto show_batches=[this](const ecmgui::WorkerView& worker) {
+        return ui::has_cpu_batches(worker) && expanded_iterations.count(worker.index);
+    };
     const auto ntt_bar=[zh](const ecmgui::WorkerView& worker){return !worker.stage2?ui::worker_stage1_batch(worker,zh):ui::Stage2Batch{};};
     const float padding=ImGui::GetStyle().CellPadding.y*2;float content_height=ImGui::GetTextLineHeight()+padding+4*scale;
     for(const auto& worker:controller.workers()){
@@ -1254,9 +921,6 @@ void App::draw_workers(const ui::Settings& active, const ui::Fonts& fonts) {
             const float main_row_top=ImGui::GetCursorScreenPos().y;
             value_cell(std::to_string(worker.index),p.muted);worker_number_controls[worker.index]=center();
             ImGui::TableSetColumnIndex(1);
-    const auto show_batches=[this](const ecmgui::WorkerView& worker) {
-        return ui::has_cpu_batches(worker) && expanded_iterations.count(worker.index);
-    };
             const bool busy=worker.running()||st==ecmgui::WorkerRunState::Restarting;
             const auto action_label=worker.stop_requested?ui::text("status.stopping",zh):busy?ui::text("action.stop",zh):ui::text("action.start",zh);
             const float action_width=std::max(1.f,std::min(ImGui::GetContentRegionAvail().x,ImGui::CalcTextSize(action_label).x+35*scale));
@@ -1301,7 +965,16 @@ void App::draw_workers(const ui::Settings& active, const ui::Fonts& fonts) {
             ImGui::TableSetColumnIndex(6);value_cell(progress.speed,p.fg);
             if (!worker.iteration_lanes.empty() && ImGui::IsItemHovered())
                 ImGui::SetTooltip("%s",ui::text("worker.lanes_speed",zh));
+            if (!worker.stage2 && worker.progress.equivalent_curves>=0 &&
+                worker.progress.s_per_curve>0 && ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s: %.3f s/c\n%.2f %s",ui::text("worker.cpu_rate",zh),
+                    worker.progress.s_per_curve,3600./worker.progress.s_per_curve,ui::text("worker.curves_hour",zh));
             ImGui::TableSetColumnIndex(7);value_cell(progress.eta,p.fg);
+            if (!worker.stage2 && worker.progress.equivalent_curves>=0 && ImGui::IsItemHovered()) {
+                const auto& active_batch=worker.progress.cpu_active;
+                ImGui::SetTooltip("%s: %s\n%s: %s",ui::text("worker.task_eta",zh),progress.eta_detail.c_str(),
+                    ui::text("worker.active_eta",zh),active_batch.eta>=0?ui::eta_text(active_batch.eta,true).c_str():"--");
+            }
             ImGui::TableSetColumnIndex(8);value_cell(std::to_string(worker.tasks_done)+" / "+std::to_string(worker.hits),p.fg);
             if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",ui::text("worker.completed_hits_hint",zh));
             const auto summary=worker_summary(worker,zh);worker_summary_texts[worker.index]=summary;
@@ -1313,7 +986,7 @@ void App::draw_workers(const ui::Settings& active, const ui::Fonts& fonts) {
             const float text_height=summary_height(worker,summary,right-pos.x);
             std::vector<std::pair<std::string,float>> curves;
             if(show_curve_bars(worker))
-                for(const auto* curve:worker.stage2_status.visible_curves())curves.emplace_back("#"+std::to_string(curve->current),stage2_visual(worker,*curve).high_water);
+                for(const auto* curve:worker.stage2_status.visible_curves())curves.emplace_back("#"+std::to_string(curve->current),display_.visual(worker,*curve).high_water);
             if(show_batches(worker)) {
                 for(const auto& item:worker.progress.cpu_batches) {
                     const auto bar=ui::cpu_batch_bar(item);
@@ -1361,16 +1034,7 @@ void App::draw_workers(const ui::Settings& active, const ui::Fonts& fonts) {
         }
         table_draw->PopClipRect();
     }
-            if (!worker.stage2 && worker.progress.equivalent_curves>=0 &&
-                worker.progress.s_per_curve>0 && ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s: %.3f s/c\n%.2f %s",ui::text("worker.cpu_rate",zh),
-                    worker.progress.s_per_curve,3600./worker.progress.s_per_curve,ui::text("worker.curves_hour",zh));
     ImGui::PopStyleVar(3);
-            if (!worker.stage2 && worker.progress.equivalent_curves>=0 && ImGui::IsItemHovered()) {
-                const auto& active_batch=worker.progress.cpu_active;
-                ImGui::SetTooltip("%s: %s\n%s: %s",ui::text("worker.task_eta",zh),progress.eta_detail.c_str(),
-                    ui::text("worker.active_eta",zh),active_batch.eta>=0?ui::eta_text(active_batch.eta,true).c_str():"--");
-            }
     draw_worker_speed(fonts);
 }
 
@@ -1554,41 +1218,10 @@ void App::draw_log_windows(const ui::Settings& active,const ui::Fonts& fonts){
         end_window();
     }
 }
-App::PhaseView& App::stage2_visual(const ecmgui::WorkerView& worker,const ecmgui::Stage2Curve& s){
-    auto& view=stage2_views_[worker.index][worker.stage2_status.queue_events?s.current:0];
-    const auto now=GetTickCount64();
-    const auto engine=stage2_engine_ids_.find(worker.index);
-    const auto scope=ui::stage2_scope(worker,s,gpu_details.get(worker.device).uuid,engine==stage2_engine_ids_.end()?"unknown":engine->second);
-    const auto tune=stage2_tunes_.find(worker.index);
-    const auto identity=scope+"|"+std::to_string(s.current)+"|"+std::to_string(s.record)+"|"+std::to_string(s.sigma)+"|"+state.ui_stage2_timing_source+"|"+state.ui_stage2_tune_file+"|"+std::to_string(tune==stage2_tunes_.end()?0:tune->second.revision);
-    if(view.identity!=identity){
-        const auto phase_at=view.phase_at,batch_at=view.batch_at,batch=view.batch;const auto clock_curve=view.clock_curve;
-        view=PhaseView{};view.identity=identity;view.phase=s.phase;view.clock_curve=clock_curve;
-        view.phase_at=phase_at?phase_at:now;view.batch_at=batch_at?batch_at:now;view.batch=batch;
-        const int mode=state.ui_stage2_timing_source=="previous"?1:state.ui_stage2_timing_source=="tune"?2:0;
-        view.timing=ui::stage2_timing(stage2_history_.lookup(scope),
-            ui::stage2_uses_eds(s) || tune==stage2_tunes_.end()?ui::no_phase_seconds():
-            tune->second.value.lookup(s,gpu_details.get(worker.device).uuid),mode);
-    }
-    if(view.phase!=s.phase){view.phase=s.phase;view.phase_at=view.batch_at=now;view.batch=0;}
-    if(view.batch!=s.batch){view.batch=s.batch;view.batch_at=now;}
-    const int phase=ui::stage2_phase_index(s.phase);const auto weights=view.timing.fractions(s);double fraction=0;
-    if(phase>=0){
-        for(int i=0;i<phase;++i)fraction+=weights[i];double local=0;
-        if(s.batches){
-            local=std::clamp(double(s.batch)/double(s.batches),0.,1.);
-            if(worker.running()&&s.batch_left>0&&std::isfinite(s.batch_left))local=std::min(.99,local+(1-local)*double(now-view.batch_at)/1000/s.batch_left);
-        }else if(worker.running()&&view.timing.seconds[phase]>0)local=std::min(.95,double(now-view.phase_at)/1000/view.timing.seconds[phase]);
-        fraction+=weights[phase]*local;
-    }
-    const bool completed=s.phase=="complete"&&s.current>0&&worker.stage2_status.done>=s.current;
-    view.high_water=std::max(view.high_water,ui::stage2_bounded_fraction(s,fraction,completed));
-    return view;
-}
 void App::draw_stage2_progress(const ecmgui::WorkerView& worker,const ecmgui::Stage2Curve& s,const ui::Palette& p,bool zh,bool compact){
-    const auto& view=stage2_visual(worker,s);
+    const auto& view=display_.visual(worker,s);
     const auto weights=view.timing.fractions(s);
-    const auto tune=stage2_tunes_.find(worker.index);
+    const auto tune=display_.tunes.find(worker.index);
     char overlay[128];std::snprintf(overlay,sizeof(overlay),ui::text("stage2.curve_progress",zh),100.*view.high_water);
     const auto height=compact?ImGui::GetTextLineHeight()+2:ImGui::GetFrameHeight();
     ImGui::PushStyleColor(ImGuiCol_PlotHistogram,p.stage2);ImGui::ProgressBar(view.high_water,{-1,height},overlay);ImGui::PopStyleColor();
@@ -1602,8 +1235,8 @@ void App::draw_stage2_progress(const ecmgui::WorkerView& worker,const ecmgui::St
             if(view.timing.seconds[i]>=0)ImGui::Text("%s | %.3f s | %.1f%% | %s",ui::text(key.c_str(),zh),view.timing.seconds[i],weights[i]*100,source);
             else ImGui::Text("%s | -- | %s",ui::text(key.c_str(),zh),source);
         }
-        if(tune!=stage2_tunes_.end()&&!tune->second.value.notice.empty())ImGui::TextUnformatted(tune->second.value.notice.c_str());
-        if(!stage2_history_.notice.empty())ImGui::TextUnformatted(stage2_history_.notice.c_str());ImGui::EndTooltip();
+        if(tune!=display_.tunes.end()&&!tune->second.value.notice.empty())ImGui::TextUnformatted(tune->second.value.notice.c_str());
+        if(!display_.history.notice.empty())ImGui::TextUnformatted(display_.history.notice.c_str());ImGui::EndTooltip();
     }
     log_stage2_fraction=view.high_water;log_stage2_width=hi.x-lo.x;log_stage2_phase=ui::stage2_phase_index(s.phase);log_stage2_sources.clear();
     for(int source:view.timing.sources)log_stage2_sources+=char('0'+source);
@@ -1691,7 +1324,17 @@ void App::draw_logs(const ui::Fonts& fonts,const ecmgui::WorkerView* active_work
                 ImGui::TextWrapped("%s", execution.c_str());
             if (!parallel && (pm1 || active_worker->stage1_execution.backend=="cpu")) {
                 const auto batch=ui::worker_stage1_batch(*active_worker,zh);
+                if (ui::has_cpu_batches(*active_worker)) {
+                    iteration_toggle(*active_worker,zh);
+                    ImGui::SameLine();
+                }
                 if (batch.visible) ImGui::ProgressBar(batch.fraction,{-1,0},batch.label.c_str());
+                if (ui::has_cpu_batches(*active_worker) && expanded_iterations.count(active_worker->index)) {
+                    for (const auto& item:active_worker->progress.cpu_batches) {
+                        const auto bar=ui::cpu_batch_bar(item);
+                        ImGui::ProgressBar(bar.fraction,{-1,0},bar.label.c_str());
+                    }
+                }
             }
             const auto handoff=ui::worker_handoff(*active_worker,zh,true);
             if (!handoff.empty()) ImGui::TextWrapped("%s",handoff.c_str());
@@ -1746,17 +1389,7 @@ void App::draw_logs(const ui::Fonts& fonts,const ecmgui::WorkerView* active_work
             ImGui::SameLine();
             ImGui::Text("×%lld",entry.completed);
         }
-                if (ui::has_cpu_batches(*active_worker)) {
-                    iteration_toggle(*active_worker,zh);
-                    ImGui::SameLine();
-                }
     }
-                if (ui::has_cpu_batches(*active_worker) && expanded_iterations.count(active_worker->index)) {
-                    for (const auto& item:active_worker->progress.cpu_batches) {
-                        const auto bar=ui::cpu_batch_bar(item);
-                        ImGui::ProgressBar(bar.fraction,{-1,0},bar.label.c_str());
-                    }
-                }
     if(follow)ImGui::SetScrollHereY(1);view.jump=false;log_scroll=ImGui::GetScrollY();
     ImGui::PopStyleVar();ImGui::PopFont();ImGui::EndChild();
     ImGui::PopID();ImGui::PopStyleVar();ImGui::PopFont();

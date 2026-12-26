@@ -62,6 +62,7 @@ struct GwnumLoopProbe {
 // Immutable arithmetic input and per-batch production counters.
 struct GwnumTarget {
     mutable std::atomic<uint64_t> iterations{0}, nanoseconds{0};
+    mutable std::atomic<bool> reported_layout{false};
     void report_loop(const char* curve, unsigned threads, int window) const;
     ecm_gw_fft_layout layout{};
     uint64_t recovery_budget = 0; // per worker, including the current plan

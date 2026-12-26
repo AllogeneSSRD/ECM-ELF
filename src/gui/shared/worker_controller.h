@@ -92,6 +92,7 @@ struct WorkerView {
     WorkerView &operator=(WorkerView &&) noexcept;
     bool has_process() const;
     bool running() const;
+    std::optional<unsigned long long> working_set_bytes() const;
     bool breaker_tripped() const;
     WorkerRunState state() const;
     const std::string &state_text() const;
@@ -135,6 +136,7 @@ public:
     bool quit_requested() const{return quit_requested_;}
     ExitPhase exit_phase() const{return exit_phase_;}
     unsigned long long exit_deadline() const{return exit_deadline_ms_;}
+    unsigned long long stop_deadline(const WorkerView& w) const {return w.stop_deadline_ms;}
     void suppress_autostart(){autostart_done_=true;}
     std::string resolve_stage1_exe() const;std::string resolve_stage2_exe() const;
     bool stage2_mode() const;bool worker_stage2(int worker_index) const;

@@ -13,7 +13,7 @@ from verify_local_payload import check_payload, sha256
 
 ROOT = Path(__file__).resolve().parents[3]
 OUTPUTS = {"cpu": "ecm.exe", "gwnum": "gwnum.dll", "opencl": "ecm_opencl.dll",
-           "cuda": "ecm_cuda.dll", "gui_v2": "ecm_gui_v2.exe"}
+           "cuda": "ecm_cuda.dll", "gui_v2": "ecm_gui_v2.exe", "gui_v3": "ecm_gui_v3.exe"}
 ENVIRONMENT = ("CL", "_CL_", "LINK", "_LINK_", "INCLUDE", "LIB", "LIBPATH", "PATH",
                "CFLAGS", "CXXFLAGS", "LDFLAGS", "CUDAFLAGS", "CUDA_PATH", "WindowsSDKVersion",
                "NVCC_PREPEND_FLAGS", "NVCC_APPEND_FLAGS", "CMAKE_PREFIX_PATH", "CMAKE_TOOLCHAIN_FILE")
@@ -69,6 +69,13 @@ def inputs(root, components):
             for relative in ("assets/gui_v2", "third_party/imgui", "third_party/imgui_vulkan",
                              "third_party/gui_v2_vulkan"):
                 yield from tree(root / relative)
+        if name == "gui_v3":
+            sdk = Path(fields["webview_sdk"])
+            yield from tree(sdk / "build/native/include")
+            for relative in ("LICENSE.txt", "NOTICE.txt", "build/native/x64/WebView2Loader.dll",
+                             "build/native/x64/WebView2Loader.dll.lib"):
+                yield sdk / relative
+        if name in ("gui_v2", "gui_v3"):
             ssl = Path(fields["openssl_root"])
             yield from tree(ssl / "include/openssl")
             for relative in ("bin/libcrypto-3-x64.dll", "bin/libssl-3-x64.dll", "share/openssl/copyright"):

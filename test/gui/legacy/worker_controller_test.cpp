@@ -312,6 +312,37 @@ int main(int argc,char **argv) {
             f.wait([&]{return !f.view().running();});check(contains(f.trace,"stop timeout"),"stop deadline not enforced");
         }
         {
+            Fixture f(root,self,"close-pending","hang");
+            f.settings.graceful_stop_ms=350;f.controller.configure(f.settings);
+            check(f.controller.start(1),"pending stop start failed");
+            f.controller.request_stop(1);
+            const auto until=f.controller.stop_deadline(f.view());
+            std::this_thread::sleep_for(std::chrono::milliseconds(40));
+            f.controller.begin_graceful_exit();
+            const auto deadline=f.controller.exit_deadline();
+            std::this_thread::sleep_for(std::chrono::milliseconds(40));
+            f.controller.begin_graceful_exit();
+            check(until==f.controller.stop_deadline(f.view()) && deadline==f.controller.exit_deadline(),
+                  "close postponed a pending stop");
+            f.wait([&]{return f.controller.quit_requested();});
+            check(!f.controller.busy(),"timeout left a running worker");
+        }
+        {
+            Fixture f(root,self,"close-restart","crash");
+            check(f.controller.start(1),"restart close start failed");
+            f.wait([&]{return f.view().state()==WorkerRunState::Restarting;});
+            f.controller.begin_graceful_exit();
+            f.wait([&]{return f.controller.quit_requested();});
+            check(!f.controller.busy() && f.view().state()==WorkerRunState::Stopped,
+                  "exit did not cancel restart");
+        }
+        {
+            Fixture f(root,self,"close-before-autostart","ok",false,1);
+            f.controller.begin_graceful_exit();
+            f.controller.tick();
+            check(f.controller.quit_requested() && !f.controller.busy(),"autostart ran during shutdown");
+        }
+        {
             Fixture f(root,self,"close","hang");check(f.controller.start(1),"close start failed");
             check(!f.controller.request_close() && f.controller.exit_phase()==WorkerController::ExitPhase::Confirm,"close confirmation lost");
             f.controller.cancel_close();check(f.controller.exit_phase()==WorkerController::ExitPhase::Idle && f.view().running(),"cancel killed worker");
@@ -346,6 +377,6 @@ int main(int argc,char **argv) {
             int changed=0;for(const auto &n:f.notices)changed+=n.kind==WorkerNotice::Kind::StageChanged;
             check(changed==2,"duplicate mixed dispatch");
         }
-        std::cout<<"{\"passed\":true,\"checks\":"<<checks<<",\"scenarios\":13,\"gpu_devices\":0}\n";return 0;
+        std::cout<<"{\"passed\":true,\"checks\":"<<checks<<",\"scenarios\":16,\"gpu_devices\":0}\n";return 0;
     }catch(const std::exception &e){std::cerr<<"Controller test: "<<e.what()<<'\n';return 1;}
 }

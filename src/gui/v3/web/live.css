@@ -1,0 +1,290 @@
+/* Device telemetry. The narrow rail and full view draw from one bounded series. */
+#rail{container:sensors / inline-size}
+#rail .subbar{min-height:39px;padding-inline:11px}
+.rail-range,.rail-note,.sensor-info{display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:var(--small)}
+.rail-range{padding:5px 11px;background:var(--pale);border-bottom:1px solid var(--rule);font:600 var(--small) var(--num)}
+.rail-note{justify-content:center;min-height:26px;color:var(--muted);border-top:1px solid var(--rule)}
+.rail-note .icon{width:12px;height:12px}
+.sensor-scroll{display:flex;flex-direction:column;background:var(--panel)}
+.sensor{flex:1 0 auto;display:flex;flex-direction:column;justify-content:center;gap:4px;min-width:0;padding:9px 11px 11px;border-bottom:1px solid var(--rule);--plot-h:clamp(28px,4.3vh,78px)}
+.sensor-title{display:flex;align-items:center;justify-content:flex-start;text-align:left;width:100%;gap:8px;min-height:24px;padding:0}
+.sensor-title>b{display:inline-block;color:var(--on-solid);font:700 11px/18px var(--num);padding-inline:6px;clip-path:var(--cut);background:var(--solid)}
+.sensor-title>strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.5}
+.sensor-title>span,.sensor-title>em{margin-left:auto;font:600 var(--small) var(--num)}
+.sensor-title>em{color:var(--warning)}
+.sensor-title .icon{width:14px;height:14px;color:var(--muted)}
+.sensor-info{color:var(--muted);font-size:var(--small);flex-wrap:wrap;line-height:1.4;gap:3px 6px}
+.sensor-info small{font-size:var(--small);font-family:var(--num)}
+.metric{display:inline-flex;align-items:center;white-space:nowrap;gap:6px;color:var(--muted)}
+.metric i{height:3px;width:11px;background-color:var(--phase)}
+.metric b{color:var(--ink);font:500 var(--font) var(--num)}
+.metric .short-name{display:none}
+.sensor .trace{stroke-width:1.25}
+.sensor .plot{flex:1 0 var(--plot-h);max-height:100px}
+.sensor .constraint{font-size:var(--small)}
+.mini-rail{padding:6px 4px;display:flex;flex-direction:column;gap:4px;overflow:auto}
+.mini-rail button{display:flex;flex-direction:column;min-height:37px}
+.mini-rail button[data-action^="device"]{padding:11px 3px;min-height:80px;font:600 var(--small) var(--num);gap:5px;color:var(--muted);border-bottom:1px solid var(--rule)}
+.mini-rail button b{font-size:16px;color:var(--ink)}
+.mini-rail .meter{width:100%}
+[data-view=devices] #tools{min-height:42px}
+[data-view=devices] .view-label{white-space:nowrap;padding-inline:6px 12px;margin-right:6px;border-right:1px solid var(--rule)}
+[data-view=devices] #tools .filters{overflow-x:auto;min-width:0}
+[data-view=devices] #tools button{flex-shrink:0}
+[data-view=devices] .back-workers{margin-left:7px;border-left:1px solid var(--rule);padding-left:14px}
+@container work (max-width:975px){
+ .back-workers span{display:none}
+ .view-label:not(.warn) span{display:none}
+}
+@container work (max-width:790px){
+ [data-view=devices] #tools .filters{order:-1}
+ [data-view=devices] #tools .spacer{display:block}
+}
+@container work (max-width:530px){
+ [data-view=devices] #tools .view-label{margin:0;max-width:86px;padding:0 3px;white-space:normal;font-size:11px;line-height:1.25}
+ [data-view=devices] #tools .back-workers{margin-left:0;padding-left:7px}
+}
+.device-grid{background:var(--paper);display:grid;align-items:stretch;gap:10px;padding-top:10px;
+ grid-template-columns:repeat(auto-fit,minmax(min(525px,100%),1fr));min-height:100%}
+.device-panel{display:flex;flex-direction:column;gap:13px;padding:13px 17px;background:var(--panel);border-top:3px solid var(--solid);min-width:0}
+.device-panel .sensor-title{gap:12px}
+.device-panel .sensor-title>b{padding:3px 11px}
+.device-panel .sensor-title strong{font:600 16px/1.25 var(--ui-text)}
+.device-panel .sensor-title span{font-size:15px}
+.device-head{display:flex;gap:22px;align-items:center;padding:9px 13px;background:var(--pale)}
+.capacity{flex:1;display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;flex-wrap:wrap}
+.capacity .pair b{font-size:clamp(14px,1vw,17px);font-weight:600}
+.hardware{display:block;width:64px;height:59px;color:var(--on);flex:none}
+.measurements{flex:1;display:flex;flex-direction:column;gap:10px;min-width:0}
+.ram-strip{display:flex;gap:7px;justify-content:space-between;flex-wrap:wrap;padding:10px 13px;border-top:1px solid var(--rule);background:var(--pale)}
+.ram-strip .pair b{font-size:14px}
+.metrics{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;flex:1}
+.metric-block{min-height:0;display:flex;flex-direction:column;gap:6px;--plot-h:clamp(94px,13vh,220px)}
+.metric-block .sensor-info{min-height:26px}
+.metric-block .metric b{font-size:17px;line-height:1}
+.metric-block .plot,.metric-block .plot-empty{flex:1;min-height:var(--plot-h);height:auto}
+.metric-block>small{display:flex;gap:4%;justify-content:flex-end;font-size:var(--small);color:var(--muted);flex-wrap:wrap}
+.metric-block>small span{white-space:nowrap}
+.cpu-map{min-width:0}
+.core-title small{font-size:var(--small);color:var(--muted);margin-left:13px;font-weight:500}
+.core-title{margin-bottom:7px;font-weight:600;padding-top:8px;border-top:1px solid var(--rule)}
+.core-title b{color:var(--on)}
+.cores{display:grid;grid-template-columns:repeat(auto-fit,minmax(60px,1fr));gap:4px}
+.cores>button{display:grid;grid-template-columns:1fr 1fr;gap:3px;min-width:0;padding:5px;background:var(--pale);font-size:var(--small)}
+.cores>button span{text-align:right;font-weight:660}
+.cores small{color:var(--muted);white-space:nowrap}
+.cores .meter{grid-column:1/-1;height:4px}
+.cores>button{border:1px solid transparent;flex:1;text-align:left}
+.cores>button:hover:not(:disabled){border-color:var(--first)}
+.cores>button[aria-pressed=true]{--phase:var(--second);background:var(--raised);border-color:var(--phase);color:var(--ink)}
+.cores .spark{grid-column:1/-1;height:29px;color:var(--phase,var(--first))}
+.cores .spark path{stroke-width:1.1}
+.device-grid:not(.solo) .cores button{container:tile / size;min-height:30px;grid-template-columns:auto minmax(0,1fr);align-content:center}
+.device-grid:not(.solo) .cores .spark{display:none}
+@container tile (min-height:39px){
+ .device-grid:not(.solo) .cores .spark{display:block;height:clamp(15px,calc(100cqh - 20px),60px)}
+ .device-grid:not(.solo) .cores .meter{display:none}
+}
+@container tile (max-width:47px){
+ .cores small{font-size:10px}
+ .cores span:not(.meter){font-size:10.5px}
+}
+.solo .device-panel{padding:19px 23px}
+.solo .device-head{justify-content:flex-start;padding:15px 20px;gap:34px}
+.solo .capacity{max-width:1060px;justify-content:flex-start;gap:clamp(18px,5vw,100px)}
+.solo .pair b{font-size:22px}
+.solo .metrics{grid-template-columns:repeat(auto-fit,minmax(min(510px,100%),1fr));gap:16px}
+.solo .memory .metrics{grid-template-columns:repeat(auto-fit,minmax(min(540px,100%),1fr))}
+.solo .cpu-map{margin:6px 0}
+.solo .core-title{font-size:15px}
+.solo .cores{gap:7px}
+.solo .cores button{padding:6px;font-size:13px}
+.solo .metric-block{--plot-h:clamp(138px,calc(27vh - 100px),360px);background:var(--pale);padding:12px}
+.solo .cores{grid-template-columns:repeat(auto-fit,minmax(94px,1fr))}
+/* Several live devices share a screen. Use two wide regions for CPU + RAM
+   above a row of accelerators, instead of a vacant cell in the last column. */
+@container work (min-width:1000px){
+ .device-grid:not(.solo){gap:8px;padding-top:8px;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .device-grid:is(.group-1,.group-5,.group-6){grid-template-columns:repeat(6,minmax(0,1fr))}
+ .device-grid.group-1 .device-panel,.device-grid.group-3 .device-panel:last-child{grid-column:1/-1}
+ .device-grid:is(.group-5,.group-6) .device-panel{grid-column:span 2}
+ .device-grid.group-5 :is(.cpu,.memory){grid-column:span 3}
+ .device-grid:not(.solo) .device-panel{container:instrument / inline-size;gap:9px;padding:10px 14px}
+ .device-grid:not(.solo) .metric-block{--plot-h:clamp(76px,calc(23vh - 157px),215px);gap:4px}
+ .device-grid:not(.solo) .metrics{gap:10px}
+ .device-grid:not(.solo) .sensor-info{min-height:20px}
+ .device-grid:not(.solo) .device-head{padding-block:7px}
+ .device-grid:is(.group-3,.group-4,.group-5,.group-6){grid-template-rows:repeat(2,minmax(min-content,1fr))}
+ .solo .gpu .metrics{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .solo .memory .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@container work (min-width:1240px){
+ .solo .gpu .metrics:has(>.metric-block:nth-child(7)){grid-template-columns:repeat(12,minmax(0,1fr))}
+ .solo .gpu .metrics:has(>.metric-block:nth-child(7)) .metric-block{grid-column:span 3}
+ .solo .gpu .metrics:has(>.metric-block:nth-child(7)) .metric-block:nth-child(n+5){grid-column:span 4}
+}
+@container instrument (min-width:480px){
+ .cpu .measurements:has(.cpu-map){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:14px}
+ .cpu .core-title{padding-top:0;border-top:0}
+ .cpu-map{display:flex;flex-direction:column}
+ .cpu-map .cores{flex:1}
+ .cpu-map .cores>button{align-content:center}
+}
+@container instrument (min-width:300px){
+ :is(.gpu,.npu) .metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}
+ :is(.gpu,.npu) .metric-block:only-child{grid-column:1/-1}
+}
+@container instrument (min-width:300px) and (max-width:745px){
+ .metrics .sensor-info{gap:4px}
+ .metrics .metric{gap:4px}
+ .metrics .metric i{width:7px}
+ .metrics .metric b{font-size:14px}
+ .metrics .metric-block>small{letter-spacing:-.02em;white-space:normal}
+ .metrics .plot.axes{padding-left:36px}
+ .metrics .x-labels{left:36px}
+ .metrics .y-labels{width:32px}
+}
+@container instrument (min-width:646px){
+ .cpu-map .cores:has(>button:nth-child(24):last-child){grid-template-columns:repeat(6,minmax(0,1fr))}
+ .cpu-map .cores:has(>button:nth-child(32):last-child){grid-template-columns:repeat(8,minmax(0,1fr))}
+}
+@container instrument (min-width:480px) and (max-width:949px){
+ .cpu .measurements:has(.cpu-map){grid-template-columns:minmax(0,.82fr) minmax(0,1.18fr);gap:9px}
+}
+@container instrument (min-width:646px) and (max-width:764px){
+ .cpu .measurements:has(.cpu-map){grid-template-columns:minmax(0,.7fr) minmax(0,1.3fr)}
+}
+@container instrument (min-width:531px) and (max-width:645px){
+ .cpu-map .cores:is(:has(>button:nth-child(24):last-child),:has(>button:nth-child(32):last-child)){grid-template-columns:repeat(6,minmax(0,1fr))}
+}
+@container instrument (max-width:689px){
+ .core-title small{display:none}
+ .capacity .pair b{font-size:14px}
+ .device-head{gap:10px;padding-inline:9px}
+ .device-head>svg{width:39px}
+ .core-title{padding-top:3px;margin-bottom:3px}
+ .cores>button{padding:3px;gap:2px}
+ .cores{grid-template-columns:repeat(auto-fit,minmax(54px,1fr));gap:3px}
+ .metric-block .metric b{font-size:15px}
+ .metric-block>small{font-size:11px}
+}
+@container instrument (max-width:480px){
+ .device-head>svg{display:none}
+ .device-panel .sensor-title strong{font-size:14px}
+ .capacity .pair b{font-size:13px}
+ .metric-block .metric b{font-size:14px}
+}
+@container instrument (max-width:565px){
+ .gpu .metric .full-name{display:none}
+ .gpu .metric .short-name{display:inline}
+ :is(.gpu,.npu) .metrics .metric-block>small{font-size:10px;gap:2%}
+}
+@container instrument (min-width:300px) and (max-width:405px){
+ .gpu .metrics:has(.metric-block:nth-child(2)){grid-template-columns:minmax(0,1.11fr) minmax(0,.89fr)}
+ .gpu .metrics .sensor-info,.gpu .metrics .metric{gap:3px}
+ .gpu .metrics .metric i{width:5px}
+}
+@media (max-height:1160px){
+ .sensor-scroll:has(>.sensor:nth-child(5)) .sensor{--plot-h:clamp(26px,3.2vh,42px);padding-block:6px;gap:3px}
+ .device-grid:not(.solo) .device-panel{gap:7px;padding-block:8px}
+ .device-grid:not(.solo) .device-head{padding-block:4px}
+ .device-grid:not(.solo) .device-head>svg{height:42px}
+ .device-grid:not(.solo) .cpu-map .cores{gap:3px}
+ .device-grid:not(.solo) .cores>button{gap:1px;padding:3px;font-size:11px;align-content:center}
+}
+@media (max-height:940px){
+ @container work (min-width:1000px){
+  .device-grid:not(.solo) .device-panel{padding:6px 10px;gap:5px}
+  .device-grid:not(.solo) .device-head{gap:10px;padding:5px 9px}
+  .device-grid:not(.solo) .device-head>svg{height:34px;width:43px}
+  .device-grid:not(.solo) .metric-block{--plot-h:65px;gap:2px}
+  .device-grid:not(.solo) .metrics{gap:6px}
+  .device-grid:not(.solo) .ram-strip{padding-block:6px}
+  .device-grid:not(.solo) .cores button{min-height:25px;padding:2px 3px}
+ }
+ @container instrument (min-width:300px) and (max-width:520px){
+  .metrics .metric{font-size:11px}
+  .metrics .metric b{font-size:12px}
+  .metrics .metric-block>small{font-size:10px;letter-spacing:-.03em}
+ }
+}
+@media (max-height:820px){
+ @container work (min-width:1000px){
+  .device-grid:is(.group-3,.group-4,.group-5,.group-6){grid-template-rows:minmax(min-content,1.13fr) minmax(min-content,.87fr)}
+  .device-grid:not(.solo) .cores button{min-height:23px}
+  .device-grid:not(.solo) .device-panel{gap:4px;padding-block:4px}
+  .device-grid:not(.solo) .ram-strip{padding-block:4px}
+ }
+}
+/* Transient UI. No blur or nested modal stacks. */
+#toast{position:fixed;z-index:10;bottom:40px;left:50%;transform:translateX(-50%);max-width:min(92vw,590px);
+ padding:11px 23px;border-left:5px solid var(--signal);background:var(--chrome);color:var(--chrome-text);font-weight:600;pointer-events:none}
+#popup{position:fixed;color:var(--ink);background:var(--panel);border:1px solid var(--rule);max-height:min(85dvh,850px);width:min(500px,95vw);padding:0;overflow:auto}
+#popup::backdrop{background:rgba(8,18,30,.24)}
+/* Keep the workspace at its real colours while editing display preferences.
+   The native modal still blocks clicks on the worker controls underneath. */
+#popup[data-page=settings]::backdrop{background:transparent}
+#popup[data-page=settings][open]{
+ inset:var(--settings-top,8px) auto auto var(--settings-left,8px);margin:0;
+ width:min(490px,100vw - 16px);max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);
+ display:flex;flex-direction:column;overflow:hidden;animation:none;
+ box-shadow:0 12px 36px #040c2033,0 2px 6px #040c2026}
+#popup[data-page=settings] .popup-top{flex:none;cursor:grab;user-select:none;touch-action:none;padding:5px 7px 5px 11px}
+#popup[data-page=settings].moving .popup-top{cursor:grabbing}
+#popup[data-page=settings] h2{display:flex;align-items:center;gap:9px;flex:1;font-size:15px}
+#popup[data-page=settings] h2:focus{outline:none}
+#popup[data-page=settings] h2::before{content:"";width:8px;height:16px;opacity:.65;
+ background:radial-gradient(currentColor 1px,transparent 1.3px) 0 0/4px 5px}
+.panel-positions{display:flex;border-right:1px solid #ffffff40;padding-right:6px;margin-right:5px}
+#popup[data-page=settings] .popup-top button{width:30px;min-height:30px;padding:0}
+#popup[data-page=settings] .settings{overflow:auto;overscroll-behavior:contain;padding:0 16px}
+#popup[data-page=settings] .setting{min-height:44px;padding:7px 0}
+#popup[data-page=settings] .settings-end{position:sticky;bottom:0;background:var(--panel);padding:10px 0;box-shadow:0 -1px var(--rule)}
+@media(max-width:440px){
+ #popup[data-page=settings] h2{font-size:13px;gap:5px}
+ #popup[data-page=settings] .popup-top button{width:26px}
+ #popup[data-page=settings] .settings{padding:0 11px}
+ #popup[data-page=settings] .colors{gap:7px;flex-wrap:wrap}
+}
+#popup[data-page=inbox]{margin:0;left:auto;top:calc(var(--top) + 7px);right:12px;width:min(426px,94vw);max-height:calc(100dvh - var(--top) - 22px)}
+.popup-top{position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;padding:7px 13px 7px 19px;background:var(--chrome);color:var(--chrome-text);border-left:5px solid var(--signal)}
+.popup-top h2{font-size:16px}
+#login,#inboxContent,#popup>p,.settings{padding:14px 19px}
+.language-tools{flex:1 1 370px;display:flex;flex-wrap:wrap;align-items:center;gap:5px;min-width:0}
+.language-tools select{flex:1 1 110px;min-width:90px;max-width:100%;height:30px;text-overflow:ellipsis}
+.language-tools button{min-height:30px;min-width:30px;padding:3px 5px;border:1px solid var(--line);font-size:12px}
+.language-tools small{flex-basis:100%;font-size:11px;color:var(--muted);overflow-wrap:anywhere}
+.setting,.guide{display:flex;align-items:center;justify-content:space-between;gap:9px;border-bottom:1px solid var(--line);min-height:51px;padding:9px 0;flex-wrap:wrap}
+.guide{padding:14px 19px;align-items:flex-start}
+.guide>b{width:95px}
+.guide>span{flex:1;color:var(--muted)}
+.setting .seg button{padding-inline:11px;min-height:28px;font-size:12px}
+.colors{gap:12px}
+.colors label{display:flex;align-items:center;gap:5px;font-size:12px}
+.colors input{width:24px;padding:0;height:28px;cursor:pointer}
+.settings-end{padding-top:15px;flex-wrap:wrap}
+.settings-end a,.settings-end button{font-size:12px}
+#token{margin:8px 0 5px;width:100%;display:block;border:1px solid var(--rule);padding:9px;background:var(--pale)}
+#authError{color:var(--warning);min-height:20px}
+.confirm-actions{justify-content:flex-end;padding:5px 19px 17px}
+#login .confirm-actions{padding:6px 0}
+#inboxContent>p{color:var(--muted);margin-bottom:10px}
+.mail-summary{display:flex;align-items:center;margin-top:14px;padding-block:7px;border-block:1px solid var(--rule);font-size:var(--small)}
+.mail-item{display:flex;width:100%;justify-content:flex-start;gap:12px;padding:15px 6px;white-space:normal;text-align:left;border-bottom:1px solid var(--line)}
+.mail-item>span{flex:1;display:flex;flex-direction:column;gap:5px}
+.mail-item .icon{color:var(--on);width:19px;height:19px}
+.mail-item time{text-align:right;font:500 var(--small) var(--num)}
+.mail-item.seen{color:var(--muted)}
+.mail-item:not(.seen){background:color-mix(in srgb,var(--signal) 12%,transparent);border-left:3px solid var(--first)}
+
+#exitProgress{margin:auto;padding:0;width:min(520px,94vw);max-height:90dvh;overflow:auto;color:var(--ink);background:var(--panel);border:1px solid var(--rule)}
+#exitProgress::backdrop{background:#080e1c99}
+.exit-content{padding:16px 20px;line-height:1.65}
+.exit-workers{max-height:42dvh;overflow:auto;margin:14px 0}
+.exit-workers>div{display:flex;gap:12px;align-items:center;border-bottom:1px solid var(--line);padding:8px 0}
+.exit-workers b{min-width:82px}
+.exit-workers span{color:var(--muted)}
+.exit-workers strong{margin-left:auto;color:var(--on);white-space:nowrap}
+.exit-content summary{cursor:pointer;color:var(--muted)}
+.exit-content details p,.exit-content button{margin-top:10px;color:var(--warning)}
+.exit-content button{border:1px solid currentColor}

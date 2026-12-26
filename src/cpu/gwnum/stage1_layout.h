@@ -25,4 +25,10 @@ using GetStage1Plan = int (*)(uint32_t, const ecm_gw_fft_layout*, GwnumPlanInfo*
 
 inline bool gwnum_medium_exponent(uint32_t p) { return p >= 10000 && p <= 65536; }
 
+// Optional read-only query on an already created loop. Older DLLs only report length.
+struct GwnumLoopDescription {
+    uint32_t length;
+    char description[256];
+};
+using DescribeLoop = int (*)(void*, int, GwnumLoopDescription*);
 using GetEdwardsRetry = int (*)(void*, uint32_t, ecm_gw_fft_layout*);

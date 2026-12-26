@@ -51,8 +51,22 @@ int run_stage2(const ecm_gw_stage2_request* r, uint32_t* factor,
         auto settings=options(*r);
         settings.f_tree_splits=splits;
         apply_fft_preferences(settings,fft);
-        settings.progress=progress;
-        settings.progress_context=context;
+        // Publish the actual layout before the caller formats the first phase.
+        // Keep the existing callback and statistics ABI for older hosts.
+        struct Relay {
+            ecm_gw_stage2_progress_fn callback;
+            void* context;
+            ecm_gw_stage2_stats* output;
+            const ecm_gwpoly::Stats& current;
+        } relay{progress,context,stats,observations};
+        if (progress) {
+            settings.progress_context=&relay;
+            settings.progress=[](void* opaque,const ecm_gw_stage2_progress* event) {
+                const auto& r=*static_cast<const Relay*>(opaque);
+                if (event && event->kind==ECM_GW_BABY) *r.output=r.current;
+                r.callback(r.context,event);
+            };
+        }
         const bool found = ecm_gwpoly::stage2(f.v,n.v,x.v,a24.v,r->b1,r->b2,settings,observations);
         *stats = observations;
         if (phases) *phases = observations.phases;

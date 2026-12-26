@@ -111,7 +111,7 @@ class LocalRuntimeTests(unittest.TestCase):
         script.write_text("""param($Repo, $Root)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $Repo 'tools/build/internal/release_payload.ps1')
-foreach ($component in 'All','Cpu','GuiV2','OpenCl','Cuda') {
+foreach ($component in 'All','Cpu','GuiV2','GuiV3','OpenCl','Cuda') {
     $dir = Join-Path $Root $component
     [void][IO.Directory]::CreateDirectory($dir)
     [IO.File]::WriteAllText((Join-Path $dir 'worktodo.txt'), 'private queue')
@@ -129,7 +129,7 @@ foreach ($component in 'All','Cpu','GuiV2','OpenCl','Cuda') {
 """, encoding="utf-8")
         subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                         str(script), str(ROOT), str(self.root)], check=True)
-        for component in ("All", "Cpu", "GuiV2", "OpenCl", "Cuda"):
+        for component in ("All", "Cpu", "GuiV2", "GuiV3", "OpenCl", "Cuda"):
             folder = self.root / component
             hardware = "gpu" if component in ("OpenCl", "Cuda") else "cpu"
             with self.subTest(component=component):

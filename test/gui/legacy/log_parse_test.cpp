@@ -46,6 +46,26 @@ bool near(double a, double b, double eps = 1e-6) {
 
 int main() {
     {
+        const auto gw = parse_line(TS "cpu_stage1_fft: fft_length=4096 fft_description=\"AVX-512 FFT length 4K, Pass1=64\"").stage1;
+        check(gw.backend=="cpu" && gw.details.at("fft_length")=="4096" &&
+              gw.details.at("fft_description")=="AVX-512 FFT length 4K, Pass1=64", "live GWNUM description");
+        for(const auto* bad:{"0","4294967296","-1","12x"})
+            check(!parse_line(std::string("cpu_stage1_fft: fft_length=")+bad+" fft_description=\"test\"").stage1.valid(),
+                  "reject malformed GWNUM length",bad);
+        check(!parse_line("cpu_stage1_fft: fft_length=32 fft_description=\"partial").stage1.valid(),"reject truncated GWNUM description");
+        const auto simd=parse_line(TS "ibdwt plan      : M18049 FFT=640 (odd_m=5) 8x(AVX-512) maxerr=0.1").stage1;
+        check(simd.details.at("ibdwt_p")=="18049" && simd.details.at("ibdwt_lanes")=="8" &&
+              simd.details.at("ibdwt_isa")=="AVX-512","IBDWT plan retains exponent, lanes and ISA");
+        Stage2Curve c;
+        c.apply(parse_line(TS "stage2_real: B1=1 B2=2 D=22 P=5 N_bits=127 backend=gwpoly fft_length=4096 polymult_isa=AVX-512 fft_description=\"FMA3 FFT length 4K, Pass1=64\"").stage2);
+        check(c.fft_length==4096 && c.fft_description=="FMA3 FFT length 4K, Pass1=64" &&
+              c.polymult_isa=="AVX-512" && c.p==5, "GWPoly FFT and polymult have independent ISA");
+        c.apply(parse_line("stage2_real: backend=eds-gw fft_length=4096 fft_description=\"AVX FFT length 4K\"").stage2);
+        check(!c.p && c.polymult_isa.empty() && c.fft_description=="AVX FFT length 4K","GWEDS clears previous backend fields");
+        c.apply(parse_line("real_shape: ntt_length=1024").stage2);
+        check(c.ntt_length==1024 && !c.fft_length && c.fft_description.empty(),"NTT replaces CPU FFT");
+    }
+    {
         unsigned value = 17;
         for (const auto* bad : {"", "-1", "+1", "1x", " 1", "4294967296"})
             check(!ecm_log::number(bad, value) && value == 17, "invalid unsigned leaves destination unchanged", bad);

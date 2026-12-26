@@ -128,6 +128,8 @@ struct Stage2Event {
     enum class Kind {None,Plan,Queue,CurvePrepare,CurveStart,GpuFree,CurveFailed,Modulus,Shape,Estimate,Memory,Phase,Batch,FullWall,Result,CurveDone,TaskDone,Complete};
     Kind kind=Kind::None;
     unsigned long long total=0,done=0,record=0,sigma=0,b1=0,b2=0,d=0,p=0,bits=0,batch=0,batches=0,carrier_exponent=0;
+    unsigned long long fft_length=0,ntt_length=0;
+    std::string fft_description,polymult_isa;
     bool carrier_known=false,has_completed=false;
     unsigned long long curve=0,completed=0;
     unsigned workers=1;
@@ -142,6 +144,8 @@ struct Stage2Event {
 struct Stage2Curve {
     bool valid=false;
     unsigned long long total=0,current=0,record=0,sigma=0,b1=0,b2=0,d=0,p=0,bits=0,batch=0,batches=0,carrier_exponent=0;
+    unsigned long long fft_length=0,ntt_length=0;
+    std::string fft_description,polymult_isa;
     bool carrier_known=false,admitted=false,gpu_free=false;
     unsigned workers=1;
     double engine_seconds=0,elapsed=0,batch_left=0;

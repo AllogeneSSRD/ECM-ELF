@@ -44,6 +44,8 @@ CASES = (
     Case('gui.v2.state', 'quick', PYTHON + ('{root}/tools/gen/generate_gui_v2_state.py', '--check')),
     Case('gui.v2.localization', 'quick', PYTHON + (
         '{root}/tools/gen/generate_gui_v2_localization.py', '--check')),
+    Case('gui.v3.assets', 'quick', PYTHON + (
+        '{root}/test/gui/v3/test_assets.py', '--output', '{out}')),
     Case('application.cli', 'standard', PYTHON + (
         '{root}/test/application/test_stage_cli.py', '--smoke', '--bundle', '{bin}',
         '--output', '{out}'), ('windows', 'bin')),
@@ -89,6 +91,18 @@ CASES = (
     Case('gui.v2.desktop', 'manual', PYTHON + (
         '{root}/test/gui/v2/run_all.py', '--exe', '{gui}/ecm_gui_v2.exe',
         '--out', '{out}', '--no-pause'), ('windows', 'gui-bin', 'desktop')),
+    Case('gui.v2.web', 'manual', (
+        '{gui}/ecm_gui_v2_app_test.exe', '--worker-web', '{out}'), ('windows', 'gui-bin')),
+    Case('gui.v3.service', 'manual', ('node', '{root}/test/gui/v3/browser.cjs',
+        '{gui}/ecm_gui_v3.exe', '{out}', '--service', '{bin}'),
+         ('windows', 'gui-v3-bin', 'gui-fake-worker', 'node', 'desktop')),
+    Case('gui.v3.workflow', 'manual', ('node', '{root}/test/gui/v3/browser.cjs',
+        '{gui}/ecm_gui_v3.exe', '{out}', '--workflow', '{bin}'),
+         ('windows', 'gui-v3-bin', 'gui-fake-worker', 'node', 'desktop')),
+    Case('gui.v3.desktop', 'manual', ('node', '{root}/test/gui/v3/browser.cjs',
+        '{gui}/ecm_gui_v3.exe', '{out}', '--desktop'), ('windows', 'gui-v3-bin', 'node', 'desktop')),
+    Case('gui.v3.browser', 'manual', ('node', '{root}/test/gui/v3/browser.cjs',
+        '{gui}/ecm_gui_v3.exe', '{out}'), ('windows', 'gui-v3-bin', 'node', 'desktop')),
 )
 
 
@@ -117,7 +131,7 @@ def unavailable(case, paths):
             return 'Windows required'
         if requirement == 'linux' and sys.platform != 'linux':
             return 'Linux required'
-        if requirement in ('powershell', 'git', 'cmake', 'make') and not shutil.which(requirement):
+        if requirement in ('powershell', 'git', 'cmake', 'make', 'node') and not shutil.which(requirement):
             return f'Missing program: {requirement}'
         if requirement == 'msvc' and not any(Path('C:/').glob(
                 'Program Files*/Microsoft Visual Studio/*/*/VC/Auxiliary/Build/vcvars64.bat')):
@@ -130,6 +144,10 @@ def unavailable(case, paths):
                     return f'Missing {name} (set --bin)'
         if requirement == 'native-bin' and not Path(case.command[0].format(**paths)).is_file():
             return f'Missing {Path(case.command[0]).name} (set --native-bin)'
+        if requirement == 'gui-v3-bin' and not (paths['gui'] / 'ecm_gui_v3.exe').is_file():
+            return 'Missing ecm_gui_v3.exe (set --gui-bin)'
+        if requirement == 'gui-fake-worker' and not (paths['bin'] / 'ecm_gui_v2_fake_worker.exe').is_file():
+            return 'Missing ecm_gui_v2_fake_worker.exe (set --bin)'
         if requirement == 'gui-bin':
             names = ['ecm_gui_v2_fake_worker.exe', 'ecm_gui_v2_app_test.exe']
             if 'desktop' in case.requires:
@@ -231,7 +249,7 @@ def main():
     parser.add_argument('--timeout', type=int, default=600, help='Seconds per task')
     parser.add_argument('--bin', type=Path, default=ROOT/'build_local/bin',
                         help='Installed host directory (defaults to build_local/bin)')
-    parser.add_argument('--gui-bin', type=Path, help='GUI v2 test helper directory (defaults to --bin)')
+    parser.add_argument('--gui-bin', type=Path, help='GUI v2 helpers or GUI v3 host directory (defaults to --bin)')
     parser.add_argument('--native-bin', type=Path, default=ROOT/'build_local/test-system',
                         help='Native test directory (defaults to build_local/test-system)')
     parser.add_argument('--release-dir', type=Path, help='Release directories and ZIP archive location')

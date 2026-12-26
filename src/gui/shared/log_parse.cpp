@@ -339,6 +339,15 @@ bool parse_stage2(const std::string &line,Stage2Event &e) {
     } else if(starts_with(line,"real_shape:") || starts_with(line,"stage2_real:") ||
               starts_with(line,"stage2_execution_plan:")) {
         e.kind=Kind::Shape;integer("B1",e.b1);integer("B2",e.b2);integer("D",e.d);integer("P",e.p);
+        integer("fft_length",e.fft_length);integer("ntt_length",e.ntt_length);
+        if(e.fft_length && !e.ntt_length) {
+            std::string value;
+            if(read_kv_str(line,"fft_description",value) && value.size()<256)
+                e.fft_description=value;
+            if(read_kv_token(line,"polymult_isa",value) && value.size()<16 &&
+               value.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")==value.npos)
+                e.polymult_isa=value;
+        }
         if(!e.p){const char *key=" P=phi(D)/2=";const auto a=line.find(key);if(a!=line.npos){const char *value=line.c_str()+a+std::strlen(key);read_u64(value,e.p);}}
         integer("S_bits",e.bits);if(!e.bits)integer("N_bits",e.bits);
         if(!e.bits)integer("arithmetic_bits",e.bits);
@@ -501,10 +510,20 @@ ProgressInfo Stage1NttStatus::progress() const {
 
 void Stage2Curve::apply(const Stage2Event &e) {
     using Kind=Stage2Event::Kind;valid=true;
+    const auto clear_transform=[&] {
+        fft_length=ntt_length=0;
+        fft_description.clear();
+        polymult_isa.clear();
+    };
+    if(!e.backend.empty() && e.backend!=backend) {
+        p=0;
+        clear_transform();
+    }
     if(e.kind==Kind::CurveStart || e.kind==Kind::CurvePrepare) {
         total=e.total;current=std::min(e.done,total);
         record=e.record;sigma=e.sigma;b1=e.b1;engine_seconds=0;batch=batches=0;batch_left=0;elapsed=0;phase="read";
         carrier_exponent=0;carrier_known=false;backend.clear();p=0;
+        clear_transform();
         estimated_stage1=estimated_stage2=runtime_ratio=0;
         memory={};
         curve_model=e.curve_model.empty()?"mont":e.curve_model;param=curve_model=="mont"?e.param:-1;
@@ -513,7 +532,12 @@ void Stage2Curve::apply(const Stage2Event &e) {
         if(e.bits)bits=e.bits;
         if(e.carrier_known){carrier_exponent=e.carrier_exponent;carrier_known=true;}
     } else if(e.kind==Kind::Shape) {
-        if(!e.backend.empty() && e.backend!=backend)p=0;
+        if(e.fft_length||e.ntt_length){
+            if(e.fft_length!=fft_length || e.ntt_length!=ntt_length)clear_transform();
+            fft_length=e.fft_length;ntt_length=e.ntt_length;
+            if(!e.fft_description.empty())fft_description=e.fft_description;
+            if(!e.polymult_isa.empty())polymult_isa=e.polymult_isa;
+        }
         if(e.b1)b1=e.b1;if(e.b2)b2=e.b2;if(e.d)d=e.d;if(e.p)p=e.p;if(e.bits)bits=e.bits;
     } else if(e.kind==Kind::Estimate) {
         estimated_stage1=e.estimated_stage1;estimated_stage2=e.estimated_stage2;runtime_ratio=e.runtime_ratio;
@@ -931,6 +955,70 @@ ParsedLine parse_line(const std::string &line) {
         out.kind=LogKind::Progress;
         return out;
     }
+    if (starts_with(p,"stage1_ntt_memory: owned_bytes=")) {
+        // This is a finished batch's device report, not current process RAM.
+        std::string_view rest(p);
+        rest.remove_prefix(sizeof("stage1_ntt_memory: ")-1);
+        Stage1Execution sample;
+        for (const auto key:{"owned_bytes","observed_bytes","budget_bytes"}) {
+            const std::string prefix=std::string(key)+"=";
+            if (rest.substr(0,prefix.size())!=prefix) return out;
+            rest.remove_prefix(prefix.size());
+            unsigned long long n=0;
+            const auto field=rest.substr(0,rest.find(' '));
+            const auto result=std::from_chars(field.data(),field.data()+field.size(),n);
+            if (result.ec!=std::errc{} || result.ptr!=field.data()+field.size()) return out;
+            sample.details.emplace(key,std::to_string(n));
+            rest.remove_prefix(field.size());
+            if (!rest.empty()) rest.remove_prefix(1);
+        }
+        if (rest.empty()) {
+            sample.backend="ntt";
+            out.stage1=std::move(sample);
+        }
+        return out;
+    }
+    if (starts_with(p,"cpu_stage1_fft:")) {
+        unsigned long long length=0;
+        std::string description;
+        if (read_kv_int(p,"fft_length",length) && length && length<=UINT32_MAX &&
+            read_kv_str(p,"fft_description",description) && description.size()<256) {
+            out.stage1.backend="cpu";
+            out.stage1.details["fft_length"]=std::to_string(length);
+            out.stage1.details["fft_description"]=std::move(description);
+        }
+        return out;
+    }
+    if (starts_with(p,"ibdwt plan      : M")) {
+        std::string_view rest(p);
+        rest.remove_prefix(sizeof("ibdwt plan      : M")-1);
+        const auto read=[&](std::string_view suffix,unsigned long long& value) {
+            const auto result=std::from_chars(rest.data(),rest.data()+rest.size(),value);
+            if (result.ec!=std::errc{} || !value) return false;
+            rest.remove_prefix(static_cast<size_t>(result.ptr-rest.data()));
+            if (rest.substr(0,suffix.size())!=suffix) return false;
+            rest.remove_prefix(suffix.size());
+            return true;
+        };
+        unsigned long long exponent=0,length=0,odd=0;
+        if (read(" FFT=",exponent) && read(" (odd_m=",length) && read(") ",odd) && length%odd==0) {
+            out.stage1.backend="cpu";
+            out.stage1.details["fft_length"]=std::to_string(length);
+            out.stage1.details["fft_shape"]=std::to_string(odd)+"×"+std::to_string(length/odd);
+            out.stage1.details["ibdwt_p"]=std::to_string(exponent);
+            unsigned long long lanes=0;
+            if (read("x(",lanes) && lanes<=UINT32_MAX) {
+                const auto end=rest.find(')');
+                if (end>0 && end<=32 && rest.substr(0,end).find_first_not_of(
+                        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")==rest.npos) {
+                    out.stage1.details["ibdwt_lanes"]=std::to_string(lanes);
+                    out.stage1.details["ibdwt_isa"]=std::string(rest.substr(0,end));
+                    out.stage1.details["cpu_impl"]="simd_ibdwt";
+                }
+            }
+        }
+        return out;
+    }
     if (starts_with(p,"pm1_stage1_ntt:")) {
         out.stage1.backend="ntt";
         out.stage1.details["method"]="pm1";
@@ -1186,9 +1274,6 @@ ParsedLine parse_line(const std::string &line) {
             if (!read_after(p, "remaining", pr.eta_s) && cpu_progress) pr.eta_s = -1;
         }
         if (cpu_progress && pr.curves_total) {
-            const auto pos=p.find(" batch_curves=");
-            if (pos!=p.npos) parse_cpu_batches(std::string_view(p).substr(pos+1),pr);
-        }
             const auto work=p.find(" equivalent=");
             if (work!=p.npos) {
                 double value = 0;
@@ -1196,6 +1281,9 @@ ParsedLine parse_line(const std::string &line) {
                     std::isfinite(value) && value >= pr.curves_done && value <= pr.curves_total)
                     pr.equivalent_curves = value;
             }
+            const auto pos=p.find(" batch_curves=");
+            if (pos!=p.npos) parse_cpu_batches(std::string_view(p).substr(pos+1),pr);
+        }
         out.progress = pr;
         out.kind = LogKind::Progress;
         return out;

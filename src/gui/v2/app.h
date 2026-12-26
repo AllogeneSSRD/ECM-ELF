@@ -3,14 +3,14 @@
 #include "primenet_panel.h"
 #include "group_order_job.h"
 #include "gpu_details.h"
-#include "gpu_clocks.h"
 #include "gpu_clock_automation.h"
-#include "npu_monitor.h"
-#include "pause_schedule.h"
-#include "worker_web.h"
+#include "../shared/npu_monitor.h"
+#include "../shared/workflow.h"
+#include "../shared/worker_web.h"
 #include "ui/widgets.h"
 #include "ui/chart.h"
 #include "ui/compact_form.h"
+#include "../shared/worker_display.h"
 #include "ui/stage2_progress.h"
 #include "ui/result_copies.h"
 #include "../shared/worker_controller.h"
@@ -40,22 +40,21 @@ struct RangeSliderAudit {ImVec2 min{},max{},low{},high{};};
 }
 
 namespace ecmgui_v2 {
-class App {
+using ecmgui::NpuMonitor;
+using ecmgui::NpuInfo;
+using ecmgui::NpuSample;
+using ecmgui::PauseSchedule;
+using ecmgui::PauseScheduleError;
+using ecmgui::WorkerWeb;
+namespace web_snapshot = ecmgui::web_snapshot;
+class App : public ecmgui::Workflow {
 public:
     explicit App(UiState& state, FILE* log);
-    ~App();
+    ~App() override;
     void initialize(const std::string& config, bool no_nvml, bool load_preferences = true);
     bool load_config(const std::string& config, bool load_preferences = true);
-    void configure_workers();
-    bool start(int worker,ecmgui::WorkerStart origin=ecmgui::WorkerStart::Manual);
-    void start_all();
-    void stop_all();
-    void stop_worker(int worker);
     std::string worker_web_token() const { return worker_web_.token(); }
     bool regenerate_worker_web_token();
-    void set_task_watch(bool enabled);
-    bool task_watch_enabled() const { return task_watch_enabled_; }
-    void poll_task_watch(unsigned long long now);
     void tick();
     void tick(const SYSTEMTIME& local_time);
     bool save_pause_schedule(const std::vector<std::string>& rows);
@@ -84,11 +83,7 @@ public:
     struct Toast {std::string text; unsigned long long until; bool error;};
     std::deque<Toast> toasts;
     std::string last_status;
-    int running_count() const;
     UiState& state;
-    ecm_config::TomlFile config;
-    ecmgui::WorkerController controller;
-    ecmgui::ResultStore results;
     ecmgui::GpuMonitor gpu;
     NpuMonitor npu;
     unsigned npu_charts = 0;
@@ -120,11 +115,10 @@ public:
         ClockRange supported,draft;
     };
     std::map<int,GpuPresentation> gpu_presentations;
-    std::string status, config_path, workflow_load_error;
-    int workflow_worker_count = 0;
+    std::string workflow_load_error;
     std::deque<std::string> messages;
     std::vector<ecmgui::WorkerNotice> notices;
-    bool ready = false, no_nvml = false, reset_layout = false;
+    bool no_nvml = false, reset_layout = false;
     unsigned long long last_results = 0;
     ecmgui::ResultFilter result_filter;
     std::set<std::string> selected_results;
@@ -222,10 +216,7 @@ public:
     char settings_search[256]{};
     int settings_group=0;
     bool settings_bool=false;
-    ecmgui::FileStamp config_stamp;
-    bool autostart_pending = false;
     bool read_generator_ratio(ecmgui::B2Override& setting);
-    bool refresh_workflow();
     bool reload_workflow(bool discard = false);
     bool preview_generator();
     bool apply_generator();
@@ -348,28 +339,12 @@ private:
     void draw_generator_bounds(bool pm1, bool zh, ecmgui::B2Override& b2);
     void save_missing_worker_names();
     bool confirm_reload_ = false;
-    std::string workflow_source_;
-    void adopt_workflow(ecm_config::TomlFile disk);
     void reload_primenet_settings();
     std::set<int> worker_names_waiting_;
     FILE* log_;
-    std::map<int,std::unique_ptr<ecm_queue::OwnerLease>> leases_;
-    bool task_watch_enabled_=false;
-    unsigned long long task_watch_next_poll_=0,task_watch_next_scan_=0;
-    std::map<std::string,std::pair<std::filesystem::file_time_type,std::uintmax_t>> task_watch_files_;
-    std::set<int> task_watch_paused_workers_;
     std::set<int> primenet_resumable_;
-    PauseSchedule pause_schedule_;
-    PauseScheduleError pause_schedule_error_;
-    std::string pause_schedule_draft_;
-    int last_pause_minute_=-1;
-    unsigned long long next_pause_application_poll_=0;
-    std::vector<std::wstring> pause_application_paths_;
-    std::set<int> scheduled_paused_, scheduled_resume_, scheduled_autostart_;
+    void workflow_event(Event event,int index) override;
     std::string pause_schedule_error_text(PauseScheduleError error, bool zh) const;
-    void install_pause_schedule(PauseSchedule schedule, PauseScheduleError error, const std::vector<std::string>& rows);
-    void update_pause_schedule(const SYSTEMTIME& local_time);
-    void resume_scheduled_workers();
     bool layout_ready_ = false, layout_wide_ = false;
     bool nav_restore_width_ = false;
     float navigation_width(float scale) const;
@@ -380,12 +355,7 @@ private:
     float settings_geometry_scale_=0;
     struct LogView {bool raw=false,follow=true,jump=true;};
     std::map<int,LogView> log_views_;
-    ui::Stage2TimingHistory stage2_history_;
-    std::map<int,ui::AsyncStage2Tune> stage2_tunes_;
-    std::map<int,std::string> stage2_engine_ids_;
-    unsigned long long stage2_tune_poll_=0;
-    struct PhaseView {std::string identity,phase,clock_curve;unsigned long long phase_at=0,batch_at=0,batch=0;ui::Stage2Timing timing;float high_water=0;};
-    std::map<int,std::map<unsigned long long,PhaseView>> stage2_views_;
+    ecmgui::WorkerDisplay display_;
     ui::LogVisibility log_visibility_;
     std::array<unsigned,3> tab_nodes_{};
     std::array<bool,3> tab_known_{};
@@ -404,7 +374,6 @@ private:
     std::map<std::string,float> window_dpi_;
     bool begin_window(const char* name, bool* open, const ui::Settings& active,ImGuiWindowFlags flags=0);
     void end_window();
-    void shutdown_workers() noexcept;
     void draw_workers(const ui::Settings& active, const ui::Fonts& fonts);
     void draw_worker_speed(const ui::Fonts& fonts);
     std::string worker_summary(const ecmgui::WorkerView& worker,bool zh)const;
@@ -425,7 +394,6 @@ private:
     void draw_npu(bool zh);
     void draw_settings(bool zh);
     void configure_worker_web();
-    bool save_worker_web_token(std::string& token,std::string& error);
     void tick_worker_web(unsigned long long now);
     WorkerWeb worker_web_;
     std::string worker_web_url_,worker_web_error_,worker_web_bind_,worker_web_scheme_;
@@ -433,10 +401,10 @@ private:
     std::vector<WorkerWeb::LanAddress> worker_web_lan_;
     unsigned long long worker_web_next_lan_scan_=0;
     unsigned long long worker_web_next_snapshot_=0;
+    ecmgui::WorkerSnapshots snapshots_;
     void draw_settings_window(const ui::Settings& active,const ui::Fonts& fonts);
     void draw_log_windows(const ui::Settings& active,const ui::Fonts& fonts);
     void draw_logs(const ui::Fonts& fonts,const ecmgui::WorkerView* worker);
-    PhaseView& stage2_visual(const ecmgui::WorkerView& worker,const ecmgui::Stage2Curve& curve);
     void draw_stage2_progress(const ecmgui::WorkerView& worker,const ecmgui::Stage2Curve& curve,
                               const ui::Palette& palette,bool zh,bool compact=false);
     void draw_inspector(const ui::Fonts& fonts);

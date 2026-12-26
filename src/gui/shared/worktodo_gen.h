@@ -1,4 +1,5 @@
 #pragma once
+#include "file_stamp.h"
 
 // worktodo generator (docs/usage/GUI.md).
 //
@@ -206,13 +207,6 @@ const char *check_save_name(const std::string &name);
 // What the target file looked like when the preview was generated: apply_append() refuses
 // to write when it changed in the meantime (the queue may be running and the user may have
 // edited it), which is the "re-validate mtime before apply" rule.
-struct FileStamp {
-    bool exists = false;
-    long long size = 0;
-    long long mtime = 0;
-    std::uint64_t hash = 0;
-};
-bool stamp_file(const std::string &path, FileStamp &out);
 struct QueueBatch {
     std::string path, text;
     FileStamp stamp;

@@ -10,9 +10,10 @@ Ubuntu WSL 2 入口为 `build_stage1_wsl_local.sh` 和 `build_stage2_wsl_local.s
 
 ## Windows 本机构建
 
-- `build_local.bat` 编译统一 `ecm.exe`、GWNUM、OpenCL、CUDA 和 GUI v2，部署到 `build_local/bin/`。GPU DLL 与 `ecm.exe` 同目录。
+- `build_local.bat` 编译统一 `ecm.exe`、GWNUM、OpenCL、CUDA、GUI v2 和 GUI v3，部署到 `build_local/bin/`。GPU DLL 与 `ecm.exe` 同目录。
 - PRP-CF 使用同一个 `ecm.exe`。`ecm prpcf --check worktodo.txt` 只读检查任务，`ecm prpcf --help` 列出直接计算选项。local 部署前使用宿主检查固定的 Type 5 输入。计算和队列回归见 [PRP-CF](../../docs/usage/PRP_CF.md#测试)。
-- `build_cpu_local.bat`、`build_opencl_local.bat`、`build_cuda_local.bat`、`build_gui_v2_local.bat` 各自生成 `build_local/<组件>/bin/`。每个包都含 CPU 两阶段宿主和 GWNUM，并按入口加入对应模块或 GUI。
+- `build_cpu_local.bat`、`build_opencl_local.bat`、`build_cuda_local.bat`、`build_gui_v2_local.bat`、`build_gui_v3_local.bat` 各自生成 `build_local/<组件>/bin/`。每个包都含 CPU 两阶段宿主和 GWNUM，并按入口加入对应模块或 GUI。
+- 使用 `tools/build/build_gui_v3.ps1 -WebViewSdk <WebView2 SDK 解包目录> -OpenSslRoot <OpenSSL 3 目录> -Preview -Output <新目录>` 构建 Windows x64 独立桌面端、离线预览和 ZIP。直接启动 `ecm_gui_v3.exe`，可选 `--config <工作流路径>`。桌面端与可选网页服务使用相同的内嵌资源，包中不含计算程序。详见 [GUI v3 说明](../../docs/usage/GUI_V3.md)。
 - BAT 共用 `build_local.ps1`。对象按工具链和编译参数保存在 `build_local/<组件>/objects/<profile>/`，完整构建和子入口复用同一缓存。`-Jobs` 默认 8，`-VerifyJobs` 默认 8，`-OutputInterval` 默认每 10 个检查文件。部署前后核对载荷，保留已有配置和队列。 [本地构建用法](../../docs/usage/BUILD.md#构建入口)
 
 ## Windows x64 Fat GMP
@@ -46,6 +47,8 @@ Stage2 算术和 NTT 的职责见 [Stage2 模块边界](../../docs/architecture/
 `dev/build_stage2_tree_gpu.ps1` 的原型驱动与根目录 Stage2 生产/开发队列程序不同。实际生产算术和当前限制见 [NTT](../../docs/architecture/NTT.md)、[Stage2使用](../../docs/usage/STAGE2.md)。
 
 GUI 统一使用 `build_gui.bat`，不区分 dev/local/release；它把参数和退出码交给现有 `internal/build_gui.ps1`，后者仍是默认参数来源。无参数双击构建完成后暂停；有参数调用直接返回。默认输出 `build_local/gui/`，只构建 `ecm_gui`，可传 `-Selftest` 构建后自检。测试 helper 在 `test/gui/legacy/`，必须显式指定 `-Targets`，不会进入默认构建；详见 [GUI 构建与验证](../../docs/usage/GUI.md#构建与独立验证)。
+
+GUI v3 本机入口 `build_gui_v3_local.bat` 生成 `build_local/gui-v3/bin/ecm_gui_v3.exe`，完整 local 构建也部署此程序。两者需提供解压的 WebView2 SDK，优先使用 `-WebViewSdk`、`WEBVIEW2_SDK`，最后查找 `.refactor/WebView2`。运行条件和仅构建界面的方式见 [GUI v3](../../docs/usage/GUI_V3.md)。
 
 GUI v2 本机入口 `build_gui_v2_local.bat` 生成 `build_local/gui-v2/bin/ecm_gui_v2.exe`，默认使用DX11，`--renderer vulkan`保留诊断路径，不修改原GUI。共用测试构建入口在冻结输入摘要前自动同步业务配置和GUI派生文件；生成失败时停止，CMake过期检查继续保留。`package_gui_v2.ps1 -Output <新目录>`创建GUI-only候选包及校验清单，不附计算worker。要求构建输出的源目录身份清单与exe哈希相符。当前运行条件和待验门禁见 [GUI v2](../../docs/usage/GUI_V2.md)。
 

@@ -58,9 +58,13 @@ static Stage1HandoffPlan make_stage1_handoff(const ecm_config::TomlFile& config,
         handoff.local_workers = handoff.edwards_only ? "" : ecm_config::trim(stage1.auto_stage2_workers);
         if (handoff.local_workers.empty())
             handoff.local_workers = std::to_string(receiver);
-        if (stage2_worker_slices(handoff.local_workers) &&
-            !parse_stage2_worker_slices(handoff.local_workers, handoff.local_worker_rules))
-            handoff.local_worker_rules.clear();
+        if (stage2_worker_slices(handoff.local_workers)) {
+            if (!parse_stage2_worker_slices(handoff.local_workers, handoff.local_worker_rules))
+                handoff.local_worker_rules.clear();
+        } else if (!parse_stage2_worker_ids(handoff.local_workers, handoff.local_candidates)) {
+            // Display only validated numeric candidates, never a raw selector.
+            handoff.local_candidates.clear();
+        }
     }
     if (handoff.prime95) {
         if (!stage1.p95_worktodo_path.empty())
@@ -245,6 +249,9 @@ WorkerView::WorkerView(WorkerView &&)noexcept=default;
 WorkerView &WorkerView::operator=(WorkerView &&)noexcept=default;
 bool WorkerView::has_process()const{return bool(proc);}
 bool WorkerView::running()const{return proc && proc->running();}
+std::optional<unsigned long long> WorkerView::working_set_bytes() const {
+    return proc ? proc->working_set_bytes() : std::nullopt;
+}
 WorkerRunState WorkerView::state()const{return proc?proc->state():WorkerRunState::Stopped;}
 const std::string &WorkerView::state_text()const{static const std::string empty;return proc?proc->state_text():empty;}
 std::string WorkerView::command_line()const{return proc?proc->command_line():"-";}
@@ -487,7 +494,7 @@ void WorkerController::tick() {
         const WorkerRunState before = w.proc->state();
         const bool was_running=w.proc->running();
         const int restarts_before = w.proc->restarts();
-        if (w.proc->autostart() && !w.proc->running() && before == WorkerRunState::Stopped &&
+        if (exit_phase_ == ExitPhase::Idle && !quit_requested_ && w.proc->autostart() && !w.proc->running() && before == WorkerRunState::Stopped &&
             !w.proc->breaker_tripped() && !autostart_done_) {
             std::string err;
             if (w.proc->start(err)) {
@@ -506,6 +513,7 @@ void WorkerController::tick() {
         worker_exited |= was_running && !w.proc->running();
         if(w.proc->running() && w.version_pid!=w.proc->pid()) {
             w.version_pid=w.proc->pid();
+            w.last_sample_ms=0;
             w.application_version.clear();
             w.stage1_execution = {};
             w.cpu_layout.reset();
@@ -532,6 +540,7 @@ void WorkerController::tick() {
         if(!d.application_version.empty())w.application_version=d.application_version;
         w.progress_lines += d.progress_lines;
         if(d.stage1_task_started) {
+            w.last_sample_ms=0;
             w.progress={};w.iteration_lanes.clear();w.resume_pct=-1;w.last_traced_pct=-1;
             w.hist_s_per_curve.clear();w.pm1_iter_history.clear();w.stage1_ntt={};
         }
@@ -541,6 +550,7 @@ void WorkerController::tick() {
         if (!d.iteration_events.empty())
             w.progress=retired_batch?ProgressInfo{}:w.iteration_lanes.front();
         if (d.last_progress.valid && !retired_batch) {
+            w.last_sample_ms=now;
             if (w.iteration_lanes.empty())
                 w.progress = !stage2_average_&&w.stage2&&d.stage2.valid?d.stage2.progress(false):d.last_progress;
             // Sample for the chart. The driver emits progress lines at a decaying rate, so
@@ -702,7 +712,7 @@ void WorkerController::tick() {
             }
         }
     }
-    if(worker_exited)refresh_stage1_handoffs();
+    if(worker_exited && exit_phase_==ExitPhase::Idle && !quit_requested_)refresh_stage1_handoffs();
     autostart_done_ = true;
 }
 std::string WorkerController::effective_config_text(const WorkerView& worker) const {
@@ -768,7 +778,7 @@ void WorkerController::request_stop(int worker_index) {
     }
 }
 void WorkerController::request_stop(WorkerView &w) {
-    if (w.proc == nullptr) return;
+    if (w.proc == nullptr || w.stop_requested) return;
     if(!w.proc->running()) {if(w.proc->state()==WorkerRunState::Restarting)w.proc->stop();return;}
     w.stop_requested = true;
     w.ckpt_seen = false;
@@ -780,13 +790,20 @@ void WorkerController::request_stop(WorkerView &w) {
           std::to_string(graceful_stop_ms_ / 1000) + " s)");
 }
 void WorkerController::begin_graceful_exit() {
+    if (exit_phase_ == ExitPhase::Stopping || quit_requested_) return;
     exit_phase_ = ExitPhase::Stopping;
     exit_deadline_ms_ = mono_ms() + graceful_stop_ms_;
     for (WorkerView &w : workers_) {
-        if (w.proc == nullptr || !w.proc->running()) continue;
+        if (!w.proc) continue;
+        // A backoff has no live process, but poll() can launch it again.
+        if (!w.proc->running()) {
+            if (w.proc->state() == WorkerRunState::Restarting) w.proc->stop();
+            continue;
+        }
+        // Closing during an existing safe stop must not restart its timeout.
+        if (w.stop_requested) continue;
         w.stop_requested = true;
         w.ckpt_seen = false;
-        w.ckpt_baseline = w.stage2?0:newest_checkpoint_mtime(worker_dir(w.index), nullptr);
         w.stop_deadline_ms = exit_deadline_ms_;
         w.proc->request_checkpoint_stop();
         trace("worker " + std::to_string(w.index) +
@@ -803,7 +820,9 @@ void WorkerController::tick_graceful_stops(unsigned long long now) {
             w.stop_requested = false;
             continue;
         }
-        if (!w.stage2 && !w.ckpt_seen) {
+        // Checkpoint discovery is informational only. Avoid repeated directory
+        // scans on the exit path, where only process completion matters.
+        if (exit_phase_ != ExitPhase::Stopping && !w.stage2 && !w.ckpt_seen) {
             std::string name;
             const long long m = newest_checkpoint_mtime(worker_dir(w.index), &name);
             if (m != 0 && m > w.ckpt_baseline) {

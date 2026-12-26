@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="day" data-motion="on">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>ECM-ELF / GUI v3</title>
+  <link rel="stylesheet" href="gui.css">
+  <script defer src="gui.js"></script>
+</head>
+<body>
+  <div id="startup" role="status"><strong>ECM-ELF</strong> GUI v3 …</div>
+  <header id="command"></header>
+  <div id="desktop" hidden>
+    <nav id="primary"></nav>
+    <div id="workspace">
+      <section id="banner"></section>
+      <div id="views"></div>
+      <div id="columns">
+        <main>
+          <div id="tools"></div>
+          <div id="sheet" tabindex="0"></div>
+          <section id="journal" hidden></section>
+        </main>
+        <section id="inspector" hidden></section>
+        <aside id="rail" hidden></aside>
+      </div>
+    </div>
+  </div>
+  <footer id="foot"></footer>
+  <div id="toast" role="status" hidden></div>
+  <div id="readout" hidden></div>
+  <aside id="workerMenu" hidden></aside>
+  <dialog id="popup"></dialog>
+</body>
+</html>

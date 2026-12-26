@@ -585,20 +585,6 @@ bool App::save_pause_schedule(const std::vector<std::string>& rows) {
     status=ui::text("settings.pause_saved",zh);
     return true;
 }
-bool App::save_worker_web_token(std::string& token,std::string& error){
-    if(!ready||!refresh_workflow()){
-        error=ui::text("web.token_config_changed",state.ui_language=="zh");return false;
-    }
-    try {
-        ecm_config::TomlFile disk;
-        if(!disk.load(config_path,error))return false;
-        const auto generated=WorkerWeb::generate_token();
-        disk.set("gui","web_token",generated);
-        if(!disk.save(error,&workflow_source_))return false;
-        adopt_workflow(std::move(disk));
-        token=generated;error.clear();return true;
-    }catch(const std::exception& failure){error=failure.what();return false;}
-}
 bool App::regenerate_worker_web_token(){
     std::string token,error;
     if(!save_worker_web_token(token,error)){toast(error,true);return false;}

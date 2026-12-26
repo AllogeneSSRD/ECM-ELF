@@ -14,9 +14,10 @@ Windows 本机构建按后端组织。入口均使用同一个 CMake 宿主和 G
 - `tools/build/build_opencl_local.bat` 生成 `build_local/opencl/bin/`，在 `ecm.exe` 同目录部署 `ecm_opencl.dll` 和 `resource/opencl/`。
 - `tools/build/build_cuda_local.bat` 生成 `build_local/cuda/bin/`，在 `ecm.exe` 同目录部署 `ecm_cuda.dll`。默认 `-Arch 89`，可指定其他工具链支持的架构。
 - `tools/build/build_gui_v2_local.bat` 生成 `build_local/gui-v2/bin/`，包含宿主、GUI v2、资源和 TLS 依赖。
-- `tools/build/build_local.bat` 生成完整的 `build_local/bin/`。`ecm.exe`、两份 GPU DLL、`gwnum.dll` 和 `ecm_gui_v2.exe` 位于同一目录。构建结束时打印已部署的 GPU DLL 路径。
+- `tools/build/build_gui_v3_local.bat` 生成 `build_local/gui-v3/bin/`，包含宿主、GUI v3、WebView2Loader、资源和 TLS 依赖。
+- `tools/build/build_local.bat` 生成完整的 `build_local/bin/`。`ecm.exe`、两份 GPU DLL、`gwnum.dll`、`ecm_gui_v2.exe` 和 `ecm_gui_v3.exe` 位于同一目录。构建结束时打印已部署的 GPU DLL 路径。
 
-直接调用 PowerShell 时，使用 `tools/build/build_local.ps1 -Component All|Cpu|OpenCl|Cuda|GuiV2` 选择同样的组合。CUDA 使用 `-CudaRoot`，OpenCL 使用 `-OpenClRoot`，GUI v2 使用 `-OpenSslRoot`。宿主构建需要 MSVC x64、GMP-ECM 源码、OpenMP 和本地 GMP。GWNUM 使用 `.refactor/p95v3106b01.source/gwnum` 中的厂家头文件与库，本地完整诊断需要 PARI 运行时。 [GWNUM 构建](#cpu-stage1-本地-gwnum-316) · [PARI 依赖](#共享-pari-诊断依赖)
+直接调用 PowerShell 时，使用 `tools/build/build_local.ps1 -Component All|Cpu|OpenCl|Cuda|GuiV2|GuiV3` 选择同样的组合。CUDA 使用 `-CudaRoot`，OpenCL 使用 `-OpenClRoot`，两个 GUI 使用 `-OpenSslRoot`。包含 GUI v3 的构建还需解压的 WebView2 SDK，按 `-WebViewSdk`、`WEBVIEW2_SDK`、`.refactor/WebView2` 顺序查找。宿主构建需要 MSVC x64、GMP-ECM 源码、OpenMP 和本地 GMP。GWNUM 使用 `.refactor/p95v3106b01.source/gwnum` 中的厂家头文件与库，本地完整诊断需要 PARI 运行时。 [GWNUM 构建](#cpu-stage1-本地-gwnum-316) · [PARI 依赖](#共享-pari-诊断依赖)
 
 重复运行同一 local 入口时，若 Git 版本、源码、资源、生成脚本、依赖与工具链配置的摘要均未变，脚本会检查上次成功构建的记录、组件输出及每个已安装文件。全部匹配时只输出一条校验汇总，跳过 CMake 配置、编译和部署。修改已有的 `ecm.toml` 或 `worktodo.txt` 不影响复用。需要重新执行常规增量构建和部署检查时使用 `-NoReuse`，已有对象仍可复用。
 
@@ -46,7 +47,7 @@ CPU 和 GPU 模板均使用相对路径，默认关闭 PrimeNet 和 GUI 的 Work
 
 | 包内路径 | 用途 |
 |---|---|
-| [`ecm.readme.toml`](../../config/ecm.readme.toml) | 列出全部公开配置项，行末标明类型、取值范围和内置默认值。建议按需复制单项，整份替换会把原本隐式的选项设为显式值 |
+| [`ecm.readme.toml`](../../config/ecm.readme.toml) | 列出全部公开配置项。每项行末标明类型、取值范围和内置默认值，下方依次为英文和中文说明。建议按需复制单项，整份替换会把原本隐式的选项设为显式值 |
 | [`example/ecm.example.toml`](../../config/ecm.toml.example) | 通用示例，可选键已注释，按需取消注释 |
 | [`example/ecm.cpu.toml`](../../config/ecm.cpu.toml)、[`example/ecm.gpu.toml`](../../config/ecm.gpu.toml) | 单 Worker 的常用配置 |
 | [`example/worktodo.txt`](../../config/worktodo.example.txt) | 供挑选的示例任务，不会自动加入工作队列 |
@@ -161,6 +162,8 @@ bash tools/build/build_release_linux.sh --backends all --arch 89 --ptx-arch 89
 0.85.21 单文件包在 Ubuntu 24.04 WSL 2 以 CUDA 12.9 构建。镜像检查确认 `sm_75` SASS 和 `compute_75` PTX。RTX 4060 Laptop 以强制 PTX JIT 运行 `./ecm`，完成一条 M12011、B1=1000 的 Edwards NTT Stage1 队列任务并生成 `.save`。记录位于 `data/experiments/linux_release_single_ecm.log` 和 `data/experiments/linux_release_single_ecm_smoke.log`。该单文件包的 T4 原生运行待验证。
 
 ## 默认策略
+
+GUI v3 通过 `tools/build/build_gui_v3.ps1` 单独构建。桌面端直接加载工作流，浏览器入口按需开启。所需 SDK 和独立 ZIP 的生成方式见 [GUI v3](GUI_V3.md#预览和构建)。
 
 GUI v2 使用独立入口`tools/build/build_gui_v2.bat`，默认生成`build_local/gui-v2`。常规目标包含群阶分析助手及匹配的GMP DLL，无需CUDA；依赖准备方式见 [GMP 与打包](#gmp-与打包)。`tools/build/package_gui_v2.ps1`是独立GUI候选打包入口，会附带对应GMP源码/许可；与下文计算worker的release策略分开，详见[GUI v2](GUI_V2.md#构建与启动)。
 

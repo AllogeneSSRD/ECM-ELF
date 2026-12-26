@@ -1,0 +1,176 @@
+// The journal is a bounded, per-tab event stream. The inbox persists only
+// selected notifications, scoped to this origin and workflow epoch.
+const noticeTypes=()=>({hit:t('notice.factor_found'),error:t('notice.restart_failed'),empty:t('message.queue_empty')});
+const eventTypes=()=>({...noticeTypes(),error:t('notice.fault'),empty:t('notice.queue'),hit:t('notice.hit'),
+  task:t('notice.task'),progress:t('notice.progress'),state:t('worker.state'),link:t('notice.link')});
+let eventId=0, lastTasks=[], memoryOnly=false, lastAlert=0;
+function resetMessages(){
+  ui.events=[];ui.logFrozen=null;lastTasks=[];lastAlert=0;
+  readMail();
+  eventId=Math.max(0,...ui.mail.map(n=>n.key));
+}
+function readMail(){
+  const box=read('mail',{});
+  ui.mail=box.profile===ui.profile&&Array.isArray(box.items)?box.items.filter(n=>n&&['hit','error','empty'].includes(n.kind)&&Number.isInteger(n.wid)&&Number.isInteger(n.key)).slice(0,80):[];
+  if(box.profile===ui.profile&&Number.isSafeInteger(box.lastAlert))lastAlert=box.lastAlert;
+}
+function saveMail(){
+  memoryOnly=!save('mail',{profile:ui.profile,items:ui.mail,lastAlert});
+}
+window.addEventListener('storage',event=>{
+  if(event.key!=='ecm.v3.mail'||!ui.ready||read('mail',{}).profile!==ui.profile)return;
+  readMail();
+  eventId=Math.max(eventId,...ui.mail.map(n=>n.key));
+  drawCommand();
+  if(ui.dialog==='inbox')fillInbox();
+});
+const unread=()=>ui.mail.filter(n=>!n.read).length;
+let hitWorker=null,hitTimer=0;
+function markHit(wid){
+  if(!ui.ready||!pref.hit||document.hidden)return;
+  hitWorker=wid;
+  clearTimeout(hitTimer);
+  hitTimer=setTimeout(()=>{hitWorker=null;draw()},4200);
+}
+function hitBadge(){
+  if(!hitWorker||pref.motion!=='immersive')return '';
+  const star=pref.theme==='stellar';
+  return `<div data-key="hit-${hitWorker}" class="hit-badge" aria-hidden="true">
+    <svg viewBox="-50 -50 100 100">
+      <circle r="34" fill="none" stroke="currentColor" stroke-dasharray="1 5"/>
+      <circle class="wave" r="26" fill="none" stroke="currentColor"/>
+      ${star?`<path d="${fourPoint}" transform="scale(2.1)" fill="currentColor"/>`:
+        '<path d="M-20 -11L0 -23L20 -11V11L0 23L-20 11Z" stroke="currentColor" stroke-width="3" fill="none"/><path d="M0 -12L12 7H-12Z" fill="currentColor"/>'}
+    </svg>
+    <div><small>W${pad(hitWorker)}　 /　 ${t('notice.hit_label')}</small><strong>${t('caption.factor_found')}</strong></div>
+  </div>`;
+}
+function record(kind,w,text,notify=false,stamp='',reportedAt=0){
+  const item={key:++eventId,wid:w?.id??null,kind,text,time:stamp||timeOf(Date.now()),read:false};
+  ui.events.unshift(item);
+  if(ui.events.length>400)ui.events.length=400;
+  if(notify&&pref[kind]){
+    ui.mail.unshift({...item,day:new Date(reportedAt||Date.now()).toLocaleDateString()});
+    if(ui.mail.length>80)ui.mail.length=80;
+    if(reportedAt)return;
+    if(kind==='hit')markHit(w.id);
+    saveMail();
+    if(ui.dialog==='inbox')fillInbox();
+    if(ui.ready)toast(workerNo(w)+'　'+text);
+  }
+}
+function receiveAlerts(data,changed){
+  const before=lastAlert;
+  const titles=noticeTypes();
+  let accepted=0;
+  for(const event of data.alerts.slice(-96)){
+    if(!event||!Number.isSafeInteger(event.id)||event.id<=lastAlert||!Number.isSafeInteger(event.worker)||
+       event.worker<1||event.worker>64||!Object.hasOwn(titles,event.kind)||!Number.isSafeInteger(event.time_ms)||
+       event.time_ms<1||event.time_ms>8640000000000000)continue;
+    if(lastAlert&&event.id>lastAlert+1)record('link',null,t('notice.earlier_notifications_expired'));
+    lastAlert=event.id;
+    const suffix=event.kind==='hit'&&Number.isSafeInteger(event.count)&&event.count>0?'　+'+event.count:'';
+    const text=titles[event.kind]+suffix;
+    record(event.kind,{id:event.worker},text,true,timeOf(event.time_ms),event.time_ms);
+    if(!changed&&event.kind==='hit'&&data.sample_ms-event.time_ms<3500)markHit(event.worker);
+    if(pref[event.kind])accepted++;
+  }
+  if(before===lastAlert)return;
+  saveMail();
+  if(ui.dialog==='inbox')fillInbox();
+  if(ui.ready&&accepted)toast(accepted===1?'W'+pad(ui.mail[0].wid)+'　'+ui.mail[0].text:
+    t('notice.count_new_notifications').replace('{count}',accepted));
+}
+function observe(data,changed,stale){
+  const replay=Array.isArray(data.alerts);
+  if(!changed&&ui.offline)record('link',null,t('notice.connection_restored'));
+  if(!changed&&ui.stale!==stale)record('link',null,stale?t('notice.snapshot_stalled'):t('notice.snapshot_resumed'));
+  if(Array.isArray(data.events)){
+    const fresh=data.events.slice(-32).filter(event=>event&&Number.isInteger(event.worker));
+    const keys=fresh.map(e=>JSON.stringify([e.time,e.worker,e.completed,e.number]));
+    let common=Math.min(keys.length,lastTasks.length);
+    while(common&&!keys.slice(0,common).every((k,i)=>k===lastTasks[lastTasks.length-common+i]))common--;
+    for(const e of fresh.slice(common)){
+      const w=data.workers.find(w=>w.id===e.worker);
+      const stamp=String(e.time??'').match(/\d\d:\d\d:\d\d/)?.[0];
+      if(w)record('task',w,[e.number,e.completed?t('notice.completed')+' × '+e.completed:t('logs.task_start')].filter(Boolean).join('　'),false,stamp);
+    }
+    lastTasks=keys;
+  }
+  const old=new Map(changed?[]:workers().map(w=>[w.id,w]));
+  for(const w of data.workers){
+    const prev=old.get(w.id);
+    old.delete(w.id);
+    const stateChanged=prev?.state_code!==w.state_code||prev?.state_mark!==w.state_mark;
+    const caption=w.details.number||w.name||workerNo(w);
+    if(!replay&&prev&&w.hits>prev.hits)record('hit',w,caption+'　'+t('notice.factor_found')+'　+'+(w.hits-prev.hits),true);
+    if(stateChanged||!prev||prev.breaker!==w.breaker){
+      const isError=w.breaker&&w.state_mark==='error', empty=w.state_code==='empty';
+      const kind=isError?'error':empty?'empty':'state';
+      const notify=(isError||empty)&&(!!prev||!ui.mail.some(n=>n.wid===w.id&&n.kind===kind));
+      if((!replay||kind==='state')&&(prev||!running(w)||!data.events?.length))
+        record(kind,w,caption+'　'+(noticeTypes()[kind]||stateName(w)),notify);
+    }else if(prev.done!==w.done)record('task',w,caption+'　'+t('notice.completed_label')+' '+w.done);
+    else if(prev.progress!==w.progress&&running(w))record('progress',w,caption+'　'+w.progress+'　 ETA '+(w.eta||dash));
+  }
+  for(const w of old.values())record('state',w,t('notice.removed'));
+  if(replay)receiveAlerts(data,changed);
+}
+function journalRows(scope=false,limit=120,detail=false){
+  const text=detail?'':ui.logQuery.trim().toLowerCase();
+  const source=detail?ui.events:ui.logFrozen||ui.events;
+  const lines=source.filter(n=>(!scope||n.wid===ui.selection)&&
+    (detail||ui.logFilter==='all'||ui.logFilter===n.kind||ui.logFilter==='alerts'&&['hit','error','empty'].includes(n.kind))&&
+    (!text||[n.text,n.wid?'W'+pad(n.wid):'',n.time].join(' ').toLowerCase().includes(text))).slice(0,limit);
+  return lines;
+}
+function logLines(scope=false,limit=120,detail=false){
+  const lines=journalRows(scope,limit,detail);
+  const types=eventTypes();
+  return lines.map(n=>`<button data-key="e${n.key}" class="log-line ${n.kind==='empty'?'empty-event':n.kind}" ${n.wid?'data-action="event:'+n.wid+'"':'disabled'}>
+    <time>${esc(n.time)}</time><b>${n.wid?'W'+pad(n.wid):'SYS'}</b><span>${types[n.kind]}</span><em title="${esc(n.text)}">${esc(n.text)}</em></button>`).join('')
+    ||empty(t('notice.no_matching_events'));
+}
+function journal(){
+  const w=selected();
+  const held=!!ui.logFrozen;
+  const follow=held?t('notice.follow_latest_events'):t('notice.hold_event_list');
+  const latest=ui.logFrozen?.[0]?.key||0;
+  const backlog=held?ui.events.filter(n=>n.key>latest).length:0;
+  return resizeHandle('dockHeight')+`<div class="journal-log">
+    <div class="subbar"><strong>${icon('events')}${t('notice.events')}</strong>
+      ${group('logScope',[[0,t('all')],[1,w?workerNo(w):'—']],+ui.logScope)}
+      <select aria-label="${t('notice.event_type')}" id="logKind">${Object.entries({all:t('notice.all_events'),task:t('notice.tasks'),progress:t('notice.progress'),alerts:t('notice.alerts'),state:t('worker.state'),link:t('notice.connection')}).map(([k,v])=>`<option value="${k}" ${ui.logFilter===k?'selected':''}>${v}</option>`).join('')}</select>
+      <div class="spacer"></div>${search('logQuery',ui.logQuery,t('notice.filter'))}
+      ${ui.logMax?button('logs:journal:copy',t('notice.copy_events'),'copy')+button('logs:journal:export',t('notice.export_events'),'down'):''}
+      ${button('logHold',follow,held?'play':'pause',backlog?`<small>+${backlog>99?'99':backlog}</small>`:'','log-hold',held)}
+      ${button('logMax',ui.logMax?t('notice.restore'):t('notice.maximize'),ui.logMax?'restore':'full')}
+      ${button('journal',t('notice.close_log'),'close')}</div>
+    <div class="log-scroll">${logLines(ui.logScope,ui.logMax?400:80)}</div></div>
+    ${w&&!ui.logMax&&!showFocus()?`<div class="journal-plot"><div class="subbar">
+      ${button('inspect:'+w.id,workerNo(w),'',workerNo(w),'id-button')}<b>${show(w.details.number)}</b>
+      <span>${esc(w.rate_unit)}</span><div class="spacer"></div>${scaleButton()}</div>${workerPlot(w,'journal',true)}</div>`:''}`;
+}
+// Freeze only the rows being read. Worker controls, samples and new alerts stay live.
+function toggleLogHold(){
+  ui.logFrozen=ui.logFrozen?null:ui.events.slice();
+  const list=$('.journal-log .log-scroll');
+  if(!ui.logFrozen&&list)list.scrollTop=0;
+  draw();
+}
+id('journal').addEventListener('scroll',event=>{
+  if(!ui.logFrozen&&event.target.classList.contains('log-scroll')&&event.target.scrollTop>4)toggleLogHold();
+},true);
+function fillInbox(absentId){
+  const titles=noticeTypes();
+  const settings=Object.entries(titles).map(([kind,title])=>button('notify:'+kind,title,pref[kind]?'check':'',title,'tag',pref[kind])).join('');
+  const entries=ui.mail.map(n=>`<button data-key="m${n.key}" class="mail-item ${n.read?'seen':''}" data-action="notice:${n.key}">
+    ${icon(n.kind==='hit'?'star':n.kind==='error'?'alarm':'queue')}
+    <span><strong>W${pad(n.wid)}　${titles[n.kind]}</strong><small>${esc(n.text)}</small></span>
+    <time>${esc(n.day)}<br>${esc(n.time)}</time></button>`).join('');
+  put('inboxContent',`<p>${t('notice.receive_notifications')}</p><div class="options">${settings}</div>
+    <div class="mail-summary">${memoryOnly?t('notice.session_only'):t('notice.stored_locally')} / ${ui.mail.length}
+    <div class="spacer"></div>${button('readAll',t('notice.mark_all_as_read'),'check',t('notice.mark_all_read'),'',null,!unread())}</div>
+    ${absentId?`<p role="status" class="warn">W${pad(absentId)}　${t('notice.no_longer_listed')}</p>`:''}
+    <div class="mail-entries">${entries||empty(t('notice.inbox_is_empty'))}</div>`);
+}

@@ -9,7 +9,7 @@
 namespace ecmgui {
 struct TaskDisplay {
     bool valid=false,has_aid=false,has_factors=false;
-    bool from_save=false;
+    bool from_save=false,partial_save=false,stage2_save=false;
     unsigned long long curves=0;
     unsigned long long mersenne_bits=0;
     std::string number;
@@ -42,7 +42,8 @@ inline TaskDisplay task_display(const std::string &line) {
     };
     auto keyword=trim(line.substr(0,eq));
     for(char &c:keyword)c=static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-    if(keyword=="ECMSTAGE2PART")keyword="ECMSTAGE2";
+    if(keyword=="ECMSTAGE2PART"){out.partial_save=true;keyword="ECMSTAGE2";}
+    out.stage2_save=keyword=="ECMSTAGE2";
     if(keyword!="ECM" && keyword!="ECM2" && keyword!="ECMSTAGE1" && keyword!="ECMSTAGE2" && keyword!="ECMSTAGE2N" && keyword!="PMINUS1")return out;
     std::vector<std::string> values;std::vector<bool> quoted;
     std::string value;bool in_quote=false,had_quote=false;
@@ -116,6 +117,8 @@ inline TaskDisplay task_display(const std::string &line) {
         (values[offset+3].front()=='-' || values[offset+3].front()=='+'?"":"+")+values[offset+3];
     const bool saved=keyword=="ECMSTAGE2"||(keyword=="ECMSTAGE1"&&!numeric(values[offset+4]));
     if(!saved && !quoted[offset+4] && numeric(values[offset+4]))out.b1=values[offset+4];
+    if(keyword=="ECM2" && values.size()>offset+5 && !quoted[offset+5] && numeric(values[offset+5]))
+        out.b2=values[offset+5];
     const size_t curve_column=offset+(saved?7:keyword=="ECMSTAGE1"?5:6);
     out.has_factors=values.size()>offset+5 && quoted.back() && !values.back().empty();
     out.curves=values.size()-out.has_factors>curve_column?count(values[curve_column]):saved?0:100;

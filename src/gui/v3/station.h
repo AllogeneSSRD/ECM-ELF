@@ -1,0 +1,134 @@
+#pragma once
+
+#include "../shared/worker_display.h"
+#include "../shared/worker_telemetry.h"
+#include "../shared/npu_monitor.h"
+#include "../shared/gpu_monitor.h"
+#include "../shared/gpu_clocks.h"
+#include "../shared/gpu_clock_automation.h"
+#include "../shared/gpu_details.h"
+#include "../shared/worktodo_gen.h"
+#include "../shared/probability_planner.h"
+#include "../shared/group_order_job.h"
+#include "../shared/primenet_manager.h"
+#include <map>
+#include <set>
+
+namespace ecmgui_v3 {
+using Value = ecm_results::json::Value;
+struct Options {
+    bool smoke = false, preview = false, monitor = false, no_web = false, no_autostart = false, no_sensors = false;
+    int port = 0;
+    std::string workflow;
+    std::filesystem::path profile;
+};
+
+ecmgui::WorkerWeb::Asset asset(std::string_view path);
+
+class Station final : public ecmgui::Workflow {
+public:
+    explicit Station(Options options);
+    ~Station() override;
+    std::wstring caption(const std::string& key) const;
+    std::wstring result_filter(bool executable = false) const;
+    void tick();
+    bool minimize_on_close() const;
+    void begin_exit();
+    // Called exclusively by the trusted embedded document, on the Win32 thread.
+    std::string message(HWND owner, const std::string& input);
+    const Options& options() const { return options_; }
+    const std::string& url() const { return url_; }
+private:
+    std::map<std::string, std::wstring> captions_;
+    struct Reply {
+        int code;
+        std::string body = "null";
+    };
+    Reply request(HWND owner, const std::string& method, const std::string& path, const Value& payload);
+    Reply web_tool_request(const std::string& method, const std::string& path, const Value& payload);
+    void workflow_event(Event event, int index) override;
+    void load(const std::string& path, bool start);
+    void remember() const;
+    void configure_web(bool enabled);
+    void publish(unsigned long long now);
+    Value local_state() const;
+    Value settings(int worker) const;
+    void save_settings(const Value& draft, const std::string& destination = {});
+    void create_workflow(const ecm_config::TomlFile& file, const std::string& destination);
+    void refresh_archive(bool force);
+    Reply task_board(const Value& payload);
+    Reply history(const Value& payload, bool local);
+    // Row positions are valid only within one source revision.
+    struct HistoryIndex {
+        unsigned long long revision = 0;
+        std::map<std::string, std::vector<size_t>> targets;
+    } history_workflow_, history_imports_;
+    std::string archive(const ecmgui::ResultStore& store, bool local) const;
+    void post_notice(const std::string& text);
+
+    // GPU clocks + auto policy
+    Reply clock_request(const Value& payload);
+    void tick_gpu_clocks();
+    bool save_gpu_clock_range(const std::string& uuid, ecmgui::ClockRange range, bool automatic, std::string& error);
+    void reload_clock_profiles();
+
+    // Worktodo generator
+    Reply generator_request(const std::string& method, const std::string& path, const Value& payload);
+
+    // ECM probability & t-level
+    Reply probability_request(const std::string& method, const std::string& path, const Value& payload);
+
+    // Group order analysis
+    Reply group_order_request(HWND owner, const std::string& method, const std::string& path, const Value& payload, bool remote = false);
+    void tick_group_order();
+    Value group_order_state(bool remote = false) const;
+
+    // PrimeNet full management
+    Reply primenet_request(const std::string& method, const std::string& path, const Value& payload);
+    Value primenet_state() const;
+
+    ecmgui::ResultStore imported_;
+    unsigned long long result_revision_ = 0, import_revision_ = 0;
+
+    Options options_;
+    std::string last_path_, close_mode_ = "busy", url_, web_error_, load_error_, notice_;
+    unsigned long long next_snapshot_ = 0, next_results_ = 0, notice_id_ = 0;
+    ecmgui::WorkerDisplay display_;
+    ecmgui::WorkerSnapshots snapshots_;
+    ecmgui::GpuMonitor gpu_;
+    ecmgui::GpuDetailsCache gpu_details_;
+    ecmgui::GpuClocks clocks_;
+    ecmgui::ClockProfiles saved_clock_profiles_;
+    std::set<std::string> saved_clock_automatic_;
+    std::map<std::string, ecmgui::ClockAutoPolicy> clock_auto_policies_;
+    struct ClockPending {
+        ecmgui::ClockRange range;
+        bool automatic = false;
+        ecmgui::ClockAutoReason reason = ecmgui::ClockAutoReason::None;
+    };
+    std::map<int, ClockPending> clock_pending_;
+    std::map<int, unsigned> clock_completions_;
+    std::map<std::string, std::string> clock_last_reason_;
+    bool clock_profiles_valid_ = true, clock_policies_seeded_ = false;
+
+    // Worktodo generator session preview
+    ecmgui::GenResult gen_preview_;
+    std::vector<ecmgui::QueueBatch> gen_batches_;
+    std::string gen_token_;
+
+    // Group order session
+    ecmgui::GroupOrderJob group_order_job_;
+    std::string group_order_gp_;
+    unsigned group_order_completions_ = 0;
+
+    // PrimeNet manager
+    ecmgui::PrimeNetManager primenet_;
+    std::set<int> primenet_resumable_;
+
+    ecmgui::NpuMonitor npu_;
+    std::shared_ptr<ecmgui::WorkerTelemetry> telemetry_;
+    ecmgui::WorkerWeb web_{asset};
+    std::string snapshot_, archive_;
+    bool closing_ = false;
+};
+} // namespace ecmgui_v3

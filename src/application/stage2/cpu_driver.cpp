@@ -644,6 +644,7 @@ struct CurveProgress {
     uint64_t memory_mib;
     bool phases=false,show_plan=false;
     ecm_stage2::RunPlan plan;
+    const ecm_gw_stage2_stats* transform=nullptr;
     const ecm_eds_stats* eds_stats=nullptr;
     const ecm_gw_eds_execution* eds_execution=nullptr;
     double phase_start=0;
@@ -669,8 +670,20 @@ struct CurveProgress {
             }
             ecm_stage2::report_run_plan(plan,[&](const std::string &line){report(line,false);});
         }
-        if(!phases)return;
         std::ostringstream out;
+        if(e.kind==ECM_GW_BABY && (phases || (show_plan && transform && transform->fft_length))) {
+            out<<"stage2_real: B1="<<curve.b1<<" B2="<<b2<<" D="<<e.d;
+            if(!eds)out<<" P="<<e.poly_size;
+            out<<" N_bits="<<bits<<" backend="<<plan.backend;
+            if(transform && transform->fft_length) {
+                out<<" fft_length="<<transform->fft_length;
+                if(transform->polymult_isa[0])out<<" polymult_isa="<<transform->polymult_isa;
+                if(transform->fft_description[0])out<<" fft_description="<<std::quoted(transform->fft_description);
+            }
+            report(out.str(),false);
+            out.str("");
+        }
+        if(!phases)return;
         if(e.kind==ECM_GW_BATCH) {
             if(!batches || !e.batch || e.batch>e.batches)return;
             const double time=std::max(0.,e.elapsed-phase_start);
@@ -689,13 +702,6 @@ struct CurveProgress {
             case ECM_GW_REPLAY: phase="Plan Stage2 (full-range replay)"; break;
             }
             if(!phase)return;
-            if(e.kind==ECM_GW_BABY) {
-                out<<"stage2_real: B1="<<curve.b1<<" B2="<<b2<<" D="<<e.d;
-                if(!eds)out<<" P="<<e.poly_size;
-                out<<" N_bits="<<bits<<" backend="<<plan.backend;
-                report(out.str(),false);
-                out.str("");
-            }
             out<<"stage2_phase: "<<phase<<" previous="<<std::max(0.,e.elapsed-phase_start)
                <<" s elapsed="<<e.elapsed<<" s";
             phase_start=e.elapsed;
@@ -804,6 +810,7 @@ bool calculate(const Options &o,const SavedCurve &r,bool queued,
                     gw.progress_context=&progress;
                 }
                 ecm_gwpoly::Stats stats{};
+                progress.transform=&stats;
                 std::optional<TuneObservation> observation;
                 const auto apply_plan=[&](const ecm_cpu_tune::Candidate &plan) {
                     gw.d=plan.d;selected.b2=plan.actual_b2;progress.b2=selected.b2;
@@ -987,6 +994,7 @@ bool calculate(const Options &o,const SavedCurve &r,bool queued,
                 CurveProgress progress{log,r,selected.b2,bits,o.gui || stage2_log::enabled(stage2_log::batches),o.memory};
                 progress.plan=run_plan;
                 progress.eds_stats=&stats.eds;
+                progress.transform=&stats.gw;
                 progress.eds_execution=&details.eds_execution;
                 progress.phases=o.gui || stage2_log::enabled(stage2_log::phases);
                 progress.show_plan=show_plan;

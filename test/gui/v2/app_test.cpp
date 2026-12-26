@@ -5,7 +5,8 @@
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
 #include "../../../src/gui/v2/app.h"
-#include "../../../src/gui/v2/worker_web_session.h"
+#include "../../../src/gui/shared/worker_web_session.h"
+#include "../../../src/gui/v2/worker_web_page.h"
 #include <cassert>
 #include <cmath>
 #include <fstream>
@@ -20,6 +21,7 @@
 #include "../../../src/gui/v2/ui/i18n.h"
 #include "../../../src/gui/v2/ui/presentation.h"
 #include "../../../src/gui/v2/ui/worker_presentation.h"
+#include "../../../src/gui/shared/worker_web_snapshot.h"
 #include "ecm/stage1/ntt_shape_text.h"
 #include "../../../src/gui/v2/ui/log_presentation.h"
 namespace fs=std::filesystem;
@@ -46,7 +48,7 @@ static void worker_web_test_certificate(const fs::path& certificate,const fs::pa
         PEM_write_bio_PrivateKey(key_file.get(),key.get(),nullptr,nullptr,0,nullptr,nullptr)==1);
 }
 static void worker_web_session_contract(){
-    using ecmgui_v2::WorkerWebSessions;
+    using ecmgui::WorkerWebSessions;
     using namespace std::chrono_literals;
     WorkerWebSessions sessions;
     const WorkerWebSessions::Time now{};
@@ -69,7 +71,108 @@ static void worker_web_session_contract(){
     assert(!sessions.login_limited("first",now+1min));
 }
 static void worker_web_contract(const fs::path& root,const fs::path& fixture){
-    using ecmgui_v2::WorkerWeb;
+    using ecmgui::WorkerWeb;
+    {
+        using namespace ecmgui::web_snapshot;
+        RecentAlerts alerts;
+        alerts.observe(1,4,false,false,1000);
+        assert(alerts.snapshot().items.empty());
+        alerts.observe(1,6,false,true,1500);
+        alerts.observe(1,6,false,true,2000);
+        alerts.observe(1,6,true,false,2500);
+        const auto events=alerts.snapshot();
+        assert(events.items.size()==3&&events.items[0].get("kind").text()=="hit");
+        assert(events.items[0].get("count").scalar=="2"&&events.items[1].get("kind").text()=="empty");
+        assert(events.items[2].get("kind").text()=="error");
+        for(int i=0;i<120;++i)alerts.observe(1,7+i,false,false,3000+i);
+        const auto limited=alerts.snapshot();
+        assert(limited.items.size()==96&&limited.items.back().get("id").scalar=="123");
+    }
+    {
+        const auto memory=ecmgui::parse_line("stage1_ntt_memory: owned_bytes=1048576 observed_bytes=2048000 budget_bytes=4294967296").stage1;
+        assert(memory.backend=="ntt" && memory.details.at("owned_bytes")=="1048576");
+        assert(memory.details.at("observed_bytes")=="2048000" && memory.details.at("budget_bytes")=="4294967296");
+        assert(!ecmgui::parse_line("stage1_ntt_memory: owned_bytes=1 observed_bytes=1 budget_bytes=18446744073709551616").stage1.valid());
+        assert(!ecmgui::parse_line("stage1_ntt_memory: owned_bytes=1 observed_bytes=1").stage1.valid());
+        const auto plan=ecmgui::parse_line("ibdwt plan      : M18049 FFT=640 (odd_m=5) 8x(AVX-512) maxerr=0.1").stage1;
+        assert(plan.backend=="cpu" && plan.details.at("fft_length")=="640" && plan.details.at("fft_shape")=="5×128");
+        assert(!ecmgui::parse_line("ibdwt plan      : M18049 FFT=640 (odd_m=0) 8x(AVX-512)").stage1.valid());
+        ecmgui::ProgressInfo lane;
+        lane.valid=lane.prp=lane.prp_cf=lane.prp_dc=true;
+        lane.lane=2; lane.proof_phase="fold"; lane.proof_level=3; lane.proof_power=6;
+        lane.level_done=16; lane.level_total=32; lane.eta_s=-1; lane.fold_eta=5;
+        const auto proof=ecmgui::web_snapshot::iteration_fields(lane);
+        assert(proof.get("type").text()=="PRP-CF DC" && proof.get("level_done").scalar=="16");
+        assert(!proof.has("eta_s") && proof.has("fold_eta_s") && !proof.has("iter_s"));
+        lane={}; lane.valid=lane.pm1=true; lane.pm1_old_b1=5000; lane.pm1_target_b1=10000;
+        const auto extension=ecmgui::web_snapshot::iteration_fields(lane);
+        assert(extension.get("old_b1").text()=="5000" && extension.get("target_b1").text()=="10000");
+    }
+    {
+        using namespace ecmgui::web_snapshot;
+        ecmgui::WorkerView model;
+        model.stage1_execution.backend="cpu";
+        model.stage1_execution.details={{"fft_length","1024"},{"file","private/path"},{"B1","100"},
+                                        {"naf","12"},{"fft_description","AVX-512 32x32"}};
+        const auto meta=details(model,{});
+        assert(meta.get("naf").text()=="12"&&meta.get("fft_description").text()=="AVX-512 32x32");
+        model.stage1_execution.details.erase("naf");
+        model.stage1_execution.details["prac"]="2";
+        model.stage1_execution.details["prac_entries"]="32";
+        const auto prac=details(model,{});
+        assert(prac.get("prac").text()=="2"&&prac.get("prac_entries").text()=="32"&&!prac.has("naf"));
+        assert(meta.get("fft_length").text()=="1024"&&meta.get("B1").text()=="100"&&!meta.has("file"));
+        assert(!meta.has("cpu_work"));
+        model.progress=ecmgui::parse_line("stage1: [====> ] 28.9%  32.0/128 (~2.00 s/curve) elapsed 64.0s ETA 182.0s "
+            "equivalent=37.00000000 batch_curves=37,38,39,40 batch_pct=75 batch_eta=5 "
+            "batch_curves=33,34,35,36 batch_pct=50 batch_eta=9.2").progress;
+        const auto report=details(model,{});
+        assert(report.get("completed").text()=="32"&&report.get("total").text()=="128");
+        const auto& work=report.get("cpu_work");
+        assert(work.get("equivalent_curves").scalar=="37.000000");
+        assert(work.get("active_curves").scalar=="8"&&work.get("active_batches").scalar=="2");
+        assert(work.get("active_eta_s").scalar=="9.200000"&&work.get("s_per_curve").scalar=="2.000000");
+        model.progress.equivalent_curves=31;
+        assert(!details(model,{}).has("cpu_work"));
+        model.progress={};
+        const auto queued=ecmgui::task_display("ECM2=N/A,FFT2=128K,1,2,127,-1,100,4400000000,8");
+        assert(queued.b2=="4400000000"&&details(model,queued).get("B2").text()==queued.b2);
+        assert(ecmgui::task_display("ECM2=1,2,127,-1,100,\"99\"").b2.empty());
+        assert(ecmgui::task_display("ECMSTAGE1=1,2,127,-1,100,8").b2.empty());
+        model.stage2=true;
+        auto& s=model.stage2_status;
+        s.valid=true;s.sigma=18446744073709551614ull;s.curve_model="mont";s.param=0;
+        s.d=22;s.p=5;s.b1=7;s.b2=101;s.save="private/path";
+        const auto stage=details(model,{});
+        assert(stage.get("sigma").type=='s'&&stage.get("sigma").text()=="18446744073709551614");
+        assert(stage.get("param").text()=="0"&&stage.get("D").text()=="22"&&stage.get("P").text()=="5");
+        assert(stage.get("B2").text()=="101"&&!stage.has("fft_length")&&stage.dump().find("private")==std::string::npos);
+        s.curve_model="ed";assert(!details(model,{}).has("param"));
+        s.apply(ecmgui::parse_line("real_shape: fft_length=2048 D=22 P=5").stage2);
+        assert(details(model,{}).get("fft_length").text()=="2048");
+        s.apply(ecmgui::parse_line("stage2_real: backend=gwpoly fft_length=4096 polymult_isa=AVX-512 fft_description=\"FMA3 FFT length 4K\"").stage2);
+        assert(details(model,{}).get("fft_description").text()=="FMA3 FFT length 4K");
+        assert(details(model,{}).get("polymult_isa").text()=="AVX-512");
+        s.apply(ecmgui::parse_line("real_shape: ntt_length=1024 D=22 P=5").stage2);
+        assert(!details(model,{}).has("fft_description")&&!details(model,{}).has("polymult_isa"));
+        assert(!details(model,{}).has("fft_length")&&details(model,{}).get("ntt_length").text()=="1024");
+        s.apply(ecmgui::parse_line("curve_start: 2/2 record=2 sigma=17 B1=20 curve_model=ed").stage2);
+        assert(!details(model,{}).has("ntt_length"));
+        s.phase="Giant points";s.batch=2;s.batches=8;s.batch_left=12.5;
+        const auto timed=details(model,{});
+        assert(timed.get("phase_key").text()=="giant"&&timed.get("phase_eta_s").scalar=="12.500000");
+        s.batch_left=-1;
+        assert(!details(model,{}).has("phase_eta_s"));
+        ecmgui_v2::ui::Stage2Timing timing;
+        const auto placeholder=phase_segments(s,timing);
+        assert(placeholder.items.size()==11&&!placeholder.items[0].has("seconds")&&!placeholder.items[0].has("source"));
+        timing.seconds[0]=2;timing.sources[0]=1;
+        timing.seconds[5]=6;timing.sources[5]=2;
+        const auto segments=phase_segments(s,timing);
+        assert(segments.items[0].get("source").text()=="previous"&&segments.items[0].get("weight").scalar=="0.250000");
+        assert(segments.items[5].get("key").text()=="giant"&&segments.items[5].get("source").text()=="tune");
+        assert(segments.items[5].get("seconds").scalar=="6.000000"&&segments.items[5].get("weight").scalar=="0.750000");
+    }
     assert(!WorkerWeb::valid_token("Ab-12")&&WorkerWeb::valid_token("Ab-_12"));
     WSADATA data{};
     assert(WSAStartup(MAKEWORD(2,2),&data)==0);
@@ -94,7 +197,7 @@ static void worker_web_contract(const fs::path& root,const fs::path& fixture){
     worker_web_test_certificate(certificate,key);
     const WorkerWeb::TlsFiles files{certificate.u8string(),key.u8string()};
 
-    WorkerWeb web;
+    WorkerWeb web(ecmgui_v2::classic_asset);
     std::string error;
     const auto token=WorkerWeb::generate_token();
     assert(!web.configure("0.0.0.0",ntohs(address.sin_port),token,WorkerWeb::TlsFiles{files.certificate,files.key+".missing"},error));
@@ -149,7 +252,7 @@ static void worker_web_contract(const fs::path& root,const fs::path& fixture){
     const auto login=[&](const std::string& value){
         const auto response=request("POST","/api/session",auth(value));
         assert(response.find("204 No Content")!=response.npos);
-        const auto prefix="Set-Cookie: "+std::string(ecmgui_v2::WorkerWebSessions::cookie_name(encrypted))+"=";
+        const auto prefix="Set-Cookie: "+std::string(ecmgui::WorkerWebSessions::cookie_name(encrypted))+"=";
         const auto start=response.find(prefix);
         assert(start!=response.npos&&response.find(value)==response.npos);
         const auto end=response.find(';',start);
@@ -158,7 +261,11 @@ static void worker_web_contract(const fs::path& root,const fs::path& fixture){
         assert((response.find("; Secure",end)!=response.npos)==encrypted);
         return "Cookie: "+response.substr(start+12,end-start-12)+"\r\n";
     };
-    assert(request("GET","/","").find("200 OK")!=std::string::npos);
+    const auto home=request("GET","/","");
+    assert(home.find("200 OK")!=home.npos&&home.find("/worker.js")!=home.npos);
+    assert(request("GET","/worker.js","").find("/api/workers")!=std::string::npos);
+    assert(request("GET","/worker.css","").find("200 OK")!=std::string::npos);
+    assert(request("GET","/gui.js","").find("404 Not Found")!=std::string::npos);
     const auto lan_addresses=WorkerWeb::lan_ipv4_addresses();
     if(!lan_addresses.empty()){
         const auto loopback=address.sin_addr;
@@ -215,7 +322,28 @@ static void worker_web_contract(const fs::path& root,const fs::path& fixture){
     assert(read(config).find("web_token = \""+saved_token+"\"")!=std::string::npos);
     const std::string app_cookie=login(saved_token), app_auth=app_cookie+action;
     app.tick();
-    assert(request("GET","/api/workers",app_auth).find(R"("can_start":true)")!=std::string::npos);
+    const auto snapshot=request("GET","/api/workers",app_auth);
+    assert(snapshot.find(R"("can_start":true)")!=std::string::npos);
+    assert(snapshot.find(R"("schema":3)")!=snapshot.npos&&snapshot.find(R"("details":{)")!=snapshot.npos);
+    assert(snapshot.find(R"("alerts":[)")!=snapshot.npos);
+    assert(snapshot.find(saved_token)==snapshot.npos&&snapshot.find("worktodo.txt")==snapshot.npos);
+    const auto initial=request("GET","/api/performance","");
+    assert(initial.find("200 OK")!=initial.npos&&initial.find(R"("devices":)")!=initial.npos);
+    const auto timeout=GetTickCount64()+12000;
+    std::string performance;
+    do {
+        Sleep(100);
+        performance=request("GET","/api/performance","");
+    } while (performance.find(R"("kind":"cpu")")==performance.npos && GetTickCount64()<timeout);
+    assert(performance.find(R"("kind":"cpu")")!=performance.npos&&performance.find(R"("kind":"memory")")!=performance.npos);
+    assert(performance.find(R"("commit_limit_mib":)")!=performance.npos);
+    for(const auto* bad:{"","-1","1x","18446744073709551616","000000000000000000000"})
+        assert(request("GET",std::string("/api/performance?after=")+bad,"").find("400 Bad Request")!=std::string::npos);
+    const auto retained=request("GET","/api/performance?after=0","");
+    assert(retained.find(R"("samples":[{)")!=retained.npos&&retained.find(R"("kind":"memory")")!=retained.npos);
+    const auto after_restart=request("GET","/api/performance?after=18446744073709551615","");
+    assert(after_restart.find(R"("samples":[{)")!=after_restart.npos);
+    assert(performance.find(saved_token)==performance.npos&&performance.find("worktodo.txt")==performance.npos);
     assert(request("POST","/api/start/1",app_auth).find("202 Accepted")!=std::string::npos);
     const auto wait=[&](const auto& ready){
         const auto deadline=GetTickCount64()+12000;
@@ -541,10 +669,10 @@ static void task_watch_dispatch(const fs::path& root,const fs::path& fixture){
     std::cout<<"{\"task_watch\":true,\"queue_change\":true,\"periodic_scan\":true,\"queue_owner_respected\":true,\"safe_stop_respected\":true}\n";
 }
 static void pause_schedule_rules(){
-    ecmgui_v2::PauseSchedule schedule;
-    ecmgui_v2::PauseScheduleError error;
+    ecmgui::PauseSchedule schedule;
+    ecmgui::PauseScheduleError error;
     assert(schedule.parse({"[1,3-4], 1-5, 08:30-12:00|13:00-17:30", "2, Mon, 08:30-09:30", "#5, 7, 22:00-02:00"},error));
-    std::vector<ecmgui_v2::PauseWorker> workers{{1,true},{2,true},{3,true},{4,true},{5,false},{6,true}};
+    std::vector<ecmgui::PauseWorker> workers{{1,true},{2,true},{3,true},{4,true},{5,false},{6,true}};
     assert(schedule.paused_workers(0,509,workers).empty());
     assert((schedule.paused_workers(0,510,workers)==std::set<int>{1,2,3,4,6}));
     workers[1].active=false;
@@ -560,9 +688,9 @@ static void pause_schedule_rules(){
     assert(schedule.paused_workers(6,180,workers).size()==workers.size());
     assert(schedule.parse({"*,Tue|4,*"},error));
     assert(schedule.paused_workers(3,0,workers).size()==workers.size());
-    assert(!schedule.parse({"#2","[],*,*"},error)&&error.item==2&&error.group==ecmgui_v2::PauseScheduleError::Worker);
-    assert(!schedule.parse({"1,8,*"},error)&&error.group==ecmgui_v2::PauseScheduleError::Weekday);
-    assert(!schedule.parse({"1,1,08:00-08:00"},error)&&error.group==ecmgui_v2::PauseScheduleError::Time);
+    assert(!schedule.parse({"#2","[],*,*"},error)&&error.item==2&&error.group==ecmgui::PauseScheduleError::Worker);
+    assert(!schedule.parse({"1,8,*"},error)&&error.group==ecmgui::PauseScheduleError::Weekday);
+    assert(!schedule.parse({"1,1,08:00-08:00"},error)&&error.group==ecmgui::PauseScheduleError::Time);
     assert(schedule.parse({"foo bar, [1, 3-4], 1, 08 : 30 - 09:00"},error));
     assert(!schedule.needs_applications(0,509)&&schedule.needs_applications(0,510));
     assert(schedule.paused_workers(0,510,workers,{LR"(C:\other.exe)"}).empty());
@@ -996,7 +1124,19 @@ static void stage1_cpu_details(const fs::path& root,const fs::path& fixture) {
     const auto frame=[&]{
         ImGui::NewFrame();ImGui::SetNextWindowPos({0,0});ImGui::SetNextWindowSize(io.DisplaySize);
         ImGui::Begin("cpu-details");app.draw_page(style,fonts,0);ImGui::End();ImGui::Render();
-    }
+    };
+    const auto toggle=[&]{
+        const auto button=app.iteration_toggle_controls.at(1);
+        io.AddMousePosEvent(button.x,button.y);frame();
+        io.AddMouseButtonEvent(0,true);frame();io.AddMouseButtonEvent(0,false);frame();frame();
+    };
+    frame();frame();
+    const auto compact_height=app.worker_table_required_height;
+    toggle();
+    assert(app.expanded_iterations.count(1));
+    assert(app.worker_table_required_height>compact_height);
+    toggle();
+    assert(!app.expanded_iterations.count(1) && app.worker_table_required_height==compact_height);
     const auto& summary=app.worker_summary_texts.at(1);
     assert(summary.find(" | P/E=[4,2] SMT=[1,0]\nStage1")!=summary.npos);
     assert(summary.find("threads=")==summary.npos && summary.find("lanes=")==summary.npos);
@@ -1009,6 +1149,10 @@ static void stage1_cpu_details(const fs::path& root,const fs::path& fixture) {
     assert(!app.controller.busy());
 }
 static void stage1_details(const fs::path& root) {
+    // Earlier GUI scenarios may have activated a different language.
+    std::string stage1_language_error;
+    assert(ecmgui_v2::ui::load_languages(ecmgui::exe_dir()+"/localization/v2",
+                                         stage1_language_error,"chineseSimplified.xml"));
     {
         using namespace ecmgui_v2::ui;
         const auto cpu=ecmgui::parse_line("Stage1 execution: curve=ed param=e backend=cpu "
@@ -1038,8 +1182,20 @@ static void stage1_details(const fs::path& root) {
             assert(worker.progress.valid && worker.progress.eta_s==1);
             return worker_stage1_batch(worker);
         };
+        worker.progress=ecmgui::parse_line("stage1: [bar] 0.1%  0/512 (~178.67 s/curve)  elapsed 3.0s  ETA 91366.0s equivalent=0.63200000 batch_curves=1,2 batch_pct=3").progress;
+        const auto summary=worker_progress(worker,false);
+        assert(worker.progress.valid && worker.progress.curves_done==0 && worker.progress.equivalent_curves==.632);
+        assert(summary.label=="0 / 512  (0.1%)" && summary.speed=="178.67" && worker.progress.eta_s==91366);
+        worker.progress=ecmgui::parse_line("stage1: [bar] 50.0%  0/4 (~180.00 s/curve)  elapsed 2.0s  ETA -- equivalent=2").progress;
+        assert(worker.progress.eta_s<0 && worker_progress(worker,false).eta=="--");
         assert(sample(" batch_curves=9,10 batch_pct=25").label=="curve 9–10  25.0%");
         assert(sample(" batch_curves=2,4,5 batch_pct=90 batch_eta=3").label=="curve 2,4–5  90.0%  ETA 3 s");
+        assert(sample(" batch_curves=9,10 batch_pct=25 batch_eta=7 batch_curves=1 batch_pct=100 batch_eta=0").label==
+               "curve 1,9–10  50.0%  ETA 7 s");
+        assert(has_cpu_batches(worker) && worker.progress.cpu_batches.front().curves.front()==1);
+        assert(sample(" batch_curves=3,4 batch_pct=20 batch_curves=1,2 batch_pct=30 batch_eta=9").label==
+               "curve 1–4  25.0%");
+        assert(!sample(" batch_curves=1,2 batch_pct=30 batch_curves=2,3 batch_pct=50").visible);
         assert(sample(" batch_curves=10 batch_pct=50").label=="curve 10  50.0%");
         for(const auto* tail:{""," batch_curves=3,3 batch_pct=25"," batch_curves=0 batch_pct=10",
                 " batch_curves=11 batch_pct=80"," batch_curves=1 batch_pct=101"," batch_curves=1 batch_pct=4 batch_eta=nan"})
@@ -1083,19 +1239,7 @@ static void stage1_details(const fs::path& root) {
         changed.replace(at,std::strlen("[stage2]\ndevice=\"cpu\""),"[stage2]\ndevice=\"gpu\"");write(cfg,changed);
         assert(app.load_config(cfg.u8string()));
         assert(label(0)=="GPU 2: Alpha"&&label(2)=="CPU: Gamma"&&label(3)=="CPU: Delta");
-    };
-    const auto toggle=[&]{
-        const auto button=app.iteration_toggle_controls.at(1);
-        io.AddMousePosEvent(button.x,button.y);frame();
-        io.AddMouseButtonEvent(0,true);frame();io.AddMouseButtonEvent(0,false);frame();frame();
-    };
-    frame();frame();
-    const auto compact_height=app.worker_table_required_height;
-    toggle();
-    assert(app.expanded_iterations.count(1));
-    assert(app.worker_table_required_height>compact_height);
-    toggle();
-    assert(!app.expanded_iterations.count(1) && app.worker_table_required_height==compact_height);
+    }
     {
         std::string error;
         assert(ecmgui_v2::ui::load_languages(ecmgui::exe_dir()+"/localization/v2",error,"chineseSimplified.xml"));
@@ -1116,10 +1260,6 @@ static void stage1_details(const fs::path& root) {
         assert(ecmgui::task_display(worker.task).has_factors&&ecmgui::task_display(worker.task).curves==100);
         worker.task="ECM=1,2,5351,-1,44000000,0,\"7\"";
         assert(ecmgui::task_display(worker.task).curves==100);
-    // Earlier GUI scenarios may have activated a different language.
-    std::string stage1_language_error;
-    assert(ecmgui_v2::ui::load_languages(ecmgui::exe_dir()+"/localization/v2",
-                                         stage1_language_error,"chineseSimplified.xml"));
         worker.task="ECMSTAGE2N=\"ed.save\",\"7\"";
         assert(ecmgui::task_display(worker.task).has_factors&&ecmgui::task_display(worker.task).curves==0);
     }
@@ -1149,20 +1289,8 @@ static void stage1_details(const fs::path& root) {
     const auto ordered = ecmgui::parse_line("Stage1 execution: curve=ed param=e backend=ntt "
         "B1=44000000 ntt_bits=18451 ntt_length=768 ntt_shape=20:3x256:0 ntt_graph_bits=16 "
         "device=0 ntt_resume=1950288 iter_total=63477239 carrier_exponent=18451 target_bits=18398 "
-        worker.progress=ecmgui::parse_line("stage1: [bar] 0.1%  0/512 (~178.67 s/curve)  elapsed 3.0s  ETA 91366.0s equivalent=0.63200000 batch_curves=1,2 batch_pct=3").progress;
-        const auto summary=worker_progress(worker,false);
-        assert(worker.progress.valid && worker.progress.curves_done==0 && worker.progress.equivalent_curves==.632);
-        assert(summary.label=="0 / 512  (0.1%)" && summary.speed=="178.67" && worker.progress.eta_s==91366);
-        worker.progress=ecmgui::parse_line("stage1: [bar] 50.0%  0/4 (~180.00 s/curve)  elapsed 2.0s  ETA -- equivalent=2").progress;
-        assert(worker.progress.eta_s<0 && worker_progress(worker,false).eta=="--");
         "ntt_max_exp=20058 ntt_fused_max_exp=19290 ntt_plan_max_exp=20058 ntt_bpw=25 "
         "ntt_bpw_avg=24.024740 ntt_bpw_max=25 ntt_u=453174659756590591 ntt_q=8541696466103095297 "
-        assert(sample(" batch_curves=9,10 batch_pct=25 batch_eta=7 batch_curves=1 batch_pct=100 batch_eta=0").label==
-               "curve 1,9–10  50.0%  ETA 7 s");
-        assert(has_cpu_batches(worker) && worker.progress.cpu_batches.front().curves.front()==1);
-        assert(sample(" batch_curves=3,4 batch_pct=20 batch_curves=1,2 batch_pct=30 batch_eta=9").label==
-               "curve 1–4  25.0%");
-        assert(!sample(" batch_curves=1,2 batch_pct=30 batch_curves=2,3 batch_pct=50").visible);
         "uses=\"CRT_DUAL_STREAM=1, CRT_DUAL_STREAM_ASYNC=1\"").stage1;
     assert(ecmgui_v2::ui::stage1_log_execution(ordered,true)==
         "Stage1 执行 Edwards | CUDA/NTT | device=0 | ntt_resume=1950288 | iter_total=63477239 | 18451 bits"
@@ -1941,13 +2069,17 @@ static void primenet_schedule_widths() {
 }
 
 int main(int argc,char** argv){
-    if(argc==3&&(std::string_view(argv[1])=="--results-ui" || std::string_view(argv[1])=="--stage1-details")){
+    if(argc==3&&(std::string_view(argv[1])=="--results-ui" || std::string_view(argv[1])=="--stage1-details" ||
+                 std::string_view(argv[1])=="--worker-web")){
         const auto root=fs::absolute(fs::u8path(argv[2]));
         assert(!fs::exists(root));
         fs::create_directories(root);
         std::string error;
         assert(ecmgui_v2::ui::load_languages(ecmgui::exe_dir()+"/localization/v2",error));
-        if(std::string_view(argv[1])=="--stage1-details"){
+        if(std::string_view(argv[1])=="--worker-web"){
+            worker_web_contract(root,fs::u8path(ecmgui::exe_dir())/"ecm_gui_v2_fake_worker.exe");
+        }
+        else if(std::string_view(argv[1])=="--stage1-details"){
             stage1_details(root);
             stage1_cpu_details(root,fs::u8path(ecmgui::exe_dir())/"ecm_gui_v2_fake_worker.exe");
         }

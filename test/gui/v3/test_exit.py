@@ -1,0 +1,129 @@
+"""Windows GUI v3 close regression. Use only an isolated V2 fake worker."""
+import argparse
+import ctypes as ct
+from ctypes import wintypes as wt
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import subprocess
+import tempfile
+import time
+import urllib.request
+
+user = ct.WinDLL("user32", use_last_error=True)
+user.FindWindowExW.argtypes = [wt.HWND, wt.HWND, wt.LPCWSTR, wt.LPCWSTR]
+user.FindWindowExW.restype = wt.HWND
+user.GetWindowThreadProcessId.argtypes = [wt.HWND, ct.POINTER(wt.DWORD)]
+user.PostMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+user.GetWindowTextW.argtypes = [wt.HWND, wt.LPWSTR, ct.c_int]
+
+
+def window(pid):
+    h = None
+    while True:
+        h = user.FindWindowExW(None, h, "ECMELFv3", None)
+        if not h:
+            return None
+        owner = wt.DWORD()
+        user.GetWindowThreadProcessId(h, ct.byref(owner))
+        if owner.value == pid:
+            return h
+
+
+def run(args, name, delay, timeout, count):
+    root = Path(tempfile.mkdtemp(prefix=name+"-", dir=args.output))
+    profile = root / "profile"
+    profile.mkdir()
+    (profile / "station.json").write_text('{"close":"exit"}', encoding="utf8")
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    config = root / "ecm.toml"
+    fake = args.worker.resolve().as_posix()
+    config.write_text(f"""config_version=4
+[shared]
+worktodo_file='worktodo.txt'
+worker_count={count}
+[stage1]
+target='cpu'
+[gui]
+stage1_exe='{fake}'
+stage2_exe='{fake}'
+graceful_stop_ms={timeout}
+web_autostart=true
+web_bind='127.0.0.1'
+web_port={port}
+web_token='{secrets.token_hex(16)}'
+""" + "".join(f"""[worker.{i}]
+name='close-test-{i}'
+autostart=true
+extra_args='--scenario v2-exit-wait --stop-delay {delay if i == 1 else 150}'
+""" for i in range(1, count+1)), encoding="utf8")
+    (root / "worktodo.txt").write_text("".join(
+        f"[Worker #{i}]\nECMSTAGE1=1,2,127,-1,100,1\n" for i in range(1,count+1)), encoding="utf8")
+    startup = subprocess.STARTUPINFO()
+    startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    startup.wShowWindow = 0
+    child = subprocess.Popen([args.exe.resolve(), "--profile", profile, "--config", config, "--no-sensors"],
+                             startupinfo=startup, cwd=root,
+                             env=dict(os.environ, WEBVIEW2_USER_DATA_FOLDER=str(root / "webview")))
+    try:
+        start = time.monotonic()
+        http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        states = []
+        while time.monotonic() - start < 15:
+            assert child.poll() is None
+            h = window(child.pid)
+            if h:
+                try:
+                    with http.open(f"http://127.0.0.1:{port}/api/workers", timeout=.6) as r:
+                        states = [w["state_code"] for w in json.load(r)["workers"]]
+                    if len(states) == count and all(s == "running" for s in states):
+                        break
+                except OSError:
+                    pass
+            time.sleep(.1)
+        else:
+            raise AssertionError(("fixture startup",states))
+        time.sleep(1.3)
+        assert user.PostMessageW(h, 0x10, 0, 0)
+        start = time.monotonic()
+        captions = []
+        repeated = False
+        while child.poll() is None and time.monotonic()-start < timeout/1000+12:
+            if not repeated and time.monotonic()-start > .55:
+                assert user.PostMessageW(h, 0x10, 0, 0)
+                repeated = True
+            buf = ct.create_unicode_buffer(512)
+            user.GetWindowTextW(h,buf,len(buf))
+            if buf.value and buf.value not in captions:
+                captions.append(buf.value)
+            time.sleep(.05)
+        elapsed = time.monotonic()-start
+        result = dict(scenario=name, seconds=round(elapsed,2), exit=child.poll(), titles=captions)
+        print(json.dumps(result,ensure_ascii=False),flush=True)
+        (root / "result.json").write_text(json.dumps(result,ensure_ascii=False),encoding="utf8")
+        assert child.returncode == 0 and elapsed >= min(delay,timeout)/1000-.15
+        assert elapsed < min(delay,timeout)/1000+5
+        assert repeated
+        assert any(f"剩余 {count} 个" in title for title in captions)
+        assert any("剩余 1 个" in title for title in captions)
+        assert len({title for title in captions if "最多" in title}) >= 2
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=5)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    for field in ("exe","worker","output"):
+        parser.add_argument("--"+field, type=Path, required=True)
+    args = parser.parse_args()
+    assert args.worker.name == "ecm_gui_v2_fake_worker.exe" and args.worker.is_file()
+    args.output = args.output.resolve()
+    args.output.mkdir(parents=True,exist_ok=True)
+    run(args, "delayed", 2200, 8000, 3)
+    run(args, "timeout", 9000, 1500, 1)

@@ -639,6 +639,8 @@ ecm_eds_result eds_stage2(mpz_ptr factor, mpz_srcptr n, mpz_srcptr u, mpz_srcptr
     const auto main=Clock::now();
     PointerTables workspace;
     ActiveTables active(&workspace);
+    // Make the selected GW layout visible to the synchronous progress callback.
+    stats.gw=gwstats;
     const auto result=gw_eds_core::eds_stage2(factor,&point,&mod,execution.lo.v,execution.hi.v,
         static_cast<long>(o.d),execution.budget,o.threads,o.stop,&stats.eds,execution.fixed,o.progress,o.progress_context);
     if (result==EDS_STOP || (o.stop && o.stop())) return ECM_EDS_STOPPED;

@@ -1,0 +1,1984 @@
+// node browser.cjs <v3-exe> <evidence-root> [--service <v2-test-build> | --workflow <v2-test-build> | --desktop | --languages | --monitor [seconds] | --soak <seconds> | --desktop-soak <seconds> | --offline <web-dir>]
+// Uses an ephemeral loopback port and a fresh profile. Only --service and --workflow exercise
+// native worker control, with the explicitly named fake executable and a unique config.
+'use strict';
+const {chromium}=require('playwright');
+const {spawn}=require('node:child_process');
+const {randomBytes}=require('node:crypto');
+const {once}=require('node:events');
+const fs=require('node:fs');
+const net=require('node:net');
+const path=require('node:path');
+const {pathToFileURL}=require('node:url');
+const assert=require('node:assert/strict');
+const [exe,directory,mode='',argument]=process.argv.slice(2);
+assert(exe&&directory&&['','--service','--workflow','--desktop','--soak','--desktop-soak','--monitor','--offline','--languages'].includes(mode),'See usage at the top of browser.cjs');
+if(mode==='--soak'||mode==='--desktop-soak'){
+  assert(process.argv.length===6&&/^\d{1,5}$/.test(argument)&&Number(argument)>=30&&Number(argument)<=86400,
+    'Expected a soak duration in seconds (30 to 86400)');
+}
+const app=path.resolve(exe);
+fs.mkdirSync(directory,{recursive:true});
+const root=fs.mkdtempSync(path.join(path.resolve(directory),(mode.slice(2)||'browser')+'-'));
+console.log('Evidence',root);
+const file=name=>path.join(root,name);
+const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const spawnLocal=(exe,args,extra={})=>spawn(exe,[...args,'--profile',file('Profile')],{windowsHide:true,cwd:root,stdio:'ignore',
+  env:{...process.env,WEBVIEW2_USER_DATA_FOLDER:file('WebView2'),...extra}});
+async function stop(child){
+  if(child&&child.exitCode===null&&child.signalCode===null){
+    const exit=once(child,'exit');
+    child.kill();
+    await exit;
+  }
+}
+async function until(fn,label,ms=11000){
+  const end=Date.now()+ms;
+  while(Date.now()<end){
+    const result=await fn();
+    if(result)return result;
+    await wait(115);
+  }
+  throw Error('Timed out waiting for '+label);
+}
+async function reserve(){
+  const listener=net.createServer().listen(0,'127.0.0.1');
+  await once(listener,'listening');
+  const port=String(listener.address().port);
+  await new Promise(resolve=>listener.close(resolve));
+  return port;
+}
+const errors=[];
+function watchPage(page){
+  page.on('pageerror',e=>errors.push(e.stack));
+  page.on('crash',()=>errors.push('Renderer crashed'));
+  page.on('console',m=>{if(/Content Security Policy|violates the following/i.test(m.text()))errors.push(m.text().slice(0,200))});
+}
+async function openPage(browser,url,setup,options={}){
+  const page=await browser.newPage({viewport:{width:1920,height:1080},locale:'zh-CN',...options});
+  page.setDefaultTimeout(7000);
+  watchPage(page);
+  if(setup)await setup(page);
+  await page.goto(url);
+  await page.locator('#desktop').waitFor({state:'visible'});
+  return page;
+}
+const button=(p,k)=>p.locator('[data-action="'+k+'"]:visible').first();
+const click=(p,k)=>button(p,k).click();
+async function shot(p,name){
+  await p.evaluate(()=>document.fonts.ready.then(()=>true));
+  await p.waitForTimeout(320);
+  await p.screenshot({path:file(name+'.png')});
+}
+async function smoke(){
+  const host=spawnLocal(app,['--smoke','--no-web'],{WEBVIEW2_USER_DATA_FOLDER:file('Smoke')});
+  const [code]=await once(host,'exit');
+  assert.equal(code,0,'WebView2 could not load its embedded front end');
+}
+async function service(browser,port,url){
+  const dir=path.resolve(argument);
+  const fake=path.join(dir,'ecm_gui_v2_fake_worker.exe').replaceAll('\\','/');
+  const host=app;
+  assert(fs.existsSync(fake)&&fs.existsSync(host)&&!fake.includes("'"),'Build the service and the fake worker first');
+  // Keep an older hit outside the most recent result window.
+  const entry={exponent:29,worktype:'ECM',b1:1200,b2:1200,curves:1,timestamp:'2026-11-04 10:41:00',
+    program:{name:'ECM-ELF',version:'fixture'},checksum:{version:1,checksum:'1234ABCD'}};
+  fs.writeFileSync(file('remote-review.jsonl'),JSON.stringify({...entry,status:'F',stage:1,factors:['233']})+'\n'+
+    (JSON.stringify({...entry,status:'NF',exponent:31})+'\n').repeat(2001));
+  const token=randomBytes(16).toString('hex');
+  const name='V3-'+randomBytes(5).toString('hex');
+  fs.writeFileSync(file('ecm.toml'),`config_version=4
+[shared]
+worktodo_file='worktodo.txt'
+worker_count=2
+[stage1]
+target='cpu'
+stage1_submission_file='remote-review.jsonl'
+handoff_workers='1,2'
+[gui]
+stage1_exe='${fake}'
+stage2_exe='${fake}'
+web_autostart=true
+web_bind='127.0.0.1'
+web_port=${port}
+web_token='${token}'
+[worker.1]
+name='${name}'
+autostart=false
+extra_args='--scenario v3-cpu-work'
+[worker.2]
+name='${name}-B'
+autostart=false
+extra_args='--scenario v2-stage2-paired'
+`);
+  fs.writeFileSync(file('worktodo.txt'),'[Worker #1]\nECM2=1,2,18049,-1,44000000,0,128\n'+
+    '[Worker #2]\nECMSTAGE2=1,2,137,-1,"fixture.save",0,0,5\n');
+  const child=spawnLocal(host,['--config',file('ecm.toml'),'--no-sensors']);
+  const read=async(index=0)=>{
+    assert.equal(child.exitCode,null,'GUI service exited');
+    const snapshot=await fetch(url+'api/workers',{signal:AbortSignal.timeout(1800)}).then(r=>r.json()).catch(()=>null);
+    if(!snapshot?.workers?.length)return;
+    assert.equal(snapshot.schema,3);
+    assert.equal(snapshot.workers.length,2);
+    assert.equal(snapshot.workers[0].name,name,'Not the isolated service');
+    assert.equal(snapshot.workers[1].name,name+'-B','Not the paired fixture');
+    assert(!JSON.stringify(snapshot).includes(token));
+    return snapshot.workers[index];
+  };
+  try{
+    const w=await until(read,'isolated fixture startup',25000);
+    assert.equal(w.can_start,true);
+    const p=await openPage(browser,url);
+    await smoke();
+    assert.equal((await fetch(url+'classic')).status,404);
+    assert.equal((await fetch(url+'api/archive')).status,401);
+    assert.match(await fetch(url+'gui.js').then(r=>r.text()),/\/api\/workers/);
+    assert.match(await fetch(url+'gui.css').then(r=>r.text()),/@font-face/);
+    assert.match((await fetch(url+'saira.ttf')).headers.get('content-type'),/font\/ttf/);
+    assert.match(await fetch(url+'Saira-OFL.txt').then(r=>r.text()),/SIL OPEN FONT LICENSE/);
+    const publicSnapshot=await fetch(url+'api/workers').then(r=>r.text());
+    assert(!publicSnapshot.includes(token)&&!publicSnapshot.includes('ecm.toml')&&!publicSnapshot.includes('"local"'));
+    await click(p,'control:start:1');
+    await p.locator('#token').fill(token);
+    await p.locator('#authorize').click();
+    const row=await until(async()=>{const w=await read();return w?.details.threads&&w.details.cpu_work&&w},'structured CPU details');
+    assert.equal(row.state_code,'running');
+    await p.locator('[data-worker="1"] .state[data-life="running"]').waitFor();
+    assert(await button(p,'control:stop:1').isEnabled());
+    assert.equal(row.progress_known,true);
+    assert.equal(row.details.B1,'44000000');
+    assert.equal(row.details.B2,'0');
+    assert.equal(row.details.ibdwt_isa,'AVX-512');
+    assert.equal(row.details.naf,'12');
+    assert.equal(row.details.completed,'27');
+    assert.equal(row.details.total,'128');
+    assert.deepEqual(row.details.receivers,[1,2]);
+    assert.equal(row.details.handoff,'ecm_elf');
+    assert(Number(row.details.working_set_bytes)>0);
+    assert.deepEqual(row.batches[0].parts.map(b=>b.curves),['28–31','32–35']);
+    assert.deepEqual(row.details.cpu_work,{equivalent_curves:32,active_curves:8,active_batches:2,active_eta_s:9.2,s_per_curve:2});
+    assert.equal(row.fraction,.25);
+    assert.equal(row.batches[0].fraction,.625);
+    assert.deepEqual(row.batches[0].parts.map(b=>[b.fraction,b.eta_s]),[[.5,9.2],[.75,5]]);
+    assert(Number.isInteger(row.sample_age_ms));
+    assert(!JSON.stringify(row).includes('worktodo.txt'));
+    fs.writeFileSync(file('worker.json'),JSON.stringify(row,null,2));
+    await click(p,'inspect:1');
+    await p.locator('#inspector').getByText('AVX-512',{exact:true}).waitFor();
+    assert.deepEqual(await p.locator('#inspector .cpu-work .pair b').allInnerTexts(),['27','32','8 / 2','9.2 s','1800']);
+    await p.locator('#inspector .sub-batches summary').click();
+    assert.equal(await p.locator('#inspector .cpu-batch:visible').count(),2);
+    await p.locator('#rail [data-action="device:cpu"]').waitFor();
+    assert.equal(await p.evaluate(secret=>JSON.stringify(localStorage).includes(secret),token),false);
+    await shot(p,'service');
+    await click(p,'control:stop:1');
+    await until(async()=>{
+      const stopped=await read();
+      return stopped?.can_start===true&&stopped.can_stop===false&&stopped.state_code==='stopped';
+    },'acknowledged stop');
+    await p.locator('[data-worker="1"] .state[data-life="stopped"]').waitFor();
+    assert(await button(p,'control:start:1').isEnabled());
+    await click(p,'inspect:2');
+    await click(p,'control:start:2');
+    const pair=await until(async()=>{
+      const w=await read(1);
+      return w?.batches?.length===2&&w.batches[0].details?.phase_eta_s===12&&w;
+    },'paired worker slots');
+    assert.equal(pair.stage,'stage2');
+    assert.deepEqual(pair.batches.map(b=>b.details.sigma),['17','18']);
+    assert.deepEqual(pair.batches.map(b=>b.details.P),['24','40']);
+    assert.deepEqual(pair.batches.map(b=>b.details.D),['210','330']);
+    assert.deepEqual(pair.batches.map(b=>b.details.phase_key),['giant','baby']);
+    assert(pair.batches.every(b=>b.phases.length===11));
+    assert(!JSON.stringify(pair).includes('fixture.save'));
+    fs.writeFileSync(file('paired.json'),JSON.stringify(pair,null,2));
+    await click(p,'refresh');
+    await p.locator('#inspector .phase-list').nth(1).waitFor({state:'attached'});
+    await until(async()=>{
+      const stopped=await read(1);
+      return stopped?.done===1&&stopped.can_stop===false;
+    },'paired completion');
+    await click(p,'view:tasks');
+    await click(p,'board:queue');
+    await p.locator('#boardScope').selectOption('1');
+    await p.locator('.task-board tbody tr').first().waitFor();
+    assert.match(await p.locator('.task-board').innerText(),/M18049/);
+    await p.locator('#boardScope').selectOption('2');
+    await p.locator('.task-board tbody tr').first().waitFor();
+    assert(!/M18049|fixture.save/.test(await p.locator('.task-board').innerText()));
+    await click(p,'board:history');
+    await p.locator('#boardScope').selectOption('0');
+    await p.locator('.task-board tbody tr').first().waitFor();
+    await shot(p,'session-tasks');
+    await click(p,'zone:workflow');
+    assert(await p.locator('[data-option="shared.workflow_worker_count"]').isDisabled());
+    assert.equal(await button(p,'edit:save').count(),0);
+    assert.equal((await fetch(url+'local/settings')).status,404);
+    await click(p,'zone:archive');
+    await p.locator('.record-data').first().waitFor();
+    await click(p,'archive:view:factors');
+    await p.locator('.book-cover').click();
+    await p.locator('.book-entry').first().waitFor();
+    assert.match(await p.locator('.book-entry').first().innerText(),/233/);
+    const archive=await p.evaluate(async()=>await fetch('/api/archive').then(r=>r.json()));
+    await click(p,'archive:history');
+    const hist=p.locator('#resultHistory');
+    await hist.locator('tbody tr').first().waitFor();
+    assert.equal(await hist.locator('[name=target]').inputValue(),'M29');
+    await hist.locator('[data-action=clear]').click();
+    await p.waitForFunction(()=>document.querySelectorAll('#resultHistory tbody tr').length===80);
+    await hist.locator('.page-controls input').fill('26');
+    await hist.locator('.page-controls input').press('Tab');
+    await p.waitForFunction(()=>document.querySelectorAll('#resultHistory tbody tr').length===2);
+    assert.match(await hist.locator('tbody').innerText(),/233/);
+    assert(!((await hist.innerText()).includes('remote-review.jsonl')));
+    await hist.locator('[name=target]').fill('m31');
+    await hist.locator('[type=submit]').click();
+    await p.waitForFunction(()=>document.querySelectorAll('#resultHistory tbody tr').length===80);
+    assert.match(await hist.locator('.page-controls').innerText(),/2,001/);
+    await shot(p,'server-history');
+    const historyPost=payload=>p.evaluate(async patch=>{
+      const epoch=await fetch('/api/archive').then(r=>r.json()).then(a=>a.epoch);
+      return (await fetch('/api/tools/history',{method:'POST',headers:{'Content-Type':'application/json','X-ECM-Action':'1'},
+        body:JSON.stringify({epoch,source:'workflow',target:'',stage:0,file:0,status:'',page:0,factor:'',...patch})})).status;
+    },payload);
+    assert.equal(await historyPost({source:'imports'}),400);
+    assert.equal(await historyPost({stage:3}),400);
+    assert.equal(await historyPost({factor:'12e3'}),400);
+    assert.equal(await historyPost({epoch:'obsolete'}),409);
+    fs.appendFileSync(file('remote-review.jsonl'),JSON.stringify({...entry,status:'NF',exponent:31})+'\n');
+    await p.waitForFunction(()=>document.querySelector('#resultHistory')?.open);
+    await until(async()=>{
+      await hist.locator('[type=submit]').click();
+      await hist.locator('.page-controls input').waitFor();
+      return (await hist.locator('.page-controls').innerText()).includes('2,002');
+    },'refreshed history index',12000);
+    await p.keyboard.press('Escape');
+    assert.equal(archive.total,2002);
+    assert.equal(archive.hits,1);
+    assert.equal(archive.rows.length,2001);
+    assert(!JSON.stringify(archive).includes('remote-review.jsonl'));
+    await click(p,'logout');
+    await p.locator('#command [data-action="login"]').waitFor();
+    assert.equal(await p.locator('.book-entry').count(),0);
+    await p.close();
+    console.log('Native service + WebView2 + browser + fake worker OK');
+  }finally{await stop(child)}
+}
+function desktopFixture(port){
+  const fake=path.join(path.resolve(argument),'ecm_gui_v2_fake_worker.exe').replaceAll('\\','/');
+  assert(fs.existsSync(fake)&&!fake.includes("'"));
+  fs.writeFileSync(file('ecm.toml'),`config_version=4
+# Preserve this comment.
+[shared]
+worker_count=2
+worktodo_file='worktodo.txt'
+[stage1]
+target='cpu'
+stage1_submission_file='review.jsonl'
+[gui]
+stage1_exe='${fake}'
+stage2_exe='${fake}'
+web_autostart=false
+web_bind='127.0.0.1'
+web_port=${port}
+[worker.1]
+name='Test A'
+autostart=false
+extra_args='--scenario v2-checkpoint-stop'
+[worker.2]
+name='Test B'
+autostart=false
+`);
+  fs.writeFileSync(file('worktodo.txt'),'[Worker #1]\nECM2=1,2,18049,-1,44000000,0,128\n');
+  const record={status:'F',exponent:29,worktype:'ECM',b1:1200,b2:1200,curves:1,timestamp:'2026-11-04 10:41:00',
+    program:{name:'ECM-ELF',version:'fixture'},checksum:{version:1,checksum:'1234ABCD'},stage:1,factors:['233']};
+  fs.writeFileSync(file('review.jsonl'),JSON.stringify(record)+'\n');
+  fs.mkdirSync(file('ecm.toml.primenet-sim'));
+  fs.writeFileSync(file('ecm.toml.primenet-sim/status.json'),JSON.stringify({
+    registered:1,communication_mode:'manual',summary:{time:'2026-12-01 08:45:30'},outbox:{ready:1},
+    jobs:[{worker:2,phase:'queued',aid:'private-test-id',exponent:31}]}));
+  return ['--config',file('ecm.toml'),'--no-sensors','--no-autostart'];
+}
+async function workflowPage(p,url){
+  const act=k=>click(p,k);
+  const contents=()=>fs.readFileSync(file('ecm.toml'),'utf8');
+  const available=()=>fetch(url+'api/workers',{signal:AbortSignal.timeout(1000)}).then(r=>r.ok).catch(()=>false);
+  const persisted=()=>JSON.parse(fs.readFileSync(file('Profile/station.json'),'utf8'));
+  await p.setViewportSize({width:1680,height:1020});
+  try{
+    assert.equal(await available(),false,'Desktop must run without a listener');
+    assert.equal(await p.locator('.worker-row').count(),2);
+    assert.equal(path.resolve(persisted().last),file('ecm.toml'));
+    assert.equal(persisted().close,'busy');
+    await act('zone:tools');
+    await button(p,'kit:refresh').first().click();
+    await p.locator('.kt-queue tbody tr').first().waitFor();
+    assert.match(await p.locator('.kt-queue tbody').innerText(),/W01/);
+    await act('gen:mode:generate');
+    await p.locator('#genInput').fill('ECM2=1,2,18049,-1,110e6,0,64');
+    await act('gen:preview');
+    await p.locator('.gen-panel .tool-output').waitFor();
+    assert.match(await p.locator('.gen-panel .tool-output').innerText(),/ECMSTAGE1=/);
+    await act('gen:apply');
+    await until(()=>fs.readFileSync(file('worktodo.txt'),'utf8').includes('110e6'),'worktodo appended');
+    await act('gen:mode:inspect');
+    await act('kit:tab:net');
+    await p.locator('.kt-net tbody tr').first().waitFor();
+    assert.match(await p.locator('.kt-net tbody').innerText(),/queued/);
+    assert(!await p.locator('#sheet').innerHTML().then(text=>text.includes('private-test-id')));
+    await act('pn:setup');
+    await p.locator('#pnConfigForm').waitFor();
+    await p.keyboard.press('Escape');
+    await shot(p,'prime-local');
+    await act('kit:tab:prob');
+    await p.locator('.prob-panel .plot').first().waitFor();
+    assert.match(await p.locator('.prob-panel .kpi-row').innerText(),/%/);
+    await shot(p,'probability-local');
+    await act('kit:tab:order');
+    await act('order:profile:0');
+    await p.locator('#orderFactor').fill('13367');
+    await p.locator('#orderSigma').fill('11');
+    await act('order:start');
+    await until(async()=>await p.locator('.order-math').first().innerText().then(t=>t.includes('=')).catch(()=>false),'group order factorization',20000);
+    await shot(p,'group-order-local');
+    await act('kit:tab:gpu');
+    await p.locator('#sheet .empty').waitFor();
+    assert.equal(await button(p,'kit:apply').count(),0);
+    await act('kit:back');
+    assert.equal(await button(p,'login').count(),0);
+    await act('settings');
+    await act('closeMode:tray');
+    await until(()=>persisted().close==='tray','save close policy');
+    await act('closeMode:busy');
+    await until(()=>persisted().close==='busy','restore close policy');
+    await p.keyboard.press('Escape');
+    await p.locator('#popup').waitFor({state:'hidden'});
+    await act('zone:workflow');
+    const field=k=>p.locator('[data-option="'+k+'"]');
+    await field('gui.priority').waitFor();
+    assert.equal(await field('shared.workflow_worker_count').inputValue(),'2');
+    await shot(p,'configuration');
+    await p.locator('#scope').selectOption('1');
+    await p.waitForFunction(()=>document.querySelector('[data-option="workers.1.name"]')?.value==='Test A');
+    await field('workers.1.name').fill('独立 Worker 1');
+    await act('edit:toggle:workers.1.autostart');
+    assert.equal(await field('workers.1.autostart').getAttribute('aria-checked'),'true');
+    await act('edit:choice:workers.1.hardware/0');
+    await shot(p,'worker-config');
+    await act('edit:save');
+    await until(()=>contents().includes('独立 Worker 1'),'per-worker save');
+    assert.match(contents(),/autostart\s*=\s*true/);
+    assert.match(contents(),/hardware\s*=\s*"cpu"/);
+    assert.match(contents(),/# Preserve this comment/);
+    await button(p,'edit:group:worker').waitFor();
+    await field('workers.1.name').waitFor();
+    assert.equal(await field('workers.1.name').inputValue(),'独立 Worker 1');
+    assert.equal(await field('workers.1.autostart').getAttribute('aria-checked'),'true');
+    await p.locator('#scope').selectOption('0');
+    await act('edit:group:stage2');
+    const multiple=button(p,'edit:multi:stage2.stage2_tune_ignore/4');
+    await multiple.waitFor();
+    assert.equal(await multiple.getAttribute('aria-pressed'),'false');
+    await multiple.click();
+    assert.equal(await multiple.getAttribute('aria-pressed'),'true');
+    await act('edit:undo:stage2.stage2_tune_ignore');
+    await act('edit:group:schedule');
+    await field('gui.pause_schedule').fill('#2, Mon, 09:00-09:30');
+    await act('edit:save');
+    await until(()=>contents().includes('09:00-09:30'),'schedule saved');
+    await act('edit:group:web');
+    await field('gui.web_port').fill('70000');
+    await act('edit:save');
+    await p.locator('.editor .work-error').waitFor();
+    assert(!contents().includes('70000'));
+    await act('edit:undo:gui.web_port');
+    assert.equal(await field('gui.web_port').inputValue(),new URL(url).port);
+    await act('service:show');
+    await act('service:on');
+    await until(available,'optional web service');
+    await button(p,'service:off').waitFor();
+    await shot(p,'service-controls');
+    assert.equal((await fetch(url+'api/archive')).status,401);
+    assert(!JSON.stringify(await fetch(url+'api/workers').then(r=>r.json())).includes('ecm.toml'));
+    await act('service:off');
+    await until(async()=>!await available(),'service disabled');
+    await p.keyboard.press('Escape');
+    await act('zone:archive');
+    await p.locator('.record-data').first().waitFor();
+    assert.match(await p.locator('.record-data').first().innerText(),/233/);
+    await shot(p,'archive-table');
+    const saveFile=async(action,name)=>{
+      await act(action);
+      await p.locator('#nativePath').fill(file(name));
+      await p.locator('#fileCommit').click();
+    };
+    fs.copyFileSync(file('review.jsonl'),file('外部.jsonl'));
+    await saveFile('archive:import','外部.jsonl');
+    await p.waitForFunction(()=>document.querySelector('#archiveSource')?.textContent.includes('外部.jsonl'));
+    await p.locator('#archiveSource').selectOption('1');
+    await act('archive:history');
+    await p.locator('#resultHistory tbody tr').first().waitFor();
+    assert.match(await p.locator('#resultHistory tbody').innerText(),/233/);
+    assert.equal(await p.locator('#resultHistory [name=file]').inputValue(),'1');
+    assert.match(await p.locator('#resultHistory [name=file]').innerText(),/外部.jsonl/);
+    await shot(p,'import-history');
+    await p.keyboard.press('Escape');
+    await act('archive:all');
+    await p.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.copied=text}}}));
+    await act('archive:original');
+    await p.waitForFunction(()=>!!window.copied);
+    assert.equal(await p.evaluate(()=>window.copied),fs.readFileSync(file('外部.jsonl'),'utf8'));
+    await act('archive:source:workflow');
+    await p.waitForFunction(()=>document.querySelector('#archiveSource')?.textContent.includes('review.jsonl'));
+    await act('archive:source:imports');
+    await p.locator('.record-data').first().waitFor();
+    await act('archive:clear');await act('archive:clear:yes');
+    await p.waitForFunction(()=>document.querySelector('#archiveSource')?.textContent.includes('review.jsonl'));
+    assert(fs.existsSync(file('外部.jsonl')));
+
+    await act('archive:view:factors');
+    await p.locator('.book-cover').click();
+    await p.locator('.book-entry').first().waitFor();
+    await act('theme');
+    await shot(p,'archive-book');
+    await act('zone:workers');
+    await act('batch');
+    await p.locator('.batch-list input[value="1"]').check();
+    await p.locator('#batchStart').click();
+    await button(p,'control:stop:1').waitFor();
+    await act('inspect:1');
+    await act('console:1');
+    await p.waitForFunction(()=>document.getElementById('rawOutput')?.textContent.includes('checkpoint stop'));
+    await act('logs:hold');
+    await p.locator('#outputSearch').fill('checkpoint');
+    await act('logs:copy');
+    await p.waitForFunction(()=>window.copied?.includes('checkpoint stop'));
+    await act('logs:mode:events');
+    await act('logs:mode:tasks');
+    await act('logs:mode:info');
+    await p.waitForFunction(()=>document.getElementById('rawOutput')?.textContent.includes('QUEUE '));
+    await shot(p,'worker-inspection');
+    await p.keyboard.press('Escape');
+    await act('zone:workflow');
+    await p.waitForFunction(()=>document.querySelector('#scope')?.disabled===false);
+    await act('edit:group:general');
+    assert(await field('shared.workflow_worker_count').isDisabled());
+    await act('zone:workers');
+    await act('control:stop:1');
+    await until(()=>button(p,'control:start:1').isEnabled({timeout:500}).catch(()=>false),'native stop');
+    await act('zone:workflow');
+    await act('edit:group:general');
+    await field('gui.priority').selectOption('normal');
+    fs.appendFileSync(file('ecm.toml'),'\n# External change.\n');
+    const before=contents();
+    await act('edit:save');
+    await p.locator('.editor .work-error').waitFor();
+    assert.equal(contents(),before,'Conflicting changes must not overwrite the file');
+    await act('work:reload');await act('work:reload:yes');
+    await p.waitForFunction(()=>!document.querySelector('#popup[open]'));
+    await act('zone:workflow');
+    await saveFile('work:new','blank.toml');
+    await until(()=>path.resolve(persisted().last)===file('blank.toml'),'new workflow');
+    await p.waitForFunction(()=>document.querySelector('[data-option="shared.workflow_worker_count"]')?.value==='1');
+    const blank=fs.readFileSync(file('blank.toml'),'utf8');
+    await field('shared.workflow_worker_count').fill('3');
+    await saveFile('work:duplicate','blank.toml');
+    await p.waitForFunction(()=>!!document.querySelector('#fileForm .work-error')?.textContent);
+    await p.locator('#nativePath').fill(file('副本.toml'));
+    await p.locator('#fileCommit').click();
+    await until(()=>path.resolve(persisted().last)===file('副本.toml'),'duplicate workflow');
+    assert.equal(fs.readFileSync(file('blank.toml'),'utf8'),blank);
+    assert.match(fs.readFileSync(file('副本.toml'),'utf8'),/worker_count\s*=\s*3/);
+    assert.equal(contents(),before);
+    await act('zone:workers');
+    await p.waitForFunction(()=>document.querySelectorAll('.worker-row').length===3);
+    assert.deepEqual(errors,[]);
+    console.log('Native workflow, settings, pause rules, web switch, archive, start/stop, log and conflict checks OK');
+  }catch(e){
+    console.log('State',await p.locator('body').innerText().then(t=>t.slice(-1400)).catch(()=>''),errors);
+    await shot(p,'failure').catch(()=>{});
+    throw e;
+  }
+}
+// Connect exclusively to the temporary WebView2 profile started here. No flag
+// is added to the installed desktop host or to a running browser.
+async function desktop(port,url){
+  // The test window is hidden. Exercise foreground rendering, like the
+  // headless Edge instance, even on a host with every logical CPU busy.
+  // These flags apply only to this disposable WebView2 user data folder.
+  const browserArgs=['--remote-debugging-address=127.0.0.1','--remote-debugging-port=0',
+    '--force-device-scale-factor=1','--disable-renderer-backgrounding',
+    '--disable-backgrounding-occluded-windows','--disable-background-timer-throttling'];
+  let binary=app;
+  if(mode==='--languages'){
+    // Test a private localization directory. Never write next to the caller's executable.
+    binary=file(path.basename(app));
+    fs.copyFileSync(app,binary);
+    fs.mkdirSync(file('localization/v3'),{recursive:true});
+    for(const name of ['english.xml','chineseSimplified.xml']){
+      const rel='localization/v3/'+name;
+      fs.copyFileSync(path.join(path.dirname(app),rel),file(rel));
+    }
+    for(const name of fs.readdirSync(path.dirname(app)).filter(s=>s.endsWith('.dll')))
+      fs.copyFileSync(path.join(path.dirname(app),name),file(name));
+  }
+  const host=spawnLocal(binary,mode==='--workflow'?desktopFixture(port):['--preview',port],{
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:browserArgs.join(' ')
+  });
+  let webview;
+  try{
+    const endpoint=await until(()=>{
+      assert.equal(host.exitCode,null,'Desktop host exited');
+      const portFile=file('WebView2/EBWebView/DevToolsActivePort');
+      if(!fs.existsSync(portFile))return;
+      const [n,suffix]=fs.readFileSync(portFile,'utf8').trim().split(/\r?\n/);
+      if(/^\d{1,5}$/.test(n)&&/^\/devtools\/browser\/[a-f\d-]+$/i.test(suffix))return 'ws://127.0.0.1:'+n+suffix;
+    },'isolated WebView2 preview',16000);
+    webview=await chromium.connectOverCDP(endpoint,{timeout:8000});
+    const p=await until(()=>webview.contexts().flatMap(c=>c.pages()).find(v=>v.url()==='https://ecm-elf.invalid/'),'desktop view');
+    p.setDefaultTimeout(8500);
+    watchPage(p);
+    await p.locator('#desktop').waitFor();
+    if(mode==='--workflow')return await workflowPage(p,url);
+    if(mode==='--languages')return await languagePacks(p,url);
+    await p.setViewportSize({width:2560,height:1440});
+    assert.equal(await p.locator('.worker-row').count(),16);
+    assert.equal(await button(p,'browser').isVisible(),true);
+    assert.equal(await p.evaluate(()=>typeof window.chrome?.webview?.postMessage),'function');
+    if(mode==='--desktop-soak'){
+      await soak(p,url);
+      return;
+    }
+    await shot(p,'webview-light');
+    await click(p,'theme');
+    await click(p,'inspect:2');
+    await click(p,'pin');
+    await shot(p,'webview-stellar');
+    await click(p,'detail:2');
+    assert.equal(await p.locator('#sheet .phase-strip .current:visible').count(),2);
+    await shot(p,'webview-details');
+    await p.keyboard.press('Escape');
+    await click(p,'zone:devices');
+    assert.equal(await p.locator('.device-panel').count(),5);
+    assert.equal(await p.locator('#command .page-links b').count(),5);
+    await click(p,'settings');await click(p,'workbench:original');await p.keyboard.press('Escape');
+    const layouts=await p.evaluate(()=>{
+      const counters=[...document.querySelectorAll('#banner .counter')];
+      const saved=counters.map(el=>el.querySelector('b').textContent);
+      const measure=()=>counters.map(el=>[el.offsetLeft,el.offsetWidth]);
+      const results=['1 %','100 %','—'].map(value=>{
+        for(const el of counters.slice(0,2))el.querySelector('b').textContent=value;
+        return measure();
+      });
+      counters.forEach((el,i)=>el.querySelector('b').textContent=saved[i]);
+      return results;
+    });
+    assert.equal(layouts[0].length,4);
+    assert.deepEqual(layouts[0],layouts[1]);
+    assert.deepEqual(layouts[1],layouts[2]);
+    await click(p,'settings');await click(p,'workbench:B');await p.keyboard.press('Escape');
+    await shot(p,'webview-devices');
+    await p.keyboard.press('Escape');
+    assert(await p.locator('#inspector').isVisible());
+    await click(p,'zone:workers');
+    await settingsPanel(p);
+    await p.setViewportSize({width:1707,height:960});
+    await click(p,'zone:archive');
+    await click(p,'archive:view:factors');
+    await p.locator('.book-cover').waitFor();
+    await shot(p,'webview-atlas-cover');
+    await p.locator('.book-cover').click();
+    await p.locator('.book-cover').waitFor({state:'hidden'});
+    await click(p,'archive:turn:next');
+    assert.equal(await p.locator('.atlas-recto h3').innerText(),'M23');
+    await p.locator('.atlas-leaf').evaluate(node=>Promise.all(node.getAnimations().map(a=>a.finished)));
+    await shot(p,'webview-atlas-open');
+    await p.keyboard.press('Escape');
+    await p.locator('.atlas-shelf:not(.open)').waitFor();
+    assert.deepEqual(errors,[]);
+    console.log('Embedded WebView2 preview, inspector, charts, settings and return OK');
+  }finally{
+    if(webview)await webview.close();
+    await stop(host);
+  }
+}
+async function languagePacks(desktopPage,url){
+  const dir=file('localization/v3'),target=path.join(dir,'test.xml');
+  fs.mkdirSync(dir,{recursive:true});
+  const pack=value=>`<EcmGui><Native-Langue name="Français" code="fr"><Panel id="ui">
+    <Item id="worker.title" name="${value}" /></Panel></Native-Langue></EcmGui>`;
+  const select=(p,value)=>p.locator('#languageChoice').selectOption(value);
+  const label=(p,text)=>p.waitForFunction(text=>document.querySelector('[data-action="zone:workers"] span')?.textContent.startsWith(text),text);
+  const write=value=>fs.writeFileSync(target,pack(value));
+  const files=[['zh','chineseSimplified.xml','中文外部'],['en','english.xml','External English']];
+  const original=files.map(([,name])=>fs.readFileSync(path.join(dir,name),'utf8'));
+  function overwrite(index,value){
+    const xml=original[index].replace(/id="worker.title" name="[^"]+"/,'id="worker.title" name="'+value+'"');
+    assert.notEqual(xml,original[index]);
+    fs.writeFileSync(path.join(dir,files[index][1]),xml);
+  }
+  await click(desktopPage,'settings');
+  for(const [i,[key,,caption]] of files.entries()){
+    await select(desktopPage,key);
+    overwrite(i,caption);
+    await click(desktopPage,'locale:reload');
+    await label(desktopPage,caption);
+  }
+  write('Test partagé');
+  await click(desktopPage,'locale:reload');
+  await select(desktopPage,'host:test.xml');
+  await label(desktopPage,'Test partagé');
+  const browser=await chromium.launch({channel:'msedge',headless:true});
+  try{
+    const p=await openPage(browser,url);
+    await label(p,files[0][2]);
+    await click(p,'settings');
+    assert.equal(await p.locator('#languageChoice option').count(),3);
+    for(const [i,[key,name,caption]] of files.entries()){
+      await select(p,key);
+      await label(p,caption);
+      overwrite(i,caption+' II');
+      await click(p,'locale:reload');
+      await label(p,caption+' II');
+      fs.writeFileSync(path.join(dir,name),original[i]);
+      await click(p,'locale:reload');
+      await label(p,key==='zh'?'Worker 管理':'Workers');
+    }
+    // Partial external packs must consult the current English XML on every reload.
+    await select(p,'zh');
+    fs.writeFileSync(path.join(dir,files[0][1]),original[0].replace(/id="worker\.title" name="[^"]+"/,'id="worker.title" name=""'));
+    overwrite(1,'Fallback from XML');
+    await click(p,'locale:reload');
+    await label(p,'Fallback from XML');
+    fs.writeFileSync(path.join(dir,files[1][1]),'<EcmGui>');
+    await click(p,'locale:reload');
+    await p.locator('.language-tools small').filter({hasText:'english.xml'}).waitFor();
+    await label(p,'Fallback from XML');
+    files.forEach(([,name],i)=>fs.writeFileSync(path.join(dir,name),original[i]));
+    await click(p,'locale:reload');
+    await label(p,'Worker 管理');
+    await select(p,'host:test.xml');
+    await label(p,'Test partagé');
+    write('Révision');
+    for(const page of [p,desktopPage]){
+      await click(page,'locale:reload');
+      await label(page,'Révision');
+    }
+    await p.reload();
+    await label(p,'Révision');
+    await click(p,'settings');
+    fs.writeFileSync(target,'<EcmGui>');
+    await click(p,'locale:reload');
+    await p.locator('.language-tools small').filter({hasText:'Skipped · test.xml'}).waitFor();
+    await label(p,'Révision');
+    fs.renameSync(target,file('rejected.xml'));
+    await click(p,'locale:reload');
+    await label(p,'Workers');
+    const upload=xml=>p.locator('#languageFile').setInputFiles({name:'local.xml',mimeType:'application/xml',buffer:Buffer.from(xml)});
+    await upload(pack('Local &amp; &lt;b&gt;'));
+    await label(p,'Local & <b>');
+    assert.equal(await p.locator('[data-action="zone:workers"] span b').count(),0);
+    await upload(pack('Nouveau').replace('</Panel>','<Item id="ui.performance.0dbd034f36f4" name="Performances XML"/></Panel>'));
+    await p.waitForFunction(()=>document.querySelector('[data-action="zone:devices"] span')?.textContent.startsWith('Performances XML'));
+    await label(p,'Nouveau');
+    await upload(pack('Invalid').replace('</Panel>','<Item id="worker.title" name="duplicate"/></Panel>'));
+    await p.locator('.language-tools small').filter({hasText:'Check XML format'}).waitFor();
+    await label(p,'Nouveau');
+    await p.reload();
+    await label(p,'Nouveau');
+    await click(p,'settings');
+    const download=p.waitForEvent('download');
+    await click(p,'locale:export');
+    await (await download).saveAs(file('custom.xml'));
+    const exported=fs.readFileSync(file('custom.xml'),'utf8');
+    assert.match(exported,/id="device\.performance" name="Performances XML"/);
+    assert.doesNotMatch(exported,/id="[^"]*\.[0-9a-f]{12}"/);
+    await click(p,'locale:remove');
+    await label(p,'Workers');
+    await p.locator('#languageFile').setInputFiles(file('custom.xml'));
+    await label(p,'Nouveau');
+    await select(p,'zh');
+    await label(p,'Worker 管理');
+    await p.locator('#languageFile').setInputFiles(path.join(__dirname,'../../../src/gui/v2/localization/english.xml'));
+    await label(p,'Workers');
+    await p.locator('.language-tools small').filter({hasText:'english.xml'}).waitFor();
+    await shot(p,'languages');
+    assert.deepEqual(await fetch(url+'languages.json').then(r=>r.json()).then(rows=>rows.map(r=>r.file).sort()),['chineseSimplified.xml','english.xml']);
+    assert.deepEqual(errors,[]);
+    console.log('Language discovery, reload, fallback, import, persistence and export OK');
+  }finally{await browser.close()}
+}
+async function run(){
+  const port=await reserve();
+  const url='http://127.0.0.1:'+port+'/';
+  if(mode==='--languages'||mode==='--workflow'||mode==='--desktop'||mode==='--desktop-soak')return desktop(port,url);
+  const browser=await chromium.launch({channel:'msedge',headless:true});
+  let host;
+  try{
+    if(mode==='--service')await service(browser,port,url);
+    else if(mode==='--offline'){
+      const assets=path.resolve(argument);
+      await preview(browser,pathToFileURL(path.join(assets,'index.html')).href);
+      // Route both static files and HTTP samples inside the page. Never start a Worker.
+      await transport(browser,url,assets);
+    }
+    else{
+      const local=mode==='--monitor';
+      host=spawnLocal(app,[local?'--monitor':'--preview',port]);
+      await until(async()=>{
+        assert.equal(host.exitCode,null,'Host exited');
+        const snap=await fetch(url+'api/workers').then(r=>r.json()).catch(()=>null);
+        return snap?.[local?'monitor':'preview']===true;
+      },'loopback host');
+      if(local)await monitor(browser,url);
+      else if(mode==='--soak'){
+        const p=await openPage(browser,url,null,{viewport:{width:2560,height:1440}});
+        await soak(p,url);
+        await p.close();
+      }
+      else{
+        await preview(browser,url);
+        await transport(browser,url);
+      }
+    }
+    assert.deepEqual(errors,[]);
+  }finally{
+    if(errors.length)console.error(errors.slice(0,4));
+    await browser.close();
+    await stop(host);
+  }
+}
+
+async function settingsPanel(p){
+  const dialog=p.locator('#popup'),bar=dialog.locator('.popup-top'),box=()=>dialog.boundingBox();
+  const act=k=>click(p,k);
+  const {width,height}=p.viewportSize();
+  await act('settings');
+  const first=await box();
+  assert(Math.abs(first.x+first.width-width+8)<=1,'settings open on right');
+  const x=first.x+58,y=first.y+20;
+  await p.mouse.move(x,y);await p.mouse.down();
+  await p.mouse.move(x-300,y-36,{steps:6});await p.mouse.up();
+  const moved=await box();
+  assert.equal(moved.x,first.x-300);
+  assert.equal(moved.y,first.y-36);
+  await act('paper:stellar:gray');
+  assert.equal((await box()).x,moved.x,'theme change lost position');
+  await act('foldSettings');
+  assert((await box()).height<60);
+  await act('foldSettings');
+  assert.equal((await box()).y,moved.y);
+  await p.mouse.move(moved.x+32,moved.y+64);await p.mouse.down();
+  await p.mouse.move(15,15);await p.mouse.up();
+  assert(await dialog.isVisible(),'release outside dismissed settings');
+  const target=button(p,'zone:devices');
+  const nav=await target.boundingBox();
+  await p.mouse.click(nav.x+20,nav.y+20);
+  await dialog.waitFor({state:'hidden'});
+  assert(await p.locator('.worker-row').first().isVisible(),'outside click leaked to navigation');
+  await act('settings');
+  assert.equal((await box()).x,moved.x,'position lost reopening');
+  await act('alignSettings:left');assert.equal((await box()).x,8);
+  await bar.dblclick({position:{x:60,y:20}});
+  const centered=await box();
+  assert(Math.abs(centered.x*2+centered.width-width)<=1);
+  await act('alignSettings:right');
+  await p.setViewportSize({width:360,height:460});
+  await p.waitForFunction(()=>{
+    const r=document.querySelector('#popup').getBoundingClientRect();
+    return r.x>=0&&r.right<=innerWidth&&r.y>=0&&r.bottom<=innerHeight;
+  });
+  await p.keyboard.press('Escape');
+  await p.setViewportSize({width,height});
+  await dialog.waitFor({state:'hidden'});
+}
+
+// The four headers share the same table and persisted row settings.
+async function checkWorkerHeaders(p,setting){
+  const act=k=>click(p,k),esc=()=>p.keyboard.press('Escape');
+  const rows=()=>p.locator('.worker-row').count();
+  const header=()=>p.locator('html').getAttribute('data-header');
+  assert.equal(await header(),'B');
+  await act('workerMenu:summary');
+  await act('stateFilter:active');
+  await act('stageFilter:2');
+  await esc();
+  assert.equal(await rows(),4);
+  await act('resetFilter');
+  await p.keyboard.press('/');
+  await p.locator('#query').fill('52537');
+  await esc();
+  assert.equal(await rows(),1);
+  await act('inspect:1');
+  const expanded=await p.locator('.expanded').count();
+  for(const type of ['C','A','original','B']){
+    await setting('workbench:'+type);
+    assert.equal(await header(),type==='original'?null:type);
+    assert.equal(await rows(),1);
+    assert.equal(await p.locator('.expanded').count(),expanded);
+    assert(await p.locator('#inspector').isVisible());
+    assert.equal(await p.locator('html').getAttribute('data-worker-style'),'track');
+    const keys=await p.locator('.operations:visible').evaluate(el=>{
+      if(el.getBoundingClientRect().left-el.parentElement.getBoundingClientRect().left>80)throw Error('Controls not on left');
+      return [...el.children].map(b=>b.dataset.action);
+    });
+    assert.deepEqual(keys,['control:start:all','confirmStop','control:watch:off']);
+  }
+  await act('dismiss');await act('resetFilter');
+  assert.equal(await rows(),16);
+  await act('workerMenu:more');await act('fold');
+  assert.equal(await p.locator('.expanded').count(),0);
+  await act('expand');assert.equal(await p.locator('.expanded').count(),16);
+  await act('confirmStop');await esc();
+  assert(await button(p,'control:stop:1').isEnabled());
+  await setting('workbench:C');
+  await p.reload();await p.waitForSelector('.worker-row');
+  assert.equal(await header(),'C');
+  await setting('resetLayout');
+  assert.equal(await header(),'B');
+  await setting('workbench:original');
+  await p.reload();await p.waitForSelector('.worker-row');
+}
+async function checkWorkbench(browser,url){
+  // Opening an old profile must carry the existing header and data font into other pages.
+  const p=await openPage(browser,url,p=>p.addInitScript(()=>{
+    if(!localStorage.getItem('ecm.v3.settings'))localStorage.setItem('ecm.v3.settings',
+      JSON.stringify({workerHeader:'B',infoFont:'consolas',nav:'right'}));
+  }),{viewport:{width:1707,height:960},deviceScaleFactor:1.5,reducedMotion:'reduce'});
+  const act=k=>click(p,k);
+  const setting=async key=>{
+    await act('settings');
+    await p.locator('#popup [data-action="'+key+'"]').click();
+    await p.keyboard.press('Escape');
+  };
+  const font=selector=>p.locator(selector).first().evaluate(el=>getComputedStyle(el).fontFamily);
+  const check=async zone=>{
+    await act('zone:'+zone);
+    assert.equal(await p.locator('html').getAttribute('data-header'),'B');
+    assert.equal(await p.locator('#primary').evaluate(el=>el.offsetWidth),51);
+    assert(await p.locator('#sheet').evaluate(el=>el.getBoundingClientRect().top<=84),zone+' top');
+    assert(await p.locator('#tools').isVisible());
+    assert.equal(await p.locator('#command .page-links').isVisible(),true);
+    assert.doesNotMatch(await font('#command .view-tab'),/Consolas/);
+  };
+  await check('devices');
+  assert.match(await font('.metric b'),/Consolas/);
+  const meters=p.locator('#command .page-links b');
+  assert.equal(await meters.count(),5);
+  assert(await meters.evaluateAll(nodes=>nodes.every(el=>{
+    const width=el.offsetWidth,old=el.textContent;
+    const ok=['9 %','100 %','—'].every(text=>{el.textContent=text;return el.offsetWidth===width});
+    el.textContent=old;return ok;
+  })),'device readings changed width');
+  await act('device:cpu');assert.equal(await p.locator('.device-panel').count(),1);
+  await act('device:all');
+  await check('archive');
+  assert.match(await font('.record-data'),/Consolas/);
+  await p.keyboard.press('/');assert(await p.locator('#archiveQuery').evaluate(el=>el===document.activeElement));
+  await p.locator('#archiveQuery').fill('M83');
+  await setting('workbench:C');
+  assert.equal(await p.locator('#archiveQuery').inputValue(),'M83');
+  await setting('workbench:A');
+  assert(await p.locator('#views .page-links').isVisible());
+  await act('archive:view:factors');await p.locator('.book-cover').waitFor();
+  await setting('workbench:B');
+  await check('workflow');
+  await p.locator('#reference').waitFor();
+  const width=async()=>p.locator('#reference').evaluate(el=>el.offsetWidth);
+  const old=await width();
+  await p.locator('[data-resize=referenceWidth]').press('ArrowRight');
+  assert.equal(await width(),old+12);
+  await act('reference');assert(await p.locator('#reference').isHidden());
+  await act('reference');assert.equal(await width(),old+12);
+  await check('tools');
+  assert.equal(await p.locator('#command .page-links button').count(),7);
+  await p.setViewportSize({width:390,height:844});
+  await p.locator('#pagePicker').selectOption('kit:tab:ui');
+  await p.locator('#kitQuery').waitFor();
+  await p.locator('#pagePicker').selectOption('kit:tab:reports');
+  await p.locator('#tools [data-action="kit:paste"]').waitFor();
+  assert(await p.locator('#command').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await p.close();
+}
+async function preview(browser,url){
+  await checkWorkbench(browser,url);
+  const p=await openPage(browser,url,null,{viewport:{width:2560,height:1440}});
+  const act=k=>click(p,k);
+  const attr=(selector,key)=>p.locator(selector).getAttribute(key);
+  const check=async(selector,key,value)=>assert.equal(await attr(selector,key),value,selector+' '+key);
+  const esc=()=>p.keyboard.press('Escape');
+  const pick=()=>p.locator('#workerPick:visible').inputValue();
+  async function setting(k){
+    await act('settings');
+    await p.locator('#popup [data-action="'+k+'"]').click();
+    await esc();
+    await p.locator('#popup').waitFor({state:'hidden'});
+  }
+  const resize=async(key,dx,dy)=>{
+    const el=p.locator('[data-resize="'+key+'"]:visible');
+    const bounds=await el.boundingBox();
+    const x=bounds.x+bounds.width/2, y=bounds.y+bounds.height/2;
+    const before=Number(await el.getAttribute('aria-valuenow'));
+    await p.mouse.move(x,y);
+    await p.mouse.down();
+    await p.mouse.move(x+dx,y+dy,{steps:4});
+    await p.mouse.up();
+    const after=Number(await el.getAttribute('aria-valuenow'));
+    assert.equal(after,before-dx-dy,'resizer '+key);
+  };
+  assert.equal(await p.locator('.worker-row').count(),16);
+  assert.equal(await p.locator('.sensor').count(),5);
+  assert(await button(p,'zone:archive').isEnabled());
+  assert(await button(p,'zone:workflow').isEnabled());
+  assert.equal(await p.locator('.expanded').count(),3);
+  assert(await p.evaluate(()=>document.fonts.check('700 16px Saira')));
+  await check('html','data-worker-style','track');
+  const workerLife=id=>p.locator('[data-worker="'+id+'"] .worker-row .life');
+  for(const [id,code] of [[1,'running'],[7,'error'],[11,'stopped'],[12,'starting'],[13,'paused'],[14,'restarting'],[15,'stopping'],[16,'empty']]){
+    assert.equal(await workerLife(id).getAttribute('data-life'),code);
+  }
+  assert(await button(p,'control:stop:15').isDisabled());
+  await checkWorkerHeaders(p,setting);
+  await act('fleet:paused');
+  assert.equal(await p.locator('.worker-row').count(),1);
+  await workerLife(13).click();
+  await p.locator('.life-info').waitFor();
+  await esc();
+  await p.locator('#lifeFilter').selectOption('changing');
+  assert.equal(await p.locator('.worker-row').count(),3);
+  await act('filter:all');
+  await act('locate:1');
+  await p.setViewportSize({width:1707,height:960});
+  await settingsPanel(p);
+  await setting('titleFont:system');
+  await setting('infoFont:consolas');
+  await check('html','data-title-font','system');
+  await check('html','data-info-font','consolas');
+  const family=selector=>p.locator(selector).first().evaluate(el=>getComputedStyle(el).fontFamily);
+  assert.match(await family('.worker-row .iterations'),/Consolas/);
+  assert.doesNotMatch(await family('.sheet-title h1'),/Consolas/);
+  assert.equal(await p.evaluate(()=>JSON.parse(localStorage.getItem('ecm.v3.settings')).infoFont),'consolas');
+  await setting('infoFont:cascadia');
+  assert.match(await family('.expanded .pair b'),/Cascadia Mono/);
+  await setting('titleFont:saira');
+  await setting('infoFont:system');
+  await setting('paper:stellar:gray');
+  await check('html','data-paper','gray');
+  for(const style of ['classic','badge','console','track']){
+    await setting('workerStyle:'+style);
+    await check('html','data-worker-style',style);
+    const row=p.locator('[data-worker="1"] .worker-row');
+    assert.equal((await row.locator('.actions button').count()),style==='classic'?2:1);
+    assert.equal((await row.locator('.state').boundingBox()).x<(await row.locator('.engine').boundingBox()).x,style==='console');
+    if(style!=='classic')assert.equal(await row.locator('.control').innerText(),'停止');
+    await shot(p,'gray-'+style);
+  }
+  await act('theme');await act('theme');await check('html','data-paper','gray');
+  await act('help');
+  assert.equal(await p.locator('.guide-body .state.life').count(),9);
+  assert.deepEqual(await p.locator('.guide-body h3').allTextContents(),['快捷键','鼠标操作','状态图例','界面标记']);
+  assert(await p.locator('.guide-body kbd').count()>=9);
+  await shot(p,'worker-guide');await esc();
+  await act('settings');await shot(p,'worker-settings');await act('resetColor');await esc();
+  await act('theme');
+  await p.setViewportSize({width:2560,height:1440});
+  await p.evaluate(()=>{window.artNode=document.querySelector('.visual svg')});
+  await shot(p,'01-light');
+  const artPosition=()=>p.locator('#banner .diagram').evaluate(el=>{const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height]});
+  const anchor=await artPosition();
+  await act('view:tasks');
+  await p.locator('.task-board tbody tr').first().waitFor();
+  assert.deepEqual(await artPosition(),anchor);
+  await act('board:queue');
+  await p.locator('#boardScope').selectOption('2');
+  assert.equal(await p.locator('.task-board tbody tr').count(),9);
+  await p.locator('#boardSearch').fill('44M');
+  assert.equal(await p.locator('.task-board tbody tr').count(),9);
+  await p.locator('#boardSearch').fill('');
+  await act('board:history');await act('board:logs');
+  await act('board:active');
+  await p.locator('#boardScope').selectOption('0');
+  await act('zone:workflow');
+  const countField=p.locator('[data-option="shared.workflow_worker_count"]');
+  await countField.waitFor();
+  assert.deepEqual(await artPosition(),anchor);
+  await countField.fill('12');
+  await act('edit:modified');
+  assert.equal(await p.locator('.field-row').count(),1);
+  await act('edit:undo:shared.workflow_worker_count');
+  await act('edit:modified');
+  assert.equal(await countField.inputValue(),'16');
+  await act('zone:workers');await act('view:overview');
+  assert.equal(await p.locator('.row-header>*').count(),11);
+  for(const n of [1,2,5]){
+    const row=p.locator('[data-worker="'+n+'"] .worker-row');
+    assert.equal((await row.locator('.row-id').textContent()).trim(),String(n));
+    assert(await row.evaluate(el=>el.children[1].matches('.actions')&&
+      el.children[1].getBoundingClientRect().right<=el.querySelector('.engine').getBoundingClientRect().left));
+    const block=p.locator('[data-worker="'+n+'"] .expanded');
+    const lines=await block.evaluate(el=>['.first-line','.runtime-fields','.run-lanes'].map(key=>{
+      const r=el.querySelector(key).getBoundingClientRect();
+      return {top:r.top,bottom:r.bottom,left:r.left,width:r.width};
+    }));
+    assert(lines[0].bottom<=lines[1].top+.5&&lines[1].bottom<=lines[2].top+.5,'Separate progress line on worker '+n);
+    assert.equal(lines[2].left,lines[0].left);
+    assert.equal(lines[2].width,lines[0].width);
+  }
+  const labels=n=>p.locator('[data-worker="'+n+'"] .expanded .primary-fields .pair>span').allTextContents();
+  assert.deepEqual(await labels(1),['','请求','曲线','σ','B1','B2','S2 →']);
+  assert.deepEqual(await labels(2),['曲线','param','B1','B2']);
+  const runLabels=n=>p.locator('[data-worker="'+n+'"] .expanded .runtime-fields>.pair>span').allTextContents();
+  assert.deepEqual(await runLabels(1),['','length','位宽','NAF','内存','显存/曲线']);
+  assert.deepEqual(await runLabels(2),['','length','D','P','显存']);
+  for(const n of [1,2]){
+    const block=p.locator('[data-worker="'+n+'"] .expanded');
+    assert.equal(await block.locator('.elapsed').count(),1);
+    assert.equal(await block.locator('.first-line:first-child > .elapsed span').innerText(),'总用时');
+    await checkFirstClock(block);
+    assert.equal(await block.locator('.bound-b2 b').innerText(),'=500*B1=1,300,000,000');
+  }
+  assert.match(await p.locator('[data-worker="1"] .runtime-fields').innerText(),/CUDA\/NTT[\s\S]*768, 20:3x256:0[\s\S]*18,307 bit/);
+  assert.match(await p.locator('[data-worker="2"] .primary-fields').innerText(),/Montgomery[\s\S]*param\s*0/);
+  const fft=p.locator('[data-worker="5"] .transform');
+  assert.equal(await fft.locator('span').innerText(),'FFT length');
+  assert.equal(await fft.locator('b').innerText(),'4K, 64x64:1');
+  assert.match(await fft.getAttribute('title'),/AVX-512 FFT length 4K, Pass1=64, Pass2=64, clm=1/);
+  assert.equal(await p.locator('[data-worker="5"] .mem span').innerText(),'内存');
+  assert.match(await p.locator('[data-worker="2"] .mem').getAttribute('title'),/OpenCL/);
+  assert.equal(await p.locator('[data-worker="2"] .transform b').innerText(),'4K');
+  assert.equal(await p.locator('[data-worker="5"] .algorithm b').innerText(),'AVX-512/GWPoly');
+  await act('expandOne:9');
+  assert.equal(await p.locator('[data-worker="9"] .algorithm b').innerText(),'FMA3/GWEDS');
+  assert.match(await p.locator('[data-worker="9"] .transform').innerText(),/4K, ZP/);
+  assert.equal(await p.locator('[data-worker="9"] .poly-isa b').innerText(),'AVX-512');
+  assert(!(await runLabels(9)).includes('P'));
+  await act('expandOne:10');
+  assert.match(await p.locator('[data-worker="10"] .transform').innerText(),/640, 5x128/);
+  await act('fold');
+  const pickTask=n=>p.locator('[data-worker="'+n+'"] .task-label').click();
+  await pickTask(1);
+  await p.locator('#inspector').waitFor();
+  await pickTask(2);
+  await p.locator('#inspector [data-key="details-2"]').waitFor();
+  assert.deepEqual(await p.locator('#inspector .detail-params .primary-fields .pair>span').allTextContents(),['曲线','param','B1','B2']);
+  assert.deepEqual((await p.locator('#inspector .detail-params .runtime-fields .pair>span').allTextContents()).slice(0,4),['','length','D','P']);
+  assert.deepEqual(await p.locator('#inspector .detail-batch .sigma b').allTextContents(),['584496775354915','68517420308816']);
+  await p.setViewportSize({width:1536,height:640});
+  const scroll=p.locator('#inspector .drawer-scroll');
+  await scroll.evaluate(el=>el.scrollTop=el.scrollHeight);
+  const events=p.locator('#inspector .detail-journal');
+  await events.locator('h3').hover();
+  const beforeWheel=await scroll.evaluate(el=>el.scrollTop);
+  assert(beforeWheel>0);
+  await p.mouse.wheel(0,-165);
+  await p.waitForFunction(y=>document.querySelector('#inspector .drawer-scroll').scrollTop<y,beforeWheel);
+  await pickTask(2);
+  await p.locator('#inspector').waitFor({state:'hidden'});
+  await p.setViewportSize({width:2560,height:1440});
+  await p.locator('[data-worker="2"] .engine').click();
+  await p.locator('[data-worker="2"] .expanded').waitFor();
+  assert.match(await p.locator('[data-worker="2"] .expanded').innerText(),/B2[\s\S]*1,300,000,000[\s\S]*σ 584496775354915[\s\S]*σ 68517420308816/);
+  await p.locator('[data-worker="2"] .engine').click();
+  assert.equal(await p.locator('.expanded').count(),0);
+  await act('expand');
+  assert.equal(await p.locator('.expanded').count(),16);
+  assert((await runLabels(8)).includes('PRAC'));
+  assert.match(await p.locator('[data-worker="3"] .runtime-fields').innerText(),/CUDA\/CGBN <5632,16>[\s\S]*5,581 bit/);
+  await act('filter:s2');
+  assert.equal(await p.locator('.expanded').count(),8);
+  await act('fold');
+  await act('filter:all');
+  assert.equal(await p.locator('.expanded').count(),8);
+  await act('fold');
+  await p.locator('#query').fill('18446744073709551614');
+  await p.waitForTimeout(1170);
+  assert(await p.evaluate(()=>window.artNode&&window.artNode===document.querySelector('.visual svg')),'poll replaced animated art');
+  assert.equal(await p.locator('.worker-row').count(),2);
+  assert(await p.locator('#query').evaluate(el=>el===document.activeElement&&el.selectionStart===el.value.length));
+  await p.locator('#query').fill('nothing-here');
+  await act('resetFilter');
+  await act('sort:id');
+  assert.equal(await p.locator('.worker-block').first().getAttribute('data-worker'),'16');
+  await act('sort:id');
+  await act('expandOne:10');
+  assert.equal(await p.locator('[data-worker="10"] .cpu-work').count(),0);
+  assert.match(await p.locator('[data-worker="10"] .runtime-fields').innerText(),/AVX-512\/IBDWT[\s\S]*640, 5x128[\s\S]*17,520 bit/);
+  await p.locator('[data-worker="10"] .sub-batches summary').click();
+  assert.equal(await p.locator('[data-worker="10"] .cpu-batch:visible').count(),2);
+  await act('inspect:10');
+  const cpuWork=p.locator('#inspector .cpu-work');
+  const fields=await cpuWork.locator('.pair b').allInnerTexts();
+  assert.equal(fields.length,5);
+  assert(Number(fields[1])>Number(fields[0])&&Number(fields[1])<=Number(fields[0])+4);
+  assert.equal(fields[2],'4 / 2');
+  assert.match(fields[3],/ s$/);
+  await p.locator('#inspector .sub-batches summary').click();
+  assert.equal(await p.locator('#inspector .cpu-batch:visible').count(),2);
+  await act('detail:10');
+  await p.locator('#sheet .cpu-work').waitFor();
+  await p.locator('#sheet .sub-batches summary').click();
+  await shot(p,'01b-cpu-work');
+  await esc();await esc();
+  await act('expandOne:10');
+  await act('expandOne:2');
+  await act('inspect:2');
+  await check('#columns','data-rail','mini');
+  await check('#columns','data-drawer','side');
+  const phases=p.locator('#inspector .phase-list');
+  assert.equal(await phases.count(),2);
+  assert.equal(await p.locator('#inspector .batch .meter line').count(),20);
+  await phases.first().locator('summary').click();
+  assert.equal(await phases.first().locator('.phase-line').count(),11);
+  assert.equal(await phases.first().locator('.phase-line.current').count(),1);
+  await p.waitForTimeout(1100);
+  assert(await phases.first().evaluate(el=>el.open),'Polling closed the phase list');
+  await p.locator('[data-worker="3"] .task-label').click();
+  assert.equal(await pick(),'3');
+  await p.locator('#workerPick').selectOption('4');
+  await act('move:1');
+  assert.equal(await pick(),'5');
+  await act('theme');
+  await check('html','data-theme','stellar');
+  await act('pin');
+  await check('#columns','data-rail','wide');
+  await resize('railWidth',-40,0);
+  await resize('detailWidth',-36,0);
+  await resize('dockHeight',0,-25);
+  await shot(p,'02-stellar-pin');
+  await act('detail:5');
+  assert.equal(await p.locator('#workerPick').count(),1);
+  await check('html','data-view','detail');
+  await shot(p,'03-detail');
+  const spread=await p.locator('#sheet .bins').evaluate(el=>({
+    count:Number(el.getAttribute('aria-label').split(/\s+/).at(-1)),
+    total:[...el.children].reduce((sum,b)=>sum+Number(b.dataset.count),0),
+    latest:el.querySelectorAll('.latest').length
+  }));
+  assert(spread.count>=2&&spread.total===spread.count&&spread.latest===1,'incorrect sample distribution');
+  await act('journal');
+  assert(await p.locator('#sheet').isHidden());
+  await esc();
+  await check('html','data-view','detail');
+  assert.equal(await pick(),'5');
+  await esc();
+  assert.equal(await pick(),'5');
+  await act('zone:devices');
+  await check('html','data-view','devices');
+  assert.equal(await p.locator('.device-panel').count(),5);
+  assert.equal(await p.locator('.cpu .cores button .spark:visible').count(),32);
+  assert((await p.locator('.cpu .cores .spark path').first().getAttribute('d')).includes('L'));
+  await shot(p,'04-performance');
+  const scaleY=()=>p.locator('.device-panel.cpu .y-labels').first().innerText();
+  const fixed=await scaleY();
+  await act('autoscale');
+  assert.notEqual(await scaleY(),fixed,'Automatic sensor scaling had no effect');
+  await act('autoscale');
+  await act('logical:0,7');
+  assert.equal(await p.locator('.cpu .trace').count(),2);
+  await shot(p,'05-processor');
+  await esc();
+  assert.equal(await p.locator('.cpu .trace').count(),1);
+  await esc();
+  await act('device:gpu0');
+  assert.equal(await p.locator('.device-panel').count(),1);
+  await shot(p,'06-gpu');
+  await act('device:gpu0');
+  assert.equal(await p.locator('.device-panel').count(),5);
+  await act('device:ram');
+  assert.equal(await p.locator('.memory .plot').count(),4);
+  await act('device:npu0');
+  assert.equal(await p.locator('.npu .plot').count(),3);
+  await esc();await esc();
+  assert.equal(await pick(),'5');
+  await setting('layout:float');
+  await check('#columns','data-drawer','float');
+  await check('#columns','data-rail','wide');
+  await p.locator('[data-worker="4"] .task-label').click();
+  assert.equal(await pick(),'4');
+  await setting('layout:cover');
+  await check('#columns','data-rail','hidden');
+  await setting('layout:compact');
+  await check('#columns','data-rail','mini');
+  await act('dismiss');
+  await check('#columns','data-rail','wide');
+  await act('view:matrix');
+  await act('samples:180');
+  await act('autoscale');
+  await shot(p,'07-matrix');
+  assert.equal(await p.locator('.chart-cell').count(),16);
+  assert.equal(await p.locator('.matrix .plot-empty').count(),1);
+  const plot=p.locator('.matrix .graph').first();
+  await plot.hover();
+  await p.locator('#readout').waitFor();
+  assert(await p.locator('.matrix .tracking').count()>10);
+  await plot.click();
+  const locked=await p.locator('#readout').innerText();
+  await p.mouse.move(15,40);
+  await p.waitForTimeout(2250);
+  assert.match(locked,/◆/);
+  assert.equal(await p.locator('#readout').innerText(),locked);
+  await esc();
+  assert(await p.locator('#readout').isHidden());
+  await act('view:detail');await esc();
+  await check('html','data-view','matrix');
+  await act('view:overview');
+  await act('logMax');
+  await p.locator('#logKind').selectOption('task');
+  assert(await p.locator('#sheet').isHidden());
+  await p.locator('#logKind').selectOption('all');
+  await p.locator('#journal .log-line:not(:disabled)').first().click();
+  await p.locator('#inspector').waitFor();
+  await esc();
+  assert(await p.locator('#sheet').isHidden(),'leaving an event did not restore the maximized journal');
+  await esc();
+  await p.locator('#logKind').selectOption('all');
+  await act('inbox');await act('readAll');await esc();
+  await act('settings');await act('demoHit');
+  await p.locator('.hit-badge').waitFor();
+  await shot(p,'07b-hit');
+  await act('inbox');
+  assert.equal(await p.locator('.mail-item:not(.seen)').count(),1);
+  await shot(p,'08-inbox');
+  await p.locator('.mail-item').first().click();
+  await check('html','data-view','detail');
+  await esc();
+  await act('pause');
+  assert(await button(p,'control:stop:1').isDisabled());
+  await act('settings');
+  await p.waitForFunction(()=>getComputedStyle(document.getElementById('popup')).opacity==='1');
+  await p.locator('input[data-ink="0"]').evaluate(el=>{
+    el.value='#0b1724';
+    el.dispatchEvent(new Event('input',{bubbles:true}));
+  });
+  const ink=()=>p.locator('#command .seg [aria-pressed="true"]').first().evaluate(el=>getComputedStyle(el).color);
+  await until(async()=>await ink()==='rgb(255, 255, 255)','custom dark accent foreground');
+  await act('resetColor');
+  await until(async()=>await ink()==='rgb(35, 22, 50)','restored stellar foreground');
+  await esc();
+  await act('pause');
+  await act('control:stop:1');
+  assert(await button(p,'control:start:1').isEnabled());
+  await act('control:start:1');
+  await act('confirmStop');await esc();
+  assert(await button(p,'control:stop:1').isEnabled());
+  await act('confirmStop');await act('stopAll');
+  assert(await button(p,'control:start:1').isEnabled());
+  await act('control:start:all');
+  await setting('nav:right');await check('html','data-nav','right');
+  await setting('nav:top');await check('html','data-nav','top');
+  await setting('motion:duty');
+  assert.equal(await p.locator('.diagram').evaluate(el=>el.getAnimations({subtree:true}).length),0);
+  await setting('density:tight');
+  await p.locator('#count').selectOption('64');
+  await act('fold');
+  await shot(p,'09-dense');
+  await act('expand');
+  assert.equal(await p.locator('.expanded').count(),64);
+  await p.locator('#sheet').evaluate(el=>{el.scrollTop=908});
+  const top=()=>p.locator('#sheet').evaluate(el=>el.scrollTop);
+  const before=await top();
+  await p.waitForTimeout(1400);
+  assert(Math.abs(await top()-before)<5,'refresh moved the table scroll position');
+  await act('view:detail');await esc();
+  assert(Math.abs(await top()-before)<5,'detail lost the table position');
+  await act('zone:devices');await esc();
+  assert(Math.abs(await top()-before)<5,'devices lost the table position');
+  await p.reload();
+  await p.waitForSelector('.worker-row');
+  await check('html','data-nav','top');
+  await check('html','data-motion','duty');
+  await check('html','data-density','tight');
+  await check('html','data-theme','stellar');
+  await act('inbox');
+  assert.match(await p.locator('.mail-entries').innerText(),/发现因子/);
+  await esc();
+  await p.locator('#count').selectOption('1');
+  await shot(p,'10-one');
+  await act('inbox');
+  const absent=p.locator('.mail-item').filter({hasNotText:'W01'}).first();
+  await absent.click();
+  await p.locator('#inboxContent [role=status]').waitFor();
+  assert.equal(await p.locator('#inspector').isVisible(),false);
+  await esc();
+  await p.setViewportSize({width:1707,height:960});
+  await act('zone:archive');
+  await p.locator('.record-data').first().waitFor();
+  await p.locator('#archiveQuery').fill('44M');
+  assert.equal(await p.locator('.record-data').count(),28);
+  assert.equal(await p.locator('.col-B1').first().innerText(),'44M');
+  await act('archive:digits');
+  assert.equal(await p.locator('.col-B1').first().innerText(),'44,000,000');
+  await act('archive:digits');
+  await p.locator('#archiveQuery').fill('');
+  const fits=()=>p.locator('#sheet').evaluate(el=>el.scrollWidth<=el.clientWidth+1);
+  assert(await fits());
+  await shot(p,'archive-ledger');
+  await act('archive:history');
+  const hist=p.locator('#resultHistory');
+  assert.equal(await hist.locator('tbody tr').count(),28);
+  await hist.locator('[name=stage]').selectOption('1');
+  await hist.locator('[name=factor]').fill('89');
+  await hist.locator('[type=submit]').click();
+  assert.equal(await hist.locator('tbody tr').count(),1);
+  assert.match(await hist.locator('tbody').innerText(),/M11/);
+  await hist.locator('[data-action=clear]').click();
+  assert.equal(await hist.locator('tbody tr').count(),28);
+  await shot(p,'full-history');
+  await esc();
+  await hist.waitFor({state:'detached'});
+  await p.setViewportSize({width:390,height:844});
+  assert(await fits());
+  await p.setViewportSize({width:1707,height:960});
+  await act('archive:view:factors');
+  const cover=p.locator('.book-cover');
+  const currentLeaf=()=>p.locator('.atlas-recto h3').innerText();
+  await p.locator('.atlas-wheel').waitFor({state:'attached'});
+  await shot(p,'atlas-cover');
+  await cover.click();
+  await cover.waitFor({state:'hidden'});
+  assert.equal(await currentLeaf(),'M11');
+  assert(await button(p,'archive:turn:prev').isDisabled());
+  await shot(p,'archive-index');
+  await act('archive:turn:next');
+  assert.equal(await currentLeaf(),'M23');
+  await p.keyboard.press('ArrowLeft');
+  assert.equal(await currentLeaf(),'M11');
+  await p.locator('#factorQuery').fill('missing');
+  await p.keyboard.press('ArrowRight');
+  assert(await p.locator('.atlas-blank').isVisible());
+  await act('archive:findAll');
+  await p.locator('.book-tabs button[title="M83"]').click();
+  assert(await button(p,'archive:turn:next').isDisabled());
+  await p.setViewportSize({width:390,height:844});
+  await p.waitForFunction(()=>{
+    const tab=document.querySelector('.book-tabs [aria-pressed=true]'),bar=tab.parentElement;
+    const r=tab.getBoundingClientRect(),b=bar.getBoundingClientRect();
+    return tab.offsetWidth&&r.left>=b.left-1&&r.right<=b.right+1&&b.bottom<=document.querySelector('.atlas-recto').getBoundingClientRect().top+1;
+  });
+  assert(await fits());
+  await shot(p,'atlas-mobile');
+  await p.emulateMedia({reducedMotion:'reduce'});
+  await p.setViewportSize({width:1707,height:960});
+  await esc();
+  await cover.waitFor();
+  assert.equal(await p.locator('.atlas-shelf').evaluate(el=>el.getAnimations({subtree:true}).length),0);
+  await cover.click();
+  assert.equal(await currentLeaf(),'M83');
+  await p.emulateMedia({reducedMotion:'no-preference'});
+  await p.locator('#factorQuery').fill('M11');
+  assert.equal(await p.locator('.book-entry strong').count(),2);
+  await p.locator('.book-entry').first().click();
+  assert.deepEqual(await p.locator('.exact-factors code').allTextContents(),['23','89']);
+  await esc();
+  await p.locator('#factorQuery').fill('57912614113275649087721');
+  await p.locator('.book-entry').first().click();
+  assert.equal(await p.locator('.exact-factors code').innerText(),'57912614113275649087721');
+  await shot(p,'archive-detail');
+  await esc();
+  await act('archive:related');
+  assert.deepEqual(await p.locator('.col-target').allTextContents(),['M83']);
+  await esc();
+  await p.locator('.book-open').waitFor();
+  assert.equal(await p.locator('#factorQuery').inputValue(),'57912614113275649087721');
+  await p.locator('#factorQuery').fill('');
+  await p.locator('.book-tabs button[title="M11"]').click();
+  assert.equal(await p.locator('.book-entry strong').count(),2);
+  await act('zone:tools');
+  await act('kit:paste');
+  await p.locator('#kitPaste').fill('[Worker #1]\nSample=1\nSample=1\nSample=B1=44000000 B2=248334425531\nECM2=1,2,18049,-1,44000000,0,128\n[Worker #2]\nSample=1');
+  await act('kit:parse');
+  assert.equal(await p.locator('.kt-queue .kt-warn').count(),1);
+  assert.match(await p.locator('.kt-queue').innerText(),/B1=44M B2=248,334,425,531/);
+  await p.locator('#kitQuery').fill('M18049');
+  assert.equal(await p.locator('.kt-queue tbody tr').count(),1);
+  assert.match(await p.locator('.kt-queue tbody').innerText(),/M18049.*44M.*128/);
+  await p.locator('.kt-queue tbody button').first().click();
+  assert.match(await p.locator('.kit-record').innerText(),/ECM2=1,2,18049,-1,44000000,0,128/);
+  await act('archive:lookup:M18049');
+  assert.equal(await hist.locator('[name=target]').inputValue(),'M18049');
+  await esc();
+  await hist.waitFor({state:'detached'});
+  assert(await p.locator('.kit-record').isVisible());
+  await esc();
+  await p.locator('#kitQuery').fill('');
+  await shot(p,'queue-summary');
+  await act('kit:tab:reports');
+  await act('kit:paste');
+  await p.locator('#kitPaste').fill('Key,Note,ID,B1\nA,"first, second",12345678901234567890,44000000\nB,"two\nlines",12,1000');
+  await act('kit:parse');
+  assert.equal(await p.locator('.kt-reports tbody tr').count(),2);
+  assert.match(await p.locator('.kt-reports tbody').innerText(),/44M/);
+  await p.locator('#kitQuery').fill('first');
+  assert.equal(await p.locator('.kt-reports tbody tr').count(),1);
+  await p.locator('.kt-reports tbody button').first().click();
+  assert.match(await p.locator('.kit-record').innerText(),/12345678901234567890/);
+  await esc();
+  await act('kit:tab:ui');await act('kit:size:32');await act('kit:icon:monitor');
+  assert.equal(await p.locator('.kit-side strong').innerText(),'monitor');
+  await shot(p,'toolkit');
+  await act('kit:back');
+  await p.close();
+  await layout(browser,url);
+  console.log('Preview, charts, panels, preferences and layout OK');
+}
+async function layout(browser,url){
+  const widths=[[2560,1440],[2048,1152],[1920,1080],[1707,960],[1536,864],[1440,900],[1366,768],[1280,720],
+    [1152,720],[1024,768],[1024,576],[960,680],[900,670],[854,480],[768,420],[768,1024],[600,930],[540,820],[412,915],[390,844],[360,780]];
+  const faults=[];
+  for(const locale of ['zh-CN','en-US']){
+    const p=await openPage(browser,url,null,{locale,deviceScaleFactor:locale==='zh-CN'?1.25:1.5,reducedMotion:'reduce'});
+    const act=k=>click(p,k);
+    await act('settings');await act('workbench:original');await p.keyboard.press('Escape');
+    const inspect=async(label)=>{
+      const failed=await p.evaluate(label=>{
+        const issues=[];
+        const root=document.documentElement;
+        const check=(selector,axis=false)=>{
+          for(const el of document.querySelectorAll(selector)){
+            if(!el.offsetWidth||!el.offsetHeight)continue;
+            if(el.scrollWidth-el.clientWidth>2||axis&&el.scrollHeight-el.clientHeight>2)
+              issues.push([label,innerWidth,el.id||el.className,el.clientWidth,el.scrollWidth,el.clientHeight,el.scrollHeight]);
+          }
+        };
+        check('html,body,#desktop,#command,#primary,#workspace,#columns,#views,#tools,#sheet,#inspector,#journal,#rail,#foot,.device-panel,.drawer-head,.worker-row,.detail-body');
+        if(label==='devices'){
+          check('.cores button,.metric-block,.metrics');
+          if(innerWidth>=1280)check('#sheet',true);
+        }
+        const left=document.querySelector('#inspector').getBoundingClientRect().left;
+        if(label==='drawer'&&innerWidth>=1280&&left-document.querySelector('#sheet').getBoundingClientRect().left<210)
+          issues.push([label,innerWidth,'no room to switch rows']);
+        const art=document.querySelector('.visual svg');
+        if(innerWidth>=768&&(!art||art.getBoundingClientRect().width<100||art.getAnimations({subtree:true}).length))
+          issues.push([label,innerWidth,'diagram or reduced motion']);
+        if(art){
+          const box=art.getBoundingClientRect();
+          const center=art.querySelector('.target-rotor,circle[fill="url(#planet-shade)"]')?.getBoundingClientRect();
+          if(!center||center.width<20||center.top<box.top-1||center.left<box.left-1||
+             center.right>box.right+1||center.bottom>box.bottom+1)issues.push([label,innerWidth,'cropped center motif']);
+        }
+        const row=document.querySelector('.worker-row');
+        if(row&&row.clientWidth>=950){
+          const device=row.querySelector('.engine strong');
+          if(row.querySelector('.actions').clientWidth>80||device.scrollWidth>device.clientWidth+1)
+            issues.push([label,innerWidth,'oversized actions or truncated device',row.clientWidth,device.scrollWidth,device.clientWidth]);
+        }
+        const ids=Array.from(document.querySelectorAll('[id]')).map(node=>node.id);
+        if(new Set(ids).size!==ids.length)issues.push([label,innerWidth,'duplicate IDs']);
+        return issues;
+      },label);
+      for(const item of failed)faults.push([locale,...item]);
+    };
+    for(const [width,height] of widths){
+      await p.setViewportSize({width,height});
+      await p.waitForTimeout(90);
+      await inspect('table');
+      if(width===1707&&locale==='zh-CN'){
+        for(const id of [5,9]){
+          if(!await p.locator('[data-worker="'+id+'"] .expanded').count())await act('expandOne:'+id);
+        }
+        const cpu=p.locator('[data-worker="5"] .expanded');
+        assert.equal(await cpu.locator('.algorithm b').innerText(),'AVX-512/GWPoly');
+        assert(await cpu.locator('.batch').first().evaluate(row=>{
+          const rect=k=>row.querySelector(k).getBoundingClientRect();
+          return rect('.meter').width>=90&&rect('.meter').right<=rect('strong').left&&
+            Math.abs(rect('.meter').top+rect('.meter').height/2-rect('strong').top-rect('strong').height/2)<2;
+        }),'Aligned Stage 2 phase progress and percentage');
+        await cpu.evaluate(el=>el.closest('.worker-block').previousElementSibling.scrollIntoView({block:'start'}));
+        await shot(p,'workers-150-light');
+      }
+      await act('theme');await inspect('stellar');
+      if(width===1707&&locale==='zh-CN')await shot(p,'workers-150-stellar');
+      if(width===1024&&height===576){
+        const banner=p.locator('#banner');
+        assert((await banner.boundingBox()).height<=48,'Compact immersive header');
+        const row=p.locator('[data-worker="1"] .worker-row');
+        assert((await row.boundingBox()).height<=60,'Two-line row beside the sensor panel');
+        for(const field of ['.engine','.state','.row-meter','.task-label','.speed','.eta','.actions'])
+          assert(await row.locator(field).isVisible(),'Missing compact field '+field);
+        await act('motion:duty');
+        assert.equal(await banner.isVisible(),false);
+        await act('motion:immersive');
+        assert.equal(await banner.isVisible(),true);
+      }
+      if(width===390&&locale==='zh-CN')await shot(p,'11-mobile');
+      await act('inspect:1');await inspect('drawer');
+      await act('detail:1');await inspect('detail');
+      await act('view:matrix');await inspect('matrix');
+      await act('zone:devices');await inspect('devices');
+      await act('zone:workers');await act('view:overview');await act('theme');
+    }
+    await p.close();
+  }
+  fs.writeFileSync(file('layout.json'),JSON.stringify(faults,null,2));
+  if(faults.length)throw Error(faults.length+' layout issues '+JSON.stringify(faults.slice(0,6)));
+}
+async function checkFirstClock(block){
+  const clock=block.locator('.first-line:first-child > .elapsed');
+  assert.equal(await clock.count(),1);
+  assert(await clock.evaluate(el=>{
+    const box=el.getBoundingClientRect(),row=el.parentElement.getBoundingClientRect();
+    const label=el.parentElement.querySelector('.line-key').getBoundingClientRect();
+    return Math.abs(box.right-row.right)<2&&Math.abs(box.top-label.top)<2&&label.right<=box.left;
+  }),'Elapsed time must align with the top right of the first expanded row');
+}
+function laneFixture(){
+  const worker=(id,device,details)=>({id,name:device,device,state:'运行中',state_code:'running',stage:'stage1',
+    state_mark:'active',task:details.type,lanes:[],progress:'',fraction:null,history:[1,2,1.5,2],rate_unit:'iter/s',
+    done:0,hits:0,can_stop:true,batches:[],details,rate:id===1?'22370':'6478'});
+  const pm1={type:'P-1',threads:12,elapsed_s:39,ntt_length:'393216',working_set_bytes:'199753728',
+    iterations:[[19416421,2097152,7471,.727,105],[19416469,983040,7452,.341,255],[19416473,851968,7447,.295,273]]
+      .map(([exp,done,iter_s,fraction,eta_s],i)=>({lane:i+1,number:'M'+exp,type:'P-1',target_b1:'2000000',total:'2885581',done:String(done),iter_s,fraction,eta_s}))};
+  const prp={type:'PRP-CF DC',threads:12,elapsed_s:35,working_set_bytes:'174797619',
+    iterations:[{lane:1,type:'PRP-CF DC',number:'M19550581',done:'19130155',total:'19550581',iter_s:3239,fraction:.978,eta_s:129},
+      {lane:3,type:'PRP-CF DC',number:'M19550623',done:'19167777',total:'19550623',iter_s:3239,fraction:.98,eta_s:117}]};
+  return [worker(1,'GPU 0 / 4070 Ti',pm1),worker(2,'GPU 1 / 4060 Laptop',prp)];
+}
+async function transport(browser,url,assets=null){
+  let auth=false,failed=false,holdSensors=false,revision=0,epoch='probe',stuck=false;
+  let slow=false,bad=false,mockHits=0,restarts=0,commands=0,watch=false,changed=false,gets=0,missingPower=false;
+  let estimate=.002;
+  const pending=()=>new Promise(resolve=>{release=resolve});
+  let release;
+  let notifications;
+  const source=[
+    {id:1,name:'<i>Device 1</i>',device:'GPU <img src=x>',state:'运行',state_code:'running',stage:'stage1',state_mark:'active',
+      task:'<img src=x>',lanes:['<script>bad()</script>'],progress:'40%',fraction:.4,history:[1,null,2,1.5],rate:'612',rate_unit:'iter/s',
+      eta:'00:10:30',done:23,hits:0,can_start:false,can_stop:true,batches:[{label:'<img src=x>',fraction:.4}],
+      details:{sigma:'18446744073709551614',number:'M123',type:'ECM',curve:'mont',param:'0',B1:'100',B2:'500',fft_length:'1024'}},
+    {id:2,device:'CPU',stage:'stage2',progress_known:false,fraction:0,state:'启动',state_code:'starting',state_mark:'pending',
+      task:'& <svg onload="bad()">',can_stop:true,done:0,hits:0,history:[],details:{}}
+  ];
+  const token='fake-token-123';
+  const calls=[];
+  const p=await openPage(browser,url,async p=>{
+    if(assets)await p.route('**/*',route=>{
+      const target=new URL(route.request().url());
+      const name=target.pathname==='/'?'index.html':target.pathname.slice(1);
+      if(target.origin===new URL(url).origin&&name==='languages.json'){
+        const entries=['english.xml','chineseSimplified.xml'].map(file=>({file,
+          xml:fs.readFileSync(path.join(assets,'localization/v3',file),'utf8')}));
+        return route.fulfill({json:entries});
+      }
+      if(target.origin!==new URL(url).origin||!['index.html','gui.js','gui.css','saira.ttf'].includes(name))return route.abort();
+      return route.fulfill({path:path.join(assets,name)});
+    });
+    await p.route('**/api/**',async route=>{
+      const req=route.request(),headers=req.headers(),method=req.method();
+      const path=new URL(req.url()).pathname.replace('/api/','');
+      const reply=(status,obj={})=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(obj)});
+      if(method==='GET'&&path==='workers'){
+        gets++;
+        if(failed)return reply(503);
+        if(bad)return reply(200,{workers:[source[0],source[0]]});
+        if(!stuck)revision++;
+        const workers=source.map(w=>({...w}));
+        workers[0].hits=mockHits;
+        if(changed)Object.assign(workers[1],{state_code:'empty',state_mark:'idle',can_stop:false,can_start:true});
+        if(restarts)Object.assign(workers[0],{state_code:'error',state_mark:'error',breaker:true,restarts});
+        return reply(200,{schema:3,workers,epoch,revision,sample_ms:Date.now(),alerts:notifications,control:true,task_watch:watch,
+          events:[{worker:1,time:'15:21:09',number:'<img src=x>',completed:0}]});
+      }
+      if(method==='GET'&&path==='performance'){
+        if(holdSensors){slow=true;await wait(3600)}
+        return reply(200,{sample_ms:Date.now(),devices:[
+          {kind:'cpu',id:'cpu',name:'CPU',load:70,logical_load:{'0,0':50,'<img src=x>':70}},
+          {kind:'gpu',id:'gpu1',index:'<img src=x>',name:'<img src=x>',load:55,used_mib:600,total_mib:800,power_w:missingPower?undefined:43},
+          {kind:'npu',id:'npu0',name:'NPU',load:0,power_w:estimate},
+          {kind:'memory',id:'ram',load:32,total_mib:63000},{kind:'gpu',id:'"><img src=x>',index:1}
+        ]});
+      }
+      if(method==='GET'&&path==='session')return reply(auth?200:401);
+      if(method!=='POST'||headers['x-ecm-action']!=='1')return reply(403);
+      calls.push(path);
+      if(path==='session'){
+        if(headers.authorization==='Bearer delayed'){await pending();return reply(200)}
+        auth=headers.authorization==='Bearer '+token;
+        return reply(auth?200:401);
+      }
+      if(!auth||headers.authorization)return reply(401);
+      if(path==='logout'){auth=false;return reply(200)}
+      if(path==='watch/on')watch=true;
+      if(path==='watch/off')watch=false;
+      commands++;
+      return reply(202);
+    });
+  });
+  const act=k=>click(p,k);
+  const authForm=async key=>{
+    await p.locator('#token').fill(key);
+    await p.locator('#authorize').click();
+  };
+  await p.locator('.sensor').first().waitFor();
+  assert.equal(await p.locator('.worker-row').count(),2);
+  assert.equal(await p.locator('.sensor').count(),4);
+  // Reuse the live HTTP fixture so updates exercise the same keyed DOM as WebView2.
+  const original=source[0],row=p.locator('[data-worker="1"]'),expanded=row.locator('.expanded');
+  if(await row.locator('.engine').getAttribute('aria-expanded')!=='true')await act('expandOne:1');
+  const template=async(details,needle)=>{
+    source[0]={...original,lanes:[],batches:[],details:{number:'M123',backend:'ntt',platform:'cuda',...details}};
+    await until(async()=> (await expanded.innerText()).includes(needle),'template '+needle);
+    assert.doesNotMatch(await expanded.innerText(),/Edwards|Montgomery|σ|NAF|PRAC/);
+  };
+  const gw={number:'M123',type:'ECM',backend:'gwpoly',fft_length:'4096',fft_description:'AVX-512 FFT length 4K',
+    polymult_isa:'AVX-512',current:'7',sigma:'17',D:'30',P:'5'};
+  const eds={...gw,backend:'eds-gw',fft_description:'FMA3 FFT length 4K',current:'8',sigma:'29',P:undefined};
+  source[0]={...original,stage:'stage2',target:'cpu',lanes:[],details:gw,batches:[gw,eds].map(details=>({details,label:'#'+details.current,fraction:.5}))};
+  await until(async()=> (await expanded.innerText()).includes('FMA3/GWEDS'),'independent CPU layouts');
+  assert.deepEqual(await expanded.locator('.run-lanes .algorithm b').allTextContents(),['AVX-512/GWPoly','FMA3/GWEDS']);
+  assert.equal(await expanded.locator(':scope > .runtime-fields .transform').count(),0);
+  source[0]={...original,lanes:[],batches:[],details:{backend:'cpu',cpu_impl:'gwnum',fft_length:'8192',
+    fft_description:'FMA3 FFT length 8K, Pass1=128, Pass2=64'}};
+  await until(async()=> (await expanded.innerText()).includes('FMA3/GWNUM'),'stage 1 GWNUM');
+  assert.equal(await expanded.locator('.transform b').innerText(),'8K, 128x64');
+  assert.match(await expanded.locator('.transform').getAttribute('title'),/Pass1=128, Pass2=64/);
+  assert.doesNotMatch(await expanded.innerText(),/GWEDS|GWPoly/);
+  await template({type:'ECM',B1:'110000000',B2:'4144423730243'},'=37676.58*B1=4,144,423,730,243');
+  await template({type:'ECM',B1:'1',B2:'18446744073709551615'},'=18446744073709551615*B1=18,446,744,073,709,551,615');
+  await template({type:'ECM',B1:'0',B2:'500'},'=--*B1=500');
+  const pm1={type:'P-1',iteration:{old_b1:'5000',target_b1:'10000',pm1_phase:'extend',done:'8',total:'16'},
+    handoff:'prime95',ntt_length:'768',elapsed_s:59,working_set_bytes:'1048576'};
+  await template(pm1,'5,000 → 10,000');
+  assert.match(await expanded.innerText(),/Prime95[\s\S]*内存[\s\S]*1 MiB[\s\S]*8 \/ 16 iter/);
+  assert.equal(await expanded.locator('.meter').count(),0);
+  const position=()=>expanded.locator('.elapsed').evaluate(el=>[el.offsetTop,el.offsetLeft]);
+  const before=await position();
+  await template({...pm1,working_set_bytes:'11010048000',elapsed_s:36000},'10:00:00');
+  assert.deepEqual(await position(),before,'RAM and time changed the position of the elapsed field');
+  await template({type:'PRP-CF DC',iteration:{proof_phase:'fold',level:3,power:6,level_total:32,level_done:16,resumed_levels:2}},'证明折叠');
+  assert.match(await expanded.innerText(),/3 \/ 6[\s\S]*16 \/ 32[\s\S]*50%/);
+  assert.equal(await row.locator('.stage').innerText(),'PRP-CF DC');
+  const second=source[1];
+  const toggle=n=>act('toggleLanes:'+n+':row');
+  const channels=n=>p.locator('[data-worker="'+n+'"] .expanded .channel-row');
+  const samples=laneFixture();
+  source.splice(0,2,...samples);
+  await until(async()=> (await expanded.innerText()).includes('M19416421'),'first lane');
+  assert.equal(await channels(1).count(),1);
+  await toggle(1);
+  await toggle(2);
+  const checkLanes=async(n,count)=>{
+    assert.equal(await channels(n).count(),count);
+    const group=p.locator('[data-worker="'+n+'"] .expanded');
+    await checkFirstClock(group);
+    assert.equal(await group.locator('.run-lanes .elapsed').count(),0);
+    const bounds=await channels(n).evaluateAll(rows=>rows.map(el=>{
+      const geometry=k=>{const b=el.querySelector(k).getBoundingClientRect();return [b.left,b.right,b.top,b.bottom]};
+      return {cells:['.channel-id','.channel-count','.channel-rate','.meter','strong','.channel-eta'].map(geometry),
+        y:el.getBoundingClientRect().top,width:el.clientWidth,scroll:el.scrollWidth};
+    }));
+    for(const r of bounds){
+      assert(r.scroll<=r.width+1,'Overflowing lane');
+      assert.deepEqual(r.cells.map(c=>c.slice(0,2)),bounds[0].cells.map(c=>c.slice(0,2)),'Misaligned lanes');
+      const [id,,rate,bar,percent,eta]=r.cells;
+      assert(bar[1]>bar[0]&&bar[1]<=percent[0]&&percent[1]<=eta[0]&&rate[1]<=eta[1]);
+      assert(Math.abs(bar[2]+bar[3]-percent[2]-percent[3])<3,'Meter and percentage on different lines');
+      if(r.width>900)assert(Math.abs(id[2]-eta[2])<3,'Wide lane wrapped');
+    }
+  };
+  await checkLanes(1,3);await checkLanes(2,2);
+  assert.deepEqual(await channels(1).locator('.channel-eta').allInnerTexts(),['ETA 00:01:45','ETA 00:04:15','ETA 00:04:33']);
+  assert.deepEqual(await channels(2).locator('.channel-id').allInnerTexts(),['通道 1','通道 3']);
+  await toggle(1);
+  assert.equal(await channels(1).count(),1);
+  await checkLanes(2,2);
+  await act('expandOne:1');assert.equal(await channels(1).count(),0);
+  await toggle(1);await checkLanes(1,3);
+  const prior=p.viewportSize();
+  for(const width of [1707,1090,390]){
+    await p.setViewportSize({width,height:960});
+    await checkLanes(1,3);await checkLanes(2,2);
+  }
+  await p.setViewportSize(prior);
+  samples[0].details.iterations[1]={lane:2,type:'P-1',number:'M109',valid:false};
+  await until(async()=> (await expanded.innerText()).includes('M109'),'pending lane sample');
+  await checkLanes(1,3);
+  assert.equal(await channels(1).nth(1).locator('.meter.waiting').count(),1);
+  assert.equal(await channels(1).nth(1).locator('.channel-eta').innerText(),'—');
+  await toggle(1);
+  source[1]=second;
+  await template({type:'PRP',iterations:[{type:'PRP',number:'M101',lane:1,done:12,total:60,fraction:.2},
+    {type:'PRP DC',number:'M103',lane:3,done:24,total:60,fraction:.4}]},'M101');
+  await toggle(1);
+  assert.match(await expanded.innerText(),/M103/);
+  assert.equal(await expanded.locator('.meter').count(),2);
+  assert.equal(await row.locator('.row-meter .meter').count(),0);
+  source[0]=original;
+  await until(async()=> (await expanded.innerText()).includes('18446744073709551614'),'restore original Worker');
+  await act('fold');
+  const estimateText=p.locator('#rail .sensor[data-key="sensor-npu0"] .metric.ink-power b');
+  await until(async()=>await estimateText.innerText()==='2 mW','milliwatt power');
+  await act('device:npu0');
+  const scale=p.locator('.device-panel.npu .metric-block').nth(1);
+  assert.equal(new Set(await scale.locator('.y-labels span').allInnerTexts()).size,3,'indistinguishable power ticks');
+  await scale.locator('.graph').hover();
+  await p.locator('#readout').waitFor();
+  assert.match(await p.locator('#readout').innerText(),/2 mW/);
+  await p.keyboard.press('Escape');
+  await p.keyboard.press('Escape');
+  estimate=1.253;
+  await until(async()=>await estimateText.innerText()==='1.253 W','watt power');
+  const power=p.locator('#rail .sensor[data-key="sensor-gpu1"] .metric.ink-power b');
+  await until(async()=>await power.innerText()==='43 W','GPU power');
+  missingPower=true;
+  await until(async()=>await power.innerText()==='—','retained chart after skipped reading');
+  missingPower=false;
+  await until(async()=>await power.innerText()==='43 W','restored power');
+  const pathData=await p.locator('#rail [data-key="sensor-gpu1"] .trace').last().getAttribute('d');
+  assert.equal(pathData.match(/M/g)?.length,2,'power trace filled in a missing sample');
+  await act('inspect:1');
+  assert.match(await p.locator('#inspector').innerText(),/18446744073709551614/);
+  assert.equal(await p.locator('img,iframe,object,svg[onload]').count(),0);
+  assert.equal(await p.locator('[data-worker="2"] .meter.waiting').count(),1);
+  await act('control:stop:1');
+  await authForm('invalid');
+  await p.locator('#authError:not(:empty)').waitFor();
+  assert.equal(commands,0);
+  await authForm(token);
+  await until(()=>commands===1,'authorized command');
+  await button(p,'logout').waitFor();
+  assert.deepEqual(calls.slice(0,4),['stop/1','session','session','stop/1']);
+  assert.equal(await p.evaluate(secret=>JSON.stringify(localStorage).includes(secret),token),false);
+  await act('control:watch:on');
+  await button(p,'control:watch:off').waitFor();
+  assert.equal(watch,true);
+  await act('logout');
+  await button(p,'login').waitFor();
+  await act('control:stop:1');
+  await authForm('delayed');
+  await until(()=>release,'delayed authorization');
+  await p.keyboard.press('Escape');
+  release();
+  await p.waitForTimeout(480);
+  assert.equal(commands,2,'cancelled operation was replayed');
+  holdSensors=true;
+  await until(()=>slow,'delayed sensor request');
+  const previous=gets;
+  await until(()=>gets>previous+1,'independent heartbeat',2900);
+  holdSensors=false;
+  await act('logHold');
+  const eventText=()=>p.locator('#journal .log-scroll').innerText();
+  const paused=await eventText();
+  mockHits=1;restarts=3;changed=true;
+  await until(async()=>await button(p,'inbox').innerText()==='3','notifications');
+  assert.equal(await eventText(),paused,'held journal moved during an alert');
+  assert.match(await button(p,'logHold').innerText(),/\+[1-9]/);
+  await act('logHold');
+  assert.notEqual(await eventText(),paused,'journal did not catch up');
+  await act('inbox');
+  assert.equal(await p.locator('.mail-item').count(),3);
+  await act('readAll');await p.keyboard.press('Escape');
+  await shot(p,'12-reported');
+  failed=true;
+  await p.waitForFunction(()=>document.documentElement.dataset.offline==='true');
+  assert(await button(p,'control:start:2').isDisabled());
+  assert.equal(await p.locator('.worker-row').count(),2);
+  await shot(p,'13-offline');
+  failed=false;bad=true;
+  const invalidBefore=gets;
+  await act('refresh');
+  await until(()=>gets>invalidBefore,'invalid response');
+  assert.equal(await p.locator('.worker-row').count(),2);
+  bad=false;
+  await act('refresh');
+  await p.waitForFunction(()=>document.documentElement.dataset.offline==='false');
+  stuck=true;
+  await p.waitForFunction(()=>document.documentElement.dataset.offline==='true');
+  assert(await button(p,'control:start:2').isDisabled());
+  stuck=false;epoch='probe-2';
+  await act('refresh');
+  await p.waitForFunction(()=>document.documentElement.dataset.offline==='false');
+  assert(await p.locator('#inspector').isHidden(),'stale selection survived a new workflow');
+  assert(!await p.evaluate(()=>document.body.innerText.includes('模拟评测')));
+  mockHits=2;changed=false;restarts=0;
+  notifications=[{id:1,time_ms:Date.now()-7000,kind:'hit',worker:1,count:1}];
+  epoch='probe-3';
+  await act('refresh');
+  await until(async()=>await button(p,'inbox').innerText()==='1','retained notification');
+  assert.equal(await p.locator('.hit-badge').count(),0,'old hit replayed its animation');
+  await act('inbox');await act('readAll');await p.keyboard.press('Escape');
+  await p.reload();
+  await p.locator('.worker-row').first().waitFor();
+  await act('inbox');
+  assert.equal(await p.locator('.mail-item').count(),1);
+  assert.equal(await p.locator('.mail-item:not(.seen)').count(),0);
+  await act('notify:empty');await p.keyboard.press('Escape');
+  notifications.push({id:2,time_ms:Date.now(),kind:'empty',worker:2,count:1},
+    {id:3,time_ms:Date.now(),kind:'hit',worker:1,count:1});
+  mockHits=3;
+  await act('refresh');
+  await p.locator('.hit-badge').waitFor();
+  await act('inbox');
+  assert.equal(await p.locator('.mail-item').count(),2,'duplicate or muted alert');
+  assert.equal(await p.locator('.mail-item:not(.seen)').count(),1);
+  await p.close();
+  console.log('Live transport, auth, stalled sensors, escapes and recovery OK');
+}
+async function monitor(browser,url){
+  const duration=Number(argument||0);
+  assert(Number.isInteger(duration)&&duration>=0&&duration<=600);
+  const p=await openPage(browser,url,null,{viewport:{width:2560,height:1440}});
+  const devices=await until(async()=>{
+    const result=await fetch(url+'api/performance').then(r=>r.json());
+    assert.equal(result.schema,3);
+    const cpu=result.devices.find(d=>d.id==='cpu');
+    const ram=result.devices.find(d=>d.kind==='memory');
+    if(!cpu||!ram||!Number.isFinite(cpu.load)||!ram.total_mib)return;
+    assert(cpu.load>=0&&cpu.load<=100&&ram.used_mib<=ram.total_mib);
+    return result.devices.map(d=>({id:d.id,kind:d.kind,cores:d.cores,threads:d.threads,load:d.load,columns:d.columns,power:d.power_w,logical:Object.keys(d.logical_load||{}).length}));
+  },'live CPU and memory',18000);
+  await p.locator('.device-panel .graph').first().waitFor();
+  assert.equal(await button(p,'zone:workers').isDisabled(),true);
+  assert.equal(await p.locator('[data-action^="control:"]').count(),0);
+  await wait(3200);
+  const catchup=await fetch(url+'api/performance?after=0').then(r=>r.json());
+  assert(catchup.sequence>=3&&catchup.samples.length>=3);
+  const tail=await fetch(url+'api/performance?after='+catchup.sequence).then(r=>r.json());
+  assert.equal(tail.samples.length,tail.sequence-catchup.sequence);
+  for(const row of tail.samples)assert(row.sample_ms>catchup.samples.at(-1).sample_ms);
+  const second=await openPage(browser,url);
+  await second.locator('.device-panel.cpu .graph').waitFor();
+  assert(await second.locator('.device-panel.memory .trace').first().evaluate(path=>(path.getAttribute('d').match(/L/g)||[]).length>=2),'late subscriber starts with empty history');
+  await second.close();
+  await shot(p,'local');
+  await click(p,'device:cpu');
+  await shot(p,'local-cpu');
+  assert.equal(await p.locator('.device-panel').count(),1);
+  if(duration){
+    await click(p,'device:cpu');
+    if(duration>=180)await click(p,'window:180');
+    await wait(duration*1000);
+    const result=await fetch(url+'api/performance?after=0').then(r=>r.json());
+    assert(result.sequence>tail.sequence);
+    assert(result.samples.length<=180&&result.samples.length>=Math.min(175,Math.floor(duration*.8)));
+    assert(result.samples.every((s,i,a)=>!i||s.sample_ms>a[i-1].sample_ms));
+    await shot(p,'local-'+duration);
+    await click(p,'theme');
+    await shot(p,'local-stellar-'+duration);
+    console.log('Sensor history',result.samples.length,'samples, sequence',result.sequence);
+  }
+  await p.close();
+  console.log('Read-only monitor OK',devices);
+}
+async function soak(p,url){
+  const seconds=Number(argument);
+  const cdp=await p.context().newCDPSession(p);
+  await cdp.send('Performance.enable');
+  // WebView2 can throttle consecutive animation frames when its host is
+  // hidden. Use actual keyboard activation here and keep mouse interaction
+  // in the dedicated desktop test. Edge runs the same sequence with clicks.
+  async function activate(action){
+    if(mode!=='--desktop-soak')return click(p,action);
+    const control=button(p,action);
+    await control.waitFor({state:'visible'});
+    assert(await control.isEnabled(),action);
+    await control.press('Enter');
+  }
+  await activate('settings');await activate('workbench:original');await activate('closePopup');
+  await p.locator('#count').selectOption('64');
+  await activate('expand');
+  const state=async()=>p.evaluate(()=>({
+    native:typeof window.chrome?.webview?.postMessage==='function',visible:!document.hidden,
+    workersCPU:document.querySelectorAll('[data-worker="10"] .cpu-work .pair b').length,
+    parallelParts:document.querySelectorAll('[data-worker="10"] .sub-batches .cpu-batch').length,
+    width:innerWidth,height:innerHeight,
+    clock:document.querySelector('#foot time').textContent,
+    theme:document.documentElement.dataset.theme,
+    view:document.documentElement.dataset.view,
+    motion:document.documentElement.dataset.motion,
+    inspector:!document.getElementById('inspector').hidden,
+    pinned:document.querySelector('#inspector [data-action="pin"]')?.getAttribute('aria-pressed')==='true',
+    rail:document.getElementById('columns').dataset.rail,
+    expanded:document.querySelectorAll('.worker-block .expanded').length,
+    matrix:document.querySelectorAll('.chart-cell').length,
+    panels:document.querySelectorAll('.device-panel').length,
+    offline:document.documentElement.dataset.offline,
+    rows:document.querySelectorAll('.worker-block').length,
+    plots:document.querySelectorAll('.plot').length,
+    nodes:document.getElementsByTagName('*').length,
+    events:document.querySelectorAll('#journal .log-line').length,
+    storage:JSON.stringify(localStorage).length,
+    faults:document.querySelectorAll('img,iframe').length
+  }));
+  const start=performance.now();
+  const log=file('samples.jsonl');
+  const observations=[];
+  let previous,cycle=-1;
+  const modes=['overview','matrix','detail','devices','drawer','duty'];
+  const step=Math.min(300,Math.max(15,Math.ceil(seconds/12)));
+  const interval=Math.min(30,Math.floor(step/2));
+  while(true){
+    // Screenshots and WebView2 actions can take a substantial part of a short
+    // segment. Follow the original schedule and never skip over the next view.
+    const due=(performance.now()-start)/1000;
+    if(due>=(cycle+1)*step&&due<seconds){
+      const boot=await fetch(url+'api/workers',{signal:AbortSignal.timeout(5000)}).then(r=>r.json());
+      assert.equal(boot.preview,true,'Preview host stopped');
+      cycle++;
+      const view=modes[cycle%modes.length];
+      if(cycle){
+        if(previous.view==='devices')await activate('zone:workers');
+        else if(previous.view!=='overview'||previous.inspector)await activate('view:overview');
+        const motion=view==='duty'?'duty':'immersive';
+        if(previous.motion!==motion)await activate('motion:'+motion);
+        if(view==='devices')await activate('zone:devices');
+        else if(view==='matrix'||view==='detail')await activate('view:'+view);
+        else if(view==='drawer'){await activate('inspect:3');await activate('pin')}
+        if(cycle%2)await activate('theme');
+      }
+      if(cycle<modes.length)await shot(p,'soak-'+view);
+    }
+    assert.deepEqual(errors,[]);
+    const current=await state();
+    const elapsed=Math.floor((performance.now()-start)/1000);
+    const expected=modes[cycle%modes.length];
+    assert.equal(current.view,['duty','drawer'].includes(expected)?'overview':expected);
+    assert.equal(current.offline,'false');
+    assert.equal(current.native,mode==='--desktop-soak');
+    assert.equal(current.width,2560);
+    assert.equal(current.height,1440);
+    assert.equal(current.inspector,expected==='drawer');
+    if(current.inspector){
+      // The pin is persisted between visits. Exercise both sensor layouts.
+      const pinned=Math.floor(cycle/modes.length)%2===0;
+      assert.equal(current.pinned,pinned);
+      assert.equal(current.rail,pinned?'wide':'mini');
+    }
+    assert.equal(current.motion,expected==='duty'?'duty':'immersive');
+    assert.equal(current.faults,0);
+    assert(current.events<=120);
+    if(current.view==='overview'){
+      assert.equal(current.rows,64);
+      assert.equal(current.expanded,64);
+      assert.equal(current.workersCPU,0);
+      assert.equal(current.parallelParts,2);
+    }
+    if(current.view==='matrix')assert.equal(current.matrix,64);
+    if(current.view==='devices')assert.equal(current.panels,5);
+    if(previous&&elapsed-previous.elapsed>2)assert.notEqual(current.clock,previous.clock,'UI heartbeat stalled');
+    if(!previous||previous.cycle!==cycle||elapsed>=seconds)await cdp.send('HeapProfiler.collectGarbage');
+    const {metrics}=await cdp.send('Performance.getMetrics');
+    const counters=Object.fromEntries(metrics.filter(m=>['JSHeapUsedSize','TaskDuration','ScriptDuration','LayoutDuration','RecalcStyleDuration','Nodes','Documents','JSEventListeners'].includes(m.name)).map(m=>[m.name,m.value]));
+    const entry={elapsed,cycle,...current,...counters,observedAt:new Date().toISOString()};
+    fs.appendFileSync(log,JSON.stringify(entry)+'\n');
+    observations.push(entry);
+    previous=entry;
+    if(elapsed>=seconds)break;
+    const target=Math.min(seconds,(cycle+1)*step,elapsed+interval);
+    await wait(Math.max(250,start+target*1000-performance.now()));
+  }
+  const seen=observations.filter((entry,i)=>!i||entry.cycle!==observations[i-1].cycle);
+  const summary={seconds,interval,observations:observations.length,first:observations[0],last:observations.at(-1),
+    cycles:seen.length,byView:Object.fromEntries(modes.map(view=>{
+      const sample=seen.filter(row=>modes[row.cycle%modes.length]===view);
+      const range=field=>sample.length?[Math.min(...sample.map(v=>v[field])),Math.max(...sample.map(v=>v[field]))]:[];
+      return [view,{cycles:sample.length,heapAfterGC:range('JSHeapUsedSize'),elements:range('nodes'),listeners:range('JSEventListeners')}];
+    }))};
+  assert.deepEqual(errors,[]);
+  assert.equal(summary.cycles,Math.ceil(seconds/step),'A scheduled view was skipped');
+  if(seconds>=180)for(const metric of Object.values(summary.byView))assert(metric.cycles>=2);
+  fs.writeFileSync(file('summary.json'),JSON.stringify(summary,null,2));
+  console.log('Soak complete',summary);
+}
+run().catch(e=>{console.error(e);process.exitCode=1});

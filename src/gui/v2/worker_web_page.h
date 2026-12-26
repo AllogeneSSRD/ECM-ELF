@@ -1,4 +1,5 @@
 #pragma once
+#include "../shared/worker_web.h"
 
 namespace ecmgui_v2 {
 inline constexpr char worker_web_page[]=R"html(<!doctype html>
@@ -287,4 +288,10 @@ dashboard.addEventListener('click',event=>{
 request('/api/session').then(response=>{if(response.ok)get('disconnect').hidden=false;}).catch(()=>{});
 poll();
 )js";
+inline ecmgui::WorkerWeb::Asset classic_asset(std::string_view path) {
+    if(path=="/")return {"text/html; charset=utf-8",worker_web_page};
+    if(path=="/worker.css")return {"text/css; charset=utf-8",worker_web_css};
+    if(path=="/worker.js")return {"text/javascript; charset=utf-8",worker_web_js};
+    return {};
+}
 }

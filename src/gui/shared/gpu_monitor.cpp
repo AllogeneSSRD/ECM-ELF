@@ -1,5 +1,4 @@
 #include "gpu_monitor.h"
-#include "worker_proc.h"      // mono_ms()
 
 #include <cstdio>
 #include <cstring>
@@ -193,41 +192,49 @@ bool GpuMonitor::read_device(int index, GpuSample &out, std::string &err) {
     nvmlUtilization_t util{};
     if (reinterpret_cast<fn_util_t>(fn_util_)(dev, &util) == NVML_SUCCESS) {
         out.util_gpu = static_cast<int>(util.gpu);
+        out.has_util = true;
         out.util_mem = static_cast<int>(util.memory);
     }
     unsigned int clk = 0;
     if (reinterpret_cast<fn_clock_t>(fn_clock_)(dev, NVML_CLOCK_SM, &clk) == NVML_SUCCESS) {
         out.clock_sm_mhz = clk;
+        out.has_sm = true;
     }
     clk = 0;
     if (reinterpret_cast<fn_clock_t>(fn_clock_)(dev, NVML_CLOCK_MEM, &clk) == NVML_SUCCESS) {
         out.clock_mem_mhz = clk;
+        out.has_mem_clock = true;
     }
     unsigned int mw = 0;
     if (reinterpret_cast<fn_power_t>(fn_power_)(dev, &mw) == NVML_SUCCESS) {
         out.power_w = mw / 1000.0;
+        out.has_power = true;
     }
     if (fn_power_limit_ != nullptr) {
         mw = 0;
         if (reinterpret_cast<fn_power_t>(fn_power_limit_)(dev, &mw) == NVML_SUCCESS) {
             out.power_limit_w = mw / 1000.0;
+            out.has_limit = true;
         }
     }
     unsigned int temp = 0;
     if (reinterpret_cast<fn_temp_t>(fn_temp_)(dev, NVML_TEMPERATURE_GPU, &temp) == NVML_SUCCESS) {
         out.temp_c = static_cast<int>(temp);
+        out.has_temp = true;
     }
     nvmlMemory_t mem{};
     if (reinterpret_cast<fn_mem_t>(fn_mem_)(dev, &mem) == NVML_SUCCESS) {
         out.mem_used_mb = static_cast<unsigned int>(mem.used / (1024ull * 1024ull));
+        out.has_memory = true;
     }
     if (fn_throttle_ != nullptr) {
         unsigned long long reasons = 0;
         if (reinterpret_cast<fn_throttle_t>(fn_throttle_)(dev, &reasons) == NVML_SUCCESS) {
             out.throttle_reasons = reasons;
+            out.has_throttle = true;
         }
     }
-    out.ts_ms = mono_ms();
+    out.ts_ms = GetTickCount64();
     out.valid = true;
     err.clear();
     return true;

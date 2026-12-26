@@ -1623,6 +1623,12 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
         execution_details += " ibdwt_isa=" + std::string(ibdwt_edwards_isa_name()) +
             " ibdwt_lanes=" + std::to_string(ibdwt_lanes) +
             " ibdwt_p=" + std::to_string(ibdwt_exponent);
+        // Expose the initial layout before the first batch finishes. The
+        // existing plan report can later describe a recovered layout.
+        if (const auto shape = ecm_cpu::ibdwt::select_dwt_shape(ibdwt_exponent)) {
+            execution_details += " fft_length=" + std::to_string(shape->n) +
+                " fft_shape=" + std::to_string(shape->odd_m) + "x" + std::to_string(shape->n / shape->odd_m);
+        }
     }
     if (naf)
         execution_details += " naf=" + std::to_string(window) +

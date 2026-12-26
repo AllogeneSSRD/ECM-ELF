@@ -1,0 +1,1656 @@
+<?xml version='1.0' encoding='utf-8'?>
+<EcmGui>
+  <Native-Langue name="简体中文" filename="chineseSimplified.xml" version="1" code="zh">
+    <Panel id="ui">
+      <Item id="action.start_all" name="全部启动" />
+      <Item id="action.stop" name="停止" />
+      <Item id="all" name="全部" />
+      <Item id="append_to_queue" name="追加写入队列" />
+      <Item id="archive.access_required" name="档案需要控制授权" />
+      <Item id="archive.all" name="全部结果" />
+      <Item id="archive.all_records_for_this_target" name="查看同目标全部记录" />
+      <Item id="archive.all_results_for_this_target" name="查看该目标的全部结果" />
+      <Item id="archive.all_sources" name="全部来源" />
+      <Item id="archive.analyze_factor_group_order" name="在群阶分解中分析该因子" />
+      <Item id="archive.any_source" name="全部来源" />
+      <Item id="archive.any_stage" name="全部阶段" />
+      <Item id="archive.any_status" name="全部状态" />
+      <Item id="archive.archive_locked" name="结果档案已锁定" />
+      <Item id="archive.archive_unavailable" name="暂时无法读取结果" />
+      <Item id="archive.authorize" name="授权查看" />
+      <Item id="archive.back_to_atlas" name="返回档案" />
+      <Item id="archive.check_the_target_or_clear_filters" name="请检查目标编号或放宽筛选条件。" />
+      <Item id="archive.clear_filters" name="清除筛选" />
+      <Item id="archive.clear_filters_label" name="清空条件" />
+      <Item id="archive.clear_imports" name="清空临时来源" />
+      <Item id="archive.clear_search" name="清除搜索" />
+      <Item id="archive.clear_target" name="取消限定目标" />
+      <Item id="archive.close_book" name="合上档案" />
+      <Item id="archive.confirm_remove_sources" name="仅移除此窗口的临时引用，磁盘文件保留。" />
+      <Item id="archive.copy_exact_factors" name="复制因子原值" />
+      <Item id="archive.copy_exact_number" name="复制原值" />
+      <Item id="archive.copy_row" name="复制本行" />
+      <Item id="archive.copy_selected" name="复制选中行" />
+      <Item id="archive.deselect" name="取消选择" />
+      <Item id="archive.deselect_all" name="取消全部选择" />
+      <Item id="archive.digits" name="位" />
+      <Item id="archive.distinct" name="不同因子" />
+      <Item id="archive.empty_files" name="结果文件中完整写入的有效记录会自动出现在这里。" />
+      <Item id="archive.exact_target" name="精确目标" />
+      <Item id="archive.exact_target_m18131" name="精确目标 · M18131" />
+      <Item id="archive.export" name="导出" />
+      <Item id="archive.export_selected_records" name="导出选中结果" />
+      <Item id="archive.factor" name="因子" />
+      <Item id="archive.factor_digits" name="因子片段" />
+      <Item id="archive.file_line" name="来源 / 行" />
+      <Item id="archive.filter" name="筛选结果" />
+      <Item id="archive.find_target_or_factor" name="查找目标或因子" />
+      <Item id="archive.found" name="因子命中" />
+      <Item id="archive.found_label" name="命中" />
+      <Item id="archive.full" name="完整" />
+      <Item id="archive.full_history" name="全量查询" />
+      <Item id="archive.group_order" name="群阶分解" />
+      <Item id="archive.history" name="同目标记录" />
+      <Item id="archive.hits" name="因子记录" />
+      <Item id="archive.hits_label" name="条命中" />
+      <Item id="archive.import" name="导入文件" />
+      <Item id="archive.import_results" name="导入结果文件" />
+      <Item id="archive.imports" name="临时来源" />
+      <Item id="archive.invalid" name="无效行 " />
+      <Item id="archive.last_2_000_rows_and_older_hits" name="最近 2,000 行及较早命中" />
+      <Item id="archive.line" name="行" />
+      <Item id="archive.matched" name="当前匹配 " />
+      <Item id="archive.matches" name="命中记录" />
+      <Item id="archive.matches_label" name="匹配" />
+      <Item id="archive.next" name="下一页" />
+      <Item id="archive.next_page" name="下一页" />
+      <Item id="archive.no_factor" name="未命中" />
+      <Item id="archive.no_factors_recorded" name="尚无因子命中" />
+      <Item id="archive.no_matches" name="没有匹配记录" />
+      <Item id="archive.no_matching_records" name="没有匹配的因子记录" />
+      <Item id="archive.no_results_match" name="没有匹配的记录" />
+      <Item id="archive.no_results_yet" name="还没有结果记录" />
+      <Item id="archive.open_book" name="打开档案" />
+      <Item id="archive.open_factor_atlas" name="打开因子档案" />
+      <Item id="archive.open_volume" name="点击展开图录" />
+      <Item id="archive.page" name="页码" />
+      <Item id="archive.pending" name="待写入 " />
+      <Item id="archive.previous" name="上一页" />
+      <Item id="archive.previous_page" name="上一页" />
+      <Item id="archive.reading_archive" name="正在读取结果" />
+      <Item id="archive.records_are_grouped_by_target" name="档案将按目标编号分组。" />
+      <Item id="archive.refresh" name="刷新" />
+      <Item id="archive.reset" name="重置" />
+      <Item id="archive.results" name="相关结果" />
+      <Item id="archive.search_all_valid_records" name="查询全部有效记录" />
+      <Item id="archive.searching" name="正在查询…" />
+      <Item id="archive.select_page" name="选择当页" />
+      <Item id="archive.short" name="简写" />
+      <Item id="archive.showing_latest_2_000_hits" name="命中仅显示最近 2,000 条" />
+      <Item id="archive.source_updated_first_page" name="来源已更新，已返回第一页" />
+      <Item id="archive.sources" name="来源" />
+      <Item id="archive.target_factor_model" name="目标、因子或模型" />
+      <Item id="archive.target_index" name="目标索引" />
+      <Item id="archive.targets" name="目标" />
+      <Item id="archive.targets_label" name="个目标" />
+      <Item id="archive.temporary_imports" name="临时导入" />
+      <Item id="archive.toggle_full_and_compact_numbers" name="切换完整数值和简写" />
+      <Item id="archive.unreadable" name="读取失败 " />
+      <Item id="archive.view_record" name="查看命中详情" />
+      <Item id="archive.workflow" name="工作流结果" />
+      <Item id="batch" name="批次" />
+      <Item id="blocks_per_sm" name="每 SM 块数 (blocks_per_sm)" />
+      <Item id="book.atlas" name="Atlas" />
+      <Item id="book.factor" name="Factor" />
+      <Item id="book.name" name="Factor Atlas" />
+      <Item id="caption.analysis" name="ANALYSIS" />
+      <Item id="caption.archive" name="ARCHIVE" />
+      <Item id="caption.assignments" name="ASSIGNMENTS" />
+      <Item id="caption.browser" name="BROWSER" />
+      <Item id="caption.chart" name="CHART" />
+      <Item id="caption.completed" name="COMPLETED" />
+      <Item id="caption.components" name="COMPONENTS" />
+      <Item id="caption.curve_input" name="CURVE &amp; INPUT" />
+      <Item id="caption.design_kit" name="DESIGN KIT" />
+      <Item id="caption.factor_found" name="FACTOR_FOUND" />
+      <Item id="caption.factor_series" name="FACTOR SERIES" />
+      <Item id="caption.factorization" name="FACTORIZATION" />
+      <Item id="caption.field_reference" name="FIELD REFERENCE" />
+      <Item id="caption.file" name="FILE" />
+      <Item id="caption.gpu_control" name="GPU CONTROL" />
+      <Item id="caption.group_order" name="GROUP ORDER" />
+      <Item id="caption.guide" name="GUIDE" />
+      <Item id="caption.history" name="HISTORY" />
+      <Item id="caption.immersive" name="IMMERSIVE" />
+      <Item id="caption.input" name="INPUT" />
+      <Item id="caption.issues" name="ISSUES" />
+      <Item id="caption.light" name="LIGHT" />
+      <Item id="caption.local_workspace" name="LOCAL WORKSPACE" />
+      <Item id="caption.outbox" name="OUTBOX" />
+      <Item id="caption.performance" name="PERFORMANCE" />
+      <Item id="caption.plan" name="PLAN" />
+      <Item id="caption.preview" name="PREVIEW" />
+      <Item id="caption.pro" name="PRO" />
+      <Item id="caption.probability" name="PROBABILITY" />
+      <Item id="caption.proofs" name="PROOFS" />
+      <Item id="caption.reports" name="REPORTS" />
+      <Item id="caption.result_files" name="RESULT FILES" />
+      <Item id="caption.settings" name="SETTINGS" />
+      <Item id="caption.stellar" name="STELLAR" />
+      <Item id="caption.targets" name="TARGETS" />
+      <Item id="caption.toolkit" name="TOOLKIT" />
+      <Item id="caption.utilization" name="UTILIZATION" />
+      <Item id="caption.worker" name="WORKER" />
+      <Item id="caption.worker_array" name="WORKER ARRAY" />
+      <Item id="caption.workers" name="WORKERS" />
+      <Item id="caption.workflow" name="WORKFLOW" />
+      <Item id="caption.workspace" name="WORKSPACE" />
+      <Item id="chart.auto_y" name="自动 Y" />
+      <Item id="chart.avg" name="平均" />
+      <Item id="chart.awaiting_samples" name="等待有效采样" />
+      <Item id="chart.distribution" name="样本分布" />
+      <Item id="chart.iterations" name="迭代速度" />
+      <Item id="chart.latest_sample" name="最近值所在区间" />
+      <Item id="chart.max" name="最高" />
+      <Item id="chart.median" name="中位数" />
+      <Item id="chart.min" name="最低" />
+      <Item id="chart.now" name="当前" />
+      <Item id="chart.samples" name=" 次" />
+      <Item id="chart.scale_vertical_axis_to_data" name="自动调整纵轴范围" />
+      <Item id="common.curves" name="曲线" />
+      <Item id="common.drag_or_use_arrow_keys" name="拖动或用方向键调节" />
+      <Item id="common.stage1" name="Stage 1" />
+      <Item id="common.stage2" name="Stage 2" />
+      <Item id="common.stage_prefix" name="Stage " />
+      <Item id="common.text" name="文本" />
+      <Item id="common.worker" name="Worker" />
+      <Item id="components" name="组件图鉴" />
+      <Item id="connection.applied_refreshing_status" name="已执行，正在刷新状态" />
+      <Item id="connection.authorize_control_first" name="请先完成控制授权" />
+      <Item id="connection.cannot_read_worker_snapshot" name="无法读取 Worker 快照" />
+      <Item id="connection.cannot_wait" name="无法继续等待？" />
+      <Item id="connection.closing" name="正在退出" />
+      <Item id="connection.command_queued_awaiting_update" name="指令已入队，等待状态回读" />
+      <Item id="connection.command_unavailable" name="指令未被接受" />
+      <Item id="connection.connection_failed" name="连接失败" />
+      <Item id="connection.connection_lost" name="连接中断，指令状态未知，请检查快照" />
+      <Item id="connection.demo_state_updated" name="已更新模拟状态" />
+      <Item id="connection.desktop_not_responding" name="桌面端未响应" />
+      <Item id="connection.exit_countdown" name="所有 Worker 退出后将自动关闭。倒计时为最长等待时间，超时将强制结束对应进程。" />
+      <Item id="connection.force_exit_warning" name="立即结束可能中断保存，丢失尚未写入的进度。" />
+      <Item id="connection.force_stop_and_exit_anyway" name="仍要强制结束并退出" />
+      <Item id="connection.invalid_token" name="令牌无效或会话已更换" />
+      <Item id="connection.no_workflow_host_connected" name="当前模式未连接工作流宿主" />
+      <Item id="connection.offline_snapshot" name="连接中断，已保留最后快照" />
+      <Item id="connection.payload_exceeds_4_mib_limit" name="内容超过 4 MiB 上限" />
+      <Item id="connection.request_failed_http" name="操作失败 (HTTP " />
+      <Item id="connection.retry" name="重试" />
+      <Item id="connection.selection_cleared" name="工作流已更新，已清除旧选择" />
+      <Item id="connection.signed_out" name="已退出授权" />
+      <Item id="connection.stopping_workers_safely" name="正在安全停止 Worker" />
+      <Item id="connection.try_again_later" name="尝试过多，请稍后重试" />
+      <Item id="connection.unable_to_sign_out" name="退出失败，请重试" />
+      <Item id="connection.waiting_for_stage_one" name="等待 Stage 1 保存并退出" />
+      <Item id="connection.waiting_for_stage_two" name="等待 Stage 2 结束当前曲线" />
+      <Item id="connection.workflow_changed" name="工作流已变更，请重新读取。" />
+      <Item id="copy_original_json_checksum" name="复制原始 JSON" />
+      <Item id="copy_preview" name="复制" />
+      <Item id="cumulative_target" name="按累计概率求解" />
+      <Item id="curves" name="曲线数" />
+      <Item id="custom" name="自定义" />
+      <Item id="deduplicate" name="去重" />
+      <Item id="descending" name="降序" />
+      <Item id="device.all_devices" name="所有设备" />
+      <Item id="device.available" name="可用" />
+      <Item id="device.awaiting_sensors" name="等待设备采样" />
+      <Item id="device.back_to_workers" name="返回 Worker" />
+      <Item id="device.clock_limits" name="频率限制" />
+      <Item id="device.collapse_sensors" name="收窄性能栏" />
+      <Item id="device.columns" name="总列数" />
+      <Item id="device.commit_charge" name="提交量" />
+      <Item id="device.committed" name="提交率" />
+      <Item id="device.committed_label" name="系统提交量" />
+      <Item id="device.core_clock" name="核心频率" />
+      <Item id="device.cores" name="物理核心" />
+      <Item id="device.cores_label" name="核心数" />
+      <Item id="device.device_telemetry" name="设备实时采样" />
+      <Item id="device.est_power" name="估算功耗" />
+      <Item id="device.estimated" name="估算" />
+      <Item id="device.expand_sensors" name="展开性能栏" />
+      <Item id="device.gpu_clocks" name="GPU 频率控制" />
+      <Item id="device.gpu_clocks_label" name="GPU 频率" />
+      <Item id="device.hide_sensors" name="隐藏性能栏" />
+      <Item id="device.kernel" name="内核内存" />
+      <Item id="device.logical_processors" name="逻辑处理器" />
+      <Item id="device.memory_busy" name="显存活动" />
+      <Item id="device.memory_clock" name="显存频率" />
+      <Item id="device.memory_used" name="已用内存" />
+      <Item id="device.neural_processor" name="神经网络处理器" />
+      <Item id="device.no_telemetry_received" name="未收到设备遥测" />
+      <Item id="device.nominal_clock" name="标称频率" />
+      <Item id="device.open_performance" name="完整监控" />
+      <Item id="device.peak_commit" name="提交峰值" />
+      <Item id="device.performance" name="性能监控" />
+      <Item id="device.physical_memory" name="物理内存" />
+      <Item id="device.power_limit" name="功耗上限" />
+      <Item id="device.processor" name="逻辑处理器" />
+      <Item id="device.resident" name="常驻内存" />
+      <Item id="device.retry" name="重新读取" />
+      <Item id="device.select_a_processor_to_compare" name="选择编号以对比负载" />
+      <Item id="device.shared_axis_click_to_lock" name="时间轴联动　/　点击锁定读数" />
+      <Item id="device.stale" name="过期" />
+      <Item id="device.stale_label" name="无新采样" />
+      <Item id="device.system_cache" name="系统缓存" />
+      <Item id="device.telemetry_unavailable" name="设备数据已停止更新" />
+      <Item id="device.temperature" name="温度" />
+      <Item id="device.threads" name="逻辑处理器" />
+      <Item id="device.total" name="物理内存" />
+      <Item id="device.used" name="已使用" />
+      <Item id="device.utilization" name="使用率" />
+      <Item id="device.vram" name="显存" />
+      <Item id="device.vram_used" name="显存占用" />
+      <Item id="enabled" name="启用" />
+      <Item id="error.desktop_only" name="仅限桌面端" />
+      <Item id="error.invalid_archive" name="档案格式无效" />
+      <Item id="error.invalid_snapshot" name="快照无效" />
+      <Item id="error.invalid_worker_id" name="Worker 编号无效" />
+      <Item id="error.invalid_worker_iteration_fields" name="Worker 迭代字段无效" />
+      <Item id="error.invalid_worker_payload" name="Worker 数据无效" />
+      <Item id="example.exponent" name="例如 136279841" />
+      <Item id="factor_bits" name="因子位宽 (bit)" />
+      <Item id="factor_size" name="因子大小" />
+      <Item id="factors" name="因子" />
+      <Item id="field.gui.exe.stage1_exe" name="Stage 1 程序路径" />
+      <Item id="field.gui.graceful_stop_ms" name="安全停止等待时间（毫秒）" />
+      <Item id="field.gui.pause_schedule" name="计划暂停规则" />
+      <Item id="field.gui.priority.process_priority" name="进程优先级" />
+      <Item id="field.gui.stage2_exe" name="Stage 2 程序路径" />
+      <Item id="field.gui.stage2_timing_profile" name="计时配置文件" />
+      <Item id="field.gui.stage2_timing_source" name="阶段计时来源" />
+      <Item id="field.gui.web_autostart" name="加载工作流时开启网页" />
+      <Item id="field.gui.web_bind" name="监听地址" />
+      <Item id="field.gui.web_https" name="启用 HTTPS" />
+      <Item id="field.gui.web_port" name="服务端口" />
+      <Item id="field.gui.web_tls_cert" name="证书文件" />
+      <Item id="field.gui.web_tls_key" name="私钥文件" />
+      <Item id="field.shared.b2_ratio" name="B2 比例" />
+      <Item id="field.shared.computer" name="计算机标识" />
+      <Item id="field.shared.log_file_max_KB.log_file_max_kb" name="日志上限（KB）" />
+      <Item id="field.shared.priority.queue_order" name="队列顺序" />
+      <Item id="field.shared.prp_cf_auto" name="自动追加 PRP-CF" />
+      <Item id="field.shared.shared_cpu_affinity.cpu_affinity" name="CPU 亲和性" />
+      <Item id="field.shared.shared_cpu_isa.cpu_isa" name="CPU 指令集" />
+      <Item id="field.shared.shared_finished_file.finished_file" name="完成记录" />
+      <Item id="field.shared.shared_log_file.log_file" name="日志文件" />
+      <Item id="field.shared.shared_tune_file.tune_file" name="调优文件" />
+      <Item id="field.shared.skip.queue_skip" name="跳过指定类型" />
+      <Item id="field.shared.user" name="用户标识" />
+      <Item id="field.shared.workflow_worker_count.worker_count" name="Worker 数量" />
+      <Item id="field.shared.worktodo.worktodo_file" name="任务队列文件" />
+      <Item id="field.stage1.auto_stage2_workers.handoff_workers" name="接收 Worker" />
+      <Item id="field.stage1.auto_stage2_worktodo.handoff_worktodo_file" name="交接队列文件" />
+      <Item id="field.stage1.ckpt_backups.checkpoint_backups" name="检查点备份数" />
+      <Item id="field.stage1.ckpt_seconds.checkpoint_interval_seconds" name="检查点间隔（秒）" />
+      <Item id="field.stage1.cpu_mont_chain.cpu_montgomery_chain" name="CPU Montgomery 链" />
+      <Item id="field.stage1.cpu_prac_search" name="CPU PRAC 搜索" />
+      <Item id="field.stage1.cuda_low_cpu" name="降低 CPU 占用" />
+      <Item id="field.stage1.cuda_montgomery_chain" name="CUDA Montgomery 链" />
+      <Item id="field.stage1.cuda_prac_search" name="CUDA PRAC 搜索" />
+      <Item id="field.stage1.cuda_slice_depth" name="CUDA 分片深度" />
+      <Item id="field.stage1.cuda_thread_block_size.thread_block_size" name="线程块大小" />
+      <Item id="field.stage1.curve" name="曲线类型" />
+      <Item id="field.stage1.curve_prefetch" name="曲线预取" />
+      <Item id="field.stage1.device.stage1_gpu_device" name="Stage 1 GPU 编号" />
+      <Item id="field.stage1.edwards_doubling" name="Edwards 倍点方式" />
+      <Item id="field.stage1.exp_cache.exponent_cache_dir" name="指数缓存目录" />
+      <Item id="field.stage1.gpu_algorithm" name="GPU 算法" />
+      <Item id="field.stage1.handoff_mode" name="Stage 2 交接方式" />
+      <Item id="field.stage1.handoff_mode_pm1" name="P−1 交接方式" />
+      <Item id="field.stage1.handoff_partial" name="分批交接" />
+      <Item id="field.stage1.handoff_rebalance" name="交接时平衡负载" />
+      <Item id="field.stage1.handoff_unsupported" name="不支持时的交接方式" />
+      <Item id="field.stage1.impl.cpu_implementation" name="CPU 实现" />
+      <Item id="field.stage1.kernel_add.opencl_kernel_add" name="OpenCL 加法内核" />
+      <Item id="field.stage1.kernel_mul.opencl_kernel_mul" name="OpenCL 乘法内核" />
+      <Item id="field.stage1.kernel_special_mult.opencl_kernel_special_mult" name="OpenCL 特殊乘法内核" />
+      <Item id="field.stage1.kernel_sqr.opencl_kernel_sqr" name="OpenCL 平方内核" />
+      <Item id="field.stage1.kernel_sub.opencl_kernel_sub" name="OpenCL 减法内核" />
+      <Item id="field.stage1.lcm.montgomery_lcm_multiplier" name="Montgomery LCM 倍数" />
+      <Item id="field.stage1.naf_memory_mb" name="NAF 内存（MB）" />
+      <Item id="field.stage1.naf_w.edwards_naf_window_bits" name="Edwards NAF 窗口位数" />
+      <Item id="field.stage1.ntt_allow_known_factors" name="NTT 允许已知因子" />
+      <Item id="field.stage1.ntt_batch_max_latency_factor" name="NTT 批次最大延迟系数" />
+      <Item id="field.stage1.ntt_batch_penalty" name="NTT 批次惩罚" />
+      <Item id="field.stage1.ntt_batch_policy" name="NTT 批次策略" />
+      <Item id="field.stage1.ntt_batch_target_percent" name="NTT 批次目标占比" />
+      <Item id="field.stage1.ntt_bpw.ntt_bits_per_word" name="NTT 每字位数" />
+      <Item id="field.stage1.ntt_convolution" name="NTT 卷积方式" />
+      <Item id="field.stage1.ntt_curve_init" name="NTT 曲线初始化" />
+      <Item id="field.stage1.ntt_length" name="NTT 长度" />
+      <Item id="field.stage1.ntt_max_batch" name="NTT 最大批次" />
+      <Item id="field.stage1.ntt_max_batch_pm1" name="P−1 NTT 最大批次" />
+      <Item id="field.stage1.ntt_memory_mib" name="NTT 内存预算（MiB）" />
+      <Item id="field.stage1.ntt_naf_gpu_min_bits" name="GPU NAF 最小位数" />
+      <Item id="field.stage1.ntt_outer_max.ntt_outer_radix_limit" name="NTT 外层基数上限" />
+      <Item id="field.stage1.ntt_pad_batch" name="NTT 批次填充" />
+      <Item id="field.stage1.ntt_profile" name="NTT 配置" />
+      <Item id="field.stage1.ntt_tight_weighted_bound" name="NTT 加权上界" />
+      <Item id="field.stage1.ntt_tile" name="NTT 分块" />
+      <Item id="field.stage1.ntt_type_pm1" name="P−1 NTT 类型" />
+      <Item id="field.stage1.ntt_warp_tail" name="NTT Warp 尾部" />
+      <Item id="field.stage1.ntt_window.ntt_window_bits" name="NTT 窗口位数" />
+      <Item id="field.stage1.p95_add_workers.prime95_workers" name="Prime95 接收 Worker" />
+      <Item id="field.stage1.p95_keep_aid.prime95_keep_aid" name="保留 Prime95 AID" />
+      <Item id="field.stage1.p95_recover_lost.prime95_recover_lost" name="恢复缺失的 Prime95 任务" />
+      <Item id="field.stage1.p95_sync_dir.prime95_save_dir" name="Prime95 存档目录" />
+      <Item id="field.stage1.p95_worktodo_path.prime95_worktodo_file" name="Prime95 任务队列" />
+      <Item id="field.stage1.param" name="曲线参数化" />
+      <Item id="field.stage1.progress_average_seconds" name="进度平均时间（秒）" />
+      <Item id="field.stage1.progress_color" name="彩色进度输出" />
+      <Item id="field.stage1.progress_log_seconds" name="进度记录间隔（秒）" />
+      <Item id="field.stage1.prp_cf_cache" name="PRP-CF 缓存目录" />
+      <Item id="field.stage1.prp_cf_cert" name="导出 PRP-CF 证书" />
+      <Item id="field.stage1.prp_cf_keep_points" name="保留中间点" />
+      <Item id="field.stage1.prp_cf_output" name="PRP-CF 输出目录" />
+      <Item id="field.stage1.prp_cf_power" name="PRP-CF 证明参数" />
+      <Item id="field.stage1.prp_cf_proof" name="生成 PRP-CF 证明文件" />
+      <Item id="field.stage1.reduction.cpu_simd_reduction" name="CPU SIMD 约简" />
+      <Item id="field.stage1.save_name_pattern" name="存档命名格式" />
+      <Item id="field.stage1.save_sync_dir_1.backup_directory_1" name="第一备份目录" />
+      <Item id="field.stage1.save_sync_dir_2.backup_directory_2" name="第二备份目录" />
+      <Item id="field.stage1.sigma" name="曲线 σ" />
+      <Item id="field.stage1.stage1_backend.stage1_gpu_backend" name="Stage 1 GPU 后端" />
+      <Item id="field.stage1.stage1_cpu_compute_threads.stage1_cpu_threads" name="Stage 1 CPU 线程数" />
+      <Item id="field.stage1.stage1_gpu_init_threads.gpu_init_threads" name="GPU 初始化线程数" />
+      <Item id="field.stage1.stage1_random_sigma.random_sigma" name="随机 σ" />
+      <Item id="field.stage1.stage1_results_file" name="Stage 1 结果文件" />
+      <Item id="field.stage1.stage1_submission_file" name="Stage 1 提交文件" />
+      <Item id="field.stage1.sync_mode.backup_mode" name="备份方式" />
+      <Item id="field.stage1.target.hardware" name="计算设备" />
+      <Item id="field.stage1.target.stage1_hardware" name="Stage 1 计算设备" />
+      <Item id="field.stage1.tmp_dir.stage1_save_dir" name="Stage 1 存档目录" />
+      <Item id="field.stage1.tpi.opencl_threads_per_integer" name="OpenCL 每整数线程数" />
+      <Item id="field.stage1.verbose" name="详细输出" />
+      <Item id="field.stage1.wg_size.opencl_workgroup_size" name="OpenCL 工作组大小" />
+      <Item id="field.stage2.stage2_adjust_enabled.ecm_stage2_adjust" name="Stage 2 调整" />
+      <Item id="field.stage2.stage2_after_factored" name="命中后交接余因子存档" />
+      <Item id="field.stage2.stage2_algorithm" name="Stage 2 算法" />
+      <Item id="field.stage2.stage2_arena_mb.gpu_workspace_mib" name="GPU 工作区（MiB）" />
+      <Item id="field.stage2.stage2_auto_b2.auto_b2" name="自动 B2" />
+      <Item id="field.stage2.stage2_auto_carrier.auto_carrier" name="自动载体" />
+      <Item id="field.stage2.stage2_auto_max_b2.auto_max_b2" name="自动 B2 上限" />
+      <Item id="field.stage2.stage2_auto_min_b2.auto_min_b2" name="自动 B2 下限" />
+      <Item id="field.stage2.stage2_auto_ratio_max.ecm_stage2_time_ratio_max" name="阶段耗时比上限" />
+      <Item id="field.stage2.stage2_auto_ratio_min.ecm_stage2_time_ratio_min" name="阶段耗时比下限" />
+      <Item id="field.stage2.stage2_b2.b2" name="B2 上界" />
+      <Item id="field.stage2.stage2_b2_round_chain.b2_round_chain" name="B2 链取整" />
+      <Item id="field.stage2.stage2_baby_backend.baby_backend" name="Baby 步后端" />
+      <Item id="field.stage2.stage2_backend.stage2_gpu_backend" name="Stage 2 GPU 后端" />
+      <Item id="field.stage2.stage2_batch_mb.s4_batch_mib" name="S4 批次内存（MiB）" />
+      <Item id="field.stage2.stage2_cpu_backend.cpu_backend" name="CPU 后端" />
+      <Item id="field.stage2.stage2_cpu_cost_weight.cpu_stage2_cost_weight" name="CPU Stage 2 成本权重" />
+      <Item id="field.stage2.stage2_cpu_eds_interleave.cpu_eds_interleave" name="CPU EDS 交错" />
+      <Item id="field.stage2.stage2_cpu_memory_mib.cpu_memory_mib" name="CPU 内存预算（MiB）" />
+      <Item id="field.stage2.stage2_cpu_threads" name="Stage 2 CPU 线程数" />
+      <Item id="field.stage2.stage2_cpu_tune_candidates.cpu_tune_candidates" name="CPU 调优候选" />
+      <Item id="field.stage2.stage2_cpu_tune_dense_d.cpu_tune_dense_d" name="密集 D 候选" />
+      <Item id="field.stage2.stage2_cpu_tune_repeat_max.cpu_tune_repeat_max" name="最多重复次数" />
+      <Item id="field.stage2.stage2_cpu_tune_repeat_min.cpu_tune_repeat_min" name="最少重复次数" />
+      <Item id="field.stage2.stage2_cpu_tune_time_gap.cpu_tune_time_gap" name="相对耗时差阈值" />
+      <Item id="field.stage2.stage2_d.d" name="D 参数" />
+      <Item id="field.stage2.stage2_debug_log.debug_log" name="调试日志" />
+      <Item id="field.stage2.stage2_debug_log_file.debug_log_file" name="调试日志文件" />
+      <Item id="field.stage2.stage2_device.stage2_gpu_device" name="Stage 2 GPU 编号" />
+      <Item id="field.stage2.stage2_execution_device.hardware" name="计算设备" />
+      <Item id="field.stage2.stage2_execution_device.stage2_hardware" name="Stage 2 计算设备" />
+      <Item id="field.stage2.stage2_factor_only.skip_prime_attribution" name="跳过素数归属" />
+      <Item id="field.stage2.stage2_factor_timeout.factor_timeout_seconds" name="分解超时（秒）" />
+      <Item id="field.stage2.stage2_factorize_hits.decompose_factors" name="分解因子" />
+      <Item id="field.stage2.stage2_fold_mb.fold_resident_mib" name="常驻折叠内存（MiB）" />
+      <Item id="field.stage2.stage2_giant_backend.giant_backend" name="Giant 步后端" />
+      <Item id="field.stage2.stage2_giant_chain.giant_chain" name="Giant 步链" />
+      <Item id="field.stage2.stage2_giant_tail_balance.giant_tail_balance" name="Giant 步尾部平衡" />
+      <Item id="field.stage2.stage2_gp.gp" name="GP 程序" />
+      <Item id="field.stage2.stage2_groot_balanced.groot_balanced" name="GRoot 平衡模式" />
+      <Item id="field.stage2.stage2_groot_subtree.groot_subtree" name="GRoot 子树" />
+      <Item id="field.stage2.stage2_log_level.log_level" name="日志级别" />
+      <Item id="field.stage2.stage2_low_cpu_wait.low_cpu_wait" name="低 CPU 占用等待" />
+      <Item id="field.stage2.stage2_ntt_counts.ntt_length_counts" name="NTT 长度计数" />
+      <Item id="field.stage2.stage2_ntt_two_axis.ntt_two_axis" name="双轴 NTT" />
+      <Item id="field.stage2.stage2_opencl_point_chunk.opencl_point_chunk" name="OpenCL 点分块" />
+      <Item id="field.stage2.stage2_opencl_point_group.opencl_point_group" name="OpenCL 点分组" />
+      <Item id="field.stage2.stage2_opencl_point_plan.opencl_point_plan" name="OpenCL 点计算方式" />
+      <Item id="field.stage2.stage2_opencl_point_window.opencl_point_window" name="OpenCL 点窗口" />
+      <Item id="field.stage2.stage2_opencl_short_point_batch.opencl_short_point_batch" name="OpenCL 短批次" />
+      <Item id="field.stage2.stage2_opencl_tune_profile.opencl_tune_file" name="OpenCL 调优文件" />
+      <Item id="field.stage2.stage2_pack_zero.pack_zero" name="零值打包" />
+      <Item id="field.stage2.stage2_parallel.curve_concurrency" name="曲线并发" />
+      <Item id="field.stage2.stage2_parallel_tune_curves.parallel_tune_curves" name="并行调优曲线数" />
+      <Item id="field.stage2.stage2_parallel_workspace.workspace_policy" name="工作区策略" />
+      <Item id="field.stage2.stage2_prediction_policy.prediction_policy" name="预测策略" />
+      <Item id="field.stage2.stage2_progress_dir.checkpoint_dir" name="检查点目录" />
+      <Item id="field.stage2.stage2_progress_file.checkpoint_legacy_file" name="旧版检查点文件" />
+      <Item id="field.stage2.stage2_ratio_adjust.ecm_stage2_adjust_ratio" name="Stage 2 调整比例" />
+      <Item id="field.stage2.stage2_reduce_backend.reduce_backend" name="约简后端" />
+      <Item id="field.stage2.stage2_relocation.relocation" name="重定位" />
+      <Item id="field.stage2.stage2_results_file" name="Stage 2 结果文件" />
+      <Item id="field.stage2.stage2_save_dir" name="Stage 2 存档目录" />
+      <Item id="field.stage2.stage2_seed_backend.seed_backend" name="种子计算后端" />
+      <Item id="field.stage2.stage2_short_calibration.short_calibration" name="短时校准" />
+      <Item id="field.stage2.stage2_short_calibration_seconds.short_calibration_seconds" name="短时校准时长（秒）" />
+      <Item id="field.stage2.stage2_short_ntt_batch_tune.short_ntt_batch_tune" name="短 NTT 批次调优" />
+      <Item id="field.stage2.stage2_stage1_tune_file.stage1_tune_file" name="Stage 1 调优文件" />
+      <Item id="field.stage2.stage2_submission_file" name="Stage 2 提交文件" />
+      <Item id="field.stage2.stage2_target_factor_bits.target_factor_bits" name="目标因子位数" />
+      <Item id="field.stage2.stage2_tune_arithmetic.tune_arithmetic" name="调优算术类型" />
+      <Item id="field.stage2.stage2_tune_budget_seconds.tune_budget_seconds" name="调优时间预算（秒）" />
+      <Item id="field.stage2.stage2_tune_condition_tag.tune_condition_tag" name="调优条件标签" />
+      <Item id="field.stage2.stage2_tune_error_limit.tune_error_limit" name="调优误差上限" />
+      <Item id="field.stage2.stage2_tune_ignore.tune_ignore" name="调优时忽略的条件" />
+      <Item id="field.stage2.stage2_tune_runtime.tune_runtime_enabled" name="运行时调优" />
+      <Item id="field.stage2.stage2_tune_warmup.tune_warmup" name="调优预热" />
+      <Item id="field.stage2.stage2_type20_ladder.type20_ladder" name="Type 20 阶梯" />
+      <Item id="field.stage2.stage2_type20_products.type20_products" name="Type 20 乘积" />
+      <Item id="field.stage2.stage2_weighted_ntt.weighted_ntt" name="加权 NTT" />
+      <Item id="field.workers.1.autostart" name="自动启动" />
+      <Item id="field.workers.1.extra_args" name="附加参数" />
+      <Item id="field.workers.1.gpucurves" name="曲线数（兼容旧版）" />
+      <Item id="field.workers.1.hardware" name="计算设备" />
+      <Item id="field.workers.1.name" name="显示名称" />
+      <Item id="field.workers.1.stage1_extra_args" name="Stage 1 附加参数" />
+      <Item id="field.workers.1.stage2_extra_args" name="Stage 2 附加参数" />
+      <Item id="focus" name="焦点" />
+      <Item id="forward" name="正向" />
+      <Item id="generate_preview" name="生成预览" />
+      <Item id="generator" name="Worktodo 生成" />
+      <Item id="generator.all" name="全选" />
+      <Item id="generator.convert" name="将 Pfactor 转为 Pminus1" />
+      <Item id="go.auto_retry" name="切换 Auto 重试" />
+      <Item id="go.backend" name="后端" />
+      <Item id="go.browse" name="浏览" />
+      <Item id="go.cancelled" name="已取消群阶分解" />
+      <Item id="go.conditional" name="条件性" />
+      <Item id="go.proven" name="已证明" />
+      <Item id="go.status.invalid_input" name="无效输入" />
+      <Item id="go.status.partial" name="部分完成" />
+      <Item id="go.status.resource_limit" name="超出预算/限制" />
+      <Item id="group.auth_hint" name="输入访问令牌后即可调用主机的 GMP / PARI / Elkies / GP 后端计算椭圆曲线群阶与点阶分解。" />
+      <Item id="group.auth_required" name="需要控制授权以运行群阶分解" />
+      <Item id="group.auto" name="自动 (原生优先)" />
+      <Item id="group.backend" name="计算后端" />
+      <Item id="group.browse" name="选择文件" />
+      <Item id="group.browse_file" name="选择其他文件" />
+      <Item id="group.browse_gp_exe" name="浏览 gp.exe" />
+      <Item id="group.calculate" name="开始分解" />
+      <Item id="group.cancel" name="取消分析" />
+      <Item id="group.choose_a_result_file" name="选择结果文件…" />
+      <Item id="group.complete" name="已完成" />
+      <Item id="group.composite_input" name="输入合数分解" />
+      <Item id="group.configured_on_host_desktop_managed" name="主机已配置自定义路径（网页端只读）" />
+      <Item id="group.copy" name="复制报告" />
+      <Item id="group.copy_full_report" name="复制完整结果" />
+      <Item id="group.curve_group_point_order" name="椭圆曲线群阶与点阶分解" />
+      <Item id="group.default_backend" name="使用主机默认原生后端或系统 gp" />
+      <Item id="group.factor_limit" name="因子 p（或合数 n，十进制，≤ 4096 bit）" />
+      <Item id="group.filter_factors" name="筛选因子或 σ" />
+      <Item id="group.group_order" name="群阶 #E" />
+      <Item id="group.group_order_analysis_complete" name="群阶分解完成" />
+      <Item id="group.group_order_analysis_finished" name="群阶分解已结束" />
+      <Item id="group.group_order_analysis_unavailable" name="当前连接不支持群阶分解工具" />
+      <Item id="group.group_order_label" name="群阶 #E(Fp)" />
+      <Item id="group.host_required" name="需要连接到支持工具接口的桌面主机以调用本地分析后端。" />
+      <Item id="group.incomplete" name="未完成" />
+      <Item id="group.input_hint" name="输入因子 p 与 σ，或从「结果档案」的命中记录点击「群阶分解」直接跳转分析。" />
+      <Item id="group.inputs_changed" name="输入已修改" />
+      <Item id="group.load_factor_from_result_files" name="从结果文件选取因子" />
+      <Item id="group.loaded_record" name="已载入记录，可点击开始分解" />
+      <Item id="group.modulus" name="模数 " />
+      <Item id="group.native" name="原生 (GMP/PARI)" />
+      <Item id="group.no_records" name="该文件中没有可解析的 ECM 因子记录。" />
+      <Item id="group.order_factorization_proof" name="分解结果与证明状态" />
+      <Item id="group.order_help" name="计算找到的因子 p（或合数 n）在指定曲线与 σ 下的群阶 #E(Fp)、基点阶 ord(P) 及其素因子分解，辅助验证所需 B1 / B2。" />
+      <Item id="group.path_optional" name="路径（可选）" />
+      <Item id="group.pick_result_hint" name="选择工作流或本地结果文件，点击记录即可自动填充因子、σ 与曲线构造。" />
+      <Item id="group.point_order" name="点阶 ord(P)" />
+      <Item id="group.refresh" name="刷新列表" />
+      <Item id="group.retry_auto" name="用 Auto 重试" />
+      <Item id="group.running" name="分析运行中…" />
+      <Item id="group.running_label" name="计算中…" />
+      <Item id="group.save_path_to_workflow" name="保存到工作流配置" />
+      <Item id="group.saved_gp_path_to_workflow" name="已保存 GP 路径到工作流" />
+      <Item id="group.size" name="位宽 " />
+      <Item id="history.done_count" name="完成 × " />
+      <Item id="history.start" name="开始" />
+      <Item id="hover" name="悬停" />
+      <Item id="kit.demo_progress" name="进度" />
+      <Item id="kit.signal" name="强调色" />
+      <Item id="kit.warning" name="警告" />
+      <Item id="language.cannot_read_shared_languages" name="无法读取共享语言目录" />
+      <Item id="language.cannot_save_language_preference" name="无法保存语言偏好" />
+      <Item id="language.export_current_language_template" name="导出当前语言模板" />
+      <Item id="language.export_template" name="导出模板" />
+      <Item id="language.file_limit_exceeded" name="文件数量超限" />
+      <Item id="language.import_or_update_a_local_xml_file" name="导入或更新本机 XML" />
+      <Item id="language.import_xml" name="导入 XML" />
+      <Item id="language.invalid" name="语言文件无效" />
+      <Item id="language.invalid_xml" name="导入失败，请检查 XML 格式、词条 ID 和大小（≤ 1 MiB）" />
+      <Item id="language.local" name="本机" />
+      <Item id="language.missing" name="找不到语言文件" />
+      <Item id="language.reload_shared_languages" name="刷新共享语言目录" />
+      <Item id="language.remove_this_import" name="移除此语言包" />
+      <Item id="language.shared" name="共享" />
+      <Item id="language.shared_folder" name="共享目录" />
+      <Item id="language.shared_languages_refreshed" name="已刷新共享语言" />
+      <Item id="language.skipped" name="未更新" />
+      <Item id="language.some_stored_languages_are_invalid" name="部分已保存的语言包无效" />
+      <Item id="language.storage_error" name="本机存储空间不足，未更改语言包" />
+      <Item id="language.translations" name="条译文" />
+      <Item id="light" name="浅色" />
+      <Item id="logs.task_start" name="开始任务" />
+      <Item id="max_exponent" name="最大指数" />
+      <Item id="menu.inspector" name="详情栏" />
+      <Item id="menu.language" name="界面语言" />
+      <Item id="menu.reset_layout" name="恢复布局" />
+      <Item id="message.idle" name="空闲" />
+      <Item id="message.preview_ready" name="预览就绪：共 " />
+      <Item id="message.queue_empty" name="队列为空" />
+      <Item id="message.restarting" name="重启中" />
+      <Item id="message.running" name="运行中" />
+      <Item id="message.starting" name="启动中" />
+      <Item id="metric.baby_short" name="Baby" />
+      <Item id="metric.giant_short" name="Giant" />
+      <Item id="metric.iterations" name="迭代次数" />
+      <Item id="metric.ntt_type" name="NTT 类型" />
+      <Item id="model" name="模型" />
+      <Item id="native.browser" name="在浏览器中打开" />
+      <Item id="native.exit" name="退出" />
+      <Item id="native.files" name="所有文件" />
+      <Item id="native.import" name="导入结果文件" />
+      <Item id="native.open" name="打开 ECM-ELF 工作流" />
+      <Item id="native.pick_gp" name="选择 PARI/GP 可执行文件" />
+      <Item id="native.pick_results" name="选择 ECM 结果文件" />
+      <Item id="native.remaining" name="剩余" />
+      <Item id="native.results" name="结果文件" />
+      <Item id="native.running" name="运行中的 Worker" />
+      <Item id="native.save" name="选择新的工作流文件" />
+      <Item id="native.show" name="显示主窗口" />
+      <Item id="native.stop_exit" name="安全停止并退出" />
+      <Item id="native.stopping" name="正在安全停止 Worker" />
+      <Item id="native.timeout" name="最多" />
+      <Item id="native.workflow" name="ECM-ELF 工作流" />
+      <Item id="nav.archive" name="结果档案" />
+      <Item id="nav.authorize" name="控制授权" />
+      <Item id="nav.authorized" name="控制已授权" />
+      <Item id="nav.browser" name="浏览器" />
+      <Item id="nav.busy" name="处理中" />
+      <Item id="nav.click_a_record_for_details" name="点击记录查看详情" />
+      <Item id="nav.collapse_all" name="全部收起" />
+      <Item id="nav.demo" name="模拟评测" />
+      <Item id="nav.demo_data_local_controls_only" name="模拟数据 · 控制仅在本页生效" />
+      <Item id="nav.desktop_native" name="本机 · 原生连接" />
+      <Item id="nav.device_expands_row_opens_detail" name="点击设备展开 · 点击行查看详情" />
+      <Item id="nav.factor_atlas" name="因子档案" />
+      <Item id="nav.find_worker" name="搜索 Worker  /" />
+      <Item id="nav.help" name="操作指南" />
+      <Item id="nav.hover_to_compare_click_to_lock" name="悬停对齐时间轴 · 点击锁定" />
+      <Item id="nav.inbox" name="通知收件箱" />
+      <Item id="nav.layout" name="布局与显示" />
+      <Item id="nav.live" name="实时" />
+      <Item id="nav.local_sensors" name="本机只读" />
+      <Item id="nav.local_sensors_read_only" name="本机设备 · 只读" />
+      <Item id="nav.more_actions" name="更多操作" />
+      <Item id="nav.new_hit" name="新命中" />
+      <Item id="nav.offline_last_snapshot" name="离线 · 最后快照" />
+      <Item id="nav.offline_last_snapshot_label" name="离线，保留上次快照" />
+      <Item id="nav.open_in_browser" name="在浏览器打开" />
+      <Item id="nav.overview" name="运行总览" />
+      <Item id="nav.pause_demo" name="暂停模拟" />
+      <Item id="nav.paused" name="模拟暂停" />
+      <Item id="nav.processors" name="计算设备" />
+      <Item id="nav.read_access_authorize_to_control" name="只读浏览 · 操作需授权" />
+      <Item id="nav.refresh_snapshot" name="重新读取快照" />
+      <Item id="nav.reserved" name="此入口暂未开放" />
+      <Item id="nav.result_table" name="结果明细" />
+      <Item id="nav.resume" name="继续" />
+      <Item id="nav.review_size" name="模拟数量" />
+      <Item id="nav.safe_stop_all" name="全部安全停止" />
+      <Item id="nav.select_a_field_for_help_ctrl_s_to_save" name="选择字段查看说明 · Ctrl + S 保存" />
+      <Item id="nav.sensors" name="性能栏" />
+      <Item id="nav.settings" name="系统设置" />
+      <Item id="nav.sign_out" name="退出授权" />
+      <Item id="nav.snapshot_stalled" name="快照停更，操作已暂停" />
+      <Item id="nav.stale" name="快照停更" />
+      <Item id="nav.stellar_dark" name="深色星涟" />
+      <Item id="nav.task_history" name="任务日志" />
+      <Item id="nav.tasks" name="任务管理" />
+      <Item id="nav.telemetry_unavailable" name="采样中断" />
+      <Item id="nav.timing_matrix" name="耗时矩阵" />
+      <Item id="nav.toggle_full_screen" name="切换全屏" />
+      <Item id="nav.toolkit_esc_to_return" name="工具工作区 · Esc 返回" />
+      <Item id="nav.tools" name="工具" />
+      <Item id="nav.unsaved_changes" name="有未保存的修改" />
+      <Item id="nav.window" name="采样窗口" />
+      <Item id="nav.worker_details" name="Worker 详情" />
+      <Item id="nav.worker_error" name="Worker 异常" />
+      <Item id="nav.workflow" name="工作流配置" />
+      <Item id="nav.workspace" name="工作区" />
+      <Item id="no_valid_samples" name="暂无有效数值" />
+      <Item id="normal" name="正常" />
+      <Item id="notice.alerts" name="通知" />
+      <Item id="notice.all_events" name="所有事件" />
+      <Item id="notice.close_log" name="关闭日志" />
+      <Item id="notice.completed" name="已完成" />
+      <Item id="notice.completed_label" name="任务完成数" />
+      <Item id="notice.connection" name="连接" />
+      <Item id="notice.connection_restored" name="已重新连接" />
+      <Item id="notice.copy_events" name="复制匹配事件" />
+      <Item id="notice.count_new_notifications" name="收到 {count} 条通知" />
+      <Item id="notice.earlier_notifications_expired" name="部分通知超出服务保留范围" />
+      <Item id="notice.event_type" name="事件类型" />
+      <Item id="notice.events" name="事件日志" />
+      <Item id="notice.export_events" name="导出匹配事件" />
+      <Item id="notice.factor_found" name="发现因子" />
+      <Item id="notice.fault" name="故障" />
+      <Item id="notice.filter" name="筛选事件" />
+      <Item id="notice.follow_latest_events" name="继续跟随最新事件" />
+      <Item id="notice.hit" name="命中" />
+      <Item id="notice.hit_label" name="因子命中" />
+      <Item id="notice.hold_event_list" name="暂停列表更新" />
+      <Item id="notice.inbox_is_empty" name="暂无通知" />
+      <Item id="notice.link" name="连接" />
+      <Item id="notice.mark_all_as_read" name="全部标为已读" />
+      <Item id="notice.mark_all_read" name="全部已读" />
+      <Item id="notice.maximize" name="放大" />
+      <Item id="notice.no_longer_listed" name="已不在当前列表中" />
+      <Item id="notice.no_matching_events" name="暂无匹配事件" />
+      <Item id="notice.progress" name="进度" />
+      <Item id="notice.queue" name="队列" />
+      <Item id="notice.receive_notifications" name="接收以下通知" />
+      <Item id="notice.removed" name="已移除" />
+      <Item id="notice.restart_failed" name="重启失败后停止" />
+      <Item id="notice.restore" name="还原" />
+      <Item id="notice.session_only" name="本次会话" />
+      <Item id="notice.snapshot_resumed" name="快照已恢复更新" />
+      <Item id="notice.snapshot_stalled" name="快照停止更新" />
+      <Item id="notice.stored_locally" name="本机留存" />
+      <Item id="notice.task" name="任务" />
+      <Item id="notice.tasks" name="任务" />
+      <Item id="open_workflow" name="切换工作流" />
+      <Item id="paper.day.default" name="冰白" />
+      <Item id="paper.day.mist" name="雾灰" />
+      <Item id="paper.day.sand" name="暖纸" />
+      <Item id="paper.stellar.default" name="星涟" />
+      <Item id="paper.stellar.gray" name="V2 深灰" />
+      <Item id="paper.stellar.ink" name="曜黑" />
+      <Item id="paper.stellar.pine" name="松墨" />
+      <Item id="parameters" name="映射参数" />
+      <Item id="pn.accepted" name="已接收" />
+      <Item id="pn.assignment_guard" name="任务类型保护" />
+      <Item id="pn.automatic" name="自动定期通信" />
+      <Item id="pn.bad_rows" name="异常" />
+      <Item id="pn.cancel" name="取消" />
+      <Item id="pn.clear_preview" name="清空" />
+      <Item id="pn.confirm" name="确认补交历史结果" />
+      <Item id="pn.count_progress" name="进度报告" />
+      <Item id="pn.disable" name="停用" />
+      <Item id="pn.ecm_b1_levels" name="自定义 B1 列表" />
+      <Item id="pn.edit" name="编辑 PrimeNet 配置" />
+      <Item id="pn.excluded" name="排除" />
+      <Item id="pn.input_source" name="输入任务" />
+      <Item id="pn.invalid" name="无效" />
+      <Item id="pn.manual_only" name="仅手动通信" />
+      <Item id="pn.pending" name="处理中…" />
+      <Item id="pn.registered" name="已注册" />
+      <Item id="pn.save_mode" name="保存" />
+      <Item id="pn.show_uploaded" name="显示已上传" />
+      <Item id="pn.sync" name="立即同步" />
+      <Item id="pn.target" name="目标" />
+      <Item id="pn.today" name="今天 UTC" />
+      <Item id="pn.work_preference" name="任务偏好" />
+      <Item id="power" name="功耗" />
+      <Item id="pressed" name="按下" />
+      <Item id="primenet.24h" name="24 小时" />
+      <Item id="primenet.30d" name="30 天" />
+      <Item id="primenet.7d" name="7 天" />
+      <Item id="primenet.account_host_identity" name="账户与主机标识" />
+      <Item id="primenet.advanced_options_20" name="高级参数（共 20 项）" />
+      <Item id="primenet.auth_hint" name="输入访问令牌后即可在网页端查看任务进度、执行同步、预览 B1 与调整配置；也可通过上方工具栏直接打开本地 status.json。" />
+      <Item id="primenet.auth_required" name="需要控制授权以管理 PrimeNet" />
+      <Item id="primenet.auto" name="自动同步" />
+      <Item id="primenet.auto_fetch" name="自动拉取任务" />
+      <Item id="primenet.auto_submit" name="自动提交结果" />
+      <Item id="primenet.auto_upload_proofs" name="自动上传 PRP 证明" />
+      <Item id="primenet.b1_fallback" name="B1 回退策略" />
+      <Item id="primenet.b1_mapping_assignment_preview" name="PrimeNet B1 映射与任务预览" />
+      <Item id="primenet.b1_max_ratio" name="B1 最大比例" />
+      <Item id="primenet.b1_min_ratio" name="B1 最小比例" />
+      <Item id="primenet.b1_preview" name="B1 预览" />
+      <Item id="primenet.blocked" name="拦截" />
+      <Item id="primenet.calculate" name="计算预览" />
+      <Item id="primenet.calculate_preview" name="计算预览" />
+      <Item id="primenet.checkin_hours" name="常规签到间隔 (h)" />
+      <Item id="primenet.communicate" name="通信" />
+      <Item id="primenet.communication_mode_saved" name="通信模式已更新" />
+      <Item id="primenet.communication_options" name="通信选项" />
+      <Item id="primenet.communication_policy" name="持续通信策略" />
+      <Item id="primenet.communication_started" name="已发起通信请求" />
+      <Item id="primenet.computer" name="计算机名 (shared.computer)" />
+      <Item id="primenet.computer_label" name="设备更新" />
+      <Item id="primenet.computer_update_hours" name="设备信息更新 (h)" />
+      <Item id="primenet.configure_primenet" name="启用 PrimeNet 同步" />
+      <Item id="primenet.confirm_live" name="我已确认并同意连接真实 PrimeNet 服务器" />
+      <Item id="primenet.contact_server_now" name="立即联系服务器" />
+      <Item id="primenet.copy_line" name="复制生成行" />
+      <Item id="primenet.copy_line_label" name="复制该行" />
+      <Item id="primenet.disable_primenet" name="停用 PrimeNet" />
+      <Item id="primenet.disabled" name="未启用" />
+      <Item id="primenet.duration" name="预计耗时" />
+      <Item id="primenet.ecm_b1_map" name="B1 映射方式" />
+      <Item id="primenet.ecm_bounds_multiplier" name="ECM B1 倍率" />
+      <Item id="primenet.ecm_max_curves" name="ECM 最多曲线" />
+      <Item id="primenet.ecm_min_curves" name="ECM 最少曲线" />
+      <Item id="primenet.edit_primenet_settings" name="编辑 PrimeNet 配置" />
+      <Item id="primenet.execute" name="执行" />
+      <Item id="primenet.fetched" name="新拉取" />
+      <Item id="primenet.force_progress_update" name="强制上报进度 (ap)" />
+      <Item id="primenet.from_utc" name="开始 UTC" />
+      <Item id="primenet.historical_result_submission" name="历史结果按时间范围补交" />
+      <Item id="primenet.history" name="历史补交" />
+      <Item id="primenet.history_submission_started" name="已发起历史补交" />
+      <Item id="primenet.idle" name="未运行" />
+      <Item id="primenet.issues" name="收件与同步异常" />
+      <Item id="primenet.keep_existing" name="留空保持原凭据" />
+      <Item id="primenet.keep_running_after_exit" name="退出 GUI 后保持后台运行" />
+      <Item id="primenet.kind" name="类型" />
+      <Item id="primenet.last_pref" name="上次偏好" />
+      <Item id="primenet.last_sync" name="最近同步: " />
+      <Item id="primenet.latest_sync" name="最近通信" />
+      <Item id="primenet.live_primenet_https" name="连接真实 PrimeNet (HTTPS)" />
+      <Item id="primenet.live_warning" name="HTTPS 模式将向 PrimeNet 服务器发送设备信息、任务进度与所选结果。" />
+      <Item id="primenet.loading_primenet_status" name="正在读取 PrimeNet 状态…" />
+      <Item id="primenet.local_pref" name="本地偏好" />
+      <Item id="primenet.manual" name="仅手动" />
+      <Item id="primenet.manual_communication_only" name="仅手动通信" />
+      <Item id="primenet.mapping_hint" name="粘贴原始任务行以测算映射后的 B1 与曲线数…" />
+      <Item id="primenet.matched" name="匹配" />
+      <Item id="primenet.matched_label" name="匹配 " />
+      <Item id="primenet.max_assignments" name="单 Worker 最大任务数" />
+      <Item id="primenet.min_exponent" name="最小指数" />
+      <Item id="primenet.moved" name="移动" />
+      <Item id="primenet.no_changes" name="无变更" />
+      <Item id="primenet.no_local_status_json_yet" name="尚无本地 status.json 快照。启用或执行同步后将自动生成。" />
+      <Item id="primenet.no_pending_proof_uploads" name="暂无待上传的证明文件。" />
+      <Item id="primenet.no_tracked_primenet_assignments" name="当前没有已跟踪的 PrimeNet 任务。" />
+      <Item id="primenet.note" name="备注" />
+      <Item id="primenet.one_shot_actions" name="本次执行动作" />
+      <Item id="primenet.outbox_proofs" name="提交与证明" />
+      <Item id="primenet.overview_jobs" name="总览与任务" />
+      <Item id="primenet.pending" name="待处理" />
+      <Item id="primenet.phase" name="状态" />
+      <Item id="primenet.pref_ecm" name="5 · ECM" />
+      <Item id="primenet.pref_ecm_cf" name="8 · ECM-CF（余因子）" />
+      <Item id="primenet.pref_prp" name="150 · 首次 PRP" />
+      <Item id="primenet.pref_prp_cf" name="160 · 首次 PRP-CF" />
+      <Item id="primenet.pref_prp_cf_check" name="161 · 复核 PRP-CF" />
+      <Item id="primenet.pref_prp_check" name="151 · 复核 PRP" />
+      <Item id="primenet.pref_status" name="偏好状态" />
+      <Item id="primenet.prefs" name="偏好" />
+      <Item id="primenet.preview_current_queue" name="预览当前队列" />
+      <Item id="primenet.preview_queue" name="预览队列" />
+      <Item id="primenet.preview_range" name="预览匹配记录" />
+      <Item id="primenet.preview_range_label" name="预览范围" />
+      <Item id="primenet.primenet_action_started" name="PrimeNet 指令已发起" />
+      <Item id="primenet.primenet_communication" name="PrimeNet 通信操作" />
+      <Item id="primenet.primenet_disabled" name="已停用 PrimeNet" />
+      <Item id="primenet.primenet_settings_saved" name="PrimeNet 配置已保存" />
+      <Item id="primenet.progress_details" name="进度 / 详情" />
+      <Item id="primenet.proof_chunk_mib" name="证明分块 (MiB)" />
+      <Item id="primenet.proofs" name="证明" />
+      <Item id="primenet.prp_checkin_min" name="PRP 签到间隔 (min)" />
+      <Item id="primenet.prp_proofs" name="PRP 证明上传" />
+      <Item id="primenet.queued" name="队列任务" />
+      <Item id="primenet.ready" name="待发送" />
+      <Item id="primenet.reconcile" name="对账恢复" />
+      <Item id="primenet.reconcile_label" name="对账" />
+      <Item id="primenet.reconcile_recover_jobs" name="对账恢复缺失任务 (reconcile)" />
+      <Item id="primenet.records" name=" 条记录" />
+      <Item id="primenet.recovered" name="恢复" />
+      <Item id="primenet.restarting" name="重启中…" />
+      <Item id="primenet.result_outbox" name="结果提交队列" />
+      <Item id="primenet.retry_proofs" name="重试证明上传" />
+      <Item id="primenet.retry_proofs_label" name="重试证明" />
+      <Item id="primenet.routine_sync" name="常规同步（拉取/上报/提交）" />
+      <Item id="primenet.running" name="后台运行中" />
+      <Item id="primenet.running_label" name="命令执行中: " />
+      <Item id="primenet.save_enable" name="保存并启用" />
+      <Item id="primenet.save_settings" name="保存设置" />
+      <Item id="primenet.setup_enable" name="配置并启用" />
+      <Item id="primenet.setup_primenet" name="配置并启用 PrimeNet" />
+      <Item id="primenet.skipped" name="跳过" />
+      <Item id="primenet.stage_2_backlog_guard" name="Stage 2 积压保护" />
+      <Item id="primenet.stage_2_backlog_hours" name="Stage 2 积压上限 (h)" />
+      <Item id="primenet.start" name="启动守护" />
+      <Item id="primenet.start_runner" name="启动后台守护" />
+      <Item id="primenet.state" name="调度状态" />
+      <Item id="primenet.stop_before_edit" name="将停止后台同步进程并将 primenet.enabled 设为 false。" />
+      <Item id="primenet.submit" name="确认提交 · " />
+      <Item id="primenet.submit_matched_records" name="确认提交选中历史" />
+      <Item id="primenet.submit_preview_hint" name="请先预览时间窗口内的记录，确认无误后再提交。所有时间均为 UTC。" />
+      <Item id="primenet.sync" name="同步" />
+      <Item id="primenet.timestamps" name="各阶段时间戳" />
+      <Item id="primenet.to_utc" name="结束 UTC" />
+      <Item id="primenet.total" name="共 " />
+      <Item id="primenet.tracked_assignments" name="已跟踪任务" />
+      <Item id="primenet.transport_sync_policy" name="传输与同步策略" />
+      <Item id="primenet.type_prefix" name="类型 " />
+      <Item id="primenet.unconfirmed" name="未确认注册" />
+      <Item id="primenet.update_computer_info" name="更新设备信息 (uc)" />
+      <Item id="primenet.update_work_preferences" name="推送任务偏好 (po)" />
+      <Item id="primenet.upload_types" name="上传结果类型" />
+      <Item id="primenet.user" name="用户名 (shared.user)" />
+      <Item id="primenet.user_id" name="密码 / User ID" />
+      <Item id="primenet.work_cache_hours" name="队列缓存时长 (h)" />
+      <Item id="primenet.worker_count_pending" name="Worker 数量变更尚未向 PrimeNet 确认。" />
+      <Item id="primenet.worker_scheduling" name="Worker 调度状态" />
+      <Item id="probability.1_curve" name="单条 " />
+      <Item id="probability.1_curve_size" name="单条/大小" />
+      <Item id="probability.add_current_batch" name="加入当前批次" />
+      <Item id="probability.add_current_batch_to_history" name="将当前批次加入历史" />
+      <Item id="probability.already_sufficient" name="当前历史已达标" />
+      <Item id="probability.auth_hint" name="输入访问令牌后即可通过主机原生 C++ 引擎实时计算 Dickman ρ、t-level 与新因子概率曲线。" />
+      <Item id="probability.auth_required" name="需要控制授权以运行概率计算" />
+      <Item id="probability.auto" name="修改参数时自动计算" />
+      <Item id="probability.auto_curves_axis" name="自动曲线轴上限" />
+      <Item id="probability.auto_label" name="推荐" />
+      <Item id="probability.batch" name="指定批次" />
+      <Item id="probability.batch_list" name="历史批次" />
+      <Item id="probability.calculate_hint" name="点击顶部「立即计算」或修改任意参数以查看新因子概率、t-level 与曲线图。" />
+      <Item id="probability.clamped_by_2p_1" name="下界受 2p+1 约束" />
+      <Item id="probability.cofactor_capped" name="受余因子上限截断" />
+      <Item id="probability.combined" name="合并 S1+S2" />
+      <Item id="probability.completed_tf_depth_bit" name="已完成 TF 深度 (bit)" />
+      <Item id="probability.completed_work" name="已完成工作" />
+      <Item id="probability.computing" name="计算中…" />
+      <Item id="probability.copy_summary" name="复制摘要" />
+      <Item id="probability.cumul_curves" name="累计/曲线数" />
+      <Item id="probability.cumul_size" name="累计/大小" />
+      <Item id="probability.curves" name="条" />
+      <Item id="probability.d" name=" 位十进制" />
+      <Item id="probability.depth" name="深度" />
+      <Item id="probability.depth_must_increase" name="目标深度必须大于当前深度" />
+      <Item id="probability.ecm_integral" name="ECM 积分" />
+      <Item id="probability.empirical_s1_calibration" name="Stage 1 经验标定" />
+      <Item id="probability.estimate_inputs" name="TF 深度未知时，需要已有 ECM 历史才能估算新因子概率" />
+      <Item id="probability.exponent_must_be_an_integer_2" name="指数必须是 ≥ 2 的整数" />
+      <Item id="probability.exponent_required" name="无试除时请提供梅森指数 p 以确定下界 2p+1" />
+      <Item id="probability.export_factor_csv" name="导出因子曲线 CSV" />
+      <Item id="probability.export_t_level_csv" name="导出 t-level CSV" />
+      <Item id="probability.factor_bits_exceeded" name="已知因子位宽超出目标数本身" />
+      <Item id="probability.factor_detection" name="指定因子检出" />
+      <Item id="probability.factor_digits" name="因子位数 (十进制)" />
+      <Item id="probability.factor_in_digits" name="因子用十进制位" />
+      <Item id="probability.gain" name="增量深度" />
+      <Item id="probability.goal" name="目标类型" />
+      <Item id="probability.host_required" name="它需要连接到支持工具接口的桌面主机以调用 C++ 概率模型。" />
+      <Item id="probability.import_ecm_task_from_queue" name="从工作流队列导入 ECM 批次" />
+      <Item id="probability.invalid_known_factors" name="已知因子需为逗号分隔的大于 1 整数" />
+      <Item id="probability.known" name="已知深度" />
+      <Item id="probability.known_factors" name="已知因子 (逗号分隔)" />
+      <Item id="probability.known_level" name="已知 t-level" />
+      <Item id="probability.ln_t_t_approx" name="ln(t/t₀) 近似" />
+      <Item id="probability.load_batch" name="载入" />
+      <Item id="probability.max_curves" name="图最大曲线" />
+      <Item id="probability.max_size" name="图最大尺寸" />
+      <Item id="probability.mersenne_exponent_p" name="梅森指数 p (可选)" />
+      <Item id="probability.min_size" name="图最小尺寸" />
+      <Item id="probability.mode" name="ECM 概率" />
+      <Item id="probability.new_factor_p_1" name="发现新因子 P(≥1)" />
+      <Item id="probability.no_curve_data" name="暂无曲线数据" />
+      <Item id="probability.no_prior_batches" name="尚无历史批次，配置下方批次后点击「加入历史」。" />
+      <Item id="probability.none" name="无试除" />
+      <Item id="probability.pending" name="待更新" />
+      <Item id="probability.planned_target_batch" name="计划目标与批次参数" />
+      <Item id="probability.planned_tf" name="计划 TF 目标" />
+      <Item id="probability.planner_unavailable" name="当前连接不支持 ECM 概率计算器" />
+      <Item id="probability.prior_ecm" name="ECM 历史" />
+      <Item id="probability.prior_ecm_baseline" name="以已有 ECM 作为下界" />
+      <Item id="probability.prior_miss" name="此前漏检" />
+      <Item id="probability.probability_by_depth" name="发现新因子概率 vs 目标深度" />
+      <Item id="probability.probability_coverage_summary" name="概率与覆盖深度结果" />
+      <Item id="probability.queue_empty" name="队列中暂无可导入的梅森数 ECM 任务" />
+      <Item id="probability.queue_preview" name="队列较长，仅展示前段有效任务。" />
+      <Item id="probability.ready" name="最新" />
+      <Item id="probability.remove" name="删除" />
+      <Item id="probability.resolved_batch" name="计算批次" />
+      <Item id="probability.result_digits" name=" 位" />
+      <Item id="probability.s2_s1" name="S2 条件" />
+      <Item id="probability.scope" name="统计范围" />
+      <Item id="probability.select_batch" name="点击任意梅森数 ECM 批次以载入参数：" />
+      <Item id="probability.set_tf_depth" name="计算 TF 增量前请先填写当前试除深度" />
+      <Item id="probability.short_chance" name="新因子" />
+      <Item id="probability.size" name="因子大小" />
+      <Item id="probability.solve" name="求解参数" />
+      <Item id="probability.solver" name="反求模式" />
+      <Item id="probability.specified_factor" name="指定因子: " />
+      <Item id="probability.specified_factor_probability" name="指定因子检出概率曲线" />
+      <Item id="probability.stage_2" name="启用 Stage 2" />
+      <Item id="probability.starting_t_level" name="起始 t-level" />
+      <Item id="probability.starting_t_level_must_be_0" name="起始 t-level 必须大于 0" />
+      <Item id="probability.summary" name="摘要" />
+      <Item id="probability.t_level_gain" name="t-level 增量" />
+      <Item id="probability.t_level_in_digits" name="t-level 用十进制位" />
+      <Item id="probability.t_level_miss_probability" name="t-level 漏检概率曲线" />
+      <Item id="probability.target" name="目标深度" />
+      <Item id="probability.target_context_advanced" name="目标数上下文与高级选项" />
+      <Item id="probability.target_label" name="目标概率 (%)" />
+      <Item id="probability.target_t_level" name="目标 t-level" />
+      <Item id="probability.target_tf_depth_bit" name="目标 TF 深度 (bit)" />
+      <Item id="probability.tf_depth" name="TF 试除深度" />
+      <Item id="probability.tf_depth_must_be_positive" name="TF 试除深度必须为正数" />
+      <Item id="probability.tf_depth_required" name="需要已知 TF 深度才能估算试除区间概率" />
+      <Item id="probability.tf_increase_bit" name="TF 增量 (bit)" />
+      <Item id="probability.tf_range" name="TF 试除" />
+      <Item id="probability.total" name="总计 " />
+      <Item id="probability.total_miss" name="总漏检" />
+      <Item id="probability.total_t_level" name="总覆盖深度 t-level" />
+      <Item id="probability.trial_factoring" name="试除历史" />
+      <Item id="queue.absolute" name="绝对值" />
+      <Item id="queue.all" name="全选" />
+      <Item id="queue.appended_to_queue" name="已追加写入队列：" />
+      <Item id="queue.auth_hint" name="输入访问令牌后即可在网页端使用 Worktodo 生成与写入功能，或切换到「队列检查」以只读方式浏览本地文件。" />
+      <Item id="queue.auth_required" name="需要控制授权以生成队列" />
+      <Item id="queue.bounds_identifiers" name="B1 / B2 与标识覆盖" />
+      <Item id="queue.clear" name="清空输入与预览" />
+      <Item id="queue.converted" name="转换" />
+      <Item id="queue.copy" name="复制预览" />
+      <Item id="queue.copy_only_batch" name="当前批次包含需外部读取的条目（仅支持复制）：" />
+      <Item id="queue.copy_preview" name="复制预览内容" />
+      <Item id="queue.current" name="预览有效" />
+      <Item id="queue.curve_construction" name="曲线构造" />
+      <Item id="queue.drop_tf_depth_on_b2_override" name="覆盖 B2 时移除试除深度" />
+      <Item id="queue.duplicates" name="去重" />
+      <Item id="queue.expired" name="参数已变更，请重新预览" />
+      <Item id="queue.filters_dedup_ordering" name="筛选、去重与排序" />
+      <Item id="queue.fixed_curves_1_keep" name="固定曲线数 (-1 保持原值)" />
+      <Item id="queue.inspect_hint" name="您可以切换到「队列检查」以只读方式浏览本地队列文件。" />
+      <Item id="queue.keep" name="保持" />
+      <Item id="queue.keep_label" name="保持原值" />
+      <Item id="queue.keep_original" name="留空保持原值" />
+      <Item id="queue.lines" name=" 条" />
+      <Item id="queue.loaded_b2_ratio" name="已读取 b2_ratio = " />
+      <Item id="queue.max_curves" name="最多曲线" />
+      <Item id="queue.max_n" name="最大指数 n" />
+      <Item id="queue.min_curves" name="最少曲线" />
+      <Item id="queue.min_n" name="最小指数 n" />
+      <Item id="queue.mixed" name="混合类型" />
+      <Item id="queue.mixed_families" name="检测到混合任务类型，请将 ECM、PRP、P-1 分批生成。" />
+      <Item id="queue.mode" name="模式" />
+      <Item id="queue.no_output_lines" name="（无输出行）" />
+      <Item id="queue.no_workflow_loaded" name="尚未加载工作流" />
+      <Item id="queue.none" name="清空" />
+      <Item id="queue.output" name="生成" />
+      <Item id="queue.override" name="覆盖" />
+      <Item id="queue.paste_assignments" name="粘贴任务分配" />
+      <Item id="queue.preview_hint" name="粘贴任务分配并点击「生成预览」，系统将验证参数、检查保存名格式并在写回前校验文件时间戳。" />
+      <Item id="queue.queue_preview_distribution" name="队列预览与分派结果" />
+      <Item id="queue.ratio" name="比例 B1×" />
+      <Item id="queue.read" name="读取比例" />
+      <Item id="queue.read_saved_b2_ratio" name="从工作流读取 b2_ratio" />
+      <Item id="queue.ready" name="待粘贴" />
+      <Item id="queue.replace_n_a" name="替换为 N/A" />
+      <Item id="queue.required" name="必填（如 1000000）" />
+      <Item id="queue.save_filename_pattern" name="存档命名格式" />
+      <Item id="queue.selected" name="已选 " />
+      <Item id="queue.split_across_workers" name="轮询分派多 Worker" />
+      <Item id="queue.stage_2_only" name="仅 Stage 2" />
+      <Item id="queue.supported_tasks" name="支持 PrimeNet 的 ECM= / ECM2=、PRP= / PRPCF=、Pminus1= / Pfactor= 行。不同任务家族请分批导入。" />
+      <Item id="queue.target_worker" name="目标 Worker" />
+      <Item id="queue.target_workers_curve" name="目标 Worker 与曲线构造" />
+      <Item id="queue.tasks" name="任务数 " />
+      <Item id="queue.use_gpu_recommended_curves" name="按 GPU 规格推荐曲线数" />
+      <Item id="queue.working" name="计算中…" />
+      <Item id="queue.worktodo_generator_unavailable" name="当前连接不支持队列生成" />
+      <Item id="queue.zero" name="置零" />
+      <Item id="raw_output" name="原始输出" />
+      <Item id="report.bits" name="比特" />
+      <Item id="report.conditional" name="有条件" />
+      <Item id="report.detection_batch" name="检出概率 · 批次 " />
+      <Item id="report.digits" name="位数" />
+      <Item id="report.engine" name="引擎 · " />
+      <Item id="report.factor_csv" name="因子 CSV" />
+      <Item id="report.fallback" name="回退 · " />
+      <Item id="report.group_order" name="群阶 · " />
+      <Item id="report.incomplete" name="未完成" />
+      <Item id="report.level_csv" name="t-level CSV" />
+      <Item id="report.new_factor" name="新因子 P(&gt;=1)=" />
+      <Item id="report.plan_tf" name="计划 TF " />
+      <Item id="report.point_order" name="点阶 · " />
+      <Item id="report.profile" name="配置 " />
+      <Item id="report.proven" name="已证明" />
+      <Item id="report.total" name=" 总计 " />
+      <Item id="report.unit_digits" name=" 位" />
+      <Item id="results" name="结果" />
+      <Item id="search" name="查询" />
+      <Item id="search_settings" name="搜索键名或说明" />
+      <Item id="select" name="选择" />
+      <Item id="selected" name="选中" />
+      <Item id="settings.a_compact" name="A 紧凑" />
+      <Item id="settings.a_labels" name="A 标签" />
+      <Item id="settings.access_token" name="访问令牌" />
+      <Item id="settings.align_left" name="靠左" />
+      <Item id="settings.align_right" name="靠右" />
+      <Item id="settings.always_tray" name="始终驻留" />
+      <Item id="settings.atlas_help" name="在打开的因子档案中翻页。" />
+      <Item id="settings.authorize" name="授权" />
+      <Item id="settings.authorize_control" name="控制授权" />
+      <Item id="settings.b_track" name="B 状态条" />
+      <Item id="settings.b_workbench" name="B 工作台" />
+      <Item id="settings.back_help" name="关闭最上层窗口，再逐级返回。" />
+      <Item id="settings.badge_help" name="使用 A、B、C 行样式时，点击主行状态查看原因和快照时间。" />
+      <Item id="settings.c_console" name="C 控制台" />
+      <Item id="settings.c_duty" name="C 值守" />
+      <Item id="settings.centre" name="居中" />
+      <Item id="settings.chart_help" name="悬停对齐时间轴，点击锁定或解锁读数。" />
+      <Item id="settings.charts" name="图表" />
+      <Item id="settings.close_window" name="关闭窗口" />
+      <Item id="settings.collapse_to_preview" name="收起设置，预览界面" />
+      <Item id="settings.colors" name="强调色" />
+      <Item id="settings.compact" name="紧凑" />
+      <Item id="settings.compact_label" name="窄仪表" />
+      <Item id="settings.confirm_stop_all" name="将请求所有 Worker 安全停止，并关闭任务监听。" />
+      <Item id="settings.counters" name="顶部统计" />
+      <Item id="settings.cover" name="替换" />
+      <Item id="settings.data_font" name="信息字体" />
+      <Item id="settings.demo_hit" name="模拟命中" />
+      <Item id="settings.density" name="行密度" />
+      <Item id="settings.display_symbols" name="界面标记" />
+      <Item id="settings.divider_help" name="聚焦分隔线后，按方向键调整面板大小。" />
+      <Item id="settings.dividers" name="面板边线" />
+      <Item id="settings.docs_help" name="点击「说明」收起或展开参数文档，拖动边线调整宽度。" />
+      <Item id="settings.drag_title" name="拖动移动，双击居中" />
+      <Item id="settings.expand_help" name="展开或收起当前行。批量展开只影响筛选结果。" />
+      <Item id="settings.expand_settings" name="展开设置" />
+      <Item id="settings.field_reference" name="配置说明" />
+      <Item id="settings.fine" name="极密" />
+      <Item id="settings.float" name="悬浮" />
+      <Item id="settings.full_screen_unavailable" name="无法切换全屏" />
+      <Item id="settings.headings" name="标题字体" />
+      <Item id="settings.hide" name="隐藏" />
+      <Item id="settings.icons_and_text" name="图标与文字" />
+      <Item id="settings.id_device" name="编号 / 设备" />
+      <Item id="settings.inspector_help" name="点击打开详情，再点同一行收回。" />
+      <Item id="settings.keyboard_shortcuts" name="快捷键" />
+      <Item id="settings.last_reading_help" name="灰色进度为上次读数，不能确认恢复位置。" />
+      <Item id="settings.layout_help" name="各页面共用布局，窄屏用下拉框切换页签。Worker 行样式单独设置，左侧启停与监听作用于全部 Worker。" />
+      <Item id="settings.left" name="左侧" />
+      <Item id="settings.mini" name="窄型" />
+      <Item id="settings.motion" name="动效" />
+      <Item id="settings.mouse_controls" name="鼠标操作" />
+      <Item id="settings.navigation" name="导航位置" />
+      <Item id="settings.navigation_style" name="导航形式" />
+      <Item id="settings.no_queued_tasks" name="暂无待处理任务。" />
+      <Item id="settings.no_reading_available" name="当前没有可用读数。" />
+      <Item id="settings.original" name="原版" />
+      <Item id="settings.pause_help" name="受计划限制。「计划」查看暂停说明。" />
+      <Item id="settings.pin" name="固定" />
+      <Item id="settings.resize_help" name="拖动调整宽度或日志高度。" />
+      <Item id="settings.restore_colors" name="恢复配色" />
+      <Item id="settings.retry_help" name="执行异常，请检查事件日志。" />
+      <Item id="settings.right" name="右侧" />
+      <Item id="settings.running_help" name="正在执行。操作列的「停止」请求安全退出。" />
+      <Item id="settings.save_help" name="在工作流配置页保存修改。" />
+      <Item id="settings.search_help" name="聚焦当前工具栏的搜索框。" />
+      <Item id="settings.simulate_a_hit" name="模拟选中 Worker 命中" />
+      <Item id="settings.stage_help" name="阶段标签和进度条表示计算阶段。" />
+      <Item id="settings.stale_data_or_unconfirmed_state" name="数据停更或状态未确认。" />
+      <Item id="settings.standard" name="标准" />
+      <Item id="settings.starting_awaiting_first_progress" name="正在启动，等待首次进度。" />
+      <Item id="settings.state_badge" name="状态标签" />
+      <Item id="settings.stop_all_workers" name="全部安全停止" />
+      <Item id="settings.stop_and_exit" name="安全退出" />
+      <Item id="settings.stopped_help" name="当前未运行。允许启动时可点击「启动」。" />
+      <Item id="settings.stopping_help" name="已请求安全停止，等待退出。" />
+      <Item id="settings.summary_help" name="点击运行摘要展开状态和阵列，点击编号定位。B、C 可从表头组合筛选状态和阶段。更多菜单提供日志、性能栏及批量操作。" />
+      <Item id="settings.surface" name="界面底色" />
+      <Item id="settings.system" name="系统" />
+      <Item id="settings.task_progress" name="任务 / 进度" />
+      <Item id="settings.this_worker_is_no_longer_listed" name="当前列表中没有这台 Worker" />
+      <Item id="settings.title_bar_help" name="拖动标题栏移动，双击居中。收起后可预览全页，点击面板外关闭。" />
+      <Item id="settings.top" name="顶部" />
+      <Item id="settings.tray_when_busy" name="运行时驻留" />
+      <Item id="settings.waiting_for_automatic_restart" name="正在等待自动重启。" />
+      <Item id="settings.warning_help" name="筛选栏警告表示设备重复或版本过旧。" />
+      <Item id="settings.worker_navigation_help" name="在详情栏或详情页切换筛选范围内的 Worker。" />
+      <Item id="settings.worker_rows" name="Worker 行样式" />
+      <Item id="settings.worker_states" name="状态图例" />
+      <Item id="settings.workspace_layout" name="工作台布局" />
+      <Item id="settings_done" name="完成" />
+      <Item id="settings_theme" name="主题" />
+      <Item id="shared" name="共享参数" />
+      <Item id="skip_curves" name="跳过曲线" />
+      <Item id="sort_keys" name="排序字段" />
+      <Item id="sort_known_factors" name="排序已知因子" />
+      <Item id="source" name="来源" />
+      <Item id="stage" name="阶段" />
+      <Item id="stage2.phase.baby" name="Baby 步点" />
+      <Item id="stage2.source.unknown" name="未知" />
+      <Item id="startup.connecting" name="正在连接 …" />
+      <Item id="status" name="状态" />
+      <Item id="status.running" name="运行" />
+      <Item id="status.stopped" name="已停止" />
+      <Item id="status.stopping" name="停止中" />
+      <Item id="status.waiting" name="等待首报" />
+      <Item id="t_level.remove_history" name="移除" />
+      <Item id="target" name="指数" />
+      <Item id="task.absolute_path" name="完整路径" />
+      <Item id="task.accepted" name="已接受指令 " />
+      <Item id="task.active" name="活动任务" />
+      <Item id="task.all_workers" name="全部 Worker" />
+      <Item id="task.authorization_required" name="需要授权后查看" />
+      <Item id="task.choose_a_writable_new_filename" name="文件名已存在或目标不可写，请选择新文件名。" />
+      <Item id="task.clipboard_unavailable_use_export" name="剪贴板不可用，请使用导出" />
+      <Item id="task.copied" name="已复制" />
+      <Item id="task.copy_filtered_text" name="复制筛选结果" />
+      <Item id="task.duplicate_hint" name="保存副本并打开，包含未保存的修改与原文件中的凭据。相对路径以新目录为准，不复制队列和结果文件。" />
+      <Item id="task.effective_settings" name="有效配置" />
+      <Item id="task.event" name="事件内容" />
+      <Item id="task.events" name="事件" />
+      <Item id="task.export_filtered_text" name="导出筛选结果" />
+      <Item id="task.filtered_workers" name="当前筛选结果" />
+      <Item id="task.find_tasks_or_events" name="搜索任务或事件" />
+      <Item id="task.find_text" name="搜索行内容" />
+      <Item id="task.history" name="任务历史" />
+      <Item id="task.import_hint" name="只读载入 JSON 行文件。临时来源只在此桌面显示，重新载入工作流后清空。" />
+      <Item id="task.line" name="文件行" />
+      <Item id="task.listed" name="在列" />
+      <Item id="task.loading" name="正在读取…" />
+      <Item id="task.manage_workers" name="批量管理" />
+      <Item id="task.new_workflow_hint" name="创建包含 1 个 Worker 的空白工作流。自动启动和网页服务默认关闭。" />
+      <Item id="task.no_matches" name="没有匹配的记录" />
+      <Item id="task.no_matching_lines" name="暂无匹配输出" />
+      <Item id="task.no_records" name="当前没有记录" />
+      <Item id="task.originals_unchanged" name="不会更改工作流或原始记录。" />
+      <Item id="task.pause_or_follow" name="暂停或继续跟随" />
+      <Item id="task.queue" name="等待队列" />
+      <Item id="task.reading_records" name="正在读取记录…" />
+      <Item id="task.recent_events" name="最近事件" />
+      <Item id="task.running_and_stopping_workers" name="当前运行及正在停止的 Worker" />
+      <Item id="task.save_new_hint" name="仅写入新文件，已有文件不会被覆盖。" />
+      <Item id="task.scheduling_hint" name="按文件行号排列，含未领取及尚未移除的记录。执行顺序由调度器决定。" />
+      <Item id="task.selected" name="已选择" />
+      <Item id="task.session_history" name="本次会话 · 最近 4,000 条开始与完成记录" />
+      <Item id="task.sign_in" name="授权" />
+      <Item id="task.start_selected" name="启动选中" />
+      <Item id="task.stop_selected" name="安全停止选中" />
+      <Item id="task.task_log" name="查看任务日志" />
+      <Item id="task.temporary_source_loaded" name="已读取临时来源" />
+      <Item id="task.unconfirmed_changes" name="部分状态未知，请检查 Worker 列表" />
+      <Item id="task.worker_logs_and_inspection" name="Worker 日志与检查" />
+      <Item id="task.workflow_copy_opened" name="已打开工作流副本" />
+      <Item id="task.workflow_created" name="已创建工作流" />
+      <Item id="time" name="时间" />
+      <Item id="tools.5s_deviation_recovery" name="偏差超 5 秒自动纠正" />
+      <Item id="tools.all_types" name="全部分类" />
+      <Item id="tools.apply_range" name="应用范围" />
+      <Item id="tools.authorize" name="授权使用" />
+      <Item id="tools.authorize_to_manage_gpu_clocks" name="GPU 频率控制需要授权" />
+      <Item id="tools.authorize_to_manage_primenet" name="授权后可远程管理 PrimeNet" />
+      <Item id="tools.auto" name="自动策略" />
+      <Item id="tools.auto_active" name="自动策略运行中" />
+      <Item id="tools.auto_clock_policy" name="自动频率策略说明" />
+      <Item id="tools.auto_label" name="自动计算" />
+      <Item id="tools.calculate" name="立即计算" />
+      <Item id="tools.calculate_now" name="立即计算" />
+      <Item id="tools.choose_a_primenet_status_json_file" name="请选择 PrimeNet 的 status.json" />
+      <Item id="tools.clear_view" name="清除当前视图" />
+      <Item id="tools.clock_auth_hint" name="完成访问令牌授权后即可查询支持范围、应用锁定频率并管理自动策略。" />
+      <Item id="tools.clock_policy_hint" name="启用并保存至工作流后，GUI 会在首次加载、每个整点以及检测到核心频率偏离范围持续 5 秒以上时自动重新锁定频率。" />
+      <Item id="tools.columns" name="字段" />
+      <Item id="tools.comment" name="注释" />
+      <Item id="tools.comments" name="注释" />
+      <Item id="tools.component_preview" name="组件预览" />
+      <Item id="tools.confirm_clock_policy" name="启用自动频率控制策略（启动、整点及 5 秒偏差自动恢复）" />
+      <Item id="tools.confirm_device_change" name="确认更改设备设置" />
+      <Item id="tools.control_states" name="控件状态" />
+      <Item id="tools.copy_icon_name" name="复制图标名称" />
+      <Item id="tools.copy_name" name="复制标识" />
+      <Item id="tools.credentials_local" name="完整管理 · 凭据仅留存本机" />
+      <Item id="tools.current_theme" name="当前主题" />
+      <Item id="tools.devices" name="设备" />
+      <Item id="tools.devices_label" name="计算设备" />
+      <Item id="tools.disabled" name="禁用" />
+      <Item id="tools.driver_defaults" name="驱动默认" />
+      <Item id="tools.drop_file_hint" name="可直接拖入本地文件，文件仅在当前窗口读取。" />
+      <Item id="tools.duplicate" name="重复" />
+      <Item id="tools.export_matches" name="导出匹配行" />
+      <Item id="tools.file_exceeds_4_mib" name="文件超过 4 MiB" />
+      <Item id="tools.files" name="结果文件" />
+      <Item id="tools.filter" name="筛选" />
+      <Item id="tools.find_icon" name="搜索图标" />
+      <Item id="tools.find_in_rows" name="搜索当前记录" />
+      <Item id="tools.flag" name="标记" />
+      <Item id="tools.from_workflow" name="从工作流读取" />
+      <Item id="tools.generator" name="Worktodo 生成" />
+      <Item id="tools.gpu_clocks" name="GPU 频率" />
+      <Item id="tools.graphics_clock_limits_automation" name="图形时钟范围与自动策略" />
+      <Item id="tools.group_order" name="群阶分解" />
+      <Item id="tools.host_clock_control_unavailable" name="未连接支持频率控制的宿主" />
+      <Item id="tools.hourly_check" name="整点自动巡检" />
+      <Item id="tools.icons" name="图标" />
+      <Item id="tools.import_ecm_from_queue" name="从队列导入 ECM 任务" />
+      <Item id="tools.import_queue" name="从队列导入" />
+      <Item id="tools.inspect" name="队列检查" />
+      <Item id="tools.inspect_file_hint" name="读取整个队列文件，按 Worker 分区标记重复行。可切换到「Worktodo 生成」生成并追加新任务。" />
+      <Item id="tools.inspect_status_hint" name="读取 PrimeNet 本地 status.json 快照。" />
+      <Item id="tools.invalid_clock_ranges" name="工作流中现有的 gui.gpu_clock_ranges 格式无效，请修正后重新加载。" />
+      <Item id="tools.invalid_limits" name="频率范围无效" />
+      <Item id="tools.issues" name="异常" />
+      <Item id="tools.jobs" name="已跟踪" />
+      <Item id="tools.last_accepted" name="本次会话最近设置" />
+      <Item id="tools.live_sm_clock" name="实时核心频率" />
+      <Item id="tools.manual" name="手动模式" />
+      <Item id="tools.manual_apply" name="手动应用" />
+      <Item id="tools.manual_auto_policy" name="手动与自动策略" />
+      <Item id="tools.max" name="上限" />
+      <Item id="tools.maximum_96_columns" name="最多 96 列" />
+      <Item id="tools.mem_clock" name="显存频率" />
+      <Item id="tools.min" name="下限" />
+      <Item id="tools.mode" name="通信模式" />
+      <Item id="tools.no" name="否" />
+      <Item id="tools.no_icons" name="无匹配图标" />
+      <Item id="tools.no_matching_rows" name="没有匹配的记录" />
+      <Item id="tools.no_nvidia_devices_available" name="没有可用的 NVIDIA 设备" />
+      <Item id="tools.off" name="未启用" />
+      <Item id="tools.open" name="打开文件" />
+      <Item id="tools.open_file" name="打开文件" />
+      <Item id="tools.open_local_status_json" name="打开本地 status.json" />
+      <Item id="tools.open_worktodo_generator" name="打开 Worktodo 生成器" />
+      <Item id="tools.other" name="其他" />
+      <Item id="tools.output" name="预览输出" />
+      <Item id="tools.paste" name="粘贴" />
+      <Item id="tools.paste_text" name="粘贴文本" />
+      <Item id="tools.pasted_text" name="粘贴文本" />
+      <Item id="tools.performance" name="设备监控" />
+      <Item id="tools.poll_every_5_seconds" name="每 5 秒轮询状态" />
+      <Item id="tools.power_temp" name="实时功耗 / 温度" />
+      <Item id="tools.preview_only" name="样本仅作预览" />
+      <Item id="tools.query_driver" name="读取驱动范围" />
+      <Item id="tools.queue_gen" name="队列与生成" />
+      <Item id="tools.queue_text" name="队列原文" />
+      <Item id="tools.read_only_snapshot" name="只读快照" />
+      <Item id="tools.read_queue" name="读取队列" />
+      <Item id="tools.ready" name="待提交" />
+      <Item id="tools.ready_label" name="待发" />
+      <Item id="tools.refresh" name="刷新状态与文件" />
+      <Item id="tools.refresh_devices" name="刷新设备" />
+      <Item id="tools.refresh_label" name="刷新状态" />
+      <Item id="tools.refresh_status" name="刷新状态" />
+      <Item id="tools.repeated_in_section" name="同分区重复行" />
+      <Item id="tools.report_hint" name="打开已有 CSV、TSV 报告或纯文本日志。首行作为表头，长数字保留原文。" />
+      <Item id="tools.report_text" name="原始报告" />
+      <Item id="tools.reported" name="已上报 %" />
+      <Item id="tools.reports" name="报告查看" />
+      <Item id="tools.reset_to_defaults" name="已恢复驱动默认" />
+      <Item id="tools.reset_to_defaults_label" name="恢复驱动默认" />
+      <Item id="tools.reset_to_driver_defaults" name="恢复驱动默认" />
+      <Item id="tools.restore_clock_hint" name="恢复驱动默认设置（同时关闭自动策略）" />
+      <Item id="tools.return_to_workflow_primenet" name="返回工作流 PrimeNet" />
+      <Item id="tools.runner" name="状态" />
+      <Item id="tools.save_clock_hint" name="「保存到工作流」会将当前范围与自动标记写入 ecm.toml 的 gui.gpu_clock_ranges（支持 Worker 运行中直接保存）。「应用范围」与「恢复默认」将直接调用 NVML 驱动接口。" />
+      <Item id="tools.save_to_workflow" name="保存到工作流" />
+      <Item id="tools.saved_in_toml" name="工作流已存策略" />
+      <Item id="tools.saved_to_workflow_toml" name="已保存到工作流配置" />
+      <Item id="tools.see_performance_for_live_telemetry" name="设备实时数据可在性能监控中查看。" />
+      <Item id="tools.size" name="尺寸" />
+      <Item id="tools.startup_auto_apply" name="启动自动应用" />
+      <Item id="tools.supported" name="驱动支持" />
+      <Item id="tools.switch_theme" name="切换主题" />
+      <Item id="tools.sync_setting" name="同步配置" />
+      <Item id="tools.task_summary" name="任务摘要" />
+      <Item id="tools.theme" name="切换主题" />
+      <Item id="tools.toolkit" name="工具工作区" />
+      <Item id="tools.unclosed_quote" name="引号未闭合" />
+      <Item id="tools.uneven_rows" name="列数不一致" />
+      <Item id="tools.unsupported_or_access_denied" name="设备不可用或权限不足" />
+      <Item id="tools.updated" name="更新时间" />
+      <Item id="tools.use_utf_8_text_up_to_4_mib_and" name="仅支持 4 MiB、5 万行以内的 UTF-8 文本。" />
+      <Item id="tools.vector_icons" name="矢量图标" />
+      <Item id="tools.with_auto" name="含 :auto 标记" />
+      <Item id="tools.with_auto_policy" name="（同时启用自动策略）" />
+      <Item id="tools.workflow" name="返回工作流" />
+      <Item id="tools.yes" name="是" />
+      <Item id="type" name="类型" />
+      <Item id="use_b2_b1_ratio" name="使用 B2/B1 比例" />
+      <Item id="window.close" name="关闭" />
+      <Item id="worker.action" name="操作" />
+      <Item id="worker.active" name="运行中" />
+      <Item id="worker.active_batch_eta" name="活动批次剩余" />
+      <Item id="worker.active_batches" name="活动批次剩余 " />
+      <Item id="worker.active_curves_batches" name="活动曲线 / 批次" />
+      <Item id="worker.active_eta" name="活动剩余 " />
+      <Item id="worker.active_label" name="活动" />
+      <Item id="worker.active_short" name="活跃" />
+      <Item id="worker.alert" name="异常" />
+      <Item id="worker.attention" name="需关注" />
+      <Item id="worker.auto" name="自动" />
+      <Item id="worker.awaiting_sample" name="等待首报" />
+      <Item id="worker.awaiting_width" name="待确认位宽" />
+      <Item id="worker.back" name="返回上一视图" />
+      <Item id="worker.back_label" name="返回" />
+      <Item id="worker.batch" name="批量" />
+      <Item id="worker.batch_eta" name="批次剩余 " />
+      <Item id="worker.batches_and_lanes" name="批次与并行任务" />
+      <Item id="worker.budget" name="预算" />
+      <Item id="worker.candidates" name="候选 " />
+      <Item id="worker.changing" name="切换中" />
+      <Item id="worker.check" name="算术校验" />
+      <Item id="worker.check_events" name="请查看事件日志。" />
+      <Item id="worker.check_label" name="校验" />
+      <Item id="worker.clear_filters" name="清空筛选" />
+      <Item id="worker.close_details" name="关闭详情" />
+      <Item id="worker.cofactor" name="余因子" />
+      <Item id="worker.collapse" name="收起" />
+      <Item id="worker.collapse_filtered_workers" name="收起筛选结果" />
+      <Item id="worker.complete" name="证明完成" />
+      <Item id="worker.completed" name="完成任务" />
+      <Item id="worker.completed_curves" name="已完成曲线" />
+      <Item id="worker.config" name="配置" />
+      <Item id="worker.configuration_warnings" name="配置警告" />
+      <Item id="worker.configure_worker" name="配置此 Worker" />
+      <Item id="worker.cpu_batches" name="CPU 并行批次" />
+      <Item id="worker.current" name="当前曲线" />
+      <Item id="worker.curve" name="曲线" />
+      <Item id="worker.curve_label" name="曲线 " />
+      <Item id="worker.curve_s" name="曲线耗时 / s" />
+      <Item id="worker.curve_time" name="每曲线耗时" />
+      <Item id="worker.curves" name=" 条" />
+      <Item id="worker.curves_hour" name="曲线 / 小时" />
+      <Item id="worker.curves_label" name="曲线 " />
+      <Item id="worker.desc" name="下降" />
+      <Item id="worker.descent" name="归一化与下降" />
+      <Item id="worker.device" name="设备" />
+      <Item id="worker.device_engine" name="设备 / 引擎" />
+      <Item id="worker.device_id_number" name="设备 / 编号 / 指数 / σ" />
+      <Item id="worker.device_shared_by_multiple_workers" name="多个 Worker 使用同一设备" />
+      <Item id="worker.device_vram_budget" name="设备显存预算" />
+      <Item id="worker.done" name="已完成" />
+      <Item id="worker.done_hits" name="完成 / 命中" />
+      <Item id="worker.duplicate_device" name="设备重复" />
+      <Item id="worker.duty" name="专业值守" />
+      <Item id="worker.edwards_only" name="（仅 Edwards）" />
+      <Item id="worker.empty" name="队列空" />
+      <Item id="worker.engine" name="引擎" />
+      <Item id="worker.equivalent" name="等效完成曲线" />
+      <Item id="worker.equivalent_label" name="等效完成 " />
+      <Item id="worker.equivalent_work_hint" name="等效完成量包含在途工作。已完成数单独统计。" />
+      <Item id="worker.error" name="已报错" />
+      <Item id="worker.error_label" name="异常" />
+      <Item id="worker.eta" name="剩余时间" />
+      <Item id="worker.eta_label" name="预计剩余" />
+      <Item id="worker.expand" name="展开" />
+      <Item id="worker.expand_all" name="全部展开" />
+      <Item id="worker.expand_errors_only" name="仅展开异常" />
+      <Item id="worker.expand_filtered_workers" name="展开筛选结果" />
+      <Item id="worker.expand_running_only" name="仅展开运行中" />
+      <Item id="worker.extend_b1" name="扩展 B1" />
+      <Item id="worker.f_tree" name="Baby 步 F 树" />
+      <Item id="worker.f_tree_label" name="F 树" />
+      <Item id="worker.factor" name="因子分解" />
+      <Item id="worker.factor_label" name="分解" />
+      <Item id="worker.fallback" name="备选" />
+      <Item id="worker.fft_exponent" name="FFT 指数" />
+      <Item id="worker.filter_by_state" name="按状态筛选" />
+      <Item id="worker.filter_stage" name="筛选阶段" />
+      <Item id="worker.filter_state" name="筛选状态" />
+      <Item id="worker.filter_workers" name="筛选 Worker" />
+      <Item id="worker.filters" name="组合筛选" />
+      <Item id="worker.find_worker" name="搜索 Worker" />
+      <Item id="worker.finish_previous_range" name="完成旧范围" />
+      <Item id="worker.fold" name="证明折叠" />
+      <Item id="worker.fold_label" name="折叠剩余 " />
+      <Item id="worker.full_detail" name="放大为详情页" />
+      <Item id="worker.full_details" name="完整详情" />
+      <Item id="worker.full_number" name="全数" />
+      <Item id="worker.full_screen" name="切换全屏" />
+      <Item id="worker.giant_points" name="Giant 步点" />
+      <Item id="worker.guide" name="操作指南" />
+      <Item id="worker.history" name="历史采样" />
+      <Item id="worker.hits" name="命中" />
+      <Item id="worker.hits_label" name="因子命中" />
+      <Item id="worker.ibdwt_lanes" name="IBDWT 路数" />
+      <Item id="worker.id" name="编号" />
+      <Item id="worker.immersive" name="沉浸" />
+      <Item id="worker.in_level" name="本层 " />
+      <Item id="worker.incompatible" name="不兼容" />
+      <Item id="worker.incompatible_worker_version" name="工作程序版本不兼容" />
+      <Item id="worker.inspect" name="查看详情" />
+      <Item id="worker.inv" name="求逆" />
+      <Item id="worker.invalid_configuration" name="配置无效" />
+      <Item id="worker.inverse" name="多项式求逆" />
+      <Item id="worker.iteration" name="迭代" />
+      <Item id="worker.kernel" name="容器" />
+      <Item id="worker.known_factors" name="含已知因子" />
+      <Item id="worker.lane" name="通道 " />
+      <Item id="worker.lanes" name=" 路" />
+      <Item id="worker.lanes_hide" name="仅显示第一条运行中的任务" />
+      <Item id="worker.lanes_show" name="展开全部运行中的任务" />
+      <Item id="worker.last" name="上次 " />
+      <Item id="worker.last_10_avg" name="近 10 点均值" />
+      <Item id="worker.last_batch_vram_budget" name="上批显存分配 / 预算" />
+      <Item id="worker.last_label" name="上次" />
+      <Item id="worker.last_observed_usage" name="上批观测用量" />
+      <Item id="worker.last_rate" name="上次速度" />
+      <Item id="worker.last_update" name="距上次进度" />
+      <Item id="worker.layout_and_display" name="布局与显示" />
+      <Item id="worker.level" name="层 " />
+      <Item id="worker.level_progress" name="本层进度" />
+      <Item id="worker.levels" name=" 层" />
+      <Item id="worker.manage_filtered_workers" name="批量管理筛选中的 Worker" />
+      <Item id="worker.max_curves" name="容量/曲线" />
+      <Item id="worker.mean_change" name="均值变化" />
+      <Item id="worker.memory_commit" name="内存" />
+      <Item id="worker.more_active" name=" 条活动记录" />
+      <Item id="worker.more_states" name="更多状态" />
+      <Item id="worker.n_save" name="N 存档" />
+      <Item id="worker.next" name="下一台" />
+      <Item id="worker.no_batch_reported" name="暂无批次信息" />
+      <Item id="worker.no_current_data" name="数据未确认" />
+      <Item id="worker.no_match" name="无匹配 Worker" />
+      <Item id="worker.no_matching_workers" name="没有匹配的 Worker" />
+      <Item id="worker.no_queued_tasks" name="当前没有待处理任务。" />
+      <Item id="worker.no_task" name="暂无任务" />
+      <Item id="worker.no_workers" name="暂无 Worker" />
+      <Item id="worker.observed" name="观测" />
+      <Item id="worker.off" name="已关闭" />
+      <Item id="worker.old_worker_version" name="旧版 Worker" />
+      <Item id="worker.on" name="已开启" />
+      <Item id="worker.output" name="原始输出" />
+      <Item id="worker.parallel" name=" 项并行" />
+      <Item id="worker.parallel_tasks" name="并行任务" />
+      <Item id="worker.partial_save" name="分段存档" />
+      <Item id="worker.pause_details" name="查看暂停原因" />
+      <Item id="worker.pause_reason" name="暂停计划正在生效，当前不能手动启动。请在工作流配置中查看时段和恢复规则。" />
+      <Item id="worker.paused" name="暂停" />
+      <Item id="worker.phase" name="当前阶段" />
+      <Item id="worker.phase_eta" name="阶段剩余 " />
+      <Item id="worker.phase_eta_s" name="阶段剩余 / s" />
+      <Item id="worker.phase_timing" name="分段计时" />
+      <Item id="worker.pin_alongside_sensors" name="固定并排" />
+      <Item id="worker.placeholder_widths_awaiting_timing" name="占位区间，暂无计时" />
+      <Item id="worker.plan" name="计划" />
+      <Item id="worker.plan_label" name="规划与初始化" />
+      <Item id="worker.plan_short" name="规划" />
+      <Item id="worker.prepare" name="证明准备" />
+      <Item id="worker.prepare_label" name="准备剩余 " />
+      <Item id="worker.previous" name="上次完成" />
+      <Item id="worker.previous_execution" name="上次执行参数" />
+      <Item id="worker.previous_label" name="上一台" />
+      <Item id="worker.prior_10_avg" name="前 10 点均值" />
+      <Item id="worker.process_working_set" name="进程驻留工作集" />
+      <Item id="worker.product_gcd" name="乘积与 GCD" />
+      <Item id="worker.progress" name="任务进度" />
+      <Item id="worker.proof" name="证明" />
+      <Item id="worker.publish" name="发布结果" />
+      <Item id="worker.publish_label" name="发布" />
+      <Item id="worker.queued" name="待回读" />
+      <Item id="worker.ram" name="内存" />
+      <Item id="worker.rate" name="速率" />
+      <Item id="worker.read" name="读取与验证" />
+      <Item id="worker.read_label" name="读取" />
+      <Item id="worker.recent_events" name="近期事件" />
+      <Item id="worker.record" name="记录" />
+      <Item id="worker.records" name="记录" />
+      <Item id="worker.reference_times" name="参考时长" />
+      <Item id="worker.repeated_restarts_failed_stopped" name="连续重启失败，已停止" />
+      <Item id="worker.request" name="请求" />
+      <Item id="worker.reset_filters" name="清空筛选" />
+      <Item id="worker.restart_limit_reached" name="连续重启失败，已停止" />
+      <Item id="worker.restart_limit_reached_check_events" name="已达到自动重启限制。请查看事件日志。" />
+      <Item id="worker.restarts" name="重启次数" />
+      <Item id="worker.restarts_label" name="重启" />
+      <Item id="worker.resumed" name="已恢复 " />
+      <Item id="worker.resumed_at" name="恢复起点" />
+      <Item id="worker.resumed_label" name="恢复点 %" />
+      <Item id="worker.retry_pending" name="等待重启" />
+      <Item id="worker.role" name="用途" />
+      <Item id="worker.run" name="执行" />
+      <Item id="worker.safe_stop" name="安全停止" />
+      <Item id="worker.samples" name="个采样点" />
+      <Item id="worker.save" name="存档" />
+      <Item id="worker.scheduled" name="计划暂停" />
+      <Item id="worker.scheduled_pause" name="计划暂停" />
+      <Item id="worker.see_event_log" name="请查看事件日志" />
+      <Item id="worker.selected_worker" name="选中 Worker" />
+      <Item id="worker.sending" name="发送中" />
+      <Item id="worker.settings" name="配置" />
+      <Item id="worker.show" name="另有 " />
+      <Item id="worker.snapshot" name="状态快照" />
+      <Item id="worker.stage1_prac_entries" name="PRAC 条目" />
+      <Item id="worker.start" name="启动" />
+      <Item id="worker.starting_hint" name="正在启动，等待首个进度报告。" />
+      <Item id="worker.state" name="状态" />
+      <Item id="worker.status_and_worker_shortcuts" name="状态统计与快速定位" />
+      <Item id="worker.stop_help" name="安全停止会请求工作程序退出。" />
+      <Item id="worker.stop_pending" name="已请求安全停止，等待程序退出。" />
+      <Item id="worker.stopped_hint" name="当前未运行。上次进度仅供参考。" />
+      <Item id="worker.task_details" name="任务详情" />
+      <Item id="worker.task_eta" name="任务剩余 " />
+      <Item id="worker.task_watch" name="任务监听" />
+      <Item id="worker.tasks" name="任务完成" />
+      <Item id="worker.threads" name="线程" />
+      <Item id="worker.title" name="Worker 管理" />
+      <Item id="worker.toggle_theme" name="切换主题" />
+      <Item id="worker.total_time" name="总用时" />
+      <Item id="worker.trend" name="趋势" />
+      <Item id="worker.trend_window_hint" name="比较最近两组连续的 10 个采样点。断点两侧不做比较。" />
+      <Item id="worker.type_task" name="类型 / 任务" />
+      <Item id="worker.unconfirmed_hint" name="无法确认当前状态。请检查连接和数据更新时间。" />
+      <Item id="worker.unsupported_queue" name="Worker 版本不支持当前队列协议" />
+      <Item id="worker.used_budget" name=" · 已用 / 预算" />
+      <Item id="worker.verify" name="验证" />
+      <Item id="worker.vram_curve" name="显存/曲线" />
+      <Item id="worker.vram_per_curve" name="每条曲线的显存用量" />
+      <Item id="worker.vram_setting" name="显存配置" />
+      <Item id="worker.waiting_for_a_workflow_snapshot" name="等待工作流发布状态。" />
+      <Item id="worker.waiting_for_automatic_restart" name="等待自动重启。" />
+      <Item id="worker.warnings" name="配置提示" />
+      <Item id="worker.warnings_label" name="配置警告" />
+      <Item id="worker.width" name="位宽" />
+      <Item id="worker.with_hits" name="有命中" />
+      <Item id="workflow" name="工作流" />
+      <Item id="workflow.above_normal" name="高于正常" />
+      <Item id="workflow.access" name="管理访问" />
+      <Item id="workflow.apply_demo" name="应用到模拟页" />
+      <Item id="workflow.autostart_hint" name="已配置自动启动的 Worker 将随工作流启动。" />
+      <Item id="workflow.below_normal" name="低于正常" />
+      <Item id="workflow.bind_address" name="监听地址" />
+      <Item id="workflow.browser_access" name="浏览器访问" />
+      <Item id="workflow.busy_hint" name="运行中仅可调整暂停计划" />
+      <Item id="workflow.choose_file_hint" name="选择 ecm.toml，载入 Worker 列表、暂停计划与结果文件。" />
+      <Item id="workflow.choose_workflow" name="选择工作流" />
+      <Item id="workflow.configure" name="修改配置" />
+      <Item id="workflow.copy_token" name="复制令牌" />
+      <Item id="workflow.current" name="当前值" />
+      <Item id="workflow.default" name="留空使用默认值" />
+      <Item id="workflow.default_label" name="使用默认值" />
+      <Item id="workflow.default_value" name="默认值" />
+      <Item id="workflow.defaults_only_edit_on_desktop" name="仅显示默认值 · 请在桌面端编辑" />
+      <Item id="workflow.demo_updated_no_file_written" name="已更新模拟配置，不写入文件" />
+      <Item id="workflow.disabled_on_launch" name="启动参数已关闭网页服务" />
+      <Item id="workflow.discard_all_unsaved_edits" name="放弃本次未保存的所有字段修改。" />
+      <Item id="workflow.discard_changes" name="撤销全部更改" />
+      <Item id="workflow.discard_changes_label" name="撤销更改" />
+      <Item id="workflow.discard_draft_warning" name="载入其他工作流会清除本页草稿。" />
+      <Item id="workflow.discard_pending_changes" name="放弃未保存更改" />
+      <Item id="workflow.docs" name="说明" />
+      <Item id="workflow.documentation" name="参数说明" />
+      <Item id="workflow.domain" name="可选值" />
+      <Item id="workflow.driver" name="驱动" />
+      <Item id="workflow.empty" name="留空" />
+      <Item id="workflow.environment" name="环境" />
+      <Item id="workflow.expected_a_finite_number" name="请填写有效数字。" />
+      <Item id="workflow.external_change" name="工作流已被其他程序修改。本次更改未写入，请先重新加载。" />
+      <Item id="workflow.file_order" name="按文件" />
+      <Item id="workflow.general" name="常用设置" />
+      <Item id="workflow.global" name="全局" />
+      <Item id="workflow.global_label" name="全局设置" />
+      <Item id="workflow.global_settings" name="全局设置" />
+      <Item id="workflow.high" name="高" />
+      <Item id="workflow.in_file" name="文件显式值" />
+      <Item id="workflow.inherited" name="继承全局值" />
+      <Item id="workflow.invalid_ip" name="请填写 IPv4 或 IPv6 地址。" />
+      <Item id="workflow.invalid_pause_rule" name="暂停规则无效，请检查行号 " />
+      <Item id="workflow.listening" name="正在监听" />
+      <Item id="workflow.matches" name="搜索结果" />
+      <Item id="workflow.modified" name="仅修改" />
+      <Item id="workflow.modified_label" name="已修改" />
+      <Item id="workflow.modified_settings_in_this_scope" name="只看本作用域已修改的字段" />
+      <Item id="workflow.new" name="新建" />
+      <Item id="workflow.new_workflow" name="新建工作流" />
+      <Item id="workflow.no_matching_settings" name="没有匹配的选项" />
+      <Item id="workflow.no_workflow" name="未加载" />
+      <Item id="workflow.none" name="无" />
+      <Item id="workflow.off" name="关闭" />
+      <Item id="workflow.offline" name="服务未启动" />
+      <Item id="workflow.on" name="开启" />
+      <Item id="workflow.on_off" name="开启 / 关闭" />
+      <Item id="workflow.open_a_workflow" name="打开现有工作流" />
+      <Item id="workflow.open_browser" name="在浏览器打开" />
+      <Item id="workflow.original" name="原值" />
+      <Item id="workflow.out_of_range" name="数值超出允许范围" />
+      <Item id="workflow.pending" name="待保存" />
+      <Item id="workflow.profile" name="计时配置" />
+      <Item id="workflow.reading_settings" name="正在读取配置" />
+      <Item id="workflow.reference" name="文档示例" />
+      <Item id="workflow.reload" name="重新加载" />
+      <Item id="workflow.remote" name="远程终端" />
+      <Item id="workflow.reset" name="撤销" />
+      <Item id="workflow.reset_sessions_warning" name="所有浏览器会话将重新登录。" />
+      <Item id="workflow.revert_field" name="还原此项" />
+      <Item id="workflow.rotate_token" name="更换令牌" />
+      <Item id="workflow.save_as" name="另存为" />
+      <Item id="workflow.save_changes" name="保存配置" />
+      <Item id="workflow.save_workflow_as" name="工作流另存为" />
+      <Item id="workflow.schedule" name="计划暂停" />
+      <Item id="workflow.schedule_example" name="每行一条。示例中的 1 号 Worker 在周一到周五的指定时间内暂停。" />
+      <Item id="workflow.scope" name="作用域" />
+      <Item id="workflow.scope_label" name="配置作用域" />
+      <Item id="workflow.service_token" name="服务与令牌" />
+      <Item id="workflow.show_or_hide" name="显示或隐藏" />
+      <Item id="workflow.source" name="值来源" />
+      <Item id="workflow.stage_1_first" name="阶段 1 优先" />
+      <Item id="workflow.stage_2_first" name="阶段 2 优先" />
+      <Item id="workflow.start_service" name="启动服务" />
+      <Item id="workflow.stop_service" name="停止服务" />
+      <Item id="workflow.token" name="令牌" />
+      <Item id="workflow.token_copied" name="令牌已复制" />
+      <Item id="workflow.unset" name="未指定" />
+      <Item id="workflow.web_access" name="浏览器访问" />
+      <Item id="workflow.web_access_hint" name="使用已保存的配置。可连接的设备能查看进度，操作和结果档案需要令牌。首次启用会在工作流中保存令牌。" />
+      <Item id="workflow.web_bind_hint" name="仅本机访问可填写 127.0.0.1。监听所有网卡会允许可连接的设备查看进度。控制操作和结果档案需要令牌。" />
+      <Item id="workflow.worker" name="Worker 设置" />
+      <Item id="workflow.workflow_loaded" name="已加载工作流" />
+      <Item id="workflow.workflow_saved" name="工作流已保存" />
+    </Panel>
+  </Native-Langue>
+</EcmGui>

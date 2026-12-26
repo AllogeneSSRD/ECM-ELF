@@ -1,6 +1,6 @@
 # 测试指南
 
-日常改动先跑 `quick`，再补与改动直接相关的测试。提交前在 Windows 上运行 `standard`，发布时对实际交付包运行 `release`。**三个集合逐级包含。单独运行 `release` 不会执行 `native`、GUI v2 模拟与桌面套件或设备专项。**
+日常改动先跑 `quick`，再补与改动直接相关的测试。提交前在 Windows 上运行 `standard`，发布时对实际交付包运行 `release`。**三个集合逐级包含。单独运行 `release` 不会执行 `native`、GUI 模拟、桌面、浏览器套件或设备专项。**
 
 从仓库根目录执行以下命令。[调度器](run.py)需要 Python 3.11 或更新版本，只使用标准库。示例使用 PowerShell，保留 Python 断言，避免使用 `-O`。
 
@@ -20,13 +20,13 @@ python -B test/run.py standard --bin build_local/bin
 
 | 目标 | 当前任务数 | 覆盖范围 | 运行条件 |
 |---|---:|---|---|
-| `quick` | 7 | 调度器、源码依赖、配置迁移、生成文件一致性 | Python 和完整的仓库源文件 |
-| `standard` | 15 | 前 7 项加 8 项，覆盖 CLI、TOML、PrimeNet 模拟、GUI 预构建、CUDA 依赖、构建目录与复用、打包规则 | Windows、主程序目录、Windows PowerShell、Git、CMake、MSVC x64 |
-| `release` | 16 | 前 15 项加 `packaging.bundle`，静态核验清单中的实际发布包 | 另需发布目录和同次构建的清单 |
+| `quick` | 8 | 调度器、源码依赖、配置迁移、生成文件一致性 | Python 和完整的仓库源文件 |
+| `standard` | 16 | 前 8 项加 8 项，覆盖 CLI、TOML、PrimeNet 模拟、GUI 预构建、CUDA 依赖、构建目录与复用、打包规则 | Windows、主程序目录、Windows PowerShell、Git、CMake、MSVC x64 |
+| `release` | 17 | 前 16 项加 `packaging.bundle`，静态核验清单中的实际发布包 | 另需发布目录和同次构建的清单 |
 | `native` | 5 | Worktodo 分区与旧 GUI 的原生程序，可与任一集合组合 | Windows 和已编译的五个测试程序 |
 | 其他手动任务 | 5 | 构建默认值、CUDA 构建身份、Linux 构建身份、GUI v2 模拟、GUI v2 桌面 | 用完整任务名逐项选择，按平台和环境分别执行 |
 
-`--list` 不带目标会列出全部 26 项。第二列显示任务**首次加入的集合**或 `manual` 标签，后面是依赖标签。`manual` 包括 `native` 五项和另外五项，不能直接执行 `python -B test/run.py manual`。
+`--list` 不带目标会列出全部 29 项。第二列显示任务**首次加入的集合**或 `manual` 标签，后面是依赖标签。`manual` 包括 `native` 五项和另外七项，不能直接执行 `python -B test/run.py manual`。
 
 ### 按改动补测
 
@@ -36,6 +36,8 @@ python -B test/run.py standard --bin build_local/bin
 | 模块边界、命令分派 | `architecture.cuda`、`application.cli`，并独立构建受影响的程序或 DLL |
 | 队列、旧 GUI、Stage1 生命周期 | `native` 及[任务与队列夹具](#任务与队列夹具)，按需补测恢复与交接 |
 | GUI v2 状态与交互 | `gui.v2.simulation`，窗口、输入和渲染变化再跑 `gui.v2.desktop` |
+| CPU Worker 执行参数和布局 | `gui.legacy.log` 核对命令行文本解析与后端切换，`gui.v2.simulation` 核对共享快照。离线运行 `node test/gui/v3/browser.cjs preview <独立证据目录> --offline <gui.v3.assets 的 result 目录>` 可验证两种主题的列宽、CPU FFT、阶段进度、多任务通道独立折叠与对齐、总用时位置及详情，无需加载工作流。需要 Playwright 和 Edge。 |
+| GUI v3 共用界面和数据 | `gui.v3.assets` 检查资源，`gui.v3.service` 检查浏览器服务，`gui.v3.workflow` 验证桌面工作流，`gui.v3.desktop` 和 `gui.v3.browser` 验证共用界面。具体模式见 [GUI v3 评测](../docs/development/GUI_V3_DRAFT.md) |
 | PrimeNet | `primenet.simulation`，涉及 HTTP 适配器时加[模拟 HTTP 验证](#primenet-离线验证) |
 | 构建、工具链、部署或打包 | `build`、`packaging.contracts`，再按平台补充手动任务。对交付件运行 `packaging.bundle` |
 | 特定后端、设备、保存点或性能 | 按[专项测试](#专项测试)选择对应程序和输入，另外核验实际设备和性能样本 |
@@ -68,6 +70,7 @@ python -B test/run.py standard --bin build_local/bin
 | [`io.generated`](../tools/gen/generate_ecm_config.py) | 根据配置源定义重新计算配置头、默认值、TOML 模板与示例、中英文参考文档及摘要，逐项比对 | 修改默认值却漏更模板，生成头或某一语言文档被手改，已登记的生成文件缺失或过期 | — |
 | [`gui.v2.state`](../tools/gen/generate_gui_v2_state.py) | 核对界面状态和业务选项生成头、中英文选项说明 XML 及对应摘要 | 配置新增字段后 GUI 业务选项未同步，选项说明只更新一种语言，生成头仍保留旧定义 | — |
 | [`gui.v2.localization`](../tools/gen/generate_gui_v2_localization.py) | 检查默认中英文 XML 的键集合、键名、重复项、旧别名映射、源码中可识别的键引用及生成结果 | 翻译缺键或重键，别名指向不存在的键，源码仍直接引用旧键，字符串含 Unicode 替换字符 `U+FFFD` | — |
+| [`gui.v3.assets`](gui/v3/test_assets.py) | 对比 GUI v3 内嵌与离线资源的字节，检查入口依赖、脚本与样式打包、字体授权文件、网页与原生配置字段一致性及凭据排除 | 增加源文件后打包遗漏，资源缺失，离线入口增加外部依赖 | — |
 
 **配置排查顺序**　选项允许的取值范围写错时，先看 `io.config.metadata`。旧配置转换后读到了另一个 Worker 的设置，先看 `io.config.migration`。源定义正确但交付的模板仍是旧值，先看 `io.generated`。需要确认 C++ 实际读写结果时，再运行 `io.toml`。
 
@@ -123,7 +126,7 @@ python -B test/run.py standard --bin build_local/bin
 
 ### 手动任务
 
-下面 10 项都需要显式选择。其中 Worktodo 和旧 GUI 的 5 个程序可以用 `native` 一次运行。构建方式见[编译原生测试程序](#编译原生测试程序)。
+下面 12 项都需要显式选择。其中 Worktodo 和旧 GUI 的 5 个程序可以用 `native` 一次运行。构建方式见[编译原生测试程序](#编译原生测试程序)。
 
 | 任务 | 具体检查 | 能发现的问题举例 | `--match` |
 |---|---|---|---|
@@ -137,6 +140,28 @@ python -B test/run.py standard --bin build_local/bin
 | [`gui.legacy.controller`](gui/legacy/worker_controller_test.cpp) | `ecm_gui_controller_test.exe` 用模拟子进程检查启动参数、停止、重启、手动关闭和进度合并 | 参数传递错误，停机后错误重启，重复进度累计两次，旧阶段的状态覆盖新任务 | — |
 | [`gui.v2.simulation`](gui/v2/app_test.cpp) | 应用测试程序配合模拟 Worker 和本机回环连接，检查队列占用、运行中拆分任务、监视分派、定时暂停、重启恢复、日志、结果、配置及 Web 会话 | 不支持所有权协议的程序仍可写同一队列，暂停期误启动，重启后重复派发，日志和进度对应错 Worker，会话访问控制失效 | — |
 | [`gui.v2.desktop`](gui/v2/run_all.py) | 在 Windows 交互桌面执行下列 DX11 子项，实际启动并操作窗口 | 状态测试通过但窗口打不开，点击无效，换语言后控件不可见，多视口拖动或退出异常 | — |
+| [`gui.v2.web`](gui/v2/app_test.cpp) | 用 GUI v2 辅助程序的 `--worker-web` 模式测试回环服务，检查授权、Worker 字段、通知、硬件采样以及增量读取 | 静态资源缺失、数据越界、会话失效后仍能操作、订阅取不到下一帧 | — |
+| [`gui.v3.service`](gui/v3/browser.cjs) | 独立宿主、浏览器及模拟 Worker 联调，检查控制授权、进度、会话注销和档案 | 经典页面误打包、越权、快照丢失、早期命中不可见 | — |
+| [`gui.v3.workflow`](gui/v3/browser.cjs) | WebView2 原生消息、新建、另存为与配置往返、队列检查、PrimeNet 本地状态、导入和复制原始行、日志、运行保护、网页开关和模拟 Worker | 关闭网页后不可操作、作用域错误、外部编辑被覆盖 | — |
+| [桌面退出](gui/v3/test_exit.py) | Windows 下执行 `python -B test/gui/v3/test_exit.py --exe <v3程序> --worker <ecm_gui_v2_fake_worker.exe路径> --output <独立证据目录>`，用独立配置、模拟 Worker 和本机临时端口检查分批退出与超时 | 关窗卡住、重复关窗延长等待、剩余数量或倒计时停更 | — |
+| [GUI v3 语言包](gui/v3/browser.cjs) | `node test/gui/v3/browser.cjs <v3程序> <独立证据目录> --languages` 用独立程序副本、WebView2 与 Edge 核对默认中英文 XML 的直接修改与刷新、共享 XML 的增删改、本机导入、模板往返、V2 公共键及刷新 | 改动未生效、损坏文件覆盖译文、语言偏好丢失 | — |
+| [`gui.v3.desktop`](gui/v3/browser.cjs) | WebView2 桌面预览、图表、详情和逐层返回 | 桌面资源缺失、详情失去选择 | — |
+| [`gui.v3.browser`](gui/v3/browser.cjs) | 用 Node.js、Playwright、Edge 和 GUI v3 宿主在本机运行模拟演示与网络夹具，检查工具表格、组件预览、双主题、多尺寸与交互回读 | 缩放裁切、失联误操作、数据回退或选中项丢失 | — |
+
+#### GUI v3 连续值守
+
+在 Windows 上安装 Node.js、Playwright、Edge 和 WebView2 后，可以用同一份 GUI v3 评测包分别运行浏览器与桌面值守。下面的命令各运行 1 小时，使用新建的回环预览服务、独立配置和 64 个模拟 Worker。只检查界面，不启动计算任务。
+
+```powershell
+$app = 'build_dev/gui-v3/ecm_gui_v3.exe'
+$out = 'data/experiments/gui-v3-review/browser'
+node test/gui/v3/browser.cjs $app $out --soak 3600
+node test/gui/v3/browser.cjs $app $out --desktop-soak 3600
+```
+
+时长为 30 至 86400 的整数秒。180 秒可快速遍历两轮，1 小时及以上每 5 分钟切换一次，依次检查总览全展开、耗时矩阵、Worker 详情、设备监控、详情侧栏和专业值守。每次打开详情侧栏都切换固定状态，分别检查完整性能栏和窄仪表带。测试同时检查 2560 × 1440 视口、界面时钟、64 行数据、W10 的 CPU 字段、图表数量和页面异常。
+
+桌面测试用隔离的 WebView2 实例模拟前台绘制，避免隐藏宿主触发后台限速。桌面值守通过键盘激活按钮，Edge 值守与独立的 `--desktop` 测试使用鼠标点击。两端各自输出首轮截图、逐次观测 `samples.jsonl` 和结束汇总 `summary.json`。比较脚本堆用量时应按界面分组，使用每个时段切换后请求垃圾回收的首个样本。样本不包含完整进程内存。
 
 #### GUI v2 桌面子项
 
@@ -182,7 +207,7 @@ python -B test/run.py architecture.cuda --match test_consumer_isolation
 
 - **多个目标取并集**，按选择顺序保留第一次出现的任务。`architecture io.config` 选中两个架构任务和两个配置任务。`io.generated` 属于 `io`，不会被 `io.config` 选中。
 - **领域前缀按点分段**。执行 `build` 只跑 `build.directories` 和 `build.local.reuse`。`--list build` 还会显示三个手动构建任务。同理，`packaging` 只运行 `packaging.contracts`。需要核验实际包时显式选择 `packaging.bundle`。
-- **`--requires` 按单个标签过滤**，如 `windows`、`linux`、`bin`、`native-bin`、`gui-bin`、`desktop`、`package`、`powershell`、`git`、`cmake`、`make`、`msvc`。运行时未给目标仍从 `quick` 筛选。查所有任务用 `--list --requires <标签>`。过滤后没有任务会报参数错误。
+- **`--requires` 按单个标签过滤**，如 `windows`、`linux`、`bin`、`native-bin`、`gui-bin`、`gui-v3-bin`、`node`、`desktop`、`package`、`powershell`、`git`、`cmake`、`make`、`msvc`。运行时未给目标仍从 `quick` 筛选。查所有任务用 `--list --requires <标签>`。过滤后没有任务会报参数错误。
 - **`--match` 只适用于筛选后恰好一项且支持 unittest 的任务**。遵循 `unittest -k` 的子串或通配符匹配，通配符建议加引号。`--list` 只列任务，无法确认子用例是否命中。实际运行匹配到零项会报 `ERROR`。
 - **`--offline` 和 `--headless`** 分别跳过带 `network` 和 `desktop` 标签的已选任务，跳过计入 `SKIP`。当前没有 `network` 任务。这两个选项只影响调度，不会禁用系统网络，也不会隔离桌面。需要单纯缩小范围时使用任务名或 `--requires`。
 - **`--timeout`** 是每项任务的超时秒数，默认 `600`，只接受正整数。超时会尝试结束进程树，后续任务继续执行。子脚本自身的超时限制仍然有效。
@@ -195,7 +220,7 @@ python -B test/run.py architecture.cuda --match test_consumer_isolation
 |---|---|---|
 | `--bin` | `build_local/bin` | `application.cli` 和 `primenet.simulation` 使用的宿主目录。Windows 下需要 `ecm.exe`、`gmp-10.dll`、`gwnum.dll`，其他平台查找 `ecm` |
 | `--native-bin` | `build_local/test-system` | `native` 五项已编译程序所在目录，按所选任务逐项检查 |
-| `--gui-bin` | 沿用 `--bin` | GUI v2 的测试程序及相邻运行文件 |
+| `--gui-bin` | 沿用 `--bin` | GUI v2 辅助程序所在目录。`gui.v3.*` 桌面与浏览器测试使用 GUI v3 宿主目录。`gui.v3.service` 和 `gui.v3.workflow` 另用 `--bin` 指定模拟 Worker 所在目录 |
 | `--release-dir` | 需指定 | 同时含解包目录、ZIP 和校验文件的发布根目录 |
 | `--manifest` | 需指定 | 对应的 `package-manifest.json`，版本必须匹配当前源码 |
 
@@ -333,7 +358,7 @@ $summary.results | Where-Object { $_.status -ne 'PASS' } | Format-Table name, st
 | `TIMEOUT` | 超过单任务时限。检查最后的输出、环境与子程序进度 |
 | `ERROR` | 未发现 unittest 用例、清单无效、读取失败或进程启动异常等。先核对筛选和文件格式 |
 
-执行完成后，全部任务 `PASS` 返回 `0`，有任一非通过状态返回 `1`。未知目标、空选择、非法超时或不支持的 `--match` 等参数错误返回 `2`。`7/7 passed` 只表示当次所选的 7 项任务全部通过。
+执行完成后，全部任务 `PASS` 返回 `0`，有任一非通过状态返回 `1`。未知目标、空选择、非法超时或不支持的 `--match` 等参数错误返回 `2`。`8/8 passed` 只表示当次所选的 8 项任务全部通过。
 
 ### 只重试未通过的任务
 
@@ -344,7 +369,7 @@ python -B test/run.py --failed --bin build_local/bin --timeout 900
 
 - `--failed` 读取 `data/experiments/tests/*/summary.json` 中**修改时间最新**的一份，选择全部非 `PASS` 任务。上次全部通过时直接返回 `0`。执行其他测试后，重试依据可能已改变。
 - 不能同时传入目标。默认沿用上次的 `--match`，可显式覆盖。路径、超时、`--requires`、`--offline` 和 `--headless` 按本次参数处理。重试会创建新报告，原始证据保留。
-- 桌面任务必须再次以完整名称 `gui.v2.desktop` 单独调用。`--failed` 不能代替这次显式选择。需要重跑较早的报告时，读取其中的任务名和路径，用完整任务名重新执行。
+- 带 `desktop` 的任务必须再次以完整任务名称显式调用，例如 `gui.v2.desktop` 或 `gui.v3.browser`。`--failed` 不能代替这次显式选择。需要重跑较早的报告时，读取其中的任务名和路径，用完整任务名重新执行。
 
 ## 专项测试
 
@@ -357,6 +382,8 @@ python -B test/run.py --failed --bin build_local/bin --timeout 900
 CPU Stage1 进度统计与 GPU 速度窗口共用[原生测试](stage1/stage1_gpu_progress_test.cpp)。运行 `powershell -File test/build/native/build_stage1_gpu_progress.ps1 -Build build_dev/build_cpu_progress`，再运行 `build_dev/build_cpu_progress/stage1_gpu_progress_test.exe`。用固定时间和进度值检查四批合计 0.632 条、乱序和重复回调、部分恢复、批次替换、综合速度与尾批 ETA。`gui.v2.simulation` 另验整数完成数、等效进度、未知 ETA 和旧版输出兼容。
 
 用 `python -B test/application/test_worker_cpu_resources.py --binding-only --stage1 build_local/cpu/bin/ecm.exe --cpu-stage2 build_local/cpu/bin/ecm.exe --out <新目录>` 在至少三个连续可用逻辑 CPU 的环境中核对 Stage1 线程池、Worker 通用硬件覆盖和逐线程绑定顺序。该模式只启动 CPU Stage1。`gui.v2.simulation` 还覆盖多个 CPU 批次乱序上报、加权进度、范围缺口、重复编号拒绝和点击箭头展开与收起。
+
+同名队列回归会同时启动两个 CPU Worker，分别暂停后完成无编号任务，检查未关联提示。只保留第二份的 `.2.bak.ckpt`，由第三个 Worker 恢复无 AID 的相同请求。另查编号与整数、科学计数法 B1 的区分、重复 AID 拦截及运行中移除 AID 的最终队列和完成记录。
 
 用 `python -B test/stage1/test_stage1_handoff_modes.py --build build_local/cpu/bin --out <新目录>` 运行 [CPU 交接测试](stage1/test_stage1_handoff_modes.py)。Edwards 与 Montgomery 分别检查分批开关、并发完成、投递失败后增加或减少数量，以及结果发布失败后缩减到已完成数以下。双线程场景在至少两个 PART 发布后发送暂停请求，把目标从 96 改为 1，核对断点保留范围和已发布内容。覆盖固定 sigma 拒绝错配、随机序列保留、连续修改请求和再次启动。逐项核对保存顺序、PART 范围和最终行。并行任务还检查完成进度只输出一次，等效工作量等于总数、ETA 为零且无残留活动批次。Edwards 还运行 CPU Stage2，逐条核对记录编号并再次启动检查重复领取。指定 `--stage2` 另测宽位接收端。GPU NTT 的批次上限和原生快照用[专用测试](stage1/test_stage1_ntt_curve_limit.py)验证。
 
@@ -380,8 +407,6 @@ CPU Stage1 进度统计与 GPU 速度窗口共用[原生测试](stage1/stage1_gp
 | 队列 | `empty`、`read_error`、`mark`、`mark_failure` | 区分无任务和读取失败，检查任务标记，发现标记失败后仍开始执行 |
 | 队列 | `complete`、`factor`、`auto_stage2` | 检查完成、提前收尾和自动交接，发现后续分派与当前结果不符 |
 | 队列 | `stop_before`、`stop`、`prepare`、`device`、`persistence` | 检查开始前和运行中的停止，以及各类失败，发现停止或失败后继续消费队列 |
-同名队列回归会同时启动两个 CPU Worker，分别暂停后完成无编号任务，检查未关联提示。只保留第二份的 `.2.bak.ckpt`，由第三个 Worker 恢复无 AID 的相同请求。另查编号与整数、科学计数法 B1 的区分、重复 AID 拦截及运行中移除 AID 的最终队列和完成记录。
-
 | 队列 | `publication`、`finished_failure`、`advance_failure` | 分开验证发布、写入完成记录和推进队列失败，定位哪一步错误确认了任务 |
 
 ### 读写与并发

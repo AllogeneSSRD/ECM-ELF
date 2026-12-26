@@ -633,7 +633,8 @@ static int run_mont_runtime(ecm_stage1_checkpoint::Context& checkpoint, mpz_t *f
   auto rolling=RollingSlices<uint64_t>::create(s_partial,
       rolling_depth,requested.cuda_low_cpu,report);
   ecm_stage1::log_execution_details(ecm_stage1::CurveModel::Montgomery, unsigned(gpu_param), "cgbn",
-      "kernel_weight=" + std::to_string(resolved.bits) +
+      "modulus_bits=" + std::to_string(n_log2) +
+      " kernel_weight=" + std::to_string(resolved.bits) +
       " tpi=" + std::to_string(resolved.tpi) +
       " tpb=" + std::to_string(resolved.tpb) +
       " blocks=" + std::to_string(resolved.blocks) +

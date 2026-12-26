@@ -5,7 +5,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('All','Cpu','OpenCl','Cuda','GuiV2')][string]$Component = 'All',
+    [ValidateSet('All','Cpu','OpenCl','Cuda','GuiV2','GuiV3')][string]$Component = 'All',
     [ValidatePattern('^[0-9]+$')][string]$Arch = '89',
     [ValidateRange(1,64)][int]$Jobs = 8,
     [ValidateRange(1,64)][int]$VerifyJobs = 8,
@@ -15,6 +15,7 @@ param(
     [string]$CudaRoot = '',
     [string]$VcVars = '',
     [string]$OpenSslRoot = '',
+    [string]$WebViewSdk = $env:WEBVIEW2_SDK,
     [string]$OpenClRoot = '',
     [Alias('Ninja')][string]$NinjaPath = '',
     [switch]$NoReuse
@@ -80,8 +81,29 @@ function Build-EcmLocalGui([Collections.Generic.List[object]]$Pending) {
     return $build
 }
 
+function Build-EcmLocalGuiV3([Collections.Generic.List[object]]$Pending) {
+    $fields = Get-EcmLocalBuildProfile $hostVc 'NMake Makefiles' ''
+    $fields.source_directory = (Resolve-Path -LiteralPath (Join-Path $repo 'src/gui/v3')).Path
+    $fields.openssl_root = $OpenSslRoot
+    $fields.webview_sdk = Get-EcmWebViewSdk $repo $WebViewSdk
+    $fields.xrt_root = [string]$env:XRT_ROOT
+    foreach ($name in @('include/openssl/ssl.h','lib/libcrypto.lib','lib/libssl.lib','bin/libcrypto-3-x64.dll','bin/libssl-3-x64.dll')) {
+        $fields["openssl/$name"] = (Get-FileHash -LiteralPath (Join-Path $OpenSslRoot $name)).Hash
+    }
+    foreach ($name in @('include/WebView2.h','x64/WebView2Loader.dll.lib','x64/WebView2Loader.dll')) {
+        $fields["webview/$name"] = (Get-FileHash -LiteralPath (Join-Path $fields.webview_sdk "build/native/$name")).Hash
+    }
+    $build = Get-EcmLocalCache 'gui-v3' $fields
+    $script = Join-Path $PSScriptRoot 'build_gui_v3.ps1'
+    Invoke-EcmLocalBatch $build 'gui-v3-local' @(
+        ('powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{0}" -BuildDir "{1}" -VcVars "{2}" -OpenSslRoot "{3}" -WebViewSdk "{4}"' -f
+            $script,$build,$hostVc.VcVars,$OpenSslRoot,$fields.webview_sdk)) -Pending $Pending
+    return $build
+}
+
 function Show-LocalRuntime {
     Write-Host "Local $profile runtime: $bin"
+    if ($components.Contains('gui_v3')) { Write-Host "   GUI v3: $(Join-Path $bin 'ecm_gui_v3.exe')" }
     foreach ($name in @('opencl','cuda')) {
         if ($components.Contains($name)) { Write-Host "   Backend DLL: $(Join-Path $bin "ecm_$name.dll")" }
     }
@@ -89,7 +111,7 @@ function Show-LocalRuntime {
 
 function Assert-LocalVersion([string]$Directory, [string]$Name, [string[]]$Options) {
     $banner = (& (Join-Path $Directory $Name) @Options | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or $banner -notmatch ("^ECM-ELF (?:GUI v2 )?$([regex]::Escape($version))(?:\s|$)")) {
+    if ($LASTEXITCODE -ne 0 -or $banner -notmatch ("^ECM-ELF (?:GUI v[23] )?$([regex]::Escape($version))(?:\s|$)")) {
         throw "Local runtime version probe failed for $Name $Options ($LASTEXITCODE): $banner"
     }
 }
@@ -136,7 +158,8 @@ try {
     if ($Component -in @('All','Cuda')) { $components.cuda = Build-EcmLocalBackend 'cuda' -Pending $pending }
     if ($Component -in @('All','GuiV2')) { $components.gui_v2 = Build-EcmLocalGui -Pending $pending }
 
-    $profile = switch ($Component) { 'GuiV2' { 'gui-v2' } default { $Component.ToLowerInvariant() } }
+    if ($Component -in @('All','GuiV3')) { $components.gui_v3 = Build-EcmLocalGuiV3 -Pending $pending }
+    $profile = switch ($Component) { 'GuiV3' { 'gui-v3' } 'GuiV2' { 'gui-v2' } default { $Component.ToLowerInvariant() } }
     $staging = Join-Path $root "runtime-staging/$profile"
     $bin = Join-Path $root $(if ($Component -eq 'All') { 'bin' } else { "$profile/bin" })
     Initialize-EcmBuildDirectory $staging
@@ -203,6 +226,26 @@ try {
         }
         foreach ($name in @($layout.gui_assets,$layout.localization)) { $assemblyFiles += @(Copy-LocalTree $gui $name $staging) }
     }
+    if ($components.Contains('gui_v3')) {
+        $gui = $components.gui_v3
+        foreach ($name in @('chineseSimplified.xml','english.xml')) {
+            $relative = "localization/v3/$name"
+            Copy-LocalFile (Join-Path $gui $relative) (Join-Path $staging $relative)
+            $assemblyFiles += $relative
+        }
+        foreach ($name in @('ecm_gui_v3.exe','WebView2Loader.dll','libcrypto-3-x64.dll','libssl-3-x64.dll')) {
+            $source = Join-Path $gui $name
+            if ($name -in $assemblyFiles -and (Get-FileHash $source).Hash -ne (Get-FileHash (Join-Path $staging $name)).Hash) {
+                throw "GUI runtime dependency conflict: $name"
+            }
+            Copy-LocalFile $source (Join-Path $staging $name)
+            $assemblyFiles += $name
+        }
+        foreach ($name in @('LICENSE.txt','NOTICE.txt','OpenSSL-license.txt','Saira-OFL.txt')) {
+            Copy-LocalFile (Join-Path $gui $name) (Join-Path $staging "licenses/gui-v3/$name")
+            $assemblyFiles += "licenses/gui-v3/$name"
+        }
+    }
     $assemblyFiles = @($assemblyFiles | ForEach-Object { $_.Replace('\','/') } | Sort-Object -Unique)
 
     Assert-LocalVersion $staging 'ecm.exe' @('stage1','--version')
@@ -213,6 +256,7 @@ try {
     }
     Assert-LocalVersion $staging 'ecm.exe' @('stage2','--target','cpu','--version')
     if ($components.Contains('gui_v2')) { Assert-LocalVersion $staging 'ecm_gui_v2.exe' @('--version') }
+    if ($components.Contains('gui_v3')) { Assert-LocalVersion $staging 'ecm_gui_v3.exe' @('--version') }
     $plan = Join-Path $staging 'payload-files.json'
     $hashFile = Join-Path $staging 'payload-sha256.json'
     Write-LocalJson $plan @{ files=$assemblyFiles }

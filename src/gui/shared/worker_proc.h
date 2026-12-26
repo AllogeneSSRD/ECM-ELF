@@ -68,6 +68,8 @@ public:
     bool breaker_tripped() const { return breaker_tripped_; }
     unsigned long pid() const { return pid_; }
     bool running() const { return running_; }
+    // Owner thread only. Resident host pages, not GPU allocation or a peak.
+    std::optional<unsigned long long> working_set_bytes() const;
 
     // Output: moves the newly captured lines into the two views and reports what the
     // UI needs from them (last progress values, current task line, hit count).

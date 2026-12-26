@@ -152,6 +152,11 @@ public:
         return false;
     }
 
+    void describe_loop(GwnumLoopDescription& result) {
+        result.length = gwfftlen(&gw);
+        gwfft_description(&gw, result.description);
+    }
+
     uint32_t loop_info(double* error) {
         *error = gw_get_maxerr(&gw);
         return gwfftlen(&gw);
@@ -959,6 +964,15 @@ extern "C" __declspec(dllexport) uint32_t ecm_gwnum_loop_info(
     if (!plan || !roundoff) return 0;
     return edwards ? static_cast<EdwardsNaf*>(plan)->loop_info(roundoff)
                    : static_cast<Ladder*>(plan)->loop_info(roundoff);
+}
+
+extern "C" __declspec(dllexport) int ecm_gwnum_loop_description_v1(
+    void* plan, int edwards, GwnumLoopDescription* result) noexcept {
+    if (!plan || !result) return 0;
+    *result = {};
+    if (edwards) static_cast<EdwardsNaf*>(plan)->describe_loop(*result);
+    else static_cast<Ladder*>(plan)->describe_loop(*result);
+    return result->length != 0;
 }
 
 extern "C" __declspec(dllexport) const char* ecm_gwnum_loop_build() noexcept {

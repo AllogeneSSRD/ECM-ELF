@@ -37,6 +37,7 @@ void sync_gwnum_cpu_isa(uint32_t allowed_mask) {
 
 struct Plugin {
     Info info = nullptr;
+    DescribeLoop describe = nullptr;
     GetStage1Plan inspect = nullptr;
     GetEdwardsRetry retry = nullptr;
     const GwnumLoopLayouts* layouts = nullptr;
@@ -86,6 +87,7 @@ struct Plugin {
         inspect = reinterpret_cast<GetStage1Plan>(GetProcAddress(module, "ecm_gwnum_stage1_plan_v1"));
         const auto get_layouts = reinterpret_cast<GetLoopLayouts>(GetProcAddress(module, "ecm_gwnum_loop_layouts"));
         if (get_layouts) layouts = get_layouts(1);
+        describe = reinterpret_cast<DescribeLoop>(GetProcAddress(module, "ecm_gwnum_loop_description_v1"));
         info = reinterpret_cast<Info>(GetProcAddress(module, "ecm_gwnum_loop_info"));
         const auto get_edwards = reinterpret_cast<ecm_gwnum_edwards_get_api_fn>(
             GetProcAddress(module, ECM_GWNUM_EDWARDS_GET_API_SYMBOL));
@@ -111,6 +113,23 @@ const Plugin& gwnum_plugin() {
     static const Plugin plugin;
     return plugin;
 }
+
+#ifndef ECM_GWNUM_EDWARDS_ONLY
+void report_layout(const GwnumTarget& target, void* plan, bool edwards, bool retry = false) {
+    if (!plan || (!retry && target.reported_layout.exchange(true))) return;
+    const auto& plugin = gwnum_plugin();
+    GwnumLoopDescription result{};
+    if ((!plugin.describe || !plugin.describe(plan, edwards, &result)) && plugin.info) {
+        double unused = 0;
+        result.length = plugin.info(plan, edwards, &unused);
+    }
+    if (!result.length) return;
+    result.description[sizeof(result.description)-1] = 0;
+    ecm_ts_fprintf(stdout, "cpu_stage1_fft: fft_length=%u fft_description=\"%s\"\n",
+                   result.length, result.description);
+    std::fflush(stdout);
+}
+#endif
 
 using Clock = GwnumLoopProbe::Clock;
 // Time groups of columns, never individual bits. For a tune sample both
@@ -372,6 +391,7 @@ EdwardsNafEngine::Result GwnumEdwards::multiply(
             if (layout.ordinal) ecm_ts_fprintf(stderr, "Stage1 FFT unavailable, reverting to default\n");
             plan = api->create(target.modulus.data(), words, target.exponent, entries, message, sizeof(message));
         }
+        if (!probe) report_layout(target, plan, true);
     }
     if (!plan || count != entries) return fail();
     auto initialize = [&]() -> Result {
@@ -433,6 +453,7 @@ EdwardsNafEngine::Result GwnumEdwards::multiply(
         api->destroy(plan);
         plan = plugin.layouts->edwards(target.modulus.data(), words, target.exponent, entries,
                                        message, sizeof(message), &next);
+        report_layout(target, plan, true, true);
         return plan != nullptr;
     };
     auto status = initialize();
@@ -553,6 +574,7 @@ int mont_stage1_curve_gwnum_bits_ex(mpz_t factor, mpz_t Qx, mpz_t Qz, const mpz_
         }
         std::unique_ptr<void, decltype(api->destroy)> context(raw, api->destroy);
         if (!context) return fail(start_bit);
+        if (!probe) report_layout(target, raw, false);
 
         const bool checkpoints = cb && chunk_bits;
         size_t bit = start_bit ? start_bit : 1;

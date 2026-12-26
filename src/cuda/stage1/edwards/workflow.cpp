@@ -104,7 +104,8 @@ static void prepared(void* context) {
     if (p.metrics->container_bits) {
         const auto instances_per_block = 128 / p.metrics->tpi;
         const auto blocks = (uint64_t(p.b.count) + instances_per_block - 1) / instances_per_block;
-        details += " kernel_weight=" + std::to_string(p.metrics->container_bits) +
+        details += " modulus_bits=" + std::to_string(mpz_sizeinbase(p.n, 2)) +
+                   " kernel_weight=" + std::to_string(p.metrics->container_bits) +
                    " tpi=" + std::to_string(p.metrics->tpi) +
                    " tpb=128 blocks=" + std::to_string(blocks) +
                    " device=" + std::to_string(p.opt.execution.device_index);

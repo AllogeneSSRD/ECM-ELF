@@ -34,7 +34,7 @@ target_compile_definitions(ecm_gui_v2_backend PUBLIC IMGUI_IMPL_VULKAN_USE_VOLK 
     WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 target_compile_features(ecm_gui_v2_backend PUBLIC cxx_std_17)
 add_executable(ecm_gui_v2 WIN32 main_win32.cpp render/dx11_window.cpp render/vulkan_context.cpp render/vulkan_window.cpp
-    ui/theme.cpp ui/fonts.cpp ui/widgets.cpp ui/i18n.cpp app.cpp views/pages.cpp views/probability.cpp views/generator.cpp views/settings_window.cpp views/gpu_clock_control.cpp views/group_order.cpp views/primenet.cpp group_order_job.cpp ui_state.cpp pet/window.cpp gpu_details.cpp gpu_clocks.cpp)
+    ui/theme.cpp ui/fonts.cpp ui/widgets.cpp ui/i18n.cpp app.cpp views/pages.cpp views/probability.cpp views/generator.cpp views/settings_window.cpp views/gpu_clock_control.cpp views/group_order.cpp views/primenet.cpp ui_state.cpp pet/window.cpp)
 option(ECM_GUI_V2_BASE_PET_ONLY "Only expose the distributed Classic ELY pet" OFF)
 if(ECM_GUI_V2_BASE_PET_ONLY)
     target_compile_definitions(ecm_gui_v2 PRIVATE ECM_GUI_V2_BASE_PET_ONLY)
@@ -43,10 +43,10 @@ include("${ECM_GUI_V2_ROOT}/tools/build/internal/check_gui_v2_config.cmake")
 add_custom_target(ecm_gui_v2_config_check
     COMMAND ${CMAKE_COMMAND} "-DECM_GUI_V2_ROOT=${ECM_GUI_V2_ROOT}" -P "${ECM_GUI_V2_ROOT}/tools/build/internal/check_gui_v2_config.cmake")
 set(_shared "${ECM_GUI_V2_ROOT}/src/gui/shared")
-add_library(ecm_gui_v2_models STATIC "${_shared}/worker_controller.cpp" "${_shared}/worker_proc.cpp"
-    "${ECM_GUI_V2_ROOT}/src/io/toml_file.cpp" "${_shared}/log_parse.cpp" "${_shared}/platform_win32.cpp"
-    "${_shared}/results.cpp" "${_shared}/worktodo_gen.cpp" "${_shared}/probability_model.cpp" "${_shared}/gpu_monitor.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/ui/localization_xml.cpp")
-target_sources(ecm_gui_v2_models PRIVATE npu_monitor.cpp pause_schedule.cpp worker_web.cpp worker_web_transport.cpp "${ECM_GUI_V2_ROOT}/src/io/files.cpp")
+add_library(ecm_gui_v2_models STATIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/ui/localization_xml.cpp")
+include("${_shared}/workflow.cmake")
+ecm_gui_workflow_sources(ecm_gui_v2_models)
 # Keep generated configuration visible to incremental builds even in old caches
 # whose localized MSVC include scan did not record header dependencies.
 get_target_property(_gui_config_sources ecm_gui_v2 SOURCES)
@@ -69,16 +69,15 @@ set_property(SOURCE ${_gui_config_sources} ${_gui_model_sources}
         "${_shared}/worker_proc.h" "${_shared}/worker_controller.h"
         "${ECM_GUI_V2_ROOT}/include/ecm/stage1/prp_proof_progress.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/ui/worker_presentation.h")
-set_property(SOURCE worker_web.cpp APPEND PROPERTY OBJECT_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/worker_web_page.h")
+set_property(SOURCE app.cpp "${ECM_GUI_V2_ROOT}/test/gui/v2/app_test.cpp" APPEND PROPERTY OBJECT_DEPENDS
+    "${_shared}/worker_web_snapshot.h" "${CMAKE_CURRENT_SOURCE_DIR}/worker_web_page.h")
 # These sources share the App layout. Keep the dependency visible to NMake
 # when the localized MSVC include scan misses headers.
 set_property(SOURCE app.cpp main_win32.cpp views/pages.cpp views/probability.cpp views/generator.cpp views/settings_window.cpp
     views/gpu_clock_control.cpp views/group_order.cpp views/primenet.cpp
     "${ECM_GUI_V2_ROOT}/test/gui/v2/app_test.cpp"
     "${ECM_GUI_V2_ROOT}/test/gui/v2/gpu_clock_test.cpp"
-    APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/app.h;${CMAKE_CURRENT_SOURCE_DIR}/npu_monitor.h;${CMAKE_CURRENT_SOURCE_DIR}/ui/chart.h")
-set_property(SOURCE npu_monitor.cpp APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/npu_monitor.h")
+    APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/app.h;${_shared}/gpu_clocks.h;${_shared}/npu_monitor.h;${_shared}/workflow.h;${_shared}/worker_display.h;${_shared}/worker_web.h;${_shared}/worker_progress.h;${CMAKE_CURRENT_SOURCE_DIR}/ui/chart.h")
 # The displayed version is used by the native entry point only.
 set_property(SOURCE main_win32.cpp APPEND PROPERTY OBJECT_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/version.h"
@@ -154,7 +153,7 @@ target_compile_options(ecm_gui_v2_config_identity_test PRIVATE /utf-8 /EHsc)
 target_link_libraries(ecm_gui_v2_state_test PRIVATE ecm_gui_v2_models gdiplus ole32)
 target_compile_options(ecm_gui_v2_state_test PRIVATE /utf-8 /EHsc /UNDEBUG)
 add_executable(ecm_gui_v2_app_test EXCLUDE_FROM_ALL "${ECM_GUI_V2_ROOT}/test/gui/v2/app_test.cpp"
-    app.cpp views/pages.cpp views/probability.cpp views/generator.cpp views/settings_window.cpp views/gpu_clock_control.cpp views/group_order.cpp views/primenet.cpp group_order_job.cpp ui_state.cpp ui/theme.cpp ui/fonts.cpp ui/widgets.cpp ui/i18n.cpp gpu_details.cpp gpu_clocks.cpp)
+    app.cpp views/pages.cpp views/probability.cpp views/generator.cpp views/settings_window.cpp views/gpu_clock_control.cpp views/group_order.cpp views/primenet.cpp ui_state.cpp ui/theme.cpp ui/fonts.cpp ui/widgets.cpp ui/i18n.cpp)
 add_dependencies(ecm_gui_v2_app_test ecm_gui_v2_localization)
 target_link_libraries(ecm_gui_v2_app_test PRIVATE ecm_gui_v2_models ecm_gui_v2_backend dwmapi)
 add_dependencies(ecm_gui_v2_app_test ecm_gui_v2_tls_runtime)
@@ -166,37 +165,22 @@ add_library(ecm_gui_v2_fake_nvml_readonly SHARED EXCLUDE_FROM_ALL "${ECM_GUI_V2_
 add_executable(ecm_gui_v2_fake_clock_query EXCLUDE_FROM_ALL "${ECM_GUI_V2_ROOT}/test/gui/v2/fake_clock_query.cpp")
 target_compile_definitions(ecm_gui_v2_fake_nvml_readonly PRIVATE NO_LOCK_EXPORTS)
 add_executable(ecm_gui_v2_gpu_clock_test EXCLUDE_FROM_ALL "${ECM_GUI_V2_ROOT}/test/gui/v2/gpu_clock_test.cpp"
-    app.cpp views/pages.cpp views/probability.cpp views/generator.cpp views/settings_window.cpp views/gpu_clock_control.cpp views/group_order.cpp views/primenet.cpp group_order_job.cpp ui_state.cpp ui/theme.cpp ui/fonts.cpp ui/widgets.cpp ui/i18n.cpp gpu_details.cpp gpu_clocks.cpp)
+    app.cpp views/pages.cpp views/probability.cpp views/generator.cpp views/settings_window.cpp views/gpu_clock_control.cpp views/group_order.cpp views/primenet.cpp ui_state.cpp ui/theme.cpp ui/fonts.cpp ui/widgets.cpp ui/i18n.cpp)
 add_dependencies(ecm_gui_v2_gpu_clock_test ecm_gui_v2_localization ecm_gui_v2_fake_nvml ecm_gui_v2_fake_nvml_readonly ecm_gui_v2_fake_clock_query)
 target_link_libraries(ecm_gui_v2_gpu_clock_test PRIVATE ecm_gui_v2_models ecm_gui_v2_backend dwmapi)
 add_dependencies(ecm_gui_v2_gpu_clock_test ecm_gui_v2_tls_runtime)
 target_compile_options(ecm_gui_v2_gpu_clock_test PRIVATE /utf-8 /EHsc /UNDEBUG)
 
 set(ECM_GUI_V2_XRT_ROOT "" CACHE PATH "Windows XRT SDK prefix for optional NPU power monitoring")
-set(_gui_xrt_root "${ECM_GUI_V2_XRT_ROOT}")
-if(NOT _gui_xrt_root)
-    set(_gui_xrt_root "$ENV{XRT_ROOT}")
-endif()
-if(_gui_xrt_root)
-    foreach(_file include/xrt/xrt_device.h include/xrt/experimental/xrt_system.h lib/xrt_coreutil.lib)
-        if(NOT EXISTS "${_gui_xrt_root}/${_file}")
-            message(FATAL_ERROR "Windows XRT SDK file missing: ${_gui_xrt_root}/${_file}")
-        endif()
-    endforeach()
-    set_property(SOURCE npu_monitor.cpp APPEND PROPERTY COMPILE_DEFINITIONS ECM_GUI_V2_HAS_XRT)
-    set_property(SOURCE npu_monitor.cpp APPEND PROPERTY COMPILE_OPTIONS /Zc:__cplusplus)
-    set_property(SOURCE npu_monitor.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${_gui_xrt_root}/include")
-    foreach(_target ecm_gui_v2 ecm_gui_v2_app_test ecm_gui_v2_gpu_clock_test)
-        target_link_libraries(${_target} PRIVATE "${_gui_xrt_root}/lib/xrt_coreutil.lib" delayimp)
-        target_link_options(${_target} PRIVATE /DELAYLOAD:xrt_coreutil.dll)
-    endforeach()
-endif()
+include("${_shared}/npu_monitor.cmake")
+ecm_gui_npu_monitor("${_shared}/npu_monitor.cpp" "${ECM_GUI_V2_XRT_ROOT}"
+    ecm_gui_v2 ecm_gui_v2_app_test ecm_gui_v2_gpu_clock_test)
 
 # Analysis runs in cancellable child instances of the GUI executable.
 if(NOT TARGET ecm_group_order)
     add_subdirectory("${ECM_GUI_V2_ROOT}/src/common/group_order" "${CMAKE_BINARY_DIR}/group_order_core")
 endif()
-target_sources(ecm_gui_v2 PRIVATE group_order_runner.cpp
+target_sources(ecm_gui_v2 PRIVATE "${_shared}/group_order_runner.cpp"
     "${ECM_GUI_V2_ROOT}/src/common/group_order/backends.cpp"
     "${ECM_GUI_V2_ROOT}/src/diagnostics/pari_host.cpp"
     "${ECM_GUI_V2_ROOT}/src/diagnostics/pari_native.cpp")
@@ -210,7 +194,7 @@ if(NOT TARGET ecm_diagnostics_host)
     add_subdirectory("${ECM_GUI_V2_ROOT}/src/diagnostics" "${CMAKE_BINARY_DIR}/diagnostics")
 endif()
 add_dependencies(ecm_gui_v2 ecm_diagnostics_runtime)
-add_executable(ecm_gui_v2_group_order_test EXCLUDE_FROM_ALL "${ECM_GUI_V2_ROOT}/test/gui/v2/group_order_test.cpp" group_order_job.cpp)
+add_executable(ecm_gui_v2_group_order_test EXCLUDE_FROM_ALL "${ECM_GUI_V2_ROOT}/test/gui/v2/group_order_test.cpp" "${_shared}/group_order_job.cpp")
 target_compile_features(ecm_gui_v2_group_order_test PRIVATE cxx_std_17)
 target_include_directories(ecm_gui_v2_group_order_test PRIVATE "${ECM_GUI_V2_ROOT}/include" "${ECM_GUI_V2_ROOT}/src")
 target_compile_definitions(ecm_gui_v2_group_order_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)

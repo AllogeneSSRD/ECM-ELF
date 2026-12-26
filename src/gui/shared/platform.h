@@ -143,6 +143,10 @@ struct GpuSample {
     unsigned int mem_used_mb = 0;
     unsigned long long throttle_reasons = 0;   // NVML bitfield
     unsigned long long ts_ms = 0;
+    // A missing NVML reading is not a measurement of zero.
+    bool has_util = false, has_sm = false, has_mem_clock = false;
+    bool has_power = false, has_limit = false, has_temp = false;
+    bool has_memory = false, has_throttle = false;
 };
 
 } // namespace ecmgui

@@ -188,7 +188,8 @@ int ecm_cuda_stage1::run_mont_resident(ecm_stage1_checkpoint::Context& checkpoin
         }
         outputf(OUTPUT_ALWAYS, "GPU: sigma=%llu, CGBN<%u,%u>, curves=%u, blocks=%u, blocks/SM=%d, control=%zu bytes\n",
                 (unsigned long long)*sigma, tpi, bits, curves, blocks, occupied, control_bytes);
-        std::string details = "kernel_weight=" + std::to_string(resolved.bits) +
+        std::string details = "modulus_bits=" + std::to_string(nbits) +
+            " kernel_weight=" + std::to_string(resolved.bits) +
             " tpi=" + std::to_string(resolved.tpi) +
             " tpb=" + std::to_string(resolved.tpb) +
             " blocks=" + std::to_string(resolved.blocks) +
