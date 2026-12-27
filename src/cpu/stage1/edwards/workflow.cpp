@@ -1327,20 +1327,17 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
     }
     const auto modulus_bits = mpz_sizeinbase(N, 2);
     const bool wide = modulus_bits > ecm_cpu::gmp_fixed_width_bits;
-    const bool ibdwt_isa_ok = ibdwt_edwards_available();
-    const uint32_t ibdwt_candidate_exp = ibdwt_isa_ok ? ibdwt_edwards_mersenne_bits(N, opt.identity) : 0;
-    const uint32_t ibdwt_candidate_lanes = ibdwt_isa_ok ? ibdwt_edwards_lanes() : 0;
-    ecm_stage1::CpuImplementationCapabilities resolve_cap{};
-    resolve_cap.has_ifma = driver_simd_isa_ok() != 0;
-    resolve_cap.has_ibdwt_isa = ibdwt_isa_ok;
-    resolve_cap.ibdwt_mersenne_bits = ibdwt_candidate_exp;
-    resolve_cap.ibdwt_lanes = ibdwt_candidate_lanes;
+    const auto resolve_cap = probe_cpu_implementation_capabilities(
+        N, opt.identity, B1, opt.execution.selection.curve);
+    const bool ibdwt_isa_ok = resolve_cap.has_ibdwt_isa;
+    const uint32_t ibdwt_candidate_exp = resolve_cap.ibdwt_mersenne_bits;
+    const uint32_t ibdwt_candidate_lanes = resolve_cap.ibdwt_lanes;
     const auto implementation = ecm_stage1::resolve_cpu_implementation(
         opt.execution.selection, modulus_bits, curves, resolve_cap);
     if (!implementation) {
-        ecm_ts_fprintf(stderr, "ERROR: Edwards CPU Stage1 at %zu bits requires AVX512-F/DQ/IFMA "
-                               "(or a Mersenne modulus on AVX2/AVX-512 for simd_ibdwt). Use --impl scalar to "
-                               "explicitly run Edwards GMP.\n", modulus_bits);
+        ecm_ts_fprintf(stderr, "ERROR: Edwards CPU Stage1 at %zu bits requires gwnum.dll, "
+                               "AVX512-F/DQ/IFMA, or a Mersenne modulus on AVX2/AVX-512 for simd_ibdwt. "
+                               "Use --impl scalar to explicitly run Edwards GMP.\n", modulus_bits);
         return result;
     }
     const bool use_simd = *implementation == ecm_stage1::CpuImplementation::IfmaSimd;

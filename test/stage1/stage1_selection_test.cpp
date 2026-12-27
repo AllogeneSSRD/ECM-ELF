@@ -63,19 +63,19 @@ int main() {
     for (const auto curve : {CurveModel::Edwards, CurveModel::Montgomery}) {
         selection.curve = curve;
         selection.cpu_implementation = CpuImplementation::Auto;
-        const auto min_curves = curve == CurveModel::Edwards ? 8u : 2u;
+        const auto min_curves = 3u;
         require(resolve_cpu_implementation(selection, 10240, min_curves - 1, true) ==
                     CpuImplementation::GmpScalar &&
                 resolve_cpu_implementation(selection, 10240, min_curves, true) ==
                     CpuImplementation::IfmaSimd &&
                 resolve_cpu_implementation(selection, 10240, min_curves, false) ==
                     CpuImplementation::GmpScalar,
-                "narrow automatic CPU selection must preserve scalar and IFMA thresholds");
+                "narrow automatic CPU selection without GWNUM must preserve scalar and IFMA thresholds");
         require(resolve_cpu_implementation(selection, 10241, 1, true) ==
                     CpuImplementation::IfmaSimd &&
                 !resolve_cpu_implementation(selection, 10241, 1, false) &&
                 !resolve_cpu_implementation(selection, 10241, 8, false),
-                "wide automatic CPU selection must require IFMA even for a single curve");
+                "wide automatic CPU selection without GWNUM must require IFMA even for a single curve");
         selection.cpu_implementation = CpuImplementation::IfmaSimd;
         require(resolve_cpu_implementation(selection, 10240, 1, true) ==
                     CpuImplementation::IfmaSimd &&
@@ -112,7 +112,7 @@ int main() {
     caps.gwnum = []() -> const char* { return "missing test DLL"; };
     require(choose(6144) == CpuImplementation::GmpScalar && decisions.find("missing test DLL") != decisions.npos,
             "policy must continue to the explicit automatic fallback after a missing DLL");
-    require(!choose(10241), "wide automatic fallback must still require IFMA");
+    require(!choose(10241), "wide automatic fallback without GWNUM must still require IFMA");
     selection.curve = CurveModel::Edwards;
     require(choose(6144) == CpuImplementation::GmpScalar && decisions.find("missing test DLL") != decisions.npos,
             "policy must skip Edwards GWNUM if its DLL is unavailable");
@@ -140,8 +140,11 @@ int main() {
     require(parse_cpu_implementation_policy("", selection) && selection.cpu_implementation_rules.empty() &&
                 selection.cpu_implementation == CpuImplementation::Auto,
             "an empty CPU implementation must restore the existing automatic mode");
-    require(parse_cpu_implementation_policy("auto[]", selection) && choose(12511) == CpuImplementation::IfmaSimd,
-            "empty brackets must select automatic execution at any width");
+    require(parse_cpu_implementation_policy("auto[]", selection) && choose(12511) == CpuImplementation::Gwnum,
+            "empty brackets must select automatic execution (GWNUM at 12511 bits when DLL is usable)");
+    caps.gwnum = []() -> const char* { return "missing test DLL"; };
+    require(choose(12511) == CpuImplementation::IfmaSimd,
+            "empty brackets automatic execution must fall back to IFMA at 12511 bits without GWNUM");
 
     // simd_ibdwt explicit & slice policy tests
     require(parse_cpu_implementation_policy("simd_ibdwt", selection) &&
@@ -157,7 +160,7 @@ int main() {
     {
         Selection ed_sel = selection;
         ed_sel.curve = CurveModel::Edwards;
-        CpuImplementationCapabilities cap_ok{true, true, true, true, []() -> const char* { return nullptr; }, true, 5003};
+        CpuImplementationCapabilities cap_ok{true, true, true, true, []() -> const char* { return nullptr; }, true, 5003, 8};
         std::string decisions;
         require(resolve_cpu_implementation_policy(ed_sel, 5003, 8, cap_ok, decisions) == CpuImplementation::SimdIbdwt,
                 "simd_ibdwt slice must match Edwards on eligible Mersenne modulus");
@@ -165,63 +168,113 @@ int main() {
                 "widths at or above stop must advance to the next slice");
         CpuImplementationCapabilities cap_non_mersenne = cap_ok;
         cap_non_mersenne.ibdwt_mersenne_bits = 0;
+        cap_non_mersenne.mersenne_fold = false;
         require(resolve_cpu_implementation_policy(ed_sel, 5003, 8, cap_non_mersenne, decisions) == CpuImplementation::IfmaSimd,
-                "non-Mersenne input must skip simd_ibdwt slice and fall through to auto[]");
+                "non-Mersenne input below 5120 bits must skip simd_ibdwt slice and fall through to IFMA in auto[]");
+        require(resolve_cpu_implementation_policy(ed_sel, 6011, 8, cap_non_mersenne, decisions) == CpuImplementation::Gwnum,
+                "non-Mersenne input at >=5120 bits must skip simd_ibdwt slice and select GWNUM in auto[]");
         Selection mont_sel = selection;
         mont_sel.curve = CurveModel::Montgomery;
-        require(resolve_cpu_implementation_policy(mont_sel, 5003, 8, cap_ok, decisions) == CpuImplementation::IfmaSimd,
-                "Montgomery curve must skip simd_ibdwt slice and fall through to auto[]");
+        require(resolve_cpu_implementation_policy(mont_sel, 3001, 8, cap_ok, decisions) == CpuImplementation::IfmaSimd,
+                "Montgomery Mersenne below 3584 bits must fall through to IFMA in auto[]");
+        require(resolve_cpu_implementation_policy(mont_sel, 5003, 8, cap_ok, decisions) == CpuImplementation::Gwnum,
+                "Montgomery Mersenne at >=3584 bits must fall through to GWNUM in auto[]");
     }
 
-    // auto default routing with SimdIbdwt capabilities (AVX-512+IFMA and AVX2-without-IFMA)
+    // auto default routing with SimdIbdwt + GWNUM crossover rules
     {
         Selection auto_ed{};
         auto_ed.target = ExecutionTarget::Cpu;
         auto_ed.curve = CurveModel::Edwards;
         auto_ed.cpu_implementation = CpuImplementation::Auto;
+        auto ok_gw = []() -> const char* { return nullptr; };
+        auto no_gw = []() -> const char* { return "missing test DLL"; };
 
-        // AVX-512 + IFMA CPU (8-lane IBDWT)
-        CpuImplementationCapabilities cap_avx512{
-            true, true, true, true, []() -> const char* { return nullptr; }, true, 521, 8};
-        require(resolve_cpu_implementation(auto_ed, 521, 8, cap_avx512) == CpuImplementation::IfmaSimd,
-                "auto on IFMA CPU below 768 bits must keep IfmaSimd");
+        // AVX-512 + IFMA + GWNUM (8-lane IBDWT)
+        CpuImplementationCapabilities cap_avx512{true, true, true, true, ok_gw, true, 521, 8};
+        require(resolve_cpu_implementation(auto_ed, 521, 2, cap_avx512) == CpuImplementation::GmpScalar &&
+                resolve_cpu_implementation(auto_ed, 521, 3, cap_avx512) == CpuImplementation::IfmaSimd,
+                "auto on IFMA CPU below 768 bits must use scalar for <3 curves and IFMA for >=3");
         cap_avx512.ibdwt_mersenne_bits = 919;
-        require(resolve_cpu_implementation(auto_ed, 919, 7, cap_avx512) == CpuImplementation::GmpScalar,
-                "auto below lane threshold within fixed width must keep GmpScalar");
-        require(resolve_cpu_implementation(auto_ed, 919, 8, cap_avx512) == CpuImplementation::SimdIbdwt,
-                "auto on IFMA CPU at >=768 bits with full batch must select SimdIbdwt");
+        require(resolve_cpu_implementation(auto_ed, 919, 2, cap_avx512) == CpuImplementation::GmpScalar &&
+                resolve_cpu_implementation(auto_ed, 919, 3, cap_avx512) == CpuImplementation::SimdIbdwt,
+                "auto on IFMA CPU at 768..1791 bits must switch to SimdIbdwt at >=3 curves");
+        cap_avx512.ibdwt_mersenne_bits = 2003;
+        require(resolve_cpu_implementation(auto_ed, 2003, 2, cap_avx512) == CpuImplementation::Gwnum &&
+                resolve_cpu_implementation(auto_ed, 2003, 3, cap_avx512) == CpuImplementation::SimdIbdwt,
+                "auto Mersenne Edwards at 1792..4095 bits with GWNUM must route <3 curves to GWNUM and >=3 to SimdIbdwt");
         cap_avx512.ibdwt_mersenne_bits = 14401;
+        require(resolve_cpu_implementation(auto_ed, 14401, 5, cap_avx512) == CpuImplementation::Gwnum &&
+                resolve_cpu_implementation(auto_ed, 14401, 6, cap_avx512) == CpuImplementation::SimdIbdwt,
+                "auto Mersenne Edwards at >=4096 bits with GWNUM must route 1..5 curves to GWNUM and >=6 to SimdIbdwt");
+        // Without GWNUM, wide Mersenne Edwards still routes 1 curve to SimdIbdwt
+        cap_avx512.gwnum = no_gw;
         require(resolve_cpu_implementation(auto_ed, 14401, 1, cap_avx512) == CpuImplementation::SimdIbdwt,
-                "auto above 10240 bits on eligible Mersenne Edwards must select SimdIbdwt even for 1 curve");
+                "auto above 10240 bits without GWNUM must select SimdIbdwt even for 1 curve");
+        cap_avx512.gwnum = ok_gw;
+        // Explicit SIMD reduction bypasses SimdIbdwt and GWNUM
         auto_ed.simd_reduction = SimdReduction::MersenneFold;
         cap_avx512.ibdwt_mersenne_bits = 5003;
         require(resolve_cpu_implementation(auto_ed, 5003, 8, cap_avx512) == CpuImplementation::IfmaSimd,
-                "explicit SIMD reduction must bypass SimdIbdwt in auto mode");
+                "explicit SIMD reduction must bypass SimdIbdwt and GWNUM in auto mode");
         auto_ed.simd_reduction = SimdReduction::Auto;
+        // General odd Edwards with GWNUM: IFMA pruned at >=5120 bits
         cap_avx512.ibdwt_mersenne_bits = 0;
-        require(resolve_cpu_implementation(auto_ed, 5003, 8, cap_avx512) == CpuImplementation::IfmaSimd,
-                "non-Mersenne auto must fall back to IfmaSimd");
+        cap_avx512.mersenne_fold = false;
+        require(resolve_cpu_implementation(auto_ed, 2003, 3, cap_avx512) == CpuImplementation::Gwnum &&
+                resolve_cpu_implementation(auto_ed, 2003, 4, cap_avx512) == CpuImplementation::IfmaSimd &&
+                resolve_cpu_implementation(auto_ed, 5120, 8, cap_avx512) == CpuImplementation::Gwnum &&
+                resolve_cpu_implementation(auto_ed, 16319, 8, cap_avx512) == CpuImplementation::Gwnum,
+                "general Edwards auto with GWNUM must prune IFMA at >=5120 bits");
 
         // AVX2-only CPU (no IFMA, 4-lane IBDWT)
-        CpuImplementationCapabilities cap_avx2{
-            false, true, false, true, []() -> const char* { return nullptr; }, true, 251, 4};
-        require(resolve_cpu_implementation(auto_ed, 251, 3, cap_avx2) == CpuImplementation::GmpScalar,
-                "AVX2-only auto below 4 curves within fixed width must keep GmpScalar");
-        require(resolve_cpu_implementation(auto_ed, 251, 4, cap_avx2) == CpuImplementation::SimdIbdwt,
-                "AVX2-only auto at >=4 curves must select SimdIbdwt even below 768 bits");
+        CpuImplementationCapabilities cap_avx2{false, true, false, true, ok_gw, true, 251, 4};
+        require(resolve_cpu_implementation(auto_ed, 251, 2, cap_avx2) == CpuImplementation::GmpScalar &&
+                resolve_cpu_implementation(auto_ed, 251, 3, cap_avx2) == CpuImplementation::SimdIbdwt,
+                "AVX2-only Mersenne Edwards <1792 bits must use scalar for <3 curves and SimdIbdwt for >=3");
         cap_avx2.ibdwt_mersenne_bits = 14401;
-        require(resolve_cpu_implementation(auto_ed, 14401, 1, cap_avx2) == CpuImplementation::SimdIbdwt,
-                "AVX2-only wide Mersenne Edwards auto must select SimdIbdwt");
+        require(resolve_cpu_implementation(auto_ed, 14401, 3, cap_avx2) == CpuImplementation::Gwnum &&
+                resolve_cpu_implementation(auto_ed, 14401, 4, cap_avx2) == CpuImplementation::SimdIbdwt,
+                "AVX2-only wide Mersenne Edwards with GWNUM must route <4 curves to GWNUM and >=4 to SimdIbdwt");
         cap_avx2.ibdwt_mersenne_bits = 0;
+        require(resolve_cpu_implementation(auto_ed, 1009, 4, cap_avx2) == CpuImplementation::GmpScalar &&
+                resolve_cpu_implementation(auto_ed, 2003, 4, cap_avx2) == CpuImplementation::Gwnum &&
+                resolve_cpu_implementation(auto_ed, 14401, 4, cap_avx2) == CpuImplementation::Gwnum,
+                "AVX2-only general Edwards with GWNUM must prune scalar at >=1792 bits and succeed above 10240 bits");
+        cap_avx2.gwnum = no_gw;
         require(!resolve_cpu_implementation(auto_ed, 14401, 4, cap_avx2),
-                "AVX2-only wide non-Mersenne auto must still report unavailable");
+                "AVX2-only wide non-Mersenne auto without GWNUM must still report unavailable");
 
-        // Montgomery must never auto-route to SimdIbdwt
+        // SSE2-only CPU (no IFMA, no IBDWT)
+        CpuImplementationCapabilities cap_sse2{false, true, false, true, ok_gw, false, 0, 0};
+        require(resolve_cpu_implementation(auto_ed, 2003, 4, cap_sse2) == CpuImplementation::GmpScalar &&
+                resolve_cpu_implementation(auto_ed, 4001, 4, cap_sse2) == CpuImplementation::Gwnum,
+                "SSE2-only general Edwards must cross from scalar to GWNUM at 3584 bits");
+        cap_sse2.mersenne_fold = true;
+        require(resolve_cpu_implementation(auto_ed, 2003, 4, cap_sse2) == CpuImplementation::GmpScalar &&
+                resolve_cpu_implementation(auto_ed, 3001, 4, cap_sse2) == CpuImplementation::Gwnum,
+                "SSE2-only Mersenne Edwards must cross from scalar to GWNUM at 2560 bits");
+
+        // Montgomery auto routing (Mersenne vs general, PRAC guard)
         Selection auto_mont = auto_ed;
         auto_mont.curve = CurveModel::Montgomery;
-        cap_avx512.ibdwt_mersenne_bits = 5003;
-        require(resolve_cpu_implementation(auto_mont, 5003, 8, cap_avx512) == CpuImplementation::IfmaSimd,
-                "Montgomery auto must never select SimdIbdwt");
+        cap_avx512.ibdwt_mersenne_bits = 3001;
+        cap_avx512.mersenne_fold = true;
+        require(resolve_cpu_implementation(auto_mont, 3001, 3, cap_avx512) == CpuImplementation::Gwnum &&
+                resolve_cpu_implementation(auto_mont, 3001, 4, cap_avx512) == CpuImplementation::IfmaSimd &&
+                resolve_cpu_implementation(auto_mont, 4001, 8, cap_avx512) == CpuImplementation::Gwnum,
+                "Montgomery Mersenne auto with GWNUM must prune IFMA at >=3584 bits");
+        cap_avx512.mersenne_fold = false;
+        require(resolve_cpu_implementation(auto_mont, 4001, 8, cap_avx512) == CpuImplementation::IfmaSimd &&
+                resolve_cpu_implementation(auto_mont, 6011, 8, cap_avx512) == CpuImplementation::Gwnum,
+                "Montgomery general auto with GWNUM must prune IFMA at >=5120 bits");
+        auto_mont.cpu_montgomery_chain = CpuMontgomeryChain::Prac;
+        require(resolve_cpu_implementation(auto_mont, 6011, 8, cap_avx512) == CpuImplementation::IfmaSimd,
+                "Montgomery PRAC auto must stay on IfmaSimd even above GWNUM crossover");
+        auto_mont.cpu_montgomery_chain = CpuMontgomeryChain::Ladder;
+        require(resolve_cpu_implementation(auto_mont, 2003, 1, cap_sse2) == CpuImplementation::GmpScalar &&
+                resolve_cpu_implementation(auto_mont, 2048, 1, cap_sse2) == CpuImplementation::Gwnum,
+                "SSE2-only Montgomery Mersenne must cross from scalar to GWNUM at 2048 bits");
     }
 
     require(parse_gpu_algorithm_policy("NTT[ 16384: ], CgBn[:], thread[:1025]", selection) &&

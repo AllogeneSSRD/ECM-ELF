@@ -20,20 +20,31 @@ using ecm_stage1::stdout_is_tty_local;
 std::mutex g_stage1_out_mutex;
 
 
+ecm_stage1::CpuImplementationCapabilities probe_cpu_implementation_capabilities(
+    mpz_srcptr modulus, const ecm_stage1::Stage1Identity& identity, double b1,
+    ecm_stage1::CurveModel curve) {
+    const auto modulus_bits = mpz_sizeinbase(modulus, 2);
+    const bool odd = mpz_cmp_ui(modulus, 1) > 0 && mpz_odd_p(modulus);
+    const bool can_fold = odd && modulus_bits >= 64 && mpz_scan0(modulus, 0) == modulus_bits;
+    const bool ibdwt_isa = ibdwt_edwards_available();
+    return {
+        driver_simd_isa_ok() != 0,
+        odd,
+        can_fold,
+        b1 >= 2 && b1 <= UINT32_MAX,
+        curve == ecm_stage1::CurveModel::Edwards ? edwards_stage1_gwnum_load_error
+                                                 : mont_stage1_gwnum_load_error,
+        ibdwt_isa,
+        ibdwt_isa ? ibdwt_edwards_mersenne_bits(modulus, identity) : 0u,
+        ibdwt_isa ? ibdwt_edwards_lanes() : 0u};
+}
+
 bool freeze_cpu_implementation_policy(const ecm_stage1::Stage1Request& request,
                                       ecm_stage1::Selection& selection) {
     const auto modulus = request.modulus;
     const auto modulus_bits = mpz_sizeinbase(modulus, 2);
-    const bool odd = mpz_cmp_ui(modulus, 1) > 0 && mpz_odd_p(modulus);
-    const bool can_fold = odd && modulus_bits >= 64 && mpz_scan0(modulus, 0) == modulus_bits;
-    const ecm_stage1::CpuImplementationCapabilities capability{
-        driver_simd_isa_ok() != 0, odd, can_fold,
-        request.b1 >= 2 && request.b1 <= UINT32_MAX,
-        selection.curve == ecm_stage1::CurveModel::Edwards ? edwards_stage1_gwnum_load_error
-                                                          : mont_stage1_gwnum_load_error,
-        ibdwt_edwards_available(),
-        ibdwt_edwards_mersenne_bits(modulus, request.options.identity),
-        ibdwt_edwards_lanes()};
+    const auto capability = probe_cpu_implementation_capabilities(
+        modulus, request.options.identity, request.b1, selection.curve);
     std::string decisions;
     const auto implementation = ecm_stage1::resolve_cpu_implementation_policy(
         selection, modulus_bits, request.curves, capability, decisions);

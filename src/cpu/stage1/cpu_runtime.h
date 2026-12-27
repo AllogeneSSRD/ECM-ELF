@@ -2,6 +2,7 @@
 #include "ecm/stage1/selection.h"
 #include <atomic>
 #include <cstdint>
+#include <gmp.h>
 #include "ecm/stage1/progress.h"
 #include <algorithm>
 #include <mutex>
@@ -11,12 +12,18 @@ namespace indicators {
 class ProgressBar;
 }
 
-namespace ecm_stage1 { struct Stage1Request; }
+namespace ecm_stage1 {
+struct Stage1Identity;
+struct Stage1Request;
+}
 
 namespace ecm_cpu_stage1 {
 extern std::mutex g_stage1_out_mutex;
 int to_ifma_field_mode(ecm_stage1::SimdReduction);
 int driver_simd_isa_ok();
+ecm_stage1::CpuImplementationCapabilities probe_cpu_implementation_capabilities(
+    mpz_srcptr modulus, const ecm_stage1::Stage1Identity& identity, double b1,
+    ecm_stage1::CurveModel curve);
 bool freeze_cpu_implementation_policy(const ecm_stage1::Stage1Request&, ecm_stage1::Selection&);
 // Display accounting only. A negative slot marks a confirmed completion.
 // The caller serializes updates and snapshots with g_stage1_out_mutex.

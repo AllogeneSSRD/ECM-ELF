@@ -118,6 +118,15 @@ struct DoublePair {
     double second = 0.0;
 };
 
+struct NormTap {
+    double sc0 = 0.0;
+    double sc1 = 0.0;
+    double inv0 = 0.0;
+    double neg0 = 0.0;
+    double inv1 = 0.0;
+    double neg1 = 0.0;
+};
+
 using Radix4Twiddle = std::array<DoublePair, 3>;
 
 struct DwtScalarPlan {
@@ -133,6 +142,8 @@ struct DwtScalarPlan {
     std::vector<double> norm_scales;           // len = n (4-band when odd_m=1, odd_m-band when odd_m>1)
     std::vector<double> norm_scales_x2;        // len = n (4-band when odd_m=1, odd_m-band when odd_m>1)
     std::vector<DoublePair> norm_inv_neg;      // len = n (interleaved: inv_base, neg_base)
+    std::vector<NormTap> norm_taps;            // len = half (packed sc0,sc1,inv0,neg0,inv1,neg1)
+    std::vector<NormTap> norm_taps_x2;         // len = half (packed 2x scale variant)
     std::array<std::pair<uint8_t, uint8_t>, 9> bnd_wide_flag{};
     size_t mid_idx = 0;
     std::vector<std::pair<uint32_t, uint32_t>> bin_idx; // len = half/2 - 1 (lo_idx, hi_idx)

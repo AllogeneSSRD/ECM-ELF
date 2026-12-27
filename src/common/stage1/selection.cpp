@@ -80,6 +80,14 @@ bool parse_cpu_implementation_policy(std::string_view value, Selection& selectio
 namespace {
 
 constexpr std::size_t kIbdwtAutoMinBitsWithIfma = 768;
+constexpr std::size_t kGwnumAutoMinBitsAvx = 1792;
+constexpr std::size_t kGwnumAutoMinBitsSse2MontMers = 2048;
+constexpr std::size_t kGwnumAutoMinBitsSse2EdMers = 2560;
+constexpr std::size_t kGwnumAutoMinBitsSse2MontGeneral = 3072;
+constexpr std::size_t kGwnumAutoMinBitsSse2EdGeneral = 3584;
+constexpr std::size_t kIfmaAutoMaxBitsMontMersWithGwnum = 3584;
+constexpr std::size_t kIfmaAutoMaxBitsGeneralWithGwnum = 5120;
+constexpr std::size_t kMaxGwnumBits = (INT32_MAX / 32) * 32u;
 
 std::optional<CpuImplementation> resolve_implementation(
     CpuImplementation requested, const Selection& selection, std::size_t modulus_bits,
@@ -99,31 +107,105 @@ std::optional<CpuImplementation> resolve_implementation(
         return capability.has_ifma ? std::optional<CpuImplementation>(CpuImplementation::IfmaSimd)
                                    : std::nullopt;
     }
-    // Automatic selection: prefer SimdIbdwt for eligible Edwards Mersenne workloads
-    // in the verified winning regime before falling back to IFMA SIMD / GMP scalar.
-    const bool ibdwt_eligible =
-        curve == CurveModel::Edwards &&
-        selection.simd_reduction == SimdReduction::Auto &&
-        capability.has_ibdwt_isa &&
-        capability.ibdwt_mersenne_bits != 0;
-    if (ibdwt_eligible) {
-        const std::uint32_t ibdwt_min_curves = capability.ibdwt_lanes ? capability.ibdwt_lanes : 8u;
+
+    // Explicit SIMD-only modes (PRAC or forced reduction) require IfmaSimd.
+    if (selection.simd_reduction != SimdReduction::Auto ||
+        (curve == CurveModel::Montgomery &&
+         selection.cpu_montgomery_chain == CpuMontgomeryChain::Prac)) {
+        return capability.has_ifma ? std::optional<CpuImplementation>(CpuImplementation::IfmaSimd)
+                                   : std::nullopt;
+    }
+
+    // Probe optional GWNUM lazily so narrow workloads never touch gwnum.dll.
+    int gwnum_cached = -1;
+    auto gwnum_usable = [&]() -> bool {
+        if (gwnum_cached < 0) {
+            gwnum_cached = (capability.odd_modulus && modulus_bits <= kMaxGwnumBits &&
+                            capability.gwnum && capability.gwnum() == nullptr)
+                               ? 1
+                               : 0;
+        }
+        return gwnum_cached == 1;
+    };
+
+    const bool has_avx_or_better = capability.has_ifma || capability.has_ibdwt_isa;
+
+    if (curve == CurveModel::Edwards) {
+        const bool ibdwt_eligible =
+            capability.has_ibdwt_isa && capability.ibdwt_mersenne_bits != 0;
+        if (ibdwt_eligible) {
+            // Below 768 bits on IFMA CPUs, IFMA Mersenne-fold beats SimdIbdwt by 1.2x-2.0x.
+            if (capability.has_ifma && modulus_bits < kIbdwtAutoMinBitsWithIfma) {
+                return curves >= 3u ? CpuImplementation::IfmaSimd : CpuImplementation::GmpScalar;
+            }
+            const std::uint32_t lanes = capability.ibdwt_lanes ? capability.ibdwt_lanes : 8u;
+            if (modulus_bits >= kGwnumAutoMinBitsAvx && gwnum_usable()) {
+                // Compare padded SIMD-IBDWT batch time against single-curve GWNUM.
+                const std::uint32_t min_ibdwt_curves =
+                    modulus_bits < 4096u ? 3u : (lanes >= 8u ? 6u : 4u);
+                return curves >= min_ibdwt_curves ? CpuImplementation::SimdIbdwt
+                                                  : CpuImplementation::Gwnum;
+            }
+            if (wide) {
+                return CpuImplementation::SimdIbdwt;
+            }
+            const std::uint32_t min_ibdwt_curves = modulus_bits >= 2048u ? 2u : 3u;
+            return curves >= min_ibdwt_curves ? CpuImplementation::SimdIbdwt
+                                              : CpuImplementation::GmpScalar;
+        }
+
+        // General odd Edwards, Mersenne > 65536 bits, or SSE2-only CPUs.
+        const std::size_t gwnum_min_bits =
+            has_avx_or_better
+                ? kGwnumAutoMinBitsAvx
+                : (capability.mersenne_fold ? kGwnumAutoMinBitsSse2EdMers
+                                            : kGwnumAutoMinBitsSse2EdGeneral);
+        const bool prefer_gwnum = modulus_bits >= gwnum_min_bits && gwnum_usable();
+        if (capability.has_ifma) {
+            if (prefer_gwnum) {
+                // Above 5120 bits, GWNUM beats IFMA CIOS at every curve count.
+                if (modulus_bits >= kIfmaAutoMaxBitsGeneralWithGwnum) {
+                    return CpuImplementation::Gwnum;
+                }
+                return curves >= 4u ? CpuImplementation::IfmaSimd : CpuImplementation::Gwnum;
+            }
+            if (wide) {
+                return CpuImplementation::IfmaSimd;
+            }
+            return curves >= 3u ? CpuImplementation::IfmaSimd : CpuImplementation::GmpScalar;
+        }
+        if (prefer_gwnum) {
+            return CpuImplementation::Gwnum;
+        }
+        return wide ? std::nullopt : std::optional<CpuImplementation>(CpuImplementation::GmpScalar);
+    }
+
+    // Montgomery curve (PARAM0).
+    const std::size_t gwnum_min_bits =
+        has_avx_or_better
+            ? kGwnumAutoMinBitsAvx
+            : (capability.mersenne_fold ? kGwnumAutoMinBitsSse2MontMers
+                                        : kGwnumAutoMinBitsSse2MontGeneral);
+    const bool prefer_gwnum = modulus_bits >= gwnum_min_bits && gwnum_usable();
+    if (capability.has_ifma) {
+        if (prefer_gwnum) {
+            const std::size_t ifma_max_bits =
+                capability.mersenne_fold ? kIfmaAutoMaxBitsMontMersWithGwnum
+                                         : kIfmaAutoMaxBitsGeneralWithGwnum;
+            if (modulus_bits >= ifma_max_bits) {
+                return CpuImplementation::Gwnum;
+            }
+            return curves >= 4u ? CpuImplementation::IfmaSimd : CpuImplementation::Gwnum;
+        }
         if (wide) {
-            return CpuImplementation::SimdIbdwt;
+            return CpuImplementation::IfmaSimd;
         }
-        if (curves >= ibdwt_min_curves &&
-            (!capability.has_ifma || modulus_bits >= kIbdwtAutoMinBitsWithIfma)) {
-            return CpuImplementation::SimdIbdwt;
-        }
+        return curves >= 3u ? CpuImplementation::IfmaSimd : CpuImplementation::GmpScalar;
     }
-    if (wide) {
-        if (!capability.has_ifma)
-            return std::nullopt;
-        return CpuImplementation::IfmaSimd;
+    if (prefer_gwnum) {
+        return CpuImplementation::Gwnum;
     }
-    const auto min_curves = curve == CurveModel::Edwards ? 8u : 2u;
-    return capability.has_ifma && curves >= min_curves ? CpuImplementation::IfmaSimd
-                                                       : CpuImplementation::GmpScalar;
+    return wide ? std::nullopt : std::optional<CpuImplementation>(CpuImplementation::GmpScalar);
 }
 
 const char* implementation_name(CpuImplementation implementation) {

@@ -158,16 +158,18 @@ ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& request, Exec
     }
 
     const auto modulus_bits = mpz_sizeinbase(N, 2);
+    const auto resolve_cap = probe_cpu_implementation_capabilities(
+        N, opt.identity, B1, opt.execution.selection.curve);
     const auto implementation = ecm_stage1::resolve_cpu_implementation(
-        opt.execution.selection, modulus_bits, curves, driver_simd_isa_ok());
+        opt.execution.selection, modulus_bits, curves, resolve_cap);
     if (!implementation) {
         if (opt.execution.selection.cpu_implementation == ecm_stage1::CpuImplementation::GmpScalar)
             ecm_ts_fprintf(stderr, "ERROR: Montgomery CPU Stage1 scalar GMP supports up to "
-                                   "%zu bits. Use --impl auto or simd on an IFMA-capable CPU.\n",
+                                   "%zu bits. Use --impl auto, gwnum, or simd on an IFMA-capable CPU.\n",
                            ecm_cpu::gmp_fixed_width_bits);
         else
             ecm_ts_fprintf(stderr, "ERROR: Montgomery CPU Stage1 at %zu bits requires "
-                                   "AVX512-F/DQ/IFMA for the selected implementation.\n",
+                                   "gwnum.dll or AVX512-F/DQ/IFMA for the selected implementation.\n",
                            modulus_bits);
         return result;
     }

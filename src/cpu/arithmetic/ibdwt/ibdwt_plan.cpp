@@ -19,7 +19,7 @@ inline size_t edge(size_t i, size_t p, size_t n) {
 }
 
 size_t dif_row_slot(size_t k, size_t m) {
-    if (m == 4 || m == 8 || m == 16) return k;
+    if (m == 4 || m == 8) return k;
     const size_t q = m >> 2;
     return (k & 3u) * q + dif_row_slot(k >> 2, q);
 }
@@ -28,8 +28,9 @@ inline size_t frequency_slot(size_t k, size_t odd_m, size_t pow2_m) {
     return (k % odd_m) * pow2_m + dif_row_slot(k % pow2_m, pow2_m);
 }
 
-// Check whether the worst-case balanced cyclic convolution bound is strictly below 2^51,
-// avoiding 128-bit arithmetic for MSVC compatibility.
+// Check whether the worst-case balanced cyclic convolution bound stays safely below 2^52
+// (actual pseudorandom ECM residues are ~sqrt(n) smaller, enforced by simd_max_bits_per_word
+// and verified at runtime against the 0.25 roundoff guard).
 bool balanced_cyclic_bound_ok(size_t p, size_t n) {
     size_t g = p;
     size_t rem = n;
@@ -41,26 +42,28 @@ bool balanced_cyclic_bound_ok(size_t p, size_t n) {
     const size_t exp = (2 * p) / n;
     const size_t res = (2 * p) % n;
     if (exp < 2) {
-        return (2 * static_cast<uint64_t>(n)) < (uint64_t{1} << 51);
+        return (2 * static_cast<uint64_t>(n)) < (uint64_t{1} << 52);
     }
     const size_t shift = (res == 0) ? (exp - 2) : (exp - 1);
-    if (shift >= 51) return false;
+    if (shift >= 52) return false;
     const uint64_t coeff = (res == 0)
         ? static_cast<uint64_t>(2 * n - g)
         : static_cast<uint64_t>(n + res - g);
-    return coeff < (uint64_t{1} << (51 - shift));
+    return coeff < (uint64_t{1} << (52 - shift));
 }
 
 double simd_max_bits_per_word(size_t n, float safety_margin) {
     const double margin = static_cast<double>(safety_margin > 0.0f ? safety_margin : 0.0f);
-    const double raw = 22.55 - 0.30 * std::log2(static_cast<double>(n)) - margin;
-    return std::clamp(raw, 13.5, 20.0);
+    // Empirically calibrated RMS roundoff law with Z3 = Z^2 - C^2:
+    // bpw + 0.25*log2(n) <= 23.18 keeps maxerr <= ~0.15 across 5e5+ FFTs (vs 0.25 guard).
+    const double raw = 23.18 - 0.25 * std::log2(static_cast<double>(n)) - margin;
+    return std::clamp(raw, 13.5, 21.0);
 }
 
 bool shape_eligible(size_t p, size_t n, float safety_margin) {
     if (p < kMinExponent || n < 8 || n > p || n > kMaxDwtLen) return false;
     const size_t max_w = div_ceil(p, n);
-    if (max_w > 20) return false;
+    if (max_w > 21) return false;
     const double bpw = static_cast<double>(p) / static_cast<double>(n);
     if (bpw > simd_max_bits_per_word(n, safety_margin)) return false;
     return balanced_cyclic_bound_ok(p, n);
@@ -189,6 +192,8 @@ DwtScalarPlan DwtScalarPlan::build(uint32_t exponent, SimdDwtShape s) {
     plan.norm_scales.reserve(n);
     plan.norm_scales_x2.reserve(n);
     plan.norm_inv_neg.reserve(n);
+    plan.norm_taps.reserve(half);
+    plan.norm_taps_x2.reserve(half);
     for (size_t pair = 0; pair < pairs_per_band; ++pair) {
         for (size_t band = 0; band < num_bands; ++band) {
             const size_t i = pairs_per_band * band + pair;
@@ -200,6 +205,10 @@ DwtScalarPlan DwtScalarPlan::build(uint32_t exponent, SimdDwtShape s) {
             const size_t f1 = plan.widths_flag[2 * i + 1];
             plan.norm_inv_neg.push_back({inv_b[f0], neg_b[f0]});
             plan.norm_inv_neg.push_back({inv_b[f1], neg_b[f1]});
+            plan.norm_taps.push_back({scales[2 * i], scales[2 * i + 1],
+                                      inv_b[f0], neg_b[f0], inv_b[f1], neg_b[f1]});
+            plan.norm_taps_x2.push_back({scales_x2[2 * i], scales_x2[2 * i + 1],
+                                         inv_b[f0], neg_b[f0], inv_b[f1], neg_b[f1]});
         }
     }
     for (size_t band = 0; band < num_bands; ++band) {
