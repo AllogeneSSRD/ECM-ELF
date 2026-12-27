@@ -79,10 +79,13 @@ bool TomlFile::load(const std::string &path, std::string &err) {
     loaded_from_disk_=false;edits_.clear();
     config_version_ = ecm_config::business_config_version;
     try {
-        std::ifstream input(std::filesystem::u8path(path),std::ios::binary);
-        if(!ecm_config::read_toml(input,path,lines_,ecm_config::TomlReadMode::Gui,nullptr,&config_version_)){
-            err="cannot open "+path;
-            return false;
+        std::vector<ecm_config::TomlKeyRenameEdit> pending_upgrades;
+        {
+            std::ifstream input(std::filesystem::u8path(path),std::ios::binary);
+            if(!ecm_config::read_toml(input,path,lines_,ecm_config::TomlReadMode::Gui,nullptr,&config_version_,0,&pending_upgrades)){
+                err="cannot open "+path;
+                return false;
+            }
         }
         // Only foreign computation is advisory. Keep the generated validation
         // and normalization for owned fields, especially shared queue settings.
@@ -101,6 +104,8 @@ bool TomlFile::load(const std::string &path, std::string &err) {
             }
         }
         ecm_config::configured_workflow_worker_count(lines_, path);
+        if (!pending_upgrades.empty())
+            ecm_config::upgrade_renamed_keys_in_place(path, pending_upgrades, lines_);
     } catch(const std::exception &e) {err=e.what();return false;}
     loaded_=loaded_from_disk_=true;return true;
 }

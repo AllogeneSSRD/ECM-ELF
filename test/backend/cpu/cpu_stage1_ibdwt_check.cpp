@@ -318,6 +318,23 @@ int main() {
     }
 
     set_override_isa("");
+
+    // Verify multi-worker auto window soft limits (64 MiB per worker, 224 MiB total).
+    if (ecm_cpu_stage1::ibdwt_edwards_auto_window(14401, 1e6, 8, 1) != 10)
+        fail("expected w=10 for M14401 1-worker AVX-512");
+    if (ecm_cpu_stage1::ibdwt_edwards_auto_window(14401, 1e6, 8, 4) != 10)
+        fail("expected w=10 for M14401 4-worker AVX-512");
+    if (ecm_cpu_stage1::ibdwt_edwards_auto_window(14401, 1e6, 8, 12) != 9)
+        fail("expected w=9 for M14401 12-worker AVX-512");
+    if (ecm_cpu_stage1::ibdwt_edwards_auto_window(16319, 1e6, 8, 4) != 10)
+        fail("expected w=10 for M16319 4-worker AVX-512");
+    if (ecm_cpu_stage1::ibdwt_edwards_auto_window(16319, 1e6, 8, 12) != 8)
+        fail("expected w=8 for M16319 12-worker AVX-512");
+    if (ecm_cpu_stage1::ibdwt_edwards_auto_window(19937, 1e6, 8, 4) != 10)
+        fail("expected w=10 for M19937 4-worker AVX-512");
+    if (ecm_cpu_stage1::ibdwt_edwards_auto_window(19937, 1e6, 8, 12) != 8)
+        fail("expected w=8 for M19937 12-worker AVX-512");
+    std::printf("[ok] multi-worker auto window limits (1/4/12 workers)\n");
     std::printf("ALL cpu_stage1_ibdwt_check PASSED\n");
     return 0;
 }

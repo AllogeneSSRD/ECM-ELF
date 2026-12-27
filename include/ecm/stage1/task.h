@@ -26,6 +26,10 @@ struct Stage1ExecutionPreferences {
     int naf_w;
     std::optional<int> edwards_doubling;
     unsigned naf_memory_mb = 0;
+    uint64_t cpu_memory_mib = 512;
+    bool has_explicit_cpu_memory_mib = false;
+    double cpu_curve_memory_mib = 0.0;
+    uint64_t gpu_memory_mib = 0;
     std::string cuda_montgomery_chain; // Empty allows the legacy environment fallback.
     unsigned cuda_prac_search = 0; // Zero uses the generated configuration default.
     unsigned cpu_prac_search = 0; // Zero uses the generated configuration default.

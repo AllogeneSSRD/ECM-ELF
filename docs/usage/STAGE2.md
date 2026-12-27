@@ -69,7 +69,7 @@ Stage1 命中时，存档标记原目标只结案。最终行仍写完整的正�
 
 须提供非零 B2，可来自 CLI、worktodo、`b2` 或 `b2_ratio`。OpenCL 支持本后端的运行时点计划调优。离线 NTT/ECM tune、Auto B2、自动承载比较及 relocation 仍限定 CUDA。两个后端分别维护实测文件。OpenCL 忽略 TOML 中的 CUDA 加权 NTT 预设。显式请求 CUDA 加权 NTT 或通过 `--parallel 2` 请求双槽会报错。OpenCL 采用阻塞传输和事件等待，`low_cpu_wait` 只控制 CUDA 的主机等待方式。
 
-`gpu_workspace_mib` 是整个OpenCL owned-buffer硬预算，包含F树、结果、NTT临时区和表；它与CUDA arena口径不同。0表示自动payload预算；`opencl_payload`日志记录本模块实际账本峰值，不是进程显存峰或设备空闲显存。预算不足会失败并保留队列，不自动放宽。
+`stage2_gpu_memory_mib`（兼容旧名 `gpu_workspace_mib`、`arena_mib`，启动时自动原地升级键名）是整个OpenCL owned-buffer硬预算，包含F树、结果、NTT临时区和表；它与CUDA arena口径不同。0表示自动payload预算（按运行时剩余显存规划）；`opencl_payload`日志记录本模块实际账本峰值，不是进程显存峰或设备空闲显存。预算不足会失败并保留队列，不自动放宽。
 
 NVIDIA 可由原生 OpenCL 计划选择设备点或 CPU 点；AMD目标超过512 bits使用CPU点生成，继续使用OpenCL多项式流水线。归一化和最终GCD由CPU/GMP完成。功能边界见 [OpenCL架构](../architecture/OPENCL.md#生产-stage2-入口)，构建与性能见 [OpenCL Stage2性能](../performance/OPENCL_STAGE2.md)。
 
@@ -137,7 +137,7 @@ Stage2 父进程启动时读取 TOML，任务开始时从该快照和当前任�
 
 ## CUDA 双曲线调度
 
-在 `[stage2]` 设置 `curve_concurrency`。单个 worker 可在 `[worker.N]` 用 `curve_concurrency` 覆盖，命令行仍接受 `--parallel auto|0|1|2`。双槽要求同一任务中的 N、B1 和曲线族一致，并已确定有效 B2。
+在 `[stage2]` 设置 `stage2_gpu_curve_workers`（兼容旧名 `curve_concurrency`，启动时自动原地升级键名）。单个 worker 可在 `[worker.N]` 用 `stage2_gpu_curve_workers` 覆盖，命令行仍接受 `--parallel auto|0|1|2`。双槽要求同一任务中的 N、B1 和曲线族一致，并已确定有效 B2。
 
 - `"auto"` 按实测自动选择。无匹配成绩时，先用真实曲线测串行，再测可准入的双槽候选。窗口由 `parallel_tune_curves` 指定，默认 5，范围 2–16。5 条及以上取第 2 条完成到倒数第 2 条完成之间的吞吐，要求提高至少 3% 且整窗墙钟没有增加。2 至 4 条用整窗吞吐，要求提高至少 3%。合格候选按整窗每条耗时择优。不同条数的 tune 记录独立匹配。工作区为 auto 且双工作区预算不足时，直接采用可准入的 F 树前租约。
 - `"serial"` 单曲线串行，默认。固定参数对照可以显式传 `--parallel 1 --tune-runtime 0 --tune-profile FILE`，将合格的串行窗口作为比较基准保存。
@@ -214,7 +214,7 @@ Stage2 与 Stage1 共用 `[shared]` 的 `worktodo_file`、`finished_file` 和 `l
 - `stage2_full_wall.total`：完整引擎 init+main，排除 Stage1 与自动 D 扫描。外层 result/curve_done 还含进程和发布结果等开销。
 - 运行时调优摘要只有成功补充缺失算术位宽/执行区间摘要时输出，包含位宽、算术家族、D/B2与实测/预测比值。默认采集已执行的干净完整曲线，可用`tune_runtime_enabled=false`关闭；完整规则见[运行补充](../architecture/AUTO_B2.md#正常运行补充缺失位宽)。
 
-`gpu_workspace_mib`（CLI `--gpu-workspace-mib`）指定 CUDA NTT 池 payload，不是全部显存。独立 giant、S4、owner、下降元数据、按次回退和驱动资源另计。组件峰值不能直接相加；详细含义见 [内存](../architecture/MEMORY.md)。普通日志和结果默认不轮转。
+`stage2_gpu_memory_mib`（CLI `--gpu-workspace-mib` / `--arena-mb`，兼容旧名 `gpu_workspace_mib`、`arena_mib`）指定 CUDA NTT 池 payload，默认 `0` 按运行时剩余显存自动规划，不是全部显存。独立 giant、S4、owner、下降元数据、按次回退和驱动资源另计。组件峰值不能直接相加；详细含义见 [内存](../architecture/MEMORY.md)。普通日志和结果默认不轮转。
 
 正常离线计算不需要监听网络。Windows Compute Sanitizer 的注入通信可按目标 exe 名称触发防火墙提示；测试工具在 Windows 子进程使用 named pipes。该行为不表示 Stage2 算法需要网络权限。
 

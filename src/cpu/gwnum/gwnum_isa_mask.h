@@ -1,12 +1,20 @@
 #pragma once
 
 #include "ecm/platform/cpu_isa.h"
+#include <mutex>
 extern "C" {
 #include <cpuid.h>
 #include <gwnum.h>
 }
 
 namespace ecm_gwnum_isa {
+
+// GWNUM 31.6 lazily initializes process-wide mutexes (shareable_lock, gwclone_lock)
+// during gwsetup. Serialize gwinit/gwsetup/gwclone/gwdone across concurrent workers.
+inline std::mutex& gw_setup_mutex() noexcept {
+    static std::mutex mutex;
+    return mutex;
+}
 
 inline void ensure_cpu_detected() noexcept {
     static const bool ready = [] {

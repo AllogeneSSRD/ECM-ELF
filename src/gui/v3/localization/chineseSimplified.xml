@@ -361,6 +361,9 @@
       <Item id="field.stage1.sigma" name="曲线 σ" />
       <Item id="field.stage1.stage1_backend.stage1_gpu_backend" name="Stage 1 GPU 后端" />
       <Item id="field.stage1.stage1_cpu_compute_threads.stage1_cpu_threads" name="Stage 1 CPU 线程数" />
+      <Item id="field.stage1.stage1_cpu_curve_memory_mib" name="Stage 1 CPU 单曲线内存（MiB）" />
+      <Item id="field.stage1.stage1_cpu_memory_mib" name="Stage 1 CPU 内存预算（MiB）" />
+      <Item id="field.stage1.ntt_memory_mib.stage1_gpu_memory_mib" name="Stage 1 GPU 显存预算（MiB）" />
       <Item id="field.stage1.stage1_gpu_init_threads.gpu_init_threads" name="GPU 初始化线程数" />
       <Item id="field.stage1.stage1_random_sigma.random_sigma" name="随机 σ" />
       <Item id="field.stage1.stage1_results_file" name="Stage 1 结果文件" />
@@ -376,6 +379,7 @@
       <Item id="field.stage2.stage2_after_factored" name="命中后交接余因子存档" />
       <Item id="field.stage2.stage2_algorithm" name="Stage 2 算法" />
       <Item id="field.stage2.stage2_arena_mb.gpu_workspace_mib" name="GPU 工作区（MiB）" />
+      <Item id="field.stage2.stage2_arena_mb.stage2_gpu_memory_mib" name="Stage 2 GPU 显存预算（MiB）" />
       <Item id="field.stage2.stage2_auto_b2.auto_b2" name="自动 B2" />
       <Item id="field.stage2.stage2_auto_carrier.auto_carrier" name="自动载体" />
       <Item id="field.stage2.stage2_auto_max_b2.auto_max_b2" name="自动 B2 上限" />
@@ -391,6 +395,8 @@
       <Item id="field.stage2.stage2_cpu_cost_weight.cpu_stage2_cost_weight" name="CPU Stage 2 成本权重" />
       <Item id="field.stage2.stage2_cpu_eds_interleave.cpu_eds_interleave" name="CPU EDS 交错" />
       <Item id="field.stage2.stage2_cpu_memory_mib.cpu_memory_mib" name="CPU 内存预算（MiB）" />
+      <Item id="field.stage2.stage2_cpu_memory_mib" name="Stage 2 CPU 内存预算（MiB）" />
+      <Item id="field.stage2.stage2_cpu_curve_workers" name="Stage 2 CPU 并发曲线数" />
       <Item id="field.stage2.stage2_cpu_threads" name="Stage 2 CPU 线程数" />
       <Item id="field.stage2.stage2_cpu_tune_candidates.cpu_tune_candidates" name="CPU 调优候选" />
       <Item id="field.stage2.stage2_cpu_tune_dense_d.cpu_tune_dense_d" name="密集 D 候选" />
@@ -425,6 +431,7 @@
       <Item id="field.stage2.stage2_opencl_tune_profile.opencl_tune_file" name="OpenCL 调优文件" />
       <Item id="field.stage2.stage2_pack_zero.pack_zero" name="零值打包" />
       <Item id="field.stage2.stage2_parallel.curve_concurrency" name="曲线并发" />
+      <Item id="field.stage2.stage2_parallel.stage2_gpu_curve_workers" name="Stage 2 GPU 曲线并发数" />
       <Item id="field.stage2.stage2_parallel_tune_curves.parallel_tune_curves" name="并行调优曲线数" />
       <Item id="field.stage2.stage2_parallel_workspace.workspace_policy" name="工作区策略" />
       <Item id="field.stage2.stage2_prediction_policy.prediction_policy" name="预测策略" />

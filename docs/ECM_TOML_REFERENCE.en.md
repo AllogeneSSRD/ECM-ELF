@@ -348,7 +348,7 @@ edwards_naf_window_bits = 0
 
 Type `int` · Range `[0|2..12]; CPU: [0|3..12]` · Worker override `[worker.N] edwards_naf_window_bits` · Level `advanced`.
 
-Requested Edwards NAF window. At 0, CPU GWNUM starts at 6. With a native dictionary and Mersenne exponent 10000–65536, B1 thresholds 5000, 10000, 20000 and 50000 raise the starting window to 7, 8, 9 and 10 respectively. CUDA CGBN and OpenCL start at 6, other CPU backends at 12. CUDA NTT selects a compatible measured window when set to 0, with x-only as the Goldilocks fallback and 6 as the FFT3161 fallback. Values 2–12 fix the 2XY NAF window. CPU, CGBN and OpenCL can lower the window for a fresh task to fit the memory budget.
+Requested Edwards NAF window. At 0 (auto), CPU backends select the largest window that fits the allowed worker and per-curve memory budgets (GWNUM starts from 6..10 by B1, simd_ibdwt from 6..10 by B1 within its table limits, other CPU backends from 12). CUDA CGBN and OpenCL start at 6; CUDA NTT selects a compatible measured window (Goldilocks falls back to x-only, FFT3161 to w6). Explicit values 2–12 (CPU: 3–12) request a fixed window; for a fresh task, CPU, CGBN and OpenCL automatically lower the window with a warning when needed to stay within the memory budget.
 
 <a id="exp_cache"></a>
 
@@ -490,9 +490,9 @@ Montgomery Stage1 scalar is montgomery_lcm_multiplier(1..B1) multiplied by 1 or 
 naf_memory_mb = 0
 ```
 
-Type `int` · Range `[0|1..1048576]` · Worker override `[worker.N] naf_memory_mb` · Level `advanced`.
+Type `int` · Range `[0|1..1048576]` · Worker override `[worker.N] naf_memory_mb` · Level `legacy`.
 
-Edwards Stage1 memory cap in MB (1 MB = 1,000,000 bytes). Limits the CPU NAF working set, CUDA CGBN or OpenCL device buffers, or CUDA NTT dictionaries and their device product tree. 0 uses the backend budget. OpenCL uses half the reported global memory and also checks the maximum allocation size.
+Legacy Edwards Stage1 memory cap in MB (1 MB = 1,000,000 bytes). Superseded by stage1_cpu_memory_mib (CPU RAM) and stage1_gpu_memory_mib (GPU VRAM). Cannot be combined with either canonical key in the same table.
 
 ### ntt_allow_known_factors
 
@@ -605,16 +605,6 @@ ntt_max_batch_pm1 = 0
 Type `int` · Range `[0,512]` · Worker override `[worker.N] ntt_max_batch_pm1` · Level `advanced`.
 
 Batch limit for Pminus1 tuning and Pminus1 or PRP queue tasks. Zero inherits the worker's ntt_max_batch. One disables parallel tasks.
-
-### ntt_memory_mib
-
-```toml
-ntt_memory_mib = 0
-```
-
-Type `int` · Range `[0,1048576]` · Worker override `[worker.N] ntt_memory_mib` · Level `advanced`.
-
-Total Stage1 NTT VRAM budget in MiB. Zero uses 80% of free VRAM after CUDA initialization or half of reported global memory on OpenCL. A positive value further caps that budget.
 
 ### ntt_naf_gpu_min_bits
 
@@ -996,6 +986,26 @@ Type `u64` · Range `<x:Z,0..2^64-1>` · Worker override `[worker.N] sigma` · L
 
 Initial curve sigma. 0 chooses a random value; consecutive curves use sigma+i without 64-bit wraparound. CUDA PARAM0 accepts the full 64-bit range, while PARAM2/3 batches must stay below 2^32. CPU runs warn if a sigma exceeds Prime95's signed reader range; this is not a Stage1 limit. A nonzero ECM/ECM2 assignment sigma overrides this setting.
 
+### stage1_cpu_curve_memory_mib
+
+```toml
+stage1_cpu_curve_memory_mib = 0
+```
+
+Type `double` · Range `[0|(0..1048576]]` · Worker override `[worker.N] stage1_cpu_curve_memory_mib` · Level `advanced`.
+
+Per-active-curve host RAM budget for CPU Stage1 in MiB (supports decimals). Multi-lane SIMD backends multiply this cap by their active lane count (e.g. 8 for AVX-512, 4 for AVX2). 0 uses the backend automatic default (8 MiB/curve for simd_ibdwt). Exceeding the cap lowers the NAF window with a warning. Override with --stage1-cpu-curve-memory-mib.
+
+### stage1_cpu_memory_mib
+
+```toml
+stage1_cpu_memory_mib = 512
+```
+
+Type `u64` · Range `[0|1..1048576]` · Worker override `[worker.N] stage1_cpu_memory_mib` · Level `core`.
+
+Total host RAM budget per CPU Stage1 worker in MiB (default 512). 0 removes the static cap and relies solely on runtime free host memory detection; positive values are additionally capped by usable free host memory at runtime. Cannot be set together with legacy naf_memory_mb in the same table. Override with --stage1-cpu-memory-mib.
+
 <a id="stage1_cpu_compute_threads"></a>
 
 ### stage1_cpu_threads
@@ -1031,6 +1041,18 @@ stage1_gpu_device = 0
 Type `int` · Range `<x:Z,0..device_count-1>` · Worker override `[worker.N] stage1_gpu_device` · Level `core`.
 
 Zero-based GPU device ID for Stage1. Stage2 inherits it unless stage2_device is explicitly set. IDs refer to the device list exposed by the executable's actual GPU backend.
+
+<a id="ntt_memory_mib"></a>
+
+### stage1_gpu_memory_mib
+
+```toml
+stage1_gpu_memory_mib = 0
+```
+
+Type `int` · Range `[0,1048576]` · Worker override `[worker.N] stage1_gpu_memory_mib` · Level `core`.
+
+Total GPU Stage1 VRAM budget per worker in MiB, applying to CUDA NTT, CUDA CGBN and OpenCL. Default 0 imposes no static cap and uses runtime free VRAM detection (80% of free VRAM on CUDA or half of reported global memory on OpenCL). Positive values further cap the runtime budget. Cannot be set together with ntt_memory_mib or naf_memory_mb in the same table.
 
 ### stage1_results_file
 
@@ -1238,18 +1260,6 @@ Type `int|string` · Range `[auto|0|1]` · Worker override `[worker.N] cpu_eds_i
 
 Final recurrence mode for CPU EDS-GW. Auto tunes both windowed and interleaved plans. 0 uses windowed plans. 1 requires interleaving and still tunes the lane count. Override with --eds-interleave.
 
-<a id="stage2_cpu_memory_mib"></a>
-
-### cpu_memory_mib
-
-```toml
-cpu_memory_mib = 512
-```
-
-Type `u64` · Range `[1,1048576]` · Worker override `[worker.N] cpu_memory_mib` · Level `advanced`.
-
-CPU Stage2 arithmetic memory budget in MiB. Override with --memory-mib.
-
 <a id="stage2_cpu_cost_weight"></a>
 
 ### cpu_stage2_cost_weight
@@ -1321,18 +1331,6 @@ cpu_tune_time_gap = 0.1
 Type `double` · Range `[0..1]` · Worker override `[worker.N] cpu_tune_time_gap` · Level `advanced`.
 
 Keep sampling CPU Stage2 competitors whose relative cost gap is below this value until the gap opens or the sampling limit is reached. Fixed B2 compares seconds per curve. Auto B2 compares expected time to find a factor. Zero disables close-call sampling.
-
-<a id="stage2_parallel"></a>
-
-### curve_concurrency
-
-```toml
-curve_concurrency = "serial"
-```
-
-Type `string` · Range `[auto|serial|dual]` · Worker override `[worker.N] curve_concurrency` · Level `advanced`.
-
-CUDA Stage2 curve scheduling. auto measures serial and eligible dual-slot modes. serial is the default. dual requests two slots subject to device admission. CLI: --parallel auto|0|1|2.
 
 <a id="stage2_d"></a>
 
@@ -1442,20 +1440,6 @@ Type `u64` · Range `<x:Z,1..600>` · Worker override `[worker.N] factor_timeout
 
 Timeout in seconds for each external GP fallback decomposition call. Local PARI calls have a 5-second process deadline and a 10-second cumulative session budget per curve worker. Explicit GMP analysis remains bounded to 2 seconds per call. These diagnostics never change the original factor or successful Stage2 computation status.
 
-<a id="stage2_fold_mb"></a>
-
-### fold_resident_mib
-
-```toml
-fold_resident_mib = 640
-```
-
-Type `u64` · Range `<x:Z,0..2^20>` · Worker override `[worker.N] fold_resident_mib` · Level `advanced`.
-
-Writing this key explicitly can override implicit worker suffixes, paths or environment settings even when its value equals the built-in default.
-
-Budget in MiB for keeping fold accumulators on the GPU. 0 disables this residency. Exceeding the budget may fall back to batching, substantially increasing processing and transfer costs. Independent of arena and batch budgets; not a total VRAM limit.
-
 <a id="stage2_giant_backend"></a>
 
 ### giant_backend
@@ -1505,18 +1489,6 @@ gp = ""
 Type `string` · Range `<exe>` · Worker override `[worker.N] gp` · Level `advanced`.
 
 External PARI/GP fallback executable for optional factor decomposition. The local PARI DLL is tried first. gp.stage1_exe follows Windows executable search rules; a full path is accepted. GP failure preserves partial PARI results and never enables GMP automatically. Dataset scripts retain their separate --gp resolution rules.
-
-<a id="stage2_arena_mb"></a>
-
-### gpu_workspace_mib
-
-```toml
-gpu_workspace_mib = 0
-```
-
-Type `u64` · Range `<x:Z,0..2^20>` · Worker override `[worker.N] gpu_workspace_mib` · Level `advanced`.
-
-Stage2 GPU workspace budget in MiB. CUDA caps the NTT arena; separately managed buffers and driver allocations can use additional VRAM. OpenCL caps Stage2-owned device buffers. 0 uses automatic or environment-based budgeting. CLI: --gpu-workspace-mib N.
 
 <a id="stage2_groot_balanced"></a>
 
@@ -1744,18 +1716,6 @@ Type `bool` · Range `[false|true|0|1]` · Worker override `[worker.N] relocatio
 
 Optional production GPU Stage2 conservative relocation. Keeps B2 and the original giant endpoint, uses a shorter suffix for clean NF, and replays the original interval on any hit or target-N nonunit (including GCD=N). Rebalances short point chunks on whole G boundaries. Default 0 preserves the original algorithm. CLI --relocation overrides this worker TOML. D/AutoB2 and memory admission use original-interval estimates; relocation does not collect ECM tune samples or run startup ECM calibration, and explicit --tune ecm is unavailable in this mode. Pure NTT samples remain reusable.
 
-<a id="stage2_batch_mb"></a>
-
-### s4_batch_mib
-
-```toml
-s4_batch_mib = 64
-```
-
-Type `u64` · Range `<x:Z,1..2^20>` · Worker override `[worker.N] s4_batch_mib` · Level `advanced`.
-
-Stage2 S4 batch-buffer budget in MiB. Larger budgets may reduce batching overhead but consume more VRAM. This limits the corresponding buffers, not total process VRAM.
-
 <a id="stage2_seed_backend"></a>
 
 ### seed_backend
@@ -1850,6 +1810,26 @@ Type `string` · Range `[gwnum|cpu-ntt|cpu-plain|cpu|gpu|cuda|opencl|slice list]
 
 Algorithm for each task when hardware is auto in the combined Stage2 program. Rules are tried left to right at the saved modulus width. Starts are inclusive, ends exclusive and [] matches any width. CPU rules require Edwards. gwnum requires the GWNUM DLL and honors cpu_backend = auto or eds-gw when available, with gwpoly as its default plan. cpu-ntt and cpu-plain use libecm, cpu uses cpu_backend, and gpu uses stage2_gpu_backend. The CUDA input limit is 65536 bits and the OpenCL limit is 16384 bits.
 
+### stage2_cpu_curve_workers
+
+```toml
+stage2_cpu_curve_workers = "auto"
+```
+
+Type `u64|string` · Range `[auto|1..1024]` · Worker override `[worker.N] stage2_cpu_curve_workers` · Level `core`.
+
+Concurrent in-process curve workers for CPU Stage2. auto (default) selects the largest split of threads and memory that avoids wheel/tree/cache degradation, falling back to 1 when the full budget is needed. 1 forces serial execution; N requests up to N concurrent curves. Override with --curve-workers.
+
+### stage2_cpu_memory_mib
+
+```toml
+stage2_cpu_memory_mib = 4096
+```
+
+Type `u64` · Range `[1,1048576]` · Worker override `[worker.N] stage2_cpu_memory_mib` · Level `core`.
+
+Total host RAM budget per CPU Stage2 worker in MiB (default 4096). Runtime free host memory detection additionally caps this budget so allocations stay within usable RAM. Cannot be set together with legacy cpu_memory_mib in the same table. Override with --memory-mib.
+
 ### stage2_cpu_threads
 
 ```toml
@@ -1872,6 +1852,18 @@ Type `string` · Range `[auto|cuda|opencl]` · Worker override `[worker.N] stage
 
 Windows GPU worker. Auto prefers an installed CUDA worker with a visible CUDA device at the selected index, then OpenCL. Explicit selection requires that worker beside the executable. Device indices belong to the selected backend. Override with --gpu-backend.
 
+<a id="stage2_parallel"></a>
+
+### stage2_gpu_curve_workers
+
+```toml
+stage2_gpu_curve_workers = "serial"
+```
+
+Type `string` · Range `[auto|serial|dual]` · Worker override `[worker.N] stage2_gpu_curve_workers` · Level `advanced`.
+
+GPU Stage2 curve concurrency (CUDA). auto measures serial and eligible dual-slot modes; serial is the default; dual requests two slots subject to VRAM admission. Cannot be set together with legacy curve_concurrency in the same table. CLI: --parallel auto|0|1|2.
+
 <a id="stage2_device"></a>
 
 ### stage2_gpu_device
@@ -1883,6 +1875,18 @@ stage2_gpu_device = -1
 Type `int` · Range `[-1|0..2^31-1]` · Worker override `[worker.N] stage2_gpu_device` · Level `core`.
 
 Stage2 CUDA device ID. -1 inherits Stage1's device; 0 or greater selects a CUDA device explicitly.
+
+<a id="stage2_arena_mb"></a>
+
+### stage2_gpu_memory_mib
+
+```toml
+stage2_gpu_memory_mib = 0
+```
+
+Type `u64` · Range `<x:Z,0..2^20>` · Worker override `[worker.N] stage2_gpu_memory_mib` · Level `core`.
+
+Total GPU Stage2 VRAM workspace budget per worker in MiB. Default 0 imposes no static cap and detects free VRAM at runtime. Positive values cap the CUDA NTT arena or OpenCL Stage2-owned device buffers within free VRAM. Cannot be set together with legacy gpu_workspace_mib or arena_mib in the same table. CLI: --gpu-workspace-mib N.
 
 ### stage2_results_file
 

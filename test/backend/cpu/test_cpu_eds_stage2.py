@@ -103,8 +103,8 @@ def check_time_adjustment(entry, root, n):
             'stage2_results_file = "results.jsonl"\nb2_round_chain = false\n'
             'tune_runtime_enabled = false\ntune_error_limit = 1.0\n'
             f'ecm_stage2_adjust = {enabled}\necm_stage2_adjust_ratio = 10.0\n'
-            '[worker.3]\ndevice = "cpu"\ncpu_backend = "eds-gw"\n'
-            'cpu_memory_mib = 96\nauto_max_b2 = 500000\n'
+            '[worker.3]\nstage2_hardware = "cpu"\ncpu_backend = "eds-gw"\n'
+            'stage2_cpu_memory_mib = 96\nauto_max_b2 = 500000\n'
             'ecm_stage2_adjust_ratio = 10.0 # keep worker comment\n'
             '[worker.4]\necm_stage2_adjust_ratio = 1.25\n', encoding="ascii")
         original = config.read_bytes()
@@ -278,7 +278,7 @@ def check_shared_auto_b2_feedback(entry, root, n):
         'auto_min_b2 = 900000\nauto_max_b2 = 1133371\n'
         'cpu_tune_repeat_min = 1\ncpu_tune_time_gap = 0\n'
         'ecm_stage2_adjust = 0\necm_stage2_adjust_ratio = 0.75\n'
-        '[worker.3]\ndevice = "cpu"\nstage2_cpu_threads = 1\ncpu_memory_mib = 96\n', encoding="ascii")
+        '[worker.3]\nstage2_hardware = "cpu"\nstage2_cpu_threads = 1\nstage2_cpu_memory_mib = 96\n', encoding="ascii")
     original_config = config.read_bytes()
     base = [*entry, "--config", config, "--worker", "3", "--gui-events", "--cpu-tune-candidates", "1"]
     seed = case / "seed.save"
@@ -429,6 +429,95 @@ auto_max_b2 = 100000000
     print("PASS wide_auto_b2", flush=True)
 
 
+def check_parallel_curve_workers(entry, root, n, target):
+    case = root / "parallel_curve_workers"
+    case.mkdir()
+    # 1) Queue mode: 4 curves with 4 threads should auto-split into 4x1T with curve= tags.
+    qsave = case / "batch4.save"
+    with qsave.open("wb") as out:
+        for sigma in (26, 27, 28, 29):
+            tmp = case / f"s{sigma}.save"
+            save_point(tmp, n, 20, sigma)
+            out.write(tmp.read_bytes())
+    (case / "worktodo.txt").write_text('ECMSTAGE2N="batch4.save",1000000,0,4\n', encoding="ascii")
+    qcfg = case / "queue.toml"
+    qcfg.write_text("""config_version = 4
+[shared]
+worktodo_file = "worktodo.txt"
+finished_file = "finished.txt"
+log_file = ""
+[stage2]
+stage2_save_dir = "."
+stage2_results_file = "results.jsonl"
+cpu_backend = "eds-gw"
+stage2_cpu_threads = 4
+cpu_memory_mib = 512
+b2_round_chain = false
+tune_runtime_enabled = false
+""", encoding="ascii")
+    proc = subprocess.run([*entry, "--config", qcfg, "--once", "--gui-events"],
+                          cwd=case, capture_output=True, timeout=120)
+    log = proc.stdout + proc.stderr
+    (case / "queue.log").write_bytes(log)
+    assert proc.returncode == 0, log
+    assert b"stage2_queue: workers=4 threads_per_curve=1 " in log, log
+    assert b"curve=1" in log and b"curve=4" in log, log
+    qrows = [json.loads(line) for line in (case / "results.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert len(qrows) == 4 and sorted(r["Edwards"]["sigma"] for r in qrows) == [26, 27, 28, 29], qrows
+
+    # 2) Direct comparison: mixed factor + NF batch must match serial (--curve-workers 1) in order.
+    fsave = case / "factor4.save"
+    with fsave.open("wb") as out:
+        for sigma, mod in ((26, target), (27, target), (28, target), (29, target)):
+            tmp = case / f"f{sigma}.save"
+            save_point(tmp, mod, 20, sigma)
+            out.write(tmp.read_bytes())
+    dcfg = case / "direct.toml"
+    dcfg.write_text("config_version = 4\n[shared]\nlog_file = \"\"\n[stage2]\nb2_round_chain = false\ntune_runtime_enabled = false\n", encoding="ascii")
+    for tag, cw in (("serial", "1"), ("auto", "auto")):
+        res = case / f"fac_{tag}.jsonl"
+        sub = case / f"fac_{tag}.sub"
+        p = subprocess.run([*entry, "--config", dcfg, "--backend", "eds-gw", "--save", fsave,
+                            "--b2", "200000", "--threads", "4", "--memory-mib", "512",
+                            "--curve-workers", cw, "--results", res, "--submission", sub],
+                           cwd=case, capture_output=True, timeout=120)
+        assert p.returncode == 0, p.stdout + p.stderr
+        if cw == "1":
+            assert b"curve_workers=" not in p.stdout, p.stdout
+        else:
+            assert b"curve_workers=4 threads_per_curve=1 " in p.stdout, p.stdout
+    s_rows = [json.loads(l) for l in (case / "fac_serial.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    a_rows = [json.loads(l) for l in (case / "fac_auto.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    assert len(s_rows) == len(a_rows) == 4
+    for a, b in zip(s_rows, a_rows):
+        assert a["Edwards"]["sigma"] == b["Edwards"]["sigma"]
+        assert a["status"] == b["status"] == "F"
+        assert a.get("factors") == b.get("factors") == ["10007"]
+
+    # 3) TOML stage2_cpu_curve_workers & stage2_cpu_memory_mib precedence (CLI --curve-workers overrides TOML).
+    tcfg = case / "toml_cw.toml"
+    tcfg.write_text("""config_version = 4
+[shared]
+log_file = ""
+[stage2]
+stage2_cpu_memory_mib = 512
+stage2_cpu_curve_workers = 2
+b2_round_chain = false
+tune_runtime_enabled = false
+""", encoding="ascii")
+    p_toml = subprocess.run([*entry, "--config", tcfg, "--backend", "eds-gw", "--save", fsave,
+                             "--b2", "200000", "--threads", "4",
+                             "--results", case / "toml_cw.jsonl", "--submission", case / "toml_cw.sub"],
+                            cwd=case, capture_output=True, timeout=120)
+    assert p_toml.returncode == 0 and b"curve_workers=2 threads_per_curve=2 " in p_toml.stdout, p_toml.stdout + p_toml.stderr
+    p_cli = subprocess.run([*entry, "--config", tcfg, "--backend", "eds-gw", "--save", fsave,
+                            "--b2", "200000", "--threads", "4", "--curve-workers", "1",
+                            "--results", case / "toml_cw_cli.jsonl", "--submission", case / "toml_cw_cli.sub"],
+                           cwd=case, capture_output=True, timeout=120)
+    assert p_cli.returncode == 0 and b"curve_workers=" not in p_cli.stdout, p_cli.stdout + p_cli.stderr
+    print("PASS parallel_curve_workers", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", required=True, type=Path)
@@ -466,6 +555,7 @@ def main():
         check_component_reuse(entry, root, n)
         check_shared_auto_b2_feedback(entry, root, n)
         check_auto_b2_sampling(entry, root, n)
+        check_parallel_curve_workers(entry, root, n, target)
 
     def run(name, save, b2, *extra, status="NF", expected=0, factor_value=None, event=None,
             stop_after=None):

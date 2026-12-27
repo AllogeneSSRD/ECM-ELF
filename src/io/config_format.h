@@ -7,11 +7,13 @@
 #include "io/json.h"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <initializer_list>
 #include <limits>
@@ -584,10 +586,120 @@ inline bool deferred_toml(TomlReadMode mode, const std::string& section) {
 }
 
 
+struct TomlKeyRenameEdit {
+    size_t line_index = 0;
+    size_t line_number = 0;
+    std::string canonical_name;
+};
+
+inline bool upgrade_renamed_keys_in_place(const std::string& path,
+                                          const std::vector<TomlKeyRenameEdit>& edits,
+                                          std::vector<TomlLine>& lines) {
+    if (path.empty() || edits.empty())
+        return false;
+    std::map<size_t, std::pair<size_t, std::string>> by_line;
+    for (const auto& e : edits) {
+        if (e.line_number > 0 && !e.canonical_name.empty())
+            by_line.emplace(e.line_number, std::make_pair(e.line_index, e.canonical_name));
+    }
+    if (by_line.empty())
+        return false;
+    const auto dst_path = std::filesystem::u8path(path);
+    std::string content;
+    {
+        std::ifstream in(dst_path, std::ios::binary);
+        if (!in)
+            return false;
+        content.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        if (in.bad())
+            return false;
+    }
+    std::string updated;
+    updated.reserve(content.size() + edits.size() * 16);
+    bool changed = false;
+    size_t pos = 0;
+    size_t cur_line = 0;
+    while (pos < content.size()) {
+        ++cur_line;
+        const size_t lf = content.find('\n', pos);
+        const size_t raw_end = (lf == std::string::npos) ? content.size() : lf;
+        const size_t next_pos = (lf == std::string::npos) ? content.size() : lf + 1;
+        const bool has_cr = raw_end > pos && content[raw_end - 1] == '\r';
+        const size_t text_end = has_cr ? raw_end - 1 : raw_end;
+        std::string line_text = content.substr(pos, text_end - pos);
+        const std::string newline = content.substr(text_end, next_pos - text_end);
+
+        if (const auto it = by_line.find(cur_line); it != by_line.end()) {
+            size_t key_start = 0;
+            if (cur_line == 1 && line_text.compare(0, 3, "\xef\xbb\xbf") == 0)
+                key_start = 3;
+            while (key_start < line_text.size() &&
+                   (line_text[key_start] == ' ' || line_text[key_start] == '\t'))
+                ++key_start;
+            const size_t eq = toml_assignment_offset(line_text);
+            if (eq != std::string::npos && eq > key_start) {
+                size_t key_end = eq;
+                while (key_end > key_start &&
+                       (line_text[key_end - 1] == ' ' || line_text[key_end - 1] == '\t'))
+                    --key_end;
+                if (key_end > key_start &&
+                    line_text.compare(key_start, key_end - key_start, it->second.second) != 0) {
+                    line_text.replace(key_start, key_end - key_start, it->second.second);
+                    changed = true;
+                    const size_t idx = it->second.first;
+                    if (idx < lines.size()) {
+                        lines[idx].source_key = it->second.second;
+                        if (lines[idx].raw.find('\n') == std::string::npos) {
+                            const size_t bom_skip = (cur_line == 1 && line_text.compare(0, 3, "\xef\xbb\xbf") == 0) ? 3 : 0;
+                            lines[idx].raw = line_text.substr(bom_skip);
+                        } else {
+                            const size_t first_nl = lines[idx].raw.find('\n');
+                            const size_t bom_skip = (cur_line == 1 && line_text.compare(0, 3, "\xef\xbb\xbf") == 0) ? 3 : 0;
+                            lines[idx].raw = line_text.substr(bom_skip) + lines[idx].raw.substr(first_nl);
+                        }
+                    }
+                }
+            }
+        }
+        updated += line_text;
+        updated += newline;
+        pos = next_pos;
+    }
+    if (!changed)
+        return false;
+    static std::atomic<uint64_t> upgrade_seq{0};
+    const auto seq = upgrade_seq.fetch_add(1, std::memory_order_relaxed);
+    const auto tag = std::to_string(seq) + "." + std::to_string(reinterpret_cast<std::uintptr_t>(&lines));
+    auto tmp_path = dst_path;
+    tmp_path += ".ecm_upgrade." + tag + ".tmp";
+    {
+        std::ofstream out(tmp_path, std::ios::binary | std::ios::trunc);
+        if (!out)
+            return false;
+        out.write(updated.data(), static_cast<std::streamsize>(updated.size()));
+        out.flush();
+        if (!out) {
+            out.close();
+            std::error_code rm_ec;
+            std::filesystem::remove(tmp_path, rm_ec);
+            return false;
+        }
+    }
+    std::error_code ec;
+    std::filesystem::rename(tmp_path, dst_path, ec);
+    if (ec) {
+        std::error_code rm_ec;
+        std::filesystem::remove(tmp_path, rm_ec);
+        return false;
+    }
+    return true;
+}
+
 inline bool read_toml(std::istream& in, const std::string& path, std::vector<TomlLine>& lines,
                       TomlReadMode mode = TomlReadMode::Strict,
                       std::vector<std::string>* ignored_gui = nullptr,
-                      int* config_version = nullptr, int active_worker = 0) {
+                      int* config_version = nullptr, int active_worker = 0,
+                      std::vector<TomlKeyRenameEdit>* pending_upgrades = nullptr) {
     if (!in)
         return false;
     lines.clear();
@@ -596,7 +708,14 @@ inline bool read_toml(std::istream& in, const std::string& path, std::vector<Tom
     constexpr int version = business_config_version;
     size_t number = 0, version_line = 0;
     std::set<std::string> tables, keys;
-    std::vector<std::pair<size_t, std::string>> renamed_entries;
+    struct RenamedEntry {
+        size_t index;
+        std::string current_full;
+        std::string canonical_name;
+        bool reject_conflict;
+    };
+    std::vector<RenamedEntry> renamed_entries;
+    std::map<std::string, size_t> key_lines;
     while (std::getline(in, raw)) {
         ++number;
         if (!raw.empty() && raw.back() == '\r')
@@ -665,8 +784,10 @@ inline bool read_toml(std::istream& in, const std::string& path, std::vector<Tom
                 if (section.empty())
                     throw std::runtime_error("TOML key needs a table and value");
                 const auto address = toml_address(source_section, l.source_key);
-                if (!keys.insert(source_section + "." + parsed_key.front()).second)
+                const auto full_source_key = source_section + "." + parsed_key.front();
+                if (!keys.insert(full_source_key).second)
                     throw std::runtime_error("duplicate TOML key: " + l.source_key);
+                key_lines[full_source_key] = lines.size();
                 l.section = address.section;
                 l.key = address.key;
                 l.worker_scope = address.worker_scope;
@@ -674,8 +795,18 @@ inline bool read_toml(std::istream& in, const std::string& path, std::vector<Tom
                 if (!option && l.worker_scope > 0)
                     throw std::runtime_error("unknown worker option: " + l.source_key);
                 l.recognized = option != nullptr;
-                if (option && parsed_key.front() != toml_public_key(*option, l.worker_scope != 0))
-                    renamed_entries.emplace_back(lines.size(), source_section + "." + toml_public_key(*option, l.worker_scope != 0));
+                if (option && parsed_key.front() != toml_public_key(*option, l.worker_scope != 0)) {
+                    bool reject = false;
+                    for (const auto& rename : toml_renamed_keys) {
+                        if (parsed_key.front() == rename.previous) {
+                            reject = rename.reject_conflict;
+                            break;
+                        }
+                    }
+                    const auto canonical_name = toml_public_key(*option, l.worker_scope != 0);
+                    renamed_entries.push_back({lines.size(), source_section + "." + canonical_name,
+                                               canonical_name, reject});
+                }
                 const bool string_array = option && (std::string_view(option->type) == "string_array" || std::string_view(option->type) == "u64_array" || queue_order_array(*option, l.source_value));
                 if (string_array && !l.source_value.empty() && l.source_value.front() == '[') {
                     auto part = l.source_value;
@@ -750,11 +881,45 @@ inline bool read_toml(std::istream& in, const std::string& path, std::vector<Tom
     if (!version_line)
         throw std::runtime_error(config_diagnostic(path, 0, 0, "config_version", "",
             "missing config_version", "config_version = 4 at the file root"));
-    // The new spelling wins in the same table. A worker still overrides its global table.
-    for (const auto& [index, current] : renamed_entries)
-        if (keys.count(current) || (lines[index].worker_scope && lines[index].key == "stage2_execution_device" &&
-                                    keys.count(lines[index].source_section + ".hardware")))
-            lines[index].recognized = false;
+    // Enforce strict conflict errors for renamed keys marked reject_conflict,
+    // and preserve silent canonical precedence for earlier legacy renames.
+    std::map<std::string, size_t> seen_renamed_targets;
+    for (const auto& entry : renamed_entries) {
+        const auto& line = lines[entry.index];
+        if (entry.reject_conflict) {
+            if (keys.count(entry.current_full)) {
+                throw std::runtime_error(config_diagnostic(
+                    path, line.line_number, line.worker_scope, line.source_key, toml_source_rhs(line),
+                    "conflicting legacy and canonical keys: " + line.source_key + " cannot be set together with " + entry.canonical_name,
+                    "set only " + entry.canonical_name));
+            }
+            const auto [it, inserted] = seen_renamed_targets.emplace(entry.current_full, entry.index);
+            if (!inserted) {
+                throw std::runtime_error(config_diagnostic(
+                    path, line.line_number, line.worker_scope, line.source_key, toml_source_rhs(line),
+                    "conflicting legacy aliases for " + entry.canonical_name + ": " + lines[it->second].source_key + " and " + line.source_key,
+                    "set only " + entry.canonical_name));
+            }
+            continue;
+        }
+        if (keys.count(entry.current_full) || (line.worker_scope && line.key == "stage2_execution_device" &&
+                                               keys.count(line.source_section + ".hardware")))
+            lines[entry.index].recognized = false;
+    }
+    if (pending_upgrades) {
+        pending_upgrades->clear();
+        std::set<std::string> scheduled_targets;
+        for (const auto& entry : renamed_entries) {
+            const auto& line = lines[entry.index];
+            if (!line.recognized)
+                continue;
+            if (keys.count(entry.current_full))
+                continue;
+            if (!scheduled_targets.insert(entry.current_full).second)
+                continue;
+            pending_upgrades->push_back({entry.index, line.line_number, entry.canonical_name});
+        }
+    }
     if (config_version) *config_version = version;
     return !in.bad();
 }
@@ -762,9 +927,18 @@ inline bool read_toml(std::istream& in, const std::string& path, std::vector<Tom
 inline bool read_toml(const std::string& path, std::vector<TomlLine>& lines,
                       TomlReadMode mode = TomlReadMode::Strict,
                       std::vector<std::string>* ignored_gui = nullptr,
-                     int* config_version = nullptr, int active_worker = 0) {
-    std::ifstream in(path, std::ios::binary);
-    return read_toml(in, path, lines, mode, ignored_gui, config_version, active_worker);
+                      int* config_version = nullptr, int active_worker = 0,
+                      bool upgrade_legacy_keys = true) {
+    std::vector<TomlKeyRenameEdit> pending_upgrades;
+    bool ok = false;
+    {
+        std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
+        ok = read_toml(in, path, lines, mode, ignored_gui, config_version, active_worker,
+                       upgrade_legacy_keys ? &pending_upgrades : nullptr);
+    }
+    if (ok && upgrade_legacy_keys && !pending_upgrades.empty())
+        upgrade_renamed_keys_in_place(path, pending_upgrades, lines);
+    return ok;
 }
 
 using Entries = std::vector<std::pair<std::string, std::string>>;

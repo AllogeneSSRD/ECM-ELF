@@ -63,6 +63,10 @@ inline constexpr int64_t stage1_stage1_gpu_init_threads_minimum=0;
 inline constexpr int64_t stage1_stage1_gpu_init_threads_maximum=4294967295;
 inline constexpr int64_t stage1_edwards_doubling_minimum=0;
 inline constexpr int64_t stage1_edwards_doubling_maximum=1;
+inline constexpr int64_t stage1_stage1_cpu_memory_mib_minimum=0;
+inline constexpr int64_t stage1_stage1_cpu_memory_mib_maximum=1048576;
+inline constexpr int64_t stage1_stage1_cpu_curve_memory_mib_minimum=0;
+inline constexpr int64_t stage1_stage1_cpu_curve_memory_mib_maximum=1048576;
 inline constexpr int64_t stage1_naf_memory_mb_minimum=0;
 inline constexpr int64_t stage1_naf_memory_mb_maximum=1048576;
 inline constexpr int64_t stage1_ntt_naf_gpu_min_bits_minimum=0;
@@ -104,6 +108,8 @@ inline constexpr int64_t stage2_stage2_cpu_threads_minimum=1;
 inline constexpr int64_t stage2_stage2_cpu_threads_maximum=1024;
 inline constexpr int64_t stage2_stage2_cpu_memory_mib_minimum=1;
 inline constexpr int64_t stage2_stage2_cpu_memory_mib_maximum=1048576;
+inline constexpr int64_t stage2_stage2_cpu_curve_workers_minimum=1;
+inline constexpr int64_t stage2_stage2_cpu_curve_workers_maximum=1024;
 inline constexpr int64_t stage2_stage2_cpu_tune_candidates_minimum=1;
 inline constexpr int64_t stage2_stage2_cpu_tune_candidates_maximum=16;
 inline constexpr int64_t stage2_stage2_cpu_tune_repeat_min_minimum=1;
@@ -243,6 +249,8 @@ struct Stage1Values {
     std::string exp_cache="";
     int naf_w=0;
     int edwards_doubling=1;
+    uint64_t stage1_cpu_memory_mib=512;
+    double stage1_cpu_curve_memory_mib=0;
     int naf_memory_mb=0;
     int ntt_naf_gpu_min_bits=0;
     std::string scalar_construction="1";
@@ -356,6 +364,8 @@ inline const Binding<Stage1Values> stage1_bindings[]={
     {"exp_cache",[](Stage1Values&c,const std::string&v){assign_value(c.exp_cache,v);},[](Stage1Values&c,const Stage1Values&v){c.exp_cache=v.exp_cache;}},
     {"naf_w",[](Stage1Values&c,const std::string&v){assign_value(c.naf_w,v);},[](Stage1Values&c,const Stage1Values&v){c.naf_w=v.naf_w;}},
     {"edwards_doubling",[](Stage1Values&c,const std::string&v){c.edwards_doubling=static_cast<int>(bounded_integer(v,"edwards_doubling",0,1));},[](Stage1Values&c,const Stage1Values&v){c.edwards_doubling=v.edwards_doubling;}},
+    {"stage1_cpu_memory_mib",[](Stage1Values&c,const std::string&v){c.stage1_cpu_memory_mib=static_cast<uint64_t>(bounded_integer(v,"stage1_cpu_memory_mib",0,1048576));},[](Stage1Values&c,const Stage1Values&v){c.stage1_cpu_memory_mib=v.stage1_cpu_memory_mib;}},
+    {"stage1_cpu_curve_memory_mib",[](Stage1Values&c,const std::string&v){assign_value(c.stage1_cpu_curve_memory_mib,v);if(c.stage1_cpu_curve_memory_mib<0||c.stage1_cpu_curve_memory_mib>1048576)throw std::runtime_error("stage1_cpu_curve_memory_mib must be within [0,1048576]");},[](Stage1Values&c,const Stage1Values&v){c.stage1_cpu_curve_memory_mib=v.stage1_cpu_curve_memory_mib;}},
     {"naf_memory_mb",[](Stage1Values&c,const std::string&v){assign_value(c.naf_memory_mb,v);},[](Stage1Values&c,const Stage1Values&v){c.naf_memory_mb=v.naf_memory_mb;}},
     {"ntt_naf_gpu_min_bits",[](Stage1Values&c,const std::string&v){c.ntt_naf_gpu_min_bits=v=="auto"?0:static_cast<int>(bounded_integer(v,"ntt_naf_gpu_min_bits",0,5242881));},[](Stage1Values&c,const Stage1Values&v){c.ntt_naf_gpu_min_bits=v.ntt_naf_gpu_min_bits;}},
     {"lcm",[](Stage1Values&c,const std::string&v){assign_value(c.scalar_construction,v);},[](Stage1Values&c,const Stage1Values&v){c.scalar_construction=v.scalar_construction;}},
@@ -424,7 +434,8 @@ struct Stage2Values {
     std::string cpu_backend="auto";
     std::string cpu_eds_interleave="auto";
     uint64_t cpu_threads=1;
-    uint64_t cpu_memory_mib=512;
+    uint64_t cpu_memory_mib=4096;
+    uint64_t cpu_curve_workers=0;
     uint64_t cpu_tune_candidates=5;
     uint64_t cpu_tune_repeat_min=3;
     uint64_t cpu_tune_repeat_max=10;
@@ -536,6 +547,7 @@ inline const Binding<Stage2Values> stage2_bindings[]={
     {"stage2_cpu_eds_interleave",[](Stage2Values&c,const std::string&v){if(v!="auto"&&v!="0"&&v!="1")throw std::runtime_error("stage2_cpu_eds_interleave must be [auto|0|1]");c.cpu_eds_interleave=v;},[](Stage2Values&c,const Stage2Values&v){c.cpu_eds_interleave=v.cpu_eds_interleave;}},
     {"stage2_cpu_threads",[](Stage2Values&c,const std::string&v){c.cpu_threads=static_cast<uint64_t>(bounded_integer(v,"stage2_cpu_threads",1,1024));},[](Stage2Values&c,const Stage2Values&v){c.cpu_threads=v.cpu_threads;}},
     {"stage2_cpu_memory_mib",[](Stage2Values&c,const std::string&v){c.cpu_memory_mib=static_cast<uint64_t>(bounded_integer(v,"stage2_cpu_memory_mib",1,1048576));},[](Stage2Values&c,const Stage2Values&v){c.cpu_memory_mib=v.cpu_memory_mib;}},
+    {"stage2_cpu_curve_workers",[](Stage2Values&c,const std::string&v){c.cpu_curve_workers=v=="auto"?0:static_cast<uint64_t>(bounded_integer(v,"stage2_cpu_curve_workers",1,1024));},[](Stage2Values&c,const Stage2Values&v){c.cpu_curve_workers=v.cpu_curve_workers;}},
     {"stage2_cpu_tune_candidates",[](Stage2Values&c,const std::string&v){c.cpu_tune_candidates=static_cast<uint64_t>(bounded_integer(v,"stage2_cpu_tune_candidates",1,16));},[](Stage2Values&c,const Stage2Values&v){c.cpu_tune_candidates=v.cpu_tune_candidates;}},
     {"stage2_cpu_tune_repeat_min",[](Stage2Values&c,const std::string&v){c.cpu_tune_repeat_min=static_cast<uint64_t>(bounded_integer(v,"stage2_cpu_tune_repeat_min",1,1000));},[](Stage2Values&c,const Stage2Values&v){c.cpu_tune_repeat_min=v.cpu_tune_repeat_min;}},
     {"stage2_cpu_tune_repeat_max",[](Stage2Values&c,const std::string&v){c.cpu_tune_repeat_max=static_cast<uint64_t>(bounded_integer(v,"stage2_cpu_tune_repeat_max",1,1000));},[](Stage2Values&c,const Stage2Values&v){c.cpu_tune_repeat_max=v.cpu_tune_repeat_max;}},

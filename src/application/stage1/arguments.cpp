@@ -186,10 +186,12 @@ Additional TOML controls:
            cofactor assignments; checks and saves use the cofactor. 0 disables it.
            ntt_convolution = "auto"|"linear"|"weighted"|"13"|"20"|"21"|"prpll-3161"|"prpll-323161".
            ntt_length, ntt_bits_per_word, ntt_tile, ntt_outer_radix_limit,
-           ntt_window_bits, ntt_warp_tail and ntt_memory_mib control NTT plans.
+           ntt_window_bits, ntt_warp_tail and stage1_gpu_memory_mib control NTT plans.
+           stage1_cpu_memory_mib (default 512) and stage1_cpu_curve_memory_mib (default 0=auto)
+           control per-worker and per-curve CPU Stage1 RAM budgets (MiB).
            cuda_montgomery_chain = "ladder"|"prac" selects CGBN PARAM0's chain.
-           cuda_prac_search, cpu_prac_search, naf_memory_mb and edwards_doubling
-           control PRAC search, NAF memory and Edwards doubling.
+           cuda_prac_search, cpu_prac_search and edwards_doubling
+           control PRAC search and Edwards doubling.
   Full keys, ranges and defaults: docs/ECM_TOML_REFERENCE.en.md.
 
 OpenCL operators and diagnostics:
@@ -287,6 +289,9 @@ int parse_cli(int argc, char** argv, ParsedCli& input) {
                                                  "--gpu-backend",
                                                  "--stage1-threads",
                                                  "--cpu-threads", "--gpu-init-threads",
+                                                 "--stage1-cpu-memory-mib",
+                                                 "--stage1-cpu-curve-memory-mib",
+                                                 "--stage1-gpu-memory-mib",
                                                  "--impl",
                                                  "--reduction",
                                                  "--cpu-mont-chain",
@@ -418,6 +423,18 @@ int parse_cli(int argc, char** argv, ParsedCli& input) {
                 input.cpu_threads = uint32_t(integer(0, UINT32_MAX));
             else if (key == "--gpu-init-threads")
                 input.gpu_init_threads = uint32_t(integer(0, UINT32_MAX));
+            else if (key == "--stage1-cpu-memory-mib")
+                input.stage1_cpu_memory_mib = integer(0, 1048576);
+            else if (key == "--stage1-gpu-memory-mib")
+                input.stage1_gpu_memory_mib = integer(0, 1048576);
+            else if (key == "--stage1-cpu-curve-memory-mib") {
+                expected = "finite number in [0, 1048576]";
+                size_t used = 0;
+                const double v = std::stod(value, &used);
+                if (used != value.size() || !std::isfinite(v) || v < 0.0 || v > 1048576.0)
+                    reject();
+                input.stage1_cpu_curve_memory_mib = v;
+            }
             else if (key == "--impl") {
                 expected = "auto|simd|scalar|gwnum";
                 if (!ecm_stage1::parse_cpu_implementation(value, selection.cpu_implementation))

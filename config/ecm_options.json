@@ -1603,8 +1603,8 @@
         "dict=2^(x-2)"
       ],
       "description": [
-        "Requested Edwards NAF window. At 0, CPU GWNUM starts at 6. With a native dictionary and Mersenne exponent 10000–65536, B1 thresholds 5000, 10000, 20000 and 50000 raise the starting window to 7, 8, 9 and 10 respectively. CUDA CGBN and OpenCL start at 6, other CPU backends at 12. CUDA NTT selects a compatible measured window when set to 0, with x-only as the Goldilocks fallback and 6 as the FFT3161 fallback. Values 2–12 fix the 2XY NAF window. CPU, CGBN and OpenCL can lower the window for a fresh task to fit the memory budget.",
-        "Edwards NAF 请求窗口。设为 0 时，CPU GWNUM 从 6 开始。若支持原生字典且梅森指数为 10000～65536，B1 达到 5000、10000、20000、50000 时，起始窗口依次增至 7、8、9、10。CUDA CGBN 和 OpenCL 从 6 开始，其他 CPU 后端从 12 开始。CUDA NTT 为 0 时选择兼容的实测窗口，Goldilocks 回退到 x-only，FFT3161 回退到 w6。2～12 固定 2XY NAF 窗口。CPU、CGBN 和 OpenCL 可根据内存预算为新任务自动降窗。"
+        "Requested Edwards NAF window. At 0 (auto), CPU backends select the largest window that fits the allowed worker and per-curve memory budgets (GWNUM starts from 6..10 by B1, simd_ibdwt from 6..10 by B1 within its table limits, other CPU backends from 12). CUDA CGBN and OpenCL start at 6; CUDA NTT selects a compatible measured window (Goldilocks falls back to x-only, FFT3161 to w6). Explicit values 2–12 (CPU: 3–12) request a fixed window; for a fresh task, CPU, CGBN and OpenCL automatically lower the window with a warning when needed to stay within the memory budget.",
+        "Edwards NAF 请求窗口。设为 0（自动）时，CPU 后端在允许的整 worker 与单曲线内存预算内自动选择最优窗口（GWNUM 与 simd_ibdwt 按 B1 从 6～10 起选并受预算约束，其余 CPU 后端从 12 起选）；CUDA CGBN 和 OpenCL 从 6 开始，CUDA NTT 选择兼容的实测窗口（Goldilocks 回退到 x-only，FFT3161 回退到 w6）。显式指定 2～12（CPU 为 3～12）请求固定窗口；新任务若超出内存预算，CPU、CGBN 与 OpenCL 会在允许范围内自动降级窗口并输出警告。"
       ]
     },
     {
@@ -1625,6 +1625,43 @@
     },
     {
       "owner": "stage1",
+      "key": "stage1_cpu_memory_mib",
+      "toml_key": "stage1_cpu_memory_mib",
+      "field": "stage1_cpu_memory_mib",
+      "type": "u64",
+      "default": 512,
+      "minimum": 0,
+      "maximum": 1048576,
+      "domain": "[0|1..1048576]",
+      "fx": "CPU_Stage1_memory",
+      "parser": "strict",
+      "template_level": "core",
+      "unit": "MiB",
+      "description": [
+        "Total host RAM budget per CPU Stage1 worker in MiB (default 512). 0 removes the static cap and relies solely on runtime free host memory detection; positive values are additionally capped by usable free host memory at runtime. Cannot be set together with legacy naf_memory_mb in the same table. Override with --stage1-cpu-memory-mib.",
+        "单个 CPU Stage1 worker 的总主机内存预算（MiB），默认 512。设为 0 表示不设静态上限，仅按运行时检测到的剩余可用内存约束；正值同时受运行时剩余空闲内存封顶。不可与旧键 naf_memory_mb 在同一表内同时设置。命令行 --stage1-cpu-memory-mib 可覆盖。"
+      ]
+    },
+    {
+      "owner": "stage1",
+      "key": "stage1_cpu_curve_memory_mib",
+      "toml_key": "stage1_cpu_curve_memory_mib",
+      "field": "stage1_cpu_curve_memory_mib",
+      "type": "double",
+      "default": 0,
+      "minimum": 0,
+      "maximum": 1048576,
+      "domain": "[0|(0..1048576]]",
+      "fx": "CPU_Stage1_curve_memory",
+      "parser": "bounded_real",
+      "unit": "MiB",
+      "description": [
+        "Per-active-curve host RAM budget for CPU Stage1 in MiB (supports decimals). Multi-lane SIMD backends multiply this cap by their active lane count (e.g. 8 for AVX-512, 4 for AVX2). 0 uses the backend automatic default (8 MiB/curve for simd_ibdwt). Exceeding the cap lowers the NAF window with a warning. Override with --stage1-cpu-curve-memory-mib.",
+        "CPU Stage1 每条活动曲线的主机内存上限（MiB，支持小数）。多通道 SIMD 后端自动乘以通道数（如 AVX-512 为 8、AVX2 为 4）。0 使用后端默认自动策略（simd_ibdwt 为 8 MiB/曲线）。超出上限时在允许范围内自动降级 NAF 窗口并告警。命令行 --stage1-cpu-curve-memory-mib 可覆盖。"
+      ]
+    },
+    {
+      "owner": "stage1",
       "key": "naf_memory_mb",
       "field": "naf_memory_mb",
       "type": "int",
@@ -1632,11 +1669,12 @@
       "domain": "[0|1..1048576]",
       "fx": "Edwards_NAF",
       "parser": "legacy",
+      "template_level": "legacy",
       "minimum": 0,
       "maximum": 1048576,
       "description": [
-        "Edwards Stage1 memory cap in MB (1 MB = 1,000,000 bytes). Limits the CPU NAF working set, CUDA CGBN or OpenCL device buffers, or CUDA NTT dictionaries and their device product tree. 0 uses the backend budget. OpenCL uses half the reported global memory and also checks the maximum allocation size.",
-        "Edwards Stage1 内存上限，1 MB = 1,000,000 字节。约束 CPU NAF 工作集、CUDA CGBN 或 OpenCL 设备缓冲、CUDA NTT 字典及设备乘积树。0 使用后端预算。OpenCL 以报告的全局内存一半为预算，并检查单个缓冲的最大容量。"
+        "Legacy Edwards Stage1 memory cap in MB (1 MB = 1,000,000 bytes). Superseded by stage1_cpu_memory_mib (CPU RAM) and stage1_gpu_memory_mib (GPU VRAM). Cannot be combined with either canonical key in the same table.",
+        "旧版 Edwards Stage1 内存上限（1 MB = 1,000,000 字节）。已由 stage1_cpu_memory_mib（CPU 内存）与 stage1_gpu_memory_mib（GPU 显存）取代，不可与二者在同一表内同时设置。"
       ]
     },
     {
@@ -2036,17 +2074,22 @@
     {
       "owner": "stage1",
       "key": "ntt_memory_mib",
+      "toml_key": "stage1_gpu_memory_mib",
+      "previous_toml_key": "ntt_memory_mib",
+      "conflict_with_previous": true,
       "field": "ntt_memory_mib",
       "type": "int",
       "default": 0,
       "domain": "[0,1048576]",
-      "fx": "NTT tune(S1 CUDA)",
+      "fx": "GPU_Stage1_memory",
       "parser": "legacy",
+      "template_level": "core",
       "minimum": 0,
       "maximum": 1048576,
+      "unit": "MiB",
       "description": [
-        "Total Stage1 NTT VRAM budget in MiB. Zero uses 80% of free VRAM after CUDA initialization or half of reported global memory on OpenCL. A positive value further caps that budget.",
-        "Stage1 NTT 总显存预算（MiB）。0 使用 CUDA 初始化后空闲显存的 80%，或 OpenCL 报告的全局内存的一半。正值进一步限制该预算。"
+        "Total GPU Stage1 VRAM budget per worker in MiB, applying to CUDA NTT, CUDA CGBN and OpenCL. Default 0 imposes no static cap and uses runtime free VRAM detection (80% of free VRAM on CUDA or half of reported global memory on OpenCL). Positive values further cap the runtime budget. Cannot be set together with ntt_memory_mib or naf_memory_mb in the same table.",
+        "单个 GPU Stage1 worker 的总显存预算（MiB），适用于 CUDA NTT、CUDA CGBN 与 OpenCL。默认 0 不设静态上限，按运行时剩余空闲显存自动规划（CUDA 取空闲显存 80%，OpenCL 取报告全局显存的一半）；正值在此基础上进一步封顶。不可与旧键 ntt_memory_mib 或 naf_memory_mb 在同一表内同时设置。"
       ]
     },
     {
@@ -2693,19 +2736,41 @@
     {
       "owner": "stage2",
       "key": "stage2_cpu_memory_mib",
-      "toml_key": "cpu_memory_mib",
+      "toml_key": "stage2_cpu_memory_mib",
+      "previous_toml_key": "cpu_memory_mib",
+      "conflict_with_previous": true,
       "field": "cpu_memory_mib",
       "type": "u64",
       "parser": "strict",
-      "default": 512,
+      "template_level": "core",
+      "default": 4096,
       "domain": "[1,1048576]",
       "fx": "CPU_Stage2",
+      "unit": "MiB",
       "description": [
-        "CPU Stage2 arithmetic memory budget in MiB. Override with --memory-mib.",
-        "CPU Stage2 算术内存预算，单位为 MiB。命令行 --memory-mib 可覆盖。"
+        "Total host RAM budget per CPU Stage2 worker in MiB (default 4096). Runtime free host memory detection additionally caps this budget so allocations stay within usable RAM. Cannot be set together with legacy cpu_memory_mib in the same table. Override with --memory-mib.",
+        "单个 CPU Stage2 worker 的总主机内存预算（MiB），默认 4096。运行时额外检测系统剩余空闲内存并取较小值封顶。不可与旧键 cpu_memory_mib 在同一表内同时设置。命令行 --memory-mib 可覆盖。"
       ],
       "minimum": 1,
       "maximum": 1048576
+    },
+    {
+      "owner": "stage2",
+      "key": "stage2_cpu_curve_workers",
+      "toml_key": "stage2_cpu_curve_workers",
+      "field": "cpu_curve_workers",
+      "type": "u64",
+      "parser": "auto_integer",
+      "template_level": "core",
+      "default": 0,
+      "domain": "[auto|1..1024]",
+      "fx": "CPU_Stage2",
+      "description": [
+        "Concurrent in-process curve workers for CPU Stage2. auto (default) selects the largest split of threads and memory that avoids wheel/tree/cache degradation, falling back to 1 when the full budget is needed. 1 forces serial execution; N requests up to N concurrent curves. Override with --curve-workers.",
+        "CPU Stage2 同进程并发曲线槽数。默认 auto 按总线程数与内存预算无退化自动切分，预算紧张时自动回退 1 串行；设为 1 强制单曲线串行；设为 N 请求最多 N 条曲线并发。命令行 --curve-workers 可覆盖。"
+      ],
+      "minimum": 1,
+      "maximum": 1024
     },
     {
       "owner": "stage2",
@@ -3126,7 +3191,7 @@
     {
       "owner": "stage2",
       "key": "stage2_batch_mb",
-      "toml_key": "s4_batch_mib",
+      "toml_key": "",
       "field": "batch",
       "type": "u64",
       "default": 64,
@@ -3137,34 +3202,39 @@
       "maximum": 1048576,
       "unit": "MiB",
       "description": [
-        "Stage2 S4 batch-buffer budget in MiB. Larger budgets may reduce batching overhead but consume more VRAM. This limits the corresponding buffers, not total process VRAM.",
-        "设置 Stage2 S4 批次的工作缓冲预算，单位为 MiB。增大预算可能减少分批开销，但会占用更多显存；它只约束对应批次缓冲，不是整个进程的显存上限。"
+        "Internal Stage2 S4 batch-buffer default in MiB (development CLI --batch-mb only; removed from public ecm.toml).",
+        "内部 Stage2 S4 批次缓冲默认值（MiB；仅保留开发调试 CLI --batch-mb，已从正式 ecm.toml 移除）。"
       ]
     },
     {
       "owner": "stage2",
       "key": "stage2_arena_mb",
-      "toml_key": "gpu_workspace_mib",
+      "toml_key": "stage2_gpu_memory_mib",
+      "previous_toml_key": [
+        "gpu_workspace_mib",
+        "arena_mib"
+      ],
+      "conflict_with_previous": true,
       "field": "arena",
       "type": "u64",
       "default": 0,
       "domain": "<x:Z,0..2^20>",
-      "fx": "arena_budget",
+      "fx": "GPU_Stage2_memory",
       "parser": "strict",
+      "template_level": "core",
       "minimum": 0,
       "maximum": 1048576,
       "unit": "MiB",
       "zero": "auto_or_env",
       "description": [
-        "Stage2 GPU workspace budget in MiB. CUDA caps the NTT arena; separately managed buffers and driver allocations can use additional VRAM. OpenCL caps Stage2-owned device buffers. 0 uses automatic or environment-based budgeting. CLI: --gpu-workspace-mib N.",
-        "Stage2 GPU 工作区预算，单位为 MiB。CUDA 限制 NTT 池，单独管理的缓冲区和驱动资源还可占用显存。OpenCL 限制 Stage2 自己管理的设备缓冲区。0 表示自动或使用环境设置。命令行使用 --gpu-workspace-mib N。"
-      ],
-      "previous_toml_key": "arena_mib"
+        "Total GPU Stage2 VRAM workspace budget per worker in MiB. Default 0 imposes no static cap and detects free VRAM at runtime. Positive values cap the CUDA NTT arena or OpenCL Stage2-owned device buffers within free VRAM. Cannot be set together with legacy gpu_workspace_mib or arena_mib in the same table. CLI: --gpu-workspace-mib N.",
+        "单个 GPU Stage2 worker 的总显存工作区预算（MiB）。默认 0 不设静态上限，按运行时检测到的剩余空闲显存自动规划；正值在空闲显存内限制 CUDA NTT 池或 OpenCL Stage2 设备缓冲区。不可与旧键 gpu_workspace_mib 或 arena_mib 在同一表内同时设置。命令行使用 --gpu-workspace-mib N。"
+      ]
     },
     {
       "owner": "stage2",
       "key": "stage2_fold_mb",
-      "toml_key": "fold_resident_mib",
+      "toml_key": "",
       "field": "owner_mb",
       "type": "u64",
       "default": 640,
@@ -3180,8 +3250,8 @@
         "CLI>INI>NTT_FOLD_DEVICE_MAX_MB>default"
       ],
       "description": [
-        "Budget in MiB for keeping fold accumulators on the GPU. 0 disables this residency. Exceeding the budget may fall back to batching, substantially increasing processing and transfer costs. Independent of arena and batch budgets; not a total VRAM limit.",
-        "设置 fold 累积结果驻留 GPU 的预算，单位为 MiB。0 关闭这部分驻留；所需空间超过预算时可退回分批路径，可能显著增加处理和传输开销。此预算与大工作区、批次缓冲分别控制，不是总显存限制。"
+        "Internal Stage2 fold residency default in MiB (development CLI --owner-budget-mb only; removed from public ecm.toml).",
+        "内部 Stage2 折叠驻留默认值（MiB；仅保留开发调试 CLI --owner-budget-mb，已从正式 ecm.toml 移除）。"
       ]
     },
     {
@@ -3354,7 +3424,9 @@
     {
       "owner": "stage2",
       "key": "stage2_parallel",
-      "toml_key": "curve_concurrency",
+      "toml_key": "stage2_gpu_curve_workers",
+      "previous_toml_key": "curve_concurrency",
+      "conflict_with_previous": true,
       "toml_conversion": "enum:auto|serial|dual",
       "field": "parallel",
       "type": "u64",
@@ -3365,8 +3437,8 @@
       "fx": "stage2_curve_queue_concurrency",
       "parser": "auto_integer",
       "description": [
-        "CUDA Stage2 curve scheduling. auto measures serial and eligible dual-slot modes. serial is the default. dual requests two slots subject to device admission. CLI: --parallel auto|0|1|2.",
-        "CUDA Stage2 曲线调度。auto 实测串行和可准入的双槽模式。默认 serial 串行执行，dual 请求双槽并检查显存准入。命令行仍使用 --parallel auto|0|1|2。"
+        "GPU Stage2 curve concurrency (CUDA). auto measures serial and eligible dual-slot modes; serial is the default; dual requests two slots subject to VRAM admission. Cannot be set together with legacy curve_concurrency in the same table. CLI: --parallel auto|0|1|2.",
+        "GPU Stage2（CUDA）曲线并发模式。auto 实测串行与可准入双槽；默认 serial 串行执行；dual 请求双槽并检查显存准入。不可与旧键 curve_concurrency 在同一表内同时设置。命令行使用 --parallel auto|0|1|2。"
       ]
     },
     {

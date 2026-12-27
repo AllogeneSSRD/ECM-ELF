@@ -119,6 +119,7 @@ struct Context {
             if(!mpz_divisible_p(m.v,n))throw std::runtime_error("GW carrier does not contain actual N");}
         const auto margin=polymult_safety_margin((max_short_poly?max_short_poly:max_poly)+1,max_poly+1)+0.25f;
         const auto setup=[&](unsigned extra,const ecm_gw_fft_layout* layout=nullptr){
+            std::lock_guard<std::mutex> lock(ecm_gwnum_isa::gw_setup_mutex());
             gwinit(&gw);ready=true;
             gw.cpu_flags &= available_flags;
             gwset_using_polymult(&gw);gwset_num_threads(&gw,1);gwclear_use_benchmarks(&gw);
@@ -136,12 +137,16 @@ struct Context {
             mpz_export(binary.data(),&count,-1,4,0,0,n);
             return gwsetup_general_mod(&gw,binary.data(),static_cast<uint32_t>(count));
         };
+        const auto done_gw=[&]{
+            std::lock_guard<std::mutex> lock(ecm_gwnum_isa::gw_setup_mutex());
+            gwdone(&gw);ready=false;
+        };
         unsigned extra=0;
         for(;extra<16;++extra){
             const auto rc=setup(extra);
             if(rc)throw std::runtime_error("GWNUM setup failed: "+std::to_string(rc));
             if(gw_passes_safety_margin(&gw,margin))break;
-            gwdone(&gw);ready=false;
+            done_gw();
         }
         if(!ready)throw std::runtime_error("No safe CPU polynomial FFT length");
         unsigned tuned_ordinal=0;
@@ -150,12 +155,12 @@ struct Context {
                 return layout.length==gw.FFTLEN && layout.ordinal && layout.ordinal<=256;
             });
             if(chosen!=o.fft_layouts.end()){
-                gwdone(&gw);ready=false;
+                done_gw();
                 if(!setup(0,&*chosen) && !gw.bench_pick_nth_fft && !gw.ZERO_PADDED_FFT && !gw.GENERAL_MMGW_MOD &&
                    gw_same_fft_layout(gw_fft_layout(gw,chosen->ordinal),*chosen) && gw_passes_safety_margin(&gw,margin)){
                     tuned_ordinal=chosen->ordinal;
                 }else{
-                    gwdone(&gw);ready=false;
+                    done_gw();
                     if(setup(extra) || !gw_passes_safety_margin(&gw,margin))
                         throw std::runtime_error("Cannot restore the default GWNUM coefficient FFT");
                 }
@@ -186,7 +191,14 @@ struct Context {
         // polymult launches its own internal tasks. A naked launch_helpers call
         // instead dispatches the caller's user callback, which we do not set.
         set_polymult_isa(pm.cpu_flags);
-        }catch(...){if(pmready)polymult_done(&pm);if(ready)gwdone(&gw);throw;}
+        }catch(...){
+            if(pmready)polymult_done(&pm);
+            if(ready){
+                std::lock_guard<std::mutex> lock(ecm_gwnum_isa::gw_setup_mutex());
+                gwdone(&gw);
+            }
+            throw;
+        }
     }
     void set_polymult_isa(int flags) {
         // Match the upstream HELPER_POLYMULT_LINE dispatch.
@@ -194,11 +206,21 @@ struct Context {
                           (flags & CPU_AVX) ? "AVX" : "SSE2";
         std::snprintf(stats.polymult_isa,sizeof(stats.polymult_isa),"%s",isa);
     }
-    ~Context(){if(pmready)polymult_done(&pm);for(auto &plan:plans)std::free(plan.second);if(ready)gwdone(&gw);}
+    ~Context(){
+        if(pmready)polymult_done(&pm);
+        for(auto &plan:plans)std::free(plan.second);
+        if(ready){
+            std::lock_guard<std::mutex> lock(ecm_gwnum_isa::gw_setup_mutex());
+            gwdone(&gw);
+        }
+    }
     Context(Context &parent,mpz_t f,Stats &s)
         :o(parent.o),stats(s),n(parent.n),factor(f),binary(parent.binary.size()){
-        if(gwclone(&gw,&parent.gw))throw std::runtime_error("Cannot clone GWNUM arithmetic context");
-        ready=true;
+        {
+            std::lock_guard<std::mutex> lock(ecm_gwnum_isa::gw_setup_mutex());
+            if(gwclone(&gw,&parent.gw))throw std::runtime_error("Cannot clone GWNUM arithmetic context");
+            ready=true;
+        }
         stats.fft_length=parent.stats.fft_length;
         polymult_init(&pm,&gw);pmready=true;
         polymult_set_cpu_flags(&pm,parent.pm.cpu_flags);polymult_set_max_num_threads(&pm,1);

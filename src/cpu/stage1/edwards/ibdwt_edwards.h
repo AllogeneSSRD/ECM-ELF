@@ -22,8 +22,12 @@ const char* ibdwt_edwards_isa_name() noexcept;
 // or a verified cofactor N | M_p eligible for SIMD IBDWT arithmetic; otherwise returns 0.
 uint32_t ibdwt_edwards_mersenne_bits(mpz_srcptr target, const ecm_stage1::Stage1Identity& identity);
 
-// Choose default w-NAF window for SIMD IBDWT given exponent p, B1, and SIMD lane count.
-int ibdwt_edwards_auto_window(uint32_t exponent, double b1, uint32_t lanes) noexcept;
+// Choose default w-NAF window for SIMD IBDWT given exponent p, B1, SIMD lane count,
+// worker count, and optional per-curve / per-worker memory limits (MiB).
+int ibdwt_edwards_auto_window(uint32_t exponent, double b1, uint32_t lanes,
+                              uint32_t workers = 1, double curve_memory_mib = 0.0,
+                              uint64_t worker_memory_mib = 0,
+                              bool explicit_worker_limit = false) noexcept;
 
 struct IbdwtEdwardsRunInfo {
     size_t fft_len = 0;

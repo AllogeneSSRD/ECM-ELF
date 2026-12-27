@@ -28,8 +28,7 @@ inline LaunchConfig read_launch_config(const std::string& config, int worker,
                                : fs::absolute(fs::path(config));
     path = path.lexically_normal();
     LaunchConfig launch{path, worker, {}};
-    std::ifstream input(path, std::ios::binary);
-    if (!ecm_config::read_toml(input, path.u8string(), launch.lines, ecm_config::TomlReadMode::Stage2,
+    if (!ecm_config::read_toml(path.u8string(), launch.lines, ecm_config::TomlReadMode::Stage2,
                                nullptr, nullptr, worker) && (!config.empty() || fs::exists(path)))
         throw std::runtime_error("cannot read Stage2 TOML: " + path.u8string());
     return launch;

@@ -32,8 +32,9 @@ struct ErrorBuffer {
     }
 };
 
-// GWNUM 31.6 lazily initializes the process-wide table mutex in gwsetup.
-std::mutex setup_mutex;
+// GWNUM 31.6 lazily initializes process-wide mutexes in gwsetup; share the
+// single module-wide setup mutex with CPU Stage2.
+std::mutex& setup_mutex = ecm_gwnum_isa::gw_setup_mutex();
 
 struct Point {
     gwnum x{};

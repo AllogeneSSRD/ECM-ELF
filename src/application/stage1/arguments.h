@@ -16,6 +16,9 @@ struct ParsedCli {
     /* Both CPU curve models share the implementation choice and thread count. */
     uint32_t stage1_threads = 0;         // 0 = auto
     uint32_t cpu_threads = 0, gpu_init_threads = 0;
+    uint64_t stage1_cpu_memory_mib = 512;
+    double stage1_cpu_curve_memory_mib = 0.0;
+    uint64_t stage1_gpu_memory_mib = 0;
     int naf_w = 0;                       // Edwards NAF window; 0 = built-in default
     std::vector<unsigned> affinity_cpus; // Parsed --affinity indices.
     std::string cpu_isa;                 // Parsed --cpu-isa specification.

@@ -1216,6 +1216,24 @@ static std::optional<uint64_t> edwards_cpu_budget() {
     return std::nullopt;
 }
 
+static uint64_t edwards_cpu_curve_batch_bytes(size_t bits, bool simd, bool wide, bool gwnum,
+                                              bool ibdwt, uint32_t ibdwt_exponent, uint32_t ibdwt_lanes,
+                                              int window, const GwnumPlanInfo& info) {
+    const uint64_t entries = uint64_t{1} << (window - 2);
+    const uint64_t limb_bytes = (uint64_t(bits) + 63) / 64 * 8;
+    if (gwnum) return gwnum_worker_bytes(bits, entries, info);
+    const uint64_t gmp = wide ? 128 * limb_bytes
+        : entries * (7 * (ecm_cpu::gmp_fixed_width_bits / 8) + 3 * (sizeof(mpz_t) + 2 * limb_bytes));
+    if (ibdwt) {
+        return ecm_cpu::ibdwt::estimate_edwards_worker_bytes(
+            ibdwt_exponent, window, ibdwt_lanes);
+    }
+    const uint64_t lane_bytes = ((uint64_t(bits) + 51) / 52) * 8 * sizeof(uint64_t);
+    const uint64_t ifma = (3 * entries + 128) * lane_bytes +
+        (2 * IFMA_LANES + 2) * entries * (sizeof(mpz_t) + 2 * limb_bytes);
+    return simd ? (std::max)(gmp, ifma) : gmp;
+}
+
 static uint64_t edwards_cpu_worker_bytes(size_t bits, bool simd, bool wide, bool gwnum,
                                          bool ibdwt, uint32_t ibdwt_exponent, uint32_t ibdwt_lanes,
                                          int window, const GwnumPlanInfo& info) {
@@ -1247,23 +1265,36 @@ struct EdwardsCpuPlan {
     uint64_t bytes;
 };
 
+static uint64_t effective_worker_budget(uint64_t available, const ExecutionOptions& opt) {
+    if (opt.execution.has_explicit_cpu_memory_mib)
+        return ecm_edwards_memory::configured_budget_mib(available, opt.execution.cpu_memory_mib);
+    if (opt.execution.naf_memory_mb > 0)
+        return ecm_edwards_memory::configured_budget(available, opt.execution.naf_memory_mb);
+    return ecm_edwards_memory::configured_budget_mib(available, opt.execution.cpu_memory_mib);
+}
+
 static std::optional<EdwardsCpuPlan> choose_edwards_cpu_plan(
     uint64_t budget, uint64_t shared_bytes, size_t modulus_bits, size_t scalar_bits,
     bool simd, bool wide, bool gwnum, bool ibdwt, uint32_t ibdwt_exponent, uint32_t ibdwt_lanes,
     uint32_t workers, int window, int minimum_window,
-    const EdwardsNafPlan* cached, unsigned limit_mb, bool prefer_workers, const GwnumPlanInfo& info) {
+    const EdwardsNafPlan* cached, const ExecutionOptions& opt, bool prefer_workers, const GwnumPlanInfo& info,
+    uint64_t per_batch_limit) {
     if (shared_bytes > budget)
         return std::nullopt;
     const bool needs_naf = simd || gwnum || ibdwt || !wide;
     const bool prefer_packed = needs_naf && edwards_naf_bytes(scalar_bits) > 64 * ecm_edwards_memory::mib;
     for (int w = window; w >= minimum_window; --w) {
+        const auto batch_workset = edwards_cpu_curve_batch_bytes(
+            modulus_bits, simd, wide, gwnum, ibdwt, ibdwt_exponent, ibdwt_lanes, w, info);
+        if (batch_workset > per_batch_limit)
+            continue;
         const auto per_worker = edwards_cpu_worker_bytes(modulus_bits, simd, wide, gwnum,
                                                          ibdwt, ibdwt_exponent, ibdwt_lanes, w, info);
         const bool hit = cached && w == window;
         // Free memory already excludes a live cached plan. The configured cap
         // still includes that plan when it is used by this batch.
-        const auto window_budget = ecm_edwards_memory::configured_budget(
-            budget + (hit ? cached->bytes() : 0), limit_mb);
+        const auto window_budget = effective_worker_budget(
+            budget + (hit ? cached->bytes() : 0), opt);
         EdwardsCpuPlan best{w, 0, false, 0};
         for (bool packed : {prefer_packed, !prefer_packed}) {
             const auto bytes = shared_bytes + (hit ? cached->bytes() : needs_naf ? edwards_naf_bytes(scalar_bits, packed) : 0);
@@ -1379,8 +1410,17 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
             threads = (std::min)(threads, opt.execution.worker_cpu_count);
     }
     const uint32_t requested_workers = (std::min)(worker_count, threads);
+    const int default_ibdwt_window = use_ibdwt
+        ? ibdwt_edwards_auto_window(ibdwt_exponent, B1, ibdwt_lanes, requested_workers)
+        : 0;
+    const int explicit_ibdwt_window = use_ibdwt
+        ? ibdwt_edwards_auto_window(ibdwt_exponent, B1, ibdwt_lanes, requested_workers,
+                                    opt.execution.cpu_curve_memory_mib,
+                                    opt.execution.cpu_memory_mib,
+                                    opt.execution.has_explicit_cpu_memory_mib)
+        : 0;
     int requested_window = opt.execution.naf_w ? opt.execution.naf_w :
-                           use_ibdwt ? ibdwt_edwards_auto_window(ibdwt_exponent, B1, ibdwt_lanes) :
+                           use_ibdwt ? (std::max)(default_ibdwt_window, explicit_ibdwt_window) :
                            use_gwnum ? gwnum_auto_window(target.exponent, B1) : 12;
 #ifdef _WIN64
     if (use_gwnum && !opt.execution.naf_w && std::isfinite(B1) && B1 >= 50000 && B1 <= UINT32_MAX) {
@@ -1406,7 +1446,6 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
     const uint64_t scalar_key = B1 < 2 ? 1 : uint64_t(std::floor(B1 + 0.0001));
     const bool needs_naf = use_simd || use_gwnum || use_ibdwt || !wide;
     auto naf = needs_naf ? edwards_cached_naf(scalar_key, requested_window) : nullptr;
-    const auto limit_mb = opt.execution.naf_memory_mb;
     auto budget = edwards_cpu_budget();
     // The LCM product tree, GMP multiplication scratch and exponent cache I/O
     // precede the exact bit count. Use a conservative allowance at this boundary.
@@ -1466,12 +1505,17 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
         chosen.setup_bytes = (std::max)(chosen.setup_bytes, forced.setup_bytes);
         chosen.operand_bytes = (std::max)(chosen.operand_bytes, forced.operand_bytes);
     }
+    const uint32_t batch_lanes = use_ibdwt ? ibdwt_lanes : use_simd ? IFMA_LANES : 1u;
+    const uint64_t per_batch_limit = opt.execution.cpu_curve_memory_mib > 0.0
+        ? static_cast<uint64_t>(std::floor(opt.execution.cpu_curve_memory_mib * double(batch_lanes) *
+                                           double(ecm_edwards_memory::mib)))
+        : UINT64_MAX;
     auto select_plan = [&] {
         budget = edwards_cpu_budget();
         return choose_edwards_cpu_plan(budget.value_or(0), shared_bytes, target.exponent ? target.exponent : modulus_bits, scalar_bits,
                                        use_simd, wide, use_gwnum, use_ibdwt, ibdwt_exponent, ibdwt_lanes,
                                        requested_workers, initial_window, minimum_window,
-                                       naf.get(), limit_mb, large_table, chosen);
+                                       naf.get(), opt, large_table, chosen, per_batch_limit);
     };
     auto plan = select_plan();
     // A larger FFT must not cost a worker or force a smaller dictionary.
@@ -1487,9 +1531,10 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
         plan = select_plan();
     }
     if (!plan) {
-        ecm_ts_fprintf(stderr, "ERROR: CPU Edwards memory: smallest execution plan exceeds usable host budget "
-                               "(%llu bytes)\n", (unsigned long long)ecm_edwards_memory::configured_budget(
-                                   budget.value_or(0), limit_mb));
+        ecm_ts_fprintf(stderr, "ERROR: CPU Edwards memory: smallest execution plan exceeds configured/usable host budget "
+                               "(worker_budget=%llu bytes, per_curve_mib=%.3g)\n",
+                       (unsigned long long)effective_worker_budget(budget.value_or(0), opt),
+                       opt.execution.cpu_curve_memory_mib);
         return result;
     }
     if (needs_naf && (!naf || naf->window() != plan->window)) {
@@ -1525,7 +1570,7 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
     if (nthreads != requested_workers || window != requested_window || minimum_window == initial_window)
         target.layout = {};
     if (native.operand_bytes) {
-        const auto cap = ecm_edwards_memory::configured_budget(budget.value_or(0), limit_mb);
+        const auto cap = effective_worker_budget(budget.value_or(0), opt);
         const auto spare = cap > plan->bytes ? (cap - plan->bytes) / nthreads : 0;
         target.recovery_budget = gwnum_worker_bytes(target.exponent, 1ull << (window - 2), chosen) + spare;
     }
@@ -1535,7 +1580,7 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
         ecm_ts_fprintf(downgraded ? stderr : stdout,
             "%sCPU Edwards memory: estimate=%llu bytes budget=%llu bytes workers=%u->%u window=%d->%d\n",
             downgraded ? "WARNING: " : "", (unsigned long long)plan->bytes,
-            (unsigned long long)ecm_edwards_memory::configured_budget(*budget, limit_mb),
+            (unsigned long long)effective_worker_budget(budget.value_or(0), opt),
             requested_workers, nthreads, requested_window, window);
     }
     if (naf && (opt.execution.verbose || downgraded))

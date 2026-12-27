@@ -19,17 +19,14 @@ std::optional<ecm_stage1::NttConvolution> parse_ntt_convolution(std::string_view
     return {};
 }
 
-bool read_config(const std::string& path, ParsedConfig& parsed, int active_worker) {
-    std::ifstream input(path, std::ios::binary);
-    return read_config(input, path, parsed, active_worker);
-}
-
-bool read_config(std::istream& input, const std::string& path, ParsedConfig& parsed, int active_worker) {
+static bool read_config_impl(std::istream& input, const std::string& path, ParsedConfig& parsed,
+                             int active_worker,
+                             std::vector<ecm_config::TomlKeyRenameEdit>* pending_upgrades) {
     try {
         parsed = ParsedConfig{};
         parsed.path = path;
         if (!ecm_config::read_toml(input, path, parsed.lines, ecm_config::TomlReadMode::Stage1,
-                                  nullptr, &parsed.config_version, active_worker))
+                                  nullptr, &parsed.config_version, active_worker, pending_upgrades))
             return false;
         for (const auto& line : parsed.lines)
             if (line.kind == ecm_config::TomlLine::Kind::KeyValue && line.recognized && !line.deferred) {
@@ -95,6 +92,8 @@ bool read_config(std::istream& input, const std::string& path, ParsedConfig& par
                     else if (key == "naf_memory_mb")
                         valid = scratch.naf_memory_mb >= ecm_config::limits::stage1_naf_memory_mb_minimum &&
                                 scratch.naf_memory_mb <= ecm_config::limits::stage1_naf_memory_mb_maximum;
+                    else if (key == "ntt_memory_mib")
+                        valid = scratch.ntt_memory_mib >= 0;
                     else if (key == "tpi")
                         valid = scratch.tpi >= 1 && scratch.tpi <= 32 &&
                                 !(scratch.tpi & (scratch.tpi - 1));
@@ -149,6 +148,22 @@ bool read_config(std::istream& input, const std::string& path, ParsedConfig& par
         std::fprintf(stderr, "%s\n", e.what());
         return false;
     }
+}
+
+bool read_config(const std::string& path, ParsedConfig& parsed, int active_worker) {
+    std::vector<ecm_config::TomlKeyRenameEdit> pending_upgrades;
+    bool ok = false;
+    {
+        std::ifstream input(std::filesystem::u8path(path), std::ios::binary);
+        ok = read_config_impl(input, path, parsed, active_worker, &pending_upgrades);
+    }
+    if (ok && !pending_upgrades.empty())
+        ecm_config::upgrade_renamed_keys_in_place(path, pending_upgrades, parsed.lines);
+    return ok;
+}
+
+bool read_config(std::istream& input, const std::string& path, ParsedConfig& parsed, int active_worker) {
+    return read_config_impl(input, path, parsed, active_worker, nullptr);
 }
 
 void project_stage1_config(const ParsedConfig& parsed, int worker, EcmQueueConfig& cfg) {

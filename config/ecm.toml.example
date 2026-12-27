@@ -61,6 +61,8 @@ hardware = "gpu"  # string: [cpu|gpu|npu] | default="gpu"
 # exponent_cache_dir = ""  # string: [off|none|0|-|<dir>] | default=""
 # edwards_naf_window_bits = 0  # int: [0|2..12]; CPU: [0|3..12] | default=0
 # edwards_doubling = 1  # int: [0|1] | default=1
+# stage1_cpu_memory_mib = 512  # u64: [0|1..1048576] | default=512
+# stage1_cpu_curve_memory_mib = 0  # double: [0|(0..1048576]] | default=0
 # naf_memory_mb = 0  # int: [0|1..1048576] | default=0
 # ntt_naf_gpu_min_bits = "auto"  # int|string: [auto|0..5242881] | default="auto"
 # montgomery_lcm_multiplier = "1"  # string: [1|12] | default="1"
@@ -83,7 +85,7 @@ hardware = "gpu"  # string: [cpu|gpu|npu] | default="gpu"
 # ntt_batch_penalty = 0.1  # double: [0,1] | default=0.1
 # ntt_batch_max_latency_factor = 0  # double: <x:R,finite,x=0 or x>=1> | default=0
 # ntt_batch_target_percent = 95  # int: [1,100] | default=95
-# ntt_memory_mib = 0  # int: [0,1048576] | default=0
+# stage1_gpu_memory_mib = 0  # int: [0,1048576] | default=0
 # ntt_length = 0  # int: 0, 2^k in [2,1048576], 192 or 384 (types 20 and 21), 3*2^k in [768,786432] (weighted), 5*2^k in [2560,655360] (weighted), or PRPLL lengths from 131072 to 8388608 (PRPLL) | default=0
 # ntt_bits_per_word = 0  # int: 0 or [16,31] | default=0
 # ntt_profile = 0  # int: [0|1|2] | default=0
@@ -120,7 +122,8 @@ hardware = "cpu"  # string: [auto|cpu|gpu] | default="cpu"
 # cpu_backend = "auto"  # string: [auto|gwpoly|eds-gw|ntt|plain] | default="auto"
 # cpu_eds_interleave = "auto"  # int|string: [auto|0|1] | default="auto"
 # stage2_cpu_threads = 1  # u64: [1,1024] | default=1
-# cpu_memory_mib = 512  # u64: [1,1048576] | default=512
+# stage2_cpu_memory_mib = 4096  # u64: [1,1048576] | default=4096
+# stage2_cpu_curve_workers = "auto"  # u64|string: [auto|1..1024] | default="auto"
 # cpu_tune_candidates = 5  # u64: [1,16] | default=5
 # cpu_tune_repeat_min = 3  # u64: [1..1000] | default=3
 # cpu_tune_repeat_max = 10  # u64: [1..1000] | default=10
@@ -144,9 +147,7 @@ hardware = "cpu"  # string: [auto|cpu|gpu] | default="cpu"
 # relocation = false  # bool: [false|true|0|1] | default=false
 # b2 = 0  # u64: <x:Z,x=0|B1<x<=2^63-1-8192> | default=0
 # d = 0  # u64: <x:Z,x=0|x>=6,x%2=0> | default=0
-# s4_batch_mib = 64  # u64: <x:Z,1..2^20> | default=64
-# gpu_workspace_mib = 0  # u64: <x:Z,0..2^20> | default=0
-# fold_resident_mib = 640  # u64: <x:Z,0..2^20> | default=640
+# stage2_gpu_memory_mib = 0  # u64: <x:Z,0..2^20> | default=0
 # decompose_factors = false  # bool: [false|true|0|1] | default=false
 # skip_prime_attribution = false  # bool: [false|true|0|1] | default=false
 # auto_b2 = false  # bool: [false|true|0|1] | default=false
@@ -156,7 +157,7 @@ hardware = "cpu"  # string: [auto|cpu|gpu] | default="cpu"
 # prediction_policy = "model"  # string: [model|paired] | default="model"
 # tune_arithmetic = "both"  # string: [both|generic|mersenne] | default="both"
 # tune_runtime_enabled = true  # bool: [false|true|0|1] | default=true
-# curve_concurrency = "serial"  # string: [auto|serial|dual] | default="serial"
+# stage2_gpu_curve_workers = "serial"  # string: [auto|serial|dual] | default="serial"
 # workspace_policy = "auto"  # string: [auto|independent|leased] | default="auto"
 # parallel_tune_curves = 5  # u64: [2..16] | default=5
 # short_ntt_batch_tune = false  # bool: [false|true|0|1] | default=false

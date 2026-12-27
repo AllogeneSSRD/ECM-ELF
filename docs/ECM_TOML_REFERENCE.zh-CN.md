@@ -348,7 +348,7 @@ edwards_naf_window_bits = 0
 
 类型 `int` · 范围 `[0|2..12]; CPU: [0|3..12]` · Worker 覆盖 `[worker.N] edwards_naf_window_bits` · 级别 `高级`。
 
-Edwards NAF 请求窗口。设为 0 时，CPU GWNUM 从 6 开始。若支持原生字典且梅森指数为 10000～65536，B1 达到 5000、10000、20000、50000 时，起始窗口依次增至 7、8、9、10。CUDA CGBN 和 OpenCL 从 6 开始，其他 CPU 后端从 12 开始。CUDA NTT 为 0 时选择兼容的实测窗口，Goldilocks 回退到 x-only，FFT3161 回退到 w6。2～12 固定 2XY NAF 窗口。CPU、CGBN 和 OpenCL 可根据内存预算为新任务自动降窗。
+Edwards NAF 请求窗口。设为 0（自动）时，CPU 后端在允许的整 worker 与单曲线内存预算内自动选择最优窗口（GWNUM 与 simd_ibdwt 按 B1 从 6～10 起选并受预算约束，其余 CPU 后端从 12 起选）；CUDA CGBN 和 OpenCL 从 6 开始，CUDA NTT 选择兼容的实测窗口（Goldilocks 回退到 x-only，FFT3161 回退到 w6）。显式指定 2～12（CPU 为 3～12）请求固定窗口；新任务若超出内存预算，CPU、CGBN 与 OpenCL 会在允许范围内自动降级窗口并输出警告。
 
 <a id="exp_cache"></a>
 
@@ -490,9 +490,9 @@ Montgomery Stage1 标量是 montgomery_lcm_multiplier(1..B1) 乘 1 或 12。Edwa
 naf_memory_mb = 0
 ```
 
-类型 `int` · 范围 `[0|1..1048576]` · Worker 覆盖 `[worker.N] naf_memory_mb` · 级别 `高级`。
+类型 `int` · 范围 `[0|1..1048576]` · Worker 覆盖 `[worker.N] naf_memory_mb` · 级别 `旧版`。
 
-Edwards Stage1 内存上限，1 MB = 1,000,000 字节。约束 CPU NAF 工作集、CUDA CGBN 或 OpenCL 设备缓冲、CUDA NTT 字典及设备乘积树。0 使用后端预算。OpenCL 以报告的全局内存一半为预算，并检查单个缓冲的最大容量。
+旧版 Edwards Stage1 内存上限（1 MB = 1,000,000 字节）。已由 stage1_cpu_memory_mib（CPU 内存）与 stage1_gpu_memory_mib（GPU 显存）取代，不可与二者在同一表内同时设置。
 
 ### ntt_allow_known_factors
 
@@ -605,16 +605,6 @@ ntt_max_batch_pm1 = 0
 类型 `int` · 范围 `[0,512]` · Worker 覆盖 `[worker.N] ntt_max_batch_pm1` · 级别 `高级`。
 
 Pminus1 调优及 Pminus1、PRP 队列的批量上限。0 继承当前 worker 的 ntt_max_batch，1 禁用任务并行。
-
-### ntt_memory_mib
-
-```toml
-ntt_memory_mib = 0
-```
-
-类型 `int` · 范围 `[0,1048576]` · Worker 覆盖 `[worker.N] ntt_memory_mib` · 级别 `高级`。
-
-Stage1 NTT 总显存预算（MiB）。0 使用 CUDA 初始化后空闲显存的 80%，或 OpenCL 报告的全局内存的一半。正值进一步限制该预算。
 
 ### ntt_naf_gpu_min_bits
 
@@ -996,6 +986,26 @@ sigma = 0
 
 曲线起始 sigma；0 表示随机生成，连续曲线使用 sigma+i 且不得在 64 位处回绕。CUDA PARAM0 接受完整 64 位范围，PARAM2/3 批次须位于 2^32 以下。CPU 路径的 sigma 超出 Prime95 有符号读取范围时会警告，这不是 Stage1 的限制。ECM/ECM2 任务行的非零 sigma 覆盖此键。
 
+### stage1_cpu_curve_memory_mib
+
+```toml
+stage1_cpu_curve_memory_mib = 0
+```
+
+类型 `double` · 范围 `[0|(0..1048576]]` · Worker 覆盖 `[worker.N] stage1_cpu_curve_memory_mib` · 级别 `高级`。
+
+CPU Stage1 每条活动曲线的主机内存上限（MiB，支持小数）。多通道 SIMD 后端自动乘以通道数（如 AVX-512 为 8、AVX2 为 4）。0 使用后端默认自动策略（simd_ibdwt 为 8 MiB/曲线）。超出上限时在允许范围内自动降级 NAF 窗口并告警。命令行 --stage1-cpu-curve-memory-mib 可覆盖。
+
+### stage1_cpu_memory_mib
+
+```toml
+stage1_cpu_memory_mib = 512
+```
+
+类型 `u64` · 范围 `[0|1..1048576]` · Worker 覆盖 `[worker.N] stage1_cpu_memory_mib` · 级别 `常用`。
+
+单个 CPU Stage1 worker 的总主机内存预算（MiB），默认 512。设为 0 表示不设静态上限，仅按运行时检测到的剩余可用内存约束；正值同时受运行时剩余空闲内存封顶。不可与旧键 naf_memory_mb 在同一表内同时设置。命令行 --stage1-cpu-memory-mib 可覆盖。
+
 <a id="stage1_cpu_compute_threads"></a>
 
 ### stage1_cpu_threads
@@ -1031,6 +1041,18 @@ stage1_gpu_device = 0
 类型 `int` · 范围 `<x:Z,0..device_count-1>` · Worker 覆盖 `[worker.N] stage1_gpu_device` · 级别 `常用`。
 
 选择 GPU 设备编号，从 0 开始。用于 Stage1；Stage2 未显式指定 stage2_device 时也继承此编号。编号对应各可执行文件实际使用的 GPU 后端设备列表。
+
+<a id="ntt_memory_mib"></a>
+
+### stage1_gpu_memory_mib
+
+```toml
+stage1_gpu_memory_mib = 0
+```
+
+类型 `int` · 范围 `[0,1048576]` · Worker 覆盖 `[worker.N] stage1_gpu_memory_mib` · 级别 `常用`。
+
+单个 GPU Stage1 worker 的总显存预算（MiB），适用于 CUDA NTT、CUDA CGBN 与 OpenCL。默认 0 不设静态上限，按运行时剩余空闲显存自动规划（CUDA 取空闲显存 80%，OpenCL 取报告全局显存的一半）；正值在此基础上进一步封顶。不可与旧键 ntt_memory_mib 或 naf_memory_mb 在同一表内同时设置。
 
 ### stage1_results_file
 
@@ -1238,18 +1260,6 @@ cpu_eds_interleave = "auto"
 
 CPU EDS-GW 最终递推模式。auto 调优普通窗口和交错计划，0 使用普通窗口，1 要求交错并继续调优路数。命令行 --eds-interleave 可覆盖。
 
-<a id="stage2_cpu_memory_mib"></a>
-
-### cpu_memory_mib
-
-```toml
-cpu_memory_mib = 512
-```
-
-类型 `u64` · 范围 `[1,1048576]` · Worker 覆盖 `[worker.N] cpu_memory_mib` · 级别 `高级`。
-
-CPU Stage2 算术内存预算，单位为 MiB。命令行 --memory-mib 可覆盖。
-
 <a id="stage2_cpu_cost_weight"></a>
 
 ### cpu_stage2_cost_weight
@@ -1321,18 +1331,6 @@ cpu_tune_time_gap = 0.1
 类型 `double` · 范围 `[0..1]` · Worker 覆盖 `[worker.N] cpu_tune_time_gap` · 级别 `高级`。
 
 CPU Stage2 候选的相对成本差小于此值时继续补测，直到差距拉开或达到采样上限。固定 B2 比较单曲线耗时，Auto B2 比较预计找因时间。设为 0 可关闭接近方案的补测。
-
-<a id="stage2_parallel"></a>
-
-### curve_concurrency
-
-```toml
-curve_concurrency = "serial"
-```
-
-类型 `string` · 范围 `[auto|serial|dual]` · Worker 覆盖 `[worker.N] curve_concurrency` · 级别 `高级`。
-
-CUDA Stage2 曲线调度。auto 实测串行和可准入的双槽模式。默认 serial 串行执行，dual 请求双槽并检查显存准入。命令行仍使用 --parallel auto|0|1|2。
 
 <a id="stage2_d"></a>
 
@@ -1442,20 +1440,6 @@ factor_timeout_seconds = 30
 
 设置备选外部 GP 分解调用的超时秒数。本地 PARI 单次进程限 5 秒、单曲线 worker 会话累计限 10 秒；显式选择 GMP 时单次限 2 秒。附加诊断不改变原始因子或 Stage2 成功状态。
 
-<a id="stage2_fold_mb"></a>
-
-### fold_resident_mib
-
-```toml
-fold_resident_mib = 640
-```
-
-类型 `u64` · 范围 `<x:Z,0..2^20>` · Worker 覆盖 `[worker.N] fold_resident_mib` · 级别 `高级`。
-
-显式写入此键时，即使数值与内置默认值相同，也可能覆盖 worker 后缀、路径或环境变量的隐式规则。
-
-设置 fold 累积结果驻留 GPU 的预算，单位为 MiB。0 关闭这部分驻留；所需空间超过预算时可退回分批路径，可能显著增加处理和传输开销。此预算与大工作区、批次缓冲分别控制，不是总显存限制。
-
 <a id="stage2_giant_backend"></a>
 
 ### giant_backend
@@ -1505,18 +1489,6 @@ gp = ""
 类型 `string` · 范围 `<exe>` · Worker 覆盖 `[worker.N] gp` · 级别 `高级`。
 
 指定附加因子分解的外部 PARI/GP 备选程序，默认先使用本地 PARI DLL。gp.stage1_exe 按 Windows 程序搜索规则查找，也接受完整路径。GP 失败保留 PARI 部分结果，不自动使用 GMP；数据集脚本继续使用各自的 --gp 路径规则。
-
-<a id="stage2_arena_mb"></a>
-
-### gpu_workspace_mib
-
-```toml
-gpu_workspace_mib = 0
-```
-
-类型 `u64` · 范围 `<x:Z,0..2^20>` · Worker 覆盖 `[worker.N] gpu_workspace_mib` · 级别 `高级`。
-
-Stage2 GPU 工作区预算，单位为 MiB。CUDA 限制 NTT 池，单独管理的缓冲区和驱动资源还可占用显存。OpenCL 限制 Stage2 自己管理的设备缓冲区。0 表示自动或使用环境设置。命令行使用 --gpu-workspace-mib N。
 
 <a id="stage2_groot_balanced"></a>
 
@@ -1745,18 +1717,6 @@ relocation = false
 
 可选的生产 GPU Stage2 保守 relocation。保持 B2 和原 giant 终点，干净 NF 使用较短后缀；命中或出现目标 N 非单位（包括 GCD=N）时重放原区间。短点块按完整 G 边界重分。默认 0 保留原算法，CLI --relocation 覆盖当前 worker 的 TOML。D/AutoB2 和内存准入使用原区间估算；本模式不采集 ECM 调优样本、不执行启动 ECM 标定，并禁用显式 --tune ecm；纯 NTT 样本仍可复用。
 
-<a id="stage2_batch_mb"></a>
-
-### s4_batch_mib
-
-```toml
-s4_batch_mib = 64
-```
-
-类型 `u64` · 范围 `<x:Z,1..2^20>` · Worker 覆盖 `[worker.N] s4_batch_mib` · 级别 `高级`。
-
-设置 Stage2 S4 批次的工作缓冲预算，单位为 MiB。增大预算可能减少分批开销，但会占用更多显存；它只约束对应批次缓冲，不是整个进程的显存上限。
-
 <a id="stage2_seed_backend"></a>
 
 ### seed_backend
@@ -1851,6 +1811,26 @@ stage2_algorithm = "gwnum[4096:], gpu[:16385], cpu[]"
 
 统一 Stage2 在 hardware 为 auto 时按任务选型。按存档实际模数位宽从左到右匹配，含下界、不含上界，[] 匹配任意位宽。CPU 规则要求 Edwards。gwnum 要求 GWNUM DLL，可按 cpu_backend 使用 auto 或 eds-gw，默认计划为 gwpoly。cpu-ntt 和 cpu-plain 使用 libecm，cpu 读取 cpu_backend，gpu 读取 stage2_gpu_backend。CUDA 输入上限为 65536 位，OpenCL 为 16384 位。
 
+### stage2_cpu_curve_workers
+
+```toml
+stage2_cpu_curve_workers = "auto"
+```
+
+类型 `u64|string` · 范围 `[auto|1..1024]` · Worker 覆盖 `[worker.N] stage2_cpu_curve_workers` · 级别 `常用`。
+
+CPU Stage2 同进程并发曲线槽数。默认 auto 按总线程数与内存预算无退化自动切分，预算紧张时自动回退 1 串行；设为 1 强制单曲线串行；设为 N 请求最多 N 条曲线并发。命令行 --curve-workers 可覆盖。
+
+### stage2_cpu_memory_mib
+
+```toml
+stage2_cpu_memory_mib = 4096
+```
+
+类型 `u64` · 范围 `[1,1048576]` · Worker 覆盖 `[worker.N] stage2_cpu_memory_mib` · 级别 `常用`。
+
+单个 CPU Stage2 worker 的总主机内存预算（MiB），默认 4096。运行时额外检测系统剩余空闲内存并取较小值封顶。不可与旧键 cpu_memory_mib 在同一表内同时设置。命令行 --memory-mib 可覆盖。
+
 ### stage2_cpu_threads
 
 ```toml
@@ -1873,6 +1853,18 @@ stage2_gpu_backend = "auto"
 
 Windows GPU 工作程序。auto 优先同目录的 CUDA 程序及所选编号可见的 CUDA 设备，其次 OpenCL。显式选择要求安装对应程序。设备编号按选中后端解释。--gpu-backend 优先。
 
+<a id="stage2_parallel"></a>
+
+### stage2_gpu_curve_workers
+
+```toml
+stage2_gpu_curve_workers = "serial"
+```
+
+类型 `string` · 范围 `[auto|serial|dual]` · Worker 覆盖 `[worker.N] stage2_gpu_curve_workers` · 级别 `高级`。
+
+GPU Stage2（CUDA）曲线并发模式。auto 实测串行与可准入双槽；默认 serial 串行执行；dual 请求双槽并检查显存准入。不可与旧键 curve_concurrency 在同一表内同时设置。命令行使用 --parallel auto|0|1|2。
+
 <a id="stage2_device"></a>
 
 ### stage2_gpu_device
@@ -1884,6 +1876,18 @@ stage2_gpu_device = -1
 类型 `int` · 范围 `[-1|0..2^31-1]` · Worker 覆盖 `[worker.N] stage2_gpu_device` · 级别 `常用`。
 
 Stage2 CUDA 设备编号。-1 继承 Stage1 的 device；0 及以上显式选择 CUDA 设备。
+
+<a id="stage2_arena_mb"></a>
+
+### stage2_gpu_memory_mib
+
+```toml
+stage2_gpu_memory_mib = 0
+```
+
+类型 `u64` · 范围 `<x:Z,0..2^20>` · Worker 覆盖 `[worker.N] stage2_gpu_memory_mib` · 级别 `常用`。
+
+单个 GPU Stage2 worker 的总显存工作区预算（MiB）。默认 0 不设静态上限，按运行时检测到的剩余空闲显存自动规划；正值在空闲显存内限制 CUDA NTT 池或 OpenCL Stage2 设备缓冲区。不可与旧键 gpu_workspace_mib 或 arena_mib 在同一表内同时设置。命令行使用 --gpu-workspace-mib N。
 
 ### stage2_results_file
 

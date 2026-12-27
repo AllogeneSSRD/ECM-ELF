@@ -47,7 +47,7 @@ worktodo_file = "worktodo.txt"
 log_file = ""
 finished_file = "finished.txt"
 [stage1]
-target = "cpu"
+hardware = "cpu"
 cpu_implementation = "scalar"
 sigma = 26
 stage1_save_dir = "."
@@ -55,7 +55,7 @@ exponent_cache_dir = "off"
 handoff_mode = "ecm-elf"
 handoff_workers = "3"
 [stage2]
-device = "gpu"
+hardware = "gpu"
 stage2_gpu_backend = "opencl"
 stage2_gpu_device = 999
 [worker.2]

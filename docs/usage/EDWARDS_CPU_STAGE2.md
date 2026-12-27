@@ -28,9 +28,21 @@ Stage1 的 N 由标准输入提供；上例的 `--exponent 127` 仅适用于保�
 
 `--backend auto|ntt|plain|gwpoly` 默认 auto。静态构建或加载到兼容 Stage2 DLL 时，auto 选择 gwpoly。DLL 缺失或只有 Stage1 导出时，显式 gwpoly 报错，auto 沿用 libecm 的 `NTT_SIZE_THRESHOLD=30`，不超过 30 个 GMP limb 使用 NTT，更宽使用 plain。显式选项可覆盖。GW 后端直接调用算术库，由本项目生成点序列、F/G 产品树、Newton 倒数、模 F 折叠和 scaled 下降，不启动 Prime95。
 
-`--threads` 默认 1。gwpoly 在线程间分配点序列与底层产品树，并调用 polymult 的多线程乘法；各线程独立持有 GW 上下文及可能被原地变换的点常量。曲线批次逐条处理。libecm 的此选项仅设置 OpenMP 上限：plain 主路径串行，NTT 只有局部表示转换并行，核心 NTT 并行仍关闭，不能据此宣称四核 Stage2。
+`--threads` 默认 1。单曲线模式下，gwpoly 在线程间分配点序列与底层产品树并调用 polymult 的多线程乘法；各线程独立持有 GW 上下文及可能被原地变换的点常量。当总线程数 `>= 2`、待执行曲线 `>= 2` 且采用 `eds-gw` 或 `gwpoly` 时，CPU Stage2 支持**同进程多曲线并发**（TOML `[stage2]` / `[worker.N]` 的 `stage2_cpu_curve_workers = "auto"|1..1024`，CLI `--curve-workers auto|1..N` 优先，默认 `auto`）。libecm 的 `--threads` 仅设置 OpenMP 上限：plain 主路径串行，NTT 只有局部表示转换并行，核心 NTT 并行仍关闭，且 libecm 与纯 C `eds` 严格保持单曲线串行。
 
-`--b2` 使用精确十进制整数，必须大于所选记录 B1。libecm 入口限制为 10^12，gwpoly 的整数规划范围为 10^15；后者不是最大界限的性能资格，当前实际完成的正确性界限为 B2=2.6×10^12、N=M347。`--memory-mib` 默认 512，是规划预算，不限制进程工作集或包含全部运行时开销。GW 以实际 FFT 布局估计 F 树、G 工作区及临时系数，自动选择平滑 D；`--d D` 可固定偶数 D（6…20,000,000），P=φ(D)/2，预算不足拒绝执行。自动选择是静态成本估计，未保证最快。
+### 同进程多曲线并发（`stage2_cpu_curve_workers` / `--curve-workers`）
+
+中短位宽与中等 $B_2$ 下，单条曲线开多线程受限于递推同步与缓存行切换，多核扩展效率低于多曲线独立并行。CPU Stage2 在 [cpu_driver.cpp](../../src/application/stage2/cpu_driver.cpp) 提供预算感知的同进程多曲线并发调度，并在 [gwpoly.cpp](../../src/cpu/stage2/gwpoly.cpp) 与 [gwnum_isa_mask.h](../../src/cpu/gwnum/gwnum_isa_mask.h) 串行保护 GWNUM 31.6 生命周期调用（`gwinit`/`gwsetup`/`gwclone`/`gwdone`）。
+
+- **配置与优先级**：在 `[stage2]` 或 `[worker.N]` 设置 `stage2_cpu_curve_workers`（默认 `"auto"`，整数范围 `1..1024`）；命令行 `--curve-workers` 优先于 TOML。
+- **自动选型（`auto`，默认）**：按实际总线程数 $T$、待算连续同 $(N, B_1)$ 曲线数 $R$ 与总内存预算 $M$，优先从大到小枚举整除 $T$ 的并发度 $C$（保证 100% 核心利用率；若 $R < T$ 且单波核心利用率 $\ge 75\%$ 则允许 $C=R$），以 $(T/C,\, M/C)$ 做单候选预检并与全预算 $1\times T$ 基线对比：
+  - **`eds-gw`**：若切分后保持相同的 $(D, L, \text{eds\_cache})$，或未丢失频谱缓存且预估工作量增幅不超过 12%，则采用该最大无退化并发度 $C$。
+  - **`gwpoly`**：若切分后保持相同的 $(D, P, \text{f\_tree\_splits})$，或未从完整 F 树退化为分段树且预估工作量增幅不超过 10%，则采用该并发度 $C$。
+  - 若所有 $C\ge 2$ 均会导致轮/树/缓存退化（例如宽位深 $B_2$ 吃满总预算），自动回退至 $1\times T$ 串行执行，避免负优化。
+- **显式控制与回退边界**：`--curve-workers 1` 强制串行；`--curve-workers N` 显式要求最多 $N$ 条并发曲线（每槽分配 $\max(1, T/C)$ 线程与 $\max(1, M/C)$ MiB）。以下场景自动保持 $1\times T$ 串行：`--dry-run`、`--gw-check`、`--selftest-gwpoly`、显式 CLI 调优采集（`--tune-profile` / `--cpu-tune-candidates` 且开启 `tune_runtime`）、`Auto B2` 试探采样曲线、以及历史 checkpoint 遗留的在途 `reserved` 恢复窗口。
+- **绑核、检查点与日志**：当配置了 `cpu_affinity` 时，进程逻辑 CPU 池按槽均分并经 `SetThreadGroupAffinity` / `sched_setaffinity` 绑定到各并发工作线程（`T/C=1` 时每曲线独占 1 核零迁移）；各线程独立安装只读 `polymult` 规则且不向 `tune.toml` 写回并发脏数据。队列模式与带 checkpoint 的 `gwpoly` 支持乱序完成立即提交与断点恢复；无 checkpoint 的 `eds-gw --save` 比较模式在主协调锁内按原始行序缓冲提交，保证 JSONL 与标准输出顺序一致。日志发射 `stage2_queue: workers=C threads_per_curve=T/C memory_mib_per_curve=M/C`，阶段与批次事件附带 `curve=<ordinal>`，可直接被 GUI 进度模型解析。实测加速比见 [CPU Stage2 同进程多曲线并发实测](../performance/STAGE2.md#cpu-stage2-同进程多曲线并发实测4k20k-梅森素数4p-核)。
+
+`--b2` 使用精确十进制整数，必须大于所选记录 B1。libecm 入口限制为 10^12，gwpoly 的整数规划范围为 10^15；后者不是最大界限的性能资格，当前实际完成的正确性界限为 B2=2.6×10^12、N=M347。单 worker 主机内存预算由 `stage2_cpu_memory_mib`（兼容旧名 `cpu_memory_mib`，同表共存报错）或 `--memory-mib` 指定，默认 **4096 MiB**；实际执行前额外检测主机剩余可用内存（预留安全余量），取较小值封顶并告警。该预算用于规划工作区，不强制截断进程全部运行时开销。GW 以实际 FFT 布局估计 F 树、G 工作区及临时系数，自动选择平滑 D；`--d D` 可固定偶数 D（6…20,000,000），P=φ(D)/2，预算不足拒绝执行。自动选择是静态成本估计，未保证最快。
 
 自动规划在最终 D 比试探轮更小时，会按最终的 P 重新选取满足 GWNUM 安全余量的 FFT 长度，再按该布局复核内存预算。紧凑布局的评分计入实际 giant 区间和分母批次，普通系数的评分还计入 F 树打包及解包成本。常用 D 全部超预算时，补测 D=18、12、6。估算分别覆盖初始化、G/H 主循环和下降时同时存活的数组，另外计入线程工作区、多项式 FFT 暂存及分配余量，FFT 安全检查换档后重新计算。`gwpoly-plan` 报告完整、分段或紧凑布局、单个系数的估计字节和顶部保留分裂次数，`planned_mib` 为布局估值。调优候选与显式 D 均使用同一准入条件。[CPU 规划源码](../../src/cpu/stage2/gwpoly.cpp)
 
@@ -186,7 +198,7 @@ CPU 与 CUDA 可以共用同一个 `tune.toml`。CPU 使用 `[cpu_stage2]` 的 `
 
 `refresh` 只做预检。它用当前 GWNUM 重放相同 CPU、库版本和梅森模式下的实测范围两端，取两个安全上限的较小值、两个内存用量的较大值。确认方案一致且内存不增加时，更新 `max_exponent` 和 `planned_mib`。未通过验证的行保留原值。
 
-相同方案和用量的重复记录合并，保留最佳耗时、实测范围和样本数最多的一组统计。命令使用所选 worker 的 `cpu_memory_mib`，可用 `--memory-mib` 覆盖。其他调优表保持原样。写回前若发现文件已被其他 worker 修改，会中止本次写回。
+相同方案和用量的重复记录合并，保留最佳耗时、实测范围和样本数最多的一组统计。命令使用所选 worker 的 `stage2_cpu_memory_mib`（兼容旧名 `cpu_memory_mib`），可用 `--memory-mib` 覆盖。其他调优表保持原样。写回前若发现文件已被其他 worker 修改，会中止本次写回。
 
 空调优档案先试自动计划。原生宽位四线程会按最终入场布局重算候选工作量，过滤同长或更长 FFT 上超过自动计划 1.5 倍的备选，并给符合门槛且能减少 G 块的较大整块计划留一个试跑名额。低于最低重复次数的候选继续补测。B2 凑整后按实际界限重新预检，样本记入实际执行的内存方案。
 
@@ -211,11 +223,13 @@ cpu_affinity = "0-7"
 [stage2]
 cpu_backend = "auto"
 stage2_cpu_threads = 4
-cpu_memory_mib = 512
+stage2_cpu_curve_workers = "auto"
+stage2_cpu_memory_mib = 4096
 
 [worker.2]
 cpu_affinity = "8-15"
 stage2_cpu_threads = 2
+stage2_cpu_curve_workers = 1
 ```
 
 `stage2_cpu_threads` 控制每条 CPU Stage2 曲线的计算线程数。`cpu_affinity` 划定 worker 的 CPU 集合，也适用于同编号的 Stage1 和 GPU Stage2 worker。见 [亲和性和线程配置](../architecture/CONFIGURATION.md#worker-cpu-资源)。
@@ -296,7 +310,7 @@ GW 后端直接使用保存的 x 和 a24；libecm 设置 A、保存的 x 和 `B1
 
 使用 `ecm.exe stage2 --hardware cpu --backend eds --save ed.save --b2 100000000 --threads 1 --memory-mib 512 --results eds.jsonl` 对已完成的 Edwards 点执行 EDS-BGS。该入口通过 CLI 显式选择，接收直接存档，逐曲线写内部 JSONL。输出用于本地比较，跳过生产队列、checkpoint 和 Prime95 提交。`--d` 可以固定满足 `D=2×奇数平方自由整数` 的轮，省略时在预算内自动规划。JSONL 中的 `eds-padded-wheel` 表示请求端点和 EDS 实际计算范围可能不同。每条完成规划的结果记录所用 D、giant 下标、最大 wheel 偏移、NTT 长度及 RNS 素数数目。短轮直接求精确中间乘积时，NTT 长度和 RNS 素数数目为 0。对照 GWNUM 时对两侧明确传入同一 save、`--b2`、线程数及预算，并对 GWNUM 使用 `--b2-round-chain 0`。 [原理](../reference/GMP_ECM_GPU_STAGE1_EDS_STAGE2.md) · [实测与验证](../development/CPU_EDS_BGS_STAGE2_DRAFT.md)
 
-`--backend eds-gw` 使用同一个 EDS 轮筛，在 GWNUM 工作区完成种子、递推与 `polymult`。同目录的 Windows x64 `gwnum.dll` 提供 EDS-BGS v1 计算入口及 v2 调优入口，可用 `tools/build/build_gwnum_local.ps1 -Stage2` 构建。显式 EDS-GW 的默认预算为 **4096 MiB**，可用 `cpu_memory_mib` 或 `--memory-mib` 指定。它支持 CPU 队列，显式 `--save` 运行保留内部对照输出。`--gw-check` 用 GMP 核对每个中间乘积的保留系数样本。JSONL 记录 `polymult-length`、`fft-length`、`fft-count`、`spectrum-reuses`、`max-roundoff` 与预算估算。该后端的 `ntt-length` 和 `rns-primes` 为 0。[混合后端验证](../development/CPU_EDS_BGS_STAGE2_DRAFT.md)
+`--backend eds-gw` 使用同一个 EDS 轮筛，在 GWNUM 工作区完成种子、递推与 `polymult`。同目录的 Windows x64 `gwnum.dll` 提供 EDS-BGS v1 计算入口及 v2 调优入口，可用 `tools/build/build_gwnum_local.ps1 -Stage2` 构建。CPU Stage2 的默认预算统一为 **4096 MiB**，可用 `stage2_cpu_memory_mib`（兼容旧名 `cpu_memory_mib`）或 `--memory-mib` 指定，并受运行时剩余空闲主机内存封顶。它支持 CPU 队列，显式 `--save` 运行保留内部对照输出。`--gw-check` 用 GMP 核对每个中间乘积的保留系数样本。JSONL 记录 `polymult-length`、`fft-length`、`fft-count`、`spectrum-reuses`、`max-roundoff` 与预算估算。该后端的 `ntt-length` 和 `rns-primes` 为 0。[混合后端验证](../development/CPU_EDS_BGS_STAGE2_DRAFT.md)
 
 **复用建表结果。** EDS-GW 在交错递推前用同一条曲线的建表结果填好逆元环和四行起点。设 $h=\varphi(D)$、路数为 $r$。日志 `table seed` 中的 `skipped` 是免去的 $h-1-4r$ 个预热项，`rows` 是直接填入的 $4r$ 个种子项。
 

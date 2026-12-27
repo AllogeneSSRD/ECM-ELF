@@ -16,11 +16,29 @@
 
 ## Worker CPU 资源
 
-`[stage1] stage1_cpu_threads` 控制 CPU 算术及其准备工作，`[stage1] gpu_init_threads` 控制 Edwards CUDA NTT 和 CUDA/OpenCL 一线程一曲线路径的 CPU 曲线构造。两项 `0` 均由各后端决定。GPU 构造线程受可用 CPU、曲线数和适用的初始化内存预算约束。`[stage2] stage2_cpu_threads` 只控制 CPU Stage2，默认 1。三项都可独立在 `[worker.N]` 覆盖。
+`[stage1] stage1_cpu_threads` 控制 CPU 算术及其准备工作，`[stage1] gpu_init_threads` 控制 Edwards CUDA NTT 和 CUDA/OpenCL 一线程一曲线路径的 CPU 曲线构造。两项 `0` 均由各后端决定。GPU 构造线程受可用 CPU、曲线数和适用的初始化内存预算约束。`[stage2] stage2_cpu_threads` 只控制 CPU Stage2，默认 1。`[stage2] stage2_cpu_curve_workers` 控制 CPU Stage2 同进程并发曲线槽数，默认 `"auto"`（允许 `auto` 或 `1..1024`，CLI `--curve-workers` 优先）。四项都可独立在 `[worker.N]` 覆盖。
 
 `[shared] cpu_affinity` 或 `[worker.N] cpu_affinity` 为同一 worker 的两个阶段设置公共 CPU 集合，包括 GPU 的主机工作和 Stage2 曲线子进程。写法为逻辑 CPU 编号和闭区间，例如 `"0,2,4-7"`。去重后应用集合，空串、`auto` 或 `none` 按系统现有调度运行。Windows 单处理器组使用进程 affinity mask，多组使用默认 CPU Sets，编号为 `组号 × 64 + 组内编号`。Windows 系统或外部约束的 affinity mask 优先于 CPU Sets。Linux 在创建计算线程前应用调度掩码，由计算线程继承。不可用的 CPU 编号会停止启动。应用的集合写入 `worker_cpu_affinity` 启动输出。见 [Windows CPU Sets](https://learn.microsoft.com/en-us/windows/win32/procthread/cpu-sets)。
 
 `--stage1-threads` 同时覆盖两项 Stage1 线程设置，`--cpu-threads` 和 `--gpu-init-threads` 分别覆盖。Stage1 CLI 可用 `--affinity` 设置旧式逐线程亲和性。
+
+## 内存与显存预算
+
+各阶段与硬件统一以 `<stage>_<hardware>_memory_mib` 按 worker 粒度控制主机内存或显存上限，全局表与 `[worker.N]` 使用相同键名。未显式配置时，CPU 默认限制单 worker 主机内存，GPU 默认不设静态上限，所有后端在运行时额外检测剩余空闲主机内存或显存并取较小值封顶：
+
+| 阶段与硬件 | 公开键名 | 默认值 | 运行时行为与旧键兼容 |
+|---|---|---:|---|
+| Stage1 CPU | `stage1_cpu_memory_mib` | `512` MiB | 单 worker 主机内存上限；`0` 表示不设静态上限仅按运行时剩余空闲内存封顶。CLI `--stage1-cpu-memory-mib` 优先。 |
+| Stage1 CPU（单曲线） | `stage1_cpu_curve_memory_mib` | `0`（自动） | 单条活动曲线数据/表预算（浮点 MiB，SIMD 多通道自动乘以通道数 `lanes`）。`edwards_naf_window_bits = 0`（auto）及显式窗口均在整 worker 与单曲线预算内自动降窗（最低至 `w=3`）并输出警告。CLI `--stage1-cpu-curve-memory-mib` 优先。 |
+| Stage1 GPU | `stage1_gpu_memory_mib` | `0`（不限） | 单 worker 总显存上限；`0` 表示按设备实际剩余空闲显存动态规划。兼容旧名 `ntt_memory_mib`；CLI `--stage1-gpu-memory-mib` / `--ntt-memory-mib` 优先。 |
+| Stage2 CPU | `stage2_cpu_memory_mib` | `4096` MiB | 单 worker 主机规划内存预算，运行前按主机剩余可用内存（保留安全余量）封顶并告警。兼容旧名 `cpu_memory_mib`；CLI `--memory-mib` 优先。 |
+| Stage2 GPU | `stage2_gpu_memory_mib` | `0`（不限） | 单 worker 总显存上限；`0` 表示按运行时剩余空闲显存自动规划。兼容旧名 `gpu_workspace_mib`、`arena_mib`；CLI `--arena-mb` 优先。同阶段并发槽配置为 `stage2_gpu_curve_workers`（默认 `"serial"`，兼容旧名 `curve_concurrency`）。 |
+
+**冲突与兼容规则**：
+- 同一张表（如 `[stage1]`、`[stage2]` 或 `[worker.N]`）中同时出现新键与被重命名的旧键（或同一目标的多个旧别名，如 `gpu_workspace_mib` 与 `arena_mib`）时，`read_toml` 直接报配置错误且不修改文件；仅单独使用旧键时保持向后兼容。
+- 启动成功加载有效配置文件时，程序默认原地将生效的旧键名替换为规范新键名，仅替换键名 token 本身，严格保留原缩进、空格、值、换行符、BOM 与行尾注释（文件只读或不可写时降级继续启动）。
+- `naf_memory_mb` 在 CUDA NTT 中继续作为 Edwards NAF 字典的独立子预算，可与 `stage1_gpu_memory_mib` 正交共存；在 CPU Stage1 中仅作无新键时的旧别名兼容，不可与 `stage1_cpu_memory_mib` 同时设为非零值。
+- 早期 GPU 内部调试参数 `s4_batch_mib` 与 `fold_resident_mib` 已从正式 TOML 规范移除（出现在 TOML 中直接报未知键错误），仅保留内部默认值与底层调试 CLI。
 
 ## 配置版本
 

@@ -1,20 +1,20 @@
 {
   "schema_version": 2,
   "sha256": {
-    "src/io/generated/ecm_config_generated.h": "ff8dfe8ca7ca7feaa1e18aa209badfee89adf465eac12eb3565e771f3696e261",
-    "src/platform/generated/configuration_defaults.h": "5c9a4e67e97097646c0d801f2cd76ec6a741ed8187819e5f56ccdafec84e90cd",
-    "src/io/generated/ecm_toml_schema.h": "af3f8aa8dc71e62118c11e6c4e7bd0fef8d4894c3f73ebae5e0e710c5734d2a0",
+    "src/io/generated/ecm_config_generated.h": "29537356463f4dabf37e123127ee0a8bf41593e2d038882335e6f0348e88acc1",
+    "src/platform/generated/configuration_defaults.h": "fafee4674ab9d4888685b0815fed3c2ec7d02b3a4de1aaede23cac5db69b3bea",
+    "src/io/generated/ecm_toml_schema.h": "5d524592b207c7fa851a16a30ad602cc74b7fdd6c6ab479254e1647034fb769d",
     "src/io/generated/ecm_toml_template.h": "111759825abfec26b6f2189cd570ca2a9c7a3dea16f3abda338fb561a33ea65e",
     "config/ecm.toml.default": "4f003442e69222c5df80363d577c8dfd8820ef60e8e52bdc91e738b77b53742b",
     "config/ecm.cpu.default": "24190bc85f9bc3df5b90b064e24772500d167e3c9a38696f9629406b94663858",
     "config/ecm.gpu.default": "1045ac66b00a952249112c009717853e49c8e97ca210fc1402b4c961bc9f51d4",
     "config/ecm.cpu.toml": "6b699e7d9ed0ae5eab96648e539d02d545cc241cbb5a9f9b221dbac2fd244a5c",
     "config/ecm.gpu.toml": "35eaf9642214197b66c9b59bbf36f94bba24799fc1fc90f4d33ee2ab5594afe9",
-    "config/ecm.readme.toml": "76154816d8a048c29d9b44d87e228a353fe996437169f1e2ef7dc70c693c83e5",
-    "config/ecm.toml.example": "83bb2ecb9f8dfb33ce76bbcb5ad1b5fdfd8e40303738003ea6a5a9b6412d4346",
-    "docs/ECM_TOML_REFERENCE.en.md": "f88cac8c3e347c99d16d09925cf7b9f689f42c89b90ac71fdde247bb9b33d28a",
-    "docs/ECM_TOML_REFERENCE.zh-CN.md": "038c4485a1a0cb9ec8f626d6955b843d6f3f3e43a67d1446612c0df30b7c95dd",
-    "config/ecm_options.json": "d2ea30b87028d295abd621add955bec109a517814d4ac7cc1e142d0b9a6ebf0a",
-    "tools/gen/generate_ecm_config.py": "646f9c1a8850849be5879975f8bdc7cf1c500e8681a3e5f8f95dbff328ec61f5"
+    "config/ecm.readme.toml": "647e6255c1a4bc419e9ee0746f2408ba993579fd6a677e5ed470ea4cb8968a1f",
+    "config/ecm.toml.example": "c954b0add31d8f8eceb3f0a6b5a135d0a5d42560b973f3584f82a95749c060f9",
+    "docs/ECM_TOML_REFERENCE.en.md": "ecc26c961fc3a8d16b124a506012698ce373150cb5d99d546e8a51964321ad70",
+    "docs/ECM_TOML_REFERENCE.zh-CN.md": "f82b0fd3af0e9efcc1cd0cad1e8c423ebe7a0cc0021363d429a0936c63fd12fb",
+    "config/ecm_options.json": "09ad12049e2f510221adf2a2e14d07fecc7fd86b48651fec4edc1abba6071a21",
+    "tools/gen/generate_ecm_config.py": "90054bbc109062e19b9a33d41a410e9773969fcbf5248c2457b116af24f70b08"
   }
 }

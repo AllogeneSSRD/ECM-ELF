@@ -444,7 +444,7 @@ void help() {
         "       ECMSTAGE2N=[AID,]save[,B2-or-zero][,skip][,count][,\"factors\"]\n"
         "TOML v4: [shared] worktodo_file, finished_file, log_file;\n"
         "     [stage2] hardware, stage2_gpu_device, stage2_save_dir, checkpoint_dir, b2, d,\n"
-        "     s4_batch_mib, gpu_workspace_mib, pack_zero, stage2_results_file, log_level.\n"
+        "     stage2_gpu_memory_mib, stage2_gpu_curve_workers, pack_zero, stage2_results_file, log_level.\n"
         "     debug_log=true enables separate diagnostics (debug_log_file).\n"
         "D=0 chooses automatically; count/curves=0 means all remaining; shortages are clamped.\n"
         "Queue only: resumes completed curves. Ctrl+C finishes current curve; twice stops now.\n"

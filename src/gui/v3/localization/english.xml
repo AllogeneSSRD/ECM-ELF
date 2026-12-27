@@ -361,6 +361,9 @@
       <Item id="field.stage1.sigma" name="Sigma" />
       <Item id="field.stage1.stage1_backend.stage1_gpu_backend" name="Stage1 gpu backend" />
       <Item id="field.stage1.stage1_cpu_compute_threads.stage1_cpu_threads" name="Stage1 cpu threads" />
+      <Item id="field.stage1.stage1_cpu_curve_memory_mib" name="Stage1 cpu curve memory mib" />
+      <Item id="field.stage1.stage1_cpu_memory_mib" name="Stage1 cpu memory mib" />
+      <Item id="field.stage1.ntt_memory_mib.stage1_gpu_memory_mib" name="Stage1 gpu memory mib" />
       <Item id="field.stage1.stage1_gpu_init_threads.gpu_init_threads" name="Gpu init threads" />
       <Item id="field.stage1.stage1_random_sigma.random_sigma" name="Random sigma" />
       <Item id="field.stage1.stage1_results_file" name="Stage1 results file" />
@@ -376,6 +379,7 @@
       <Item id="field.stage2.stage2_after_factored" name="Stage2 after factored" />
       <Item id="field.stage2.stage2_algorithm" name="Stage2 algorithm" />
       <Item id="field.stage2.stage2_arena_mb.gpu_workspace_mib" name="Gpu workspace mib" />
+      <Item id="field.stage2.stage2_arena_mb.stage2_gpu_memory_mib" name="Stage2 gpu memory mib" />
       <Item id="field.stage2.stage2_auto_b2.auto_b2" name="Auto b2" />
       <Item id="field.stage2.stage2_auto_carrier.auto_carrier" name="Auto carrier" />
       <Item id="field.stage2.stage2_auto_max_b2.auto_max_b2" name="Auto max b2" />
@@ -391,6 +395,8 @@
       <Item id="field.stage2.stage2_cpu_cost_weight.cpu_stage2_cost_weight" name="Cpu stage2 cost weight" />
       <Item id="field.stage2.stage2_cpu_eds_interleave.cpu_eds_interleave" name="Cpu eds interleave" />
       <Item id="field.stage2.stage2_cpu_memory_mib.cpu_memory_mib" name="Cpu memory mib" />
+      <Item id="field.stage2.stage2_cpu_memory_mib" name="Stage2 cpu memory mib" />
+      <Item id="field.stage2.stage2_cpu_curve_workers" name="Stage2 cpu curve workers" />
       <Item id="field.stage2.stage2_cpu_threads" name="Stage2 cpu threads" />
       <Item id="field.stage2.stage2_cpu_tune_candidates.cpu_tune_candidates" name="Cpu tune candidates" />
       <Item id="field.stage2.stage2_cpu_tune_dense_d.cpu_tune_dense_d" name="Cpu tune dense d" />
@@ -425,6 +431,7 @@
       <Item id="field.stage2.stage2_opencl_tune_profile.opencl_tune_file" name="Opencl tune file" />
       <Item id="field.stage2.stage2_pack_zero.pack_zero" name="Pack zero" />
       <Item id="field.stage2.stage2_parallel.curve_concurrency" name="Curve concurrency" />
+      <Item id="field.stage2.stage2_parallel.stage2_gpu_curve_workers" name="Stage2 gpu curve workers" />
       <Item id="field.stage2.stage2_parallel_tune_curves.parallel_tune_curves" name="Parallel tune curves" />
       <Item id="field.stage2.stage2_parallel_workspace.workspace_policy" name="Workspace policy" />
       <Item id="field.stage2.stage2_prediction_policy.prediction_policy" name="Prediction policy" />

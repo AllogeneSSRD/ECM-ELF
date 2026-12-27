@@ -111,10 +111,10 @@ static void stage1_hardware(const fs::path& path) {
 static void stage2_renames(const fs::path& path) {
     write(path,
         "config_version=4\n[stage1]\ntarget='npu'\n"
-        "[stage2]\nhardware='gpu'\ndevice='cpu'\ngpu_workspace_mib=512\narena_mib=768\n"
+        "[stage2]\nhardware='gpu'\ndevice='cpu'\nstage2_gpu_memory_mib=512\n"
         "tune_min_repeats=2\ncpu_tune_repeat_min=4\ncpu_tune_repeat_max=8\n"
         "[worker.2]\n'device'='cpu'\narena_mib=256\ntune_min_repeats=1\ntune_runtime_sample_limit=6\n"
-        "[worker.3]\ndevice='gpu'\nhardware='cpu'\ntune_runtime_sample_limit=1\ncpu_tune_repeat_max=5\n");
+        "[worker.3]\ndevice='gpu'\nhardware='cpu'\ngpu_workspace_mib=384\ntune_runtime_sample_limit=1\ncpu_tune_repeat_max=5\n");
     std::vector<ecm_config::TomlLine> lines;
     expect(ecm_config::read_toml(path.string(), lines), "renamed Stage2 keys not read");
     const auto base = ecm_config::read_stage2(ecm_config::cli_entries(lines, 1));
@@ -126,10 +126,170 @@ static void stage2_renames(const fs::path& path) {
     expect(worker.execution_device == "cpu" && worker.arena == 256 &&
            worker.cpu_tune_repeat_min == 1 && worker.cpu_tune_repeat_max == 6,
            "legacy worker keys did not override canonical global keys");
-    expect(mixed.execution_device == "cpu" && mixed.cpu_tune_repeat_max == 5,
-           "canonical worker spelling did not win");
+    expect(mixed.execution_device == "cpu" && mixed.arena == 384 && mixed.cpu_tune_repeat_max == 5,
+           "canonical worker spelling or legacy gpu_workspace_mib did not resolve");
     expect(ecm_config::read_stage1(ecm_config::cli_entries(lines, 2)).execution_target == "npu",
            "Stage2 hardware setting leaked into Stage1");
+}
+
+static void unified_memory_and_conflicts(const fs::path& path) {
+    // Canonical unified memory & Stage2 concurrency keys across global and worker tables.
+    write(path,
+        "config_version=4\n"
+        "[stage1]\nstage1_cpu_memory_mib=768\nstage1_cpu_curve_memory_mib=4.5\nstage1_gpu_memory_mib=2048\n"
+        "[stage2]\nstage2_cpu_memory_mib=8192\nstage2_cpu_curve_workers=3\n"
+        "stage2_gpu_memory_mib=4096\nstage2_gpu_curve_workers='auto'\n"
+        "[worker.2]\nstage1_cpu_memory_mib=0\nstage1_cpu_curve_memory_mib=1.25\nstage1_gpu_memory_mib=1024\n"
+        "stage2_cpu_memory_mib=2048\nstage2_cpu_curve_workers='auto'\n"
+        "stage2_gpu_memory_mib=0\nstage2_gpu_curve_workers='dual'\n");
+    std::vector<ecm_config::TomlLine> lines;
+    expect(ecm_config::read_toml(path.string(), lines), "unified memory TOML failed to parse");
+    const auto s1_global = ecm_config::read_stage1(ecm_config::cli_entries(lines, 1));
+    const auto s1_worker = ecm_config::read_stage1(ecm_config::cli_entries(lines, 2));
+    const auto s2_global = ecm_config::read_stage2(ecm_config::cli_entries(lines, 1));
+    const auto s2_worker = ecm_config::read_stage2(ecm_config::cli_entries(lines, 2));
+    expect(s1_global.stage1_cpu_memory_mib == 768 && s1_global.stage1_cpu_curve_memory_mib == 4.5 &&
+           s1_global.ntt_memory_mib == 2048, "Stage1 unified global memory keys lost");
+    expect(s1_worker.stage1_cpu_memory_mib == 0 && s1_worker.stage1_cpu_curve_memory_mib == 1.25 &&
+           s1_worker.ntt_memory_mib == 1024, "Stage1 unified worker memory keys lost");
+    expect(s2_global.cpu_memory_mib == 8192 && s2_global.cpu_curve_workers == 3 &&
+           s2_global.arena == 4096 && s2_global.parallel == 0,
+           "Stage2 unified global memory/concurrency keys lost");
+    expect(s2_worker.cpu_memory_mib == 2048 && s2_worker.cpu_curve_workers == 0 &&
+           s2_worker.arena == 0 && s2_worker.parallel == 2,
+           "Stage2 unified worker memory/concurrency keys lost");
+
+    // Legacy aliases still work when specified alone in a table.
+    write(path,
+        "config_version=4\n"
+        "[stage1]\nntt_memory_mib=1536\n"
+        "[stage2]\ncpu_memory_mib=3072\ngpu_workspace_mib=2560\ncurve_concurrency='serial'\n"
+        "[worker.2]\nnaf_memory_mb=256\narena_mib=1280\n");
+    expect(ecm_config::read_toml(path.string(), lines), "standalone legacy memory aliases rejected");
+    expect(ecm_config::read_stage1(ecm_config::cli_entries(lines, 1)).ntt_memory_mib == 1536,
+           "legacy ntt_memory_mib lost");
+    expect(ecm_config::read_stage1(ecm_config::cli_entries(lines, 2)).naf_memory_mb == 256,
+           "legacy naf_memory_mb lost");
+    const auto s2_legacy_g = ecm_config::read_stage2(ecm_config::cli_entries(lines, 1));
+    const auto s2_legacy_w = ecm_config::read_stage2(ecm_config::cli_entries(lines, 2));
+    expect(s2_legacy_g.cpu_memory_mib == 3072 && s2_legacy_g.arena == 2560 && s2_legacy_g.parallel == 1,
+           "legacy Stage2 aliases lost");
+    expect(s2_legacy_w.arena == 1280, "legacy worker arena_mib lost");
+
+    // Orthogonal dictionary sub-budget (naf_memory_mb) can coexist with stage1_gpu_memory_mib (CUDA NTT).
+    write(path, "config_version=4\n[stage1]\nstage1_gpu_memory_mib=1024\nnaf_memory_mb=64\n");
+    expect(ecm_config::read_toml(path.string(), lines), "orthogonal naf_memory_mb + stage1_gpu_memory_mib rejected");
+    {
+        const auto s1_ntt = ecm_config::read_stage1(ecm_config::cli_entries(lines, 1));
+        expect(s1_ntt.ntt_memory_mib == 1024 && s1_ntt.naf_memory_mb == 64, "orthogonal NTT memory keys lost");
+    }
+
+    // Coexistence of new and legacy renamed keys in the same table must be rejected with an error.
+    for (const auto* conflict : {
+            "config_version=4\n[stage1]\nstage1_gpu_memory_mib=1024\nntt_memory_mib=512\n",
+            "config_version=4\n[worker.2]\nstage1_gpu_memory_mib=1024\nntt_memory_mib=512\n",
+            "config_version=4\n[stage2]\nstage2_cpu_memory_mib=4096\ncpu_memory_mib=2048\n",
+            "config_version=4\n[stage2]\nstage2_gpu_memory_mib=1024\ngpu_workspace_mib=512\n",
+            "config_version=4\n[stage2]\nstage2_gpu_memory_mib=1024\narena_mib=512\n",
+            "config_version=4\n[stage2]\ngpu_workspace_mib=512\narena_mib=768\n",
+            "config_version=4\n[stage2]\nstage2_gpu_curve_workers='auto'\ncurve_concurrency='serial'\n",
+            "config_version=4\n[worker.2]\nstage2_cpu_memory_mib=4096\ncpu_memory_mib=2048\n",
+            "config_version=4\n[worker.2]\ngpu_workspace_mib=512\narena_mib=768\n",
+            "config_version=4\n[worker.2]\nstage2_gpu_curve_workers='auto'\ncurve_concurrency='serial'\n",
+            // Removed internal GPU tuning keys must be rejected in formal TOML.
+            "config_version=4\n[stage2]\ns4_batch_mib=64\n",
+            "config_version=4\n[stage2]\nfold_resident_mib=640\n",
+            "config_version=4\n[worker.2]\ns4_batch_mib=64\n",
+            "config_version=4\n[worker.2]\nfold_resident_mib=640\n",
+            // Invalid domains for new memory/concurrency keys.
+            "config_version=4\n[stage1]\nstage1_cpu_memory_mib=-1\n",
+            "config_version=4\n[stage1]\nstage1_cpu_curve_memory_mib=-0.5\n",
+            "config_version=4\n[stage2]\nstage2_cpu_curve_workers=0\n",
+            "config_version=4\n[stage2]\nstage2_cpu_curve_workers='invalid'\n",
+            "config_version=4\n[stage2]\nstage2_gpu_curve_workers=4\n"}) {
+        rejected(path, conflict);
+    }
+    // Negative stage1_gpu_memory_mib rejected by Stage1 config validation.
+    write(path, "config_version=4\n[stage1]\nstage1_gpu_memory_mib=-1\n");
+    ParsedConfig neg_gpu;
+    expect(!read_config(path.string(), neg_gpu), "Stage1 accepted negative stage1_gpu_memory_mib");
+}
+
+static std::string read_bytes(const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    expect(bool(in), "cannot read fixture bytes");
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+static void in_place_legacy_key_upgrade(const fs::path& path) {
+    // Preserve UTF-8 BOM, CRLF endings, indentation, spacing around '=', values, and comments.
+    const std::string original =
+        "\xef\xbb\xbf# top comment\r\n"
+        "config_version = 4 # version note\r\n"
+        "\r\n"
+        "[stage1]\r\n"
+        "  ntt_memory_mib  = 1536  # GPU Stage1 cap\r\n"
+        "target = \"cpu\" # keep stage1 hardware\r\n"
+        "\r\n"
+        "[stage2]\r\n"
+        "cpu_memory_mib=3072 # CPU Stage2 budget\r\n"
+        "  gpu_workspace_mib = 2048  # GPU Stage2 cap\r\n"
+        "\tcurve_concurrency = \"dual\" # two curves\r\n"
+        "\r\n"
+        "[worker.2]\r\n"
+        "  arena_mib = 1024 # worker legacy arena\r\n"
+        "  'device' = 'gpu' # worker legacy device\r\n";
+    const std::string expected =
+        "\xef\xbb\xbf# top comment\r\n"
+        "config_version = 4 # version note\r\n"
+        "\r\n"
+        "[stage1]\r\n"
+        "  stage1_gpu_memory_mib  = 1536  # GPU Stage1 cap\r\n"
+        "hardware = \"cpu\" # keep stage1 hardware\r\n"
+        "\r\n"
+        "[stage2]\r\n"
+        "stage2_cpu_memory_mib=3072 # CPU Stage2 budget\r\n"
+        "  stage2_gpu_memory_mib = 2048  # GPU Stage2 cap\r\n"
+        "\tstage2_gpu_curve_workers = \"dual\" # two curves\r\n"
+        "\r\n"
+        "[worker.2]\r\n"
+        "  stage2_gpu_memory_mib = 1024 # worker legacy arena\r\n"
+        "  stage2_hardware = 'gpu' # worker legacy device\r\n";
+    write(path, original);
+    std::vector<ecm_config::TomlLine> lines;
+    expect(ecm_config::read_toml(path.string(), lines), "in-place upgrade read failed");
+    expect(read_bytes(path) == expected, "in-place upgrade altered formatting/comments or missed a legacy key");
+    // Second read must be idempotent and keep exact bytes and parsed values.
+    std::vector<ecm_config::TomlLine> second;
+    expect(ecm_config::read_toml(path.string(), second), "re-reading upgraded TOML failed");
+    expect(read_bytes(path) == expected, "second read unexpectedly modified upgraded TOML");
+    const auto s1 = ecm_config::read_stage1(ecm_config::cli_entries(second, 1));
+    const auto s2 = ecm_config::read_stage2(ecm_config::cli_entries(second, 1));
+    const auto s2_w2 = ecm_config::read_stage2(ecm_config::cli_entries(second, 2));
+    expect(s1.ntt_memory_mib == 1536 && s1.execution_target == "cpu", "Stage1 values changed after upgrade");
+    expect(s2.cpu_memory_mib == 3072 && s2.arena == 2048 && s2.parallel == 2,
+           "Stage2 global values changed after upgrade");
+    expect(s2_w2.arena == 1024 && s2_w2.execution_device == "gpu",
+           "Stage2 worker values changed after upgrade");
+
+    // Conflicting legacy+canonical file must NOT be modified on disk.
+    const std::string conflicting =
+        "config_version = 4\n[stage2]\nstage2_cpu_memory_mib = 4096\ncpu_memory_mib = 2048 # conflict\n";
+    write(path, conflicting);
+    bool threw = false;
+    try { (void)ecm_config::read_toml(path.string(), lines); } catch (const std::exception&) { threw = true; }
+    expect(threw, "conflicting keys were not rejected");
+    expect(read_bytes(path) == conflicting, "conflicting TOML was modified on disk");
+
+    // read_config (Stage1 entry) also upgrades legacy keys in place while preserving comments.
+    const std::string s1_legacy =
+        "config_version = 4\n[stage1]\n  ntt_memory_mib = 512 # keep me\n";
+    const std::string s1_upgraded =
+        "config_version = 4\n[stage1]\n  stage1_gpu_memory_mib = 512 # keep me\n";
+    write(path, s1_legacy);
+    ParsedConfig parsed;
+    expect(read_config(path.string(), parsed), "Stage1 read_config failed on legacy key");
+    expect(read_bytes(path) == s1_upgraded, "Stage1 read_config did not upgrade legacy key in place");
 }
 
 static void projection(const fs::path& path) {
@@ -297,11 +457,15 @@ int main(int argc, char** argv) {
         const auto stage1 = ecm_config::read_stage1(ecm_config::cli_entries(lines, 1));
         const auto stage2 = ecm_config::read_stage2(ecm_config::cli_entries(lines, 1));
         expect(stage1.progress_average_seconds == 0 && stage1.edwards_doubling == 1 &&
-               stage1.cuda_slice_depth == 3 && !stage1.cuda_low_cpu,
-               "unexpected default Stage1 tuning policy");
+               stage1.cuda_slice_depth == 3 && !stage1.cuda_low_cpu &&
+               stage1.stage1_cpu_memory_mib == 512 && stage1.stage1_cpu_curve_memory_mib == 0 &&
+               stage1.ntt_memory_mib == 0,
+               "unexpected default Stage1 tuning/memory policy");
         expect(stage2.execution_device == "cpu" && stage2.device == -1 &&
                stage2.groot_balanced == "auto" && stage2.cpu_tune_repeat_min == 3 &&
-               stage2.cpu_tune_repeat_max == 10, "unexpected default Stage2 selection");
+               stage2.cpu_tune_repeat_max == 10 && stage2.cpu_memory_mib == 4096 &&
+               stage2.cpu_curve_workers == 0 && stage2.arena == 0 && stage2.parallel == 1,
+               "unexpected default Stage2 selection/memory policy");
         for (const char* name : {"ecm.readme.toml", "ecm.toml.example"}) {
             const auto path = fs::path(argv[1]).parent_path() / name;
             std::vector<ecm_config::TomlLine> reference;
@@ -328,6 +492,8 @@ int main(int argc, char** argv) {
         schema_addresses();
         stage1_hardware(temp);
         stage2_renames(temp);
+        unified_memory_and_conflicts(temp);
+        in_place_legacy_key_upgrade(temp);
         projection(temp);
         consumer_isolation(temp);
         domains_and_editor(temp);

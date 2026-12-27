@@ -100,9 +100,13 @@ def load_schema():
         previous = option.get("previous_toml_key")
         if previous is None:
             continue
-        if not re.fullmatch(r"[a-z][a-z0-9_]*", previous) or previous in keys:
-            raise ValueError(f"invalid or duplicate previous TOML key: {previous}")
-        keys.add(previous)
+        prev_list = [previous] if isinstance(previous, str) else list(previous)
+        if not prev_list:
+            raise ValueError(f"empty previous_toml_key: {option['key']}")
+        for item in prev_list:
+            if not isinstance(item, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", item) or item in keys:
+                raise ValueError(f"invalid or duplicate previous TOML key: {item}")
+            keys.add(item)
     for entry in (*schema["options"], *schema["gui_preferences"]["fields"]):
         description = entry.get("description")
         if not isinstance(description, list) or len(description) != 2 or any(
@@ -550,12 +554,16 @@ def toml_schema_header(schema):
         if "global_toml_key" in option:
             out.append("    {" + ",".join(literal(x) for x in
                        (toml_table(option), toml_key(option), global_toml_key(option))) + "},")
-    out.extend(["};", "struct TomlRenamedKey { const char *previous, *current; };",
+    out.extend(["};", "struct TomlRenamedKey { const char *previous, *current; bool reject_conflict; };",
                 "inline constexpr TomlRenamedKey toml_renamed_keys[]={"])
     for option in public_options(schema):
         if "previous_toml_key" in option:
-            out.append("    {" + ",".join(literal(x) for x in
-                       (option["previous_toml_key"], toml_key(option))) + "},")
+            previous = option["previous_toml_key"]
+            prev_list = [previous] if isinstance(previous, str) else list(previous)
+            reject = bool(option.get("conflict_with_previous", False))
+            for item in prev_list:
+                out.append("    {" + ",".join(literal(x) for x in
+                           (item, toml_key(option), reject)) + "},")
     out.extend(["};", "} // namespace ecm_config", ""])
     return "\n".join(out)
 
