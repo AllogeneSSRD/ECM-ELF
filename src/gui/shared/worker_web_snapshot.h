@@ -229,6 +229,11 @@ inline Value details(const ecmgui::WorkerView& worker, const ecmgui::TaskDisplay
     if (worker.stage2) {
         const auto& status=worker.stage2_status;
         stage2_fields(fields,status);
+        if (status.valid && status.workers>1) {
+            fields.set("curve_workers",number(status.workers));
+            if (status.threads_per_curve)
+                fields.set("threads_per_curve",number(status.threads_per_curve));
+        }
         if (status.valid && status.total) {
             fields.set("completed",Value::string(std::to_string(status.done)));
             fields.set("total",Value::string(std::to_string(status.total)));

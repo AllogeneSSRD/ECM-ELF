@@ -1691,6 +1691,7 @@
       <Item id="worker.on" name="On" />
       <Item id="worker.output" name="Output" />
       <Item id="worker.parallel" name=" parallel" />
+      <Item id="worker.parallel_layout" name="Parallel" />
       <Item id="worker.parallel_tasks" name="Parallel tasks" />
       <Item id="worker.partial_save" name="Partial save" />
       <Item id="worker.pause_details" name="Pause details" />

@@ -186,6 +186,17 @@ function validate(data){
     if(w.task!=null&&typeof w.task!=='string'||w.batches!=null&&(!Array.isArray(w.batches)||
        w.batches.some(item=>!item||typeof item!=='object')))throw Error(t('error.invalid_worker_payload'));
     w.batches=Array.isArray(w.batches)?w.batches:[];
+    // Stage2 snapshots may contain individual curves or a group with parts.
+    // Never show the group's mean as the lead curve's own progress.
+    if(w.stage==='stage2')w.batches=w.batches.flatMap(batch=>{
+      if(!Array.isArray(batch.parts)||!batch.parts.length)return [batch];
+      return batch.parts.slice(0,1024).filter(validItem).map(part=>{
+        const details={...part.details};
+        if(!present(details.current))details.current=part.curves;
+        if(!finite(details.phase_eta_s)&&finite(part.eta_s))details.phase_eta_s=part.eta_s;
+        return {label:part.label,details,phases:part.phases,fraction:part.fraction};
+      });
+    });
     w.lanes=Array.isArray(w.lanes)?w.lanes:[];
     w.history=Array.isArray(w.history)?w.history.slice(-maxSamples).map(v=>finite(v)&&v>0?v:null):[];
     w.state_mark=['active','error','pending','idle'].includes(w.state_mark)?w.state_mark:'idle';

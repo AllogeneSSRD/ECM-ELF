@@ -173,13 +173,59 @@ web_snapshot::Value WorkerSnapshots::build(const Workflow& workflow,WorkerDispla
             return item;
         };
         if(worker.stage2&&worker.running()){
-            for(const auto* curve:worker.stage2_status.visible_curves()){
-                const auto& view=display.visual(worker,*curve);
+            const auto visible=worker.stage2_status.visible_curves();
+            if(visible.size()>1 && worker.stage2_status.workers>1){
+                // Multi-curve Stage2 parallel execution uses the same aggregated batch + expandable parts template
+                // as CPU Stage1 multi-batch execution.
+                std::vector<unsigned> active_ordinals;
+                active_ordinals.reserve(visible.size());
+                double frac_sum=0;
+                Value parts;parts.type='a';
+                for(const auto* curve:visible){
+                    const auto& view=display.visual(worker,*curve);
+                    active_ordinals.push_back(static_cast<unsigned>(curve->current));
+                    frac_sum+=std::clamp(static_cast<double>(view.high_water),0.,1.);
+                    Value part;part.type='o';
+                    part.set("label",Value::string("#"+std::to_string(curve->current)));
+                    part.set("curves",Value::string(std::to_string(curve->current)));
+                    part.set("fraction",web_snapshot::number(std::clamp(view.high_water,0.f,1.f)));
+                    if(curve->batches&&curve->batch_left>=0&&std::isfinite(curve->batch_left))
+                        part.set("eta_s",web_snapshot::number(curve->batch_left));
+                    // The group fraction is a summary. Each progress bar needs its
+                    // own stage, phase boundaries and timing, including the first.
+                    Value fields;fields.type='o';
+                    web_snapshot::stage2_fields(fields,*curve);
+                    part.set("details",std::move(fields));
+                    part.set("phases",web_snapshot::phase_segments(*curve,view.timing));
+                    parts.items.push_back(std::move(part));
+                }
+                const float avg_frac=static_cast<float>(frac_sum/static_cast<double>(visible.size()));
+                std::string mode_label=worker.stage2_status.schedule_mode;
+                if(mode_label.empty()){
+                    mode_label=std::to_string(worker.stage2_status.workers)+"x";
+                    if(worker.stage2_status.threads_per_curve)
+                        mode_label+=std::to_string(worker.stage2_status.threads_per_curve)+"T";
+                }
+                const auto* lead=visible.front();
+                const auto& lead_view=display.visual(worker,*lead);
                 Value details;details.type='o';
-                web_snapshot::stage2_fields(details,*curve);
-                auto& item=add_batch("#"+std::to_string(curve->current),view.high_water);
+                web_snapshot::stage2_fields(details,*lead);
+                auto& item=add_batch(mode_label,avg_frac);
+                item.set("curves",Value::string(ui::curve_ranges(active_ordinals)));
                 item.set("details",std::move(details));
-                item.set("phases",web_snapshot::phase_segments(*curve,view.timing));
+                item.set("phases",web_snapshot::phase_segments(*lead,lead_view.timing));
+                if(worker.stage2_status.queue_eta>=0&&std::isfinite(worker.stage2_status.queue_eta))
+                    item.set("eta_s",web_snapshot::number(worker.stage2_status.queue_eta));
+                item.set("parts",std::move(parts));
+            } else {
+                for(const auto* curve:visible){
+                    const auto& view=display.visual(worker,*curve);
+                    Value details;details.type='o';
+                    web_snapshot::stage2_fields(details,*curve);
+                    auto& item=add_batch("#"+std::to_string(curve->current),view.high_water);
+                    item.set("details",std::move(details));
+                    item.set("phases",web_snapshot::phase_segments(*curve,view.timing));
+                }
             }
         }else if(!worker.stage2){
             const auto batch=ui::worker_stage1_batch(worker,language);

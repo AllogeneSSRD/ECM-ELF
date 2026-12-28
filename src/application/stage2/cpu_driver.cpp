@@ -695,9 +695,9 @@ bool profile_available(const Options& o) {
            (o.tune_runtime || fs::is_regular_file(o.tune_profile,error));
 }
 
-ecm_cpu_tune::Key tune_key(const Options& o,mpz_srcptr n,uint64_t lower,uint64_t bound) {
+ecm_cpu_tune::Key tune_key(const Options& o,mpz_srcptr n,uint64_t lower,uint64_t bound,unsigned curve_workers=1) {
     return {ecm_cpu_tune::cpu_identity(ecm_gwpoly::cpu()),arithmetic_version(o,n),*o.thread_layout,
-            o.exponent!=0,o.exponent?o.exponent:mpz_sizeinbase(n,2),lower,bound};
+            std::max(1u,curve_workers),o.exponent!=0,o.exponent?o.exponent:mpz_sizeinbase(n,2),lower,bound};
 }
 
 std::optional<TuneObservation> choose_cpu_backend(const Options& o,const SavedCurve& r,mpz_srcptr n,
@@ -1253,19 +1253,26 @@ struct CurveSchedule {
     uint64_t memory_per_curve=0;
     std::string backend;
     std::optional<ecm_cpu_tune::Candidate> slot_plan;
+    std::string reason;
+    uint64_t wave_limit=0; // Non-zero limits one wave for topology exploration.
 };
 
 CurveSchedule choose_curve_schedule(const Options& o,const s2prod::Record& record,uint64_t remaining,
                                     const std::optional<TuneObservation>& prepared,int (*cancel)(),
                                     TunePlans& tune) {
-    CurveSchedule serial{1,o.threads,o.memory,o.backend,std::nullopt};
-    if(o.threads<2 || remaining<2 || o.curve_workers==1 || o.dry || o.gw_check || o.gw_selftest ||
-       (o.explicit_tune_cli && o.tune_runtime))
+    CurveSchedule serial{1,o.threads,o.memory,o.backend,std::nullopt,"serial"};
+    if(o.threads<2) { serial.reason="threads_lt_2"; return serial; }
+    if(remaining<2) { serial.reason="single_curve_remaining"; return serial; }
+    if(o.curve_workers==1) { serial.reason="explicit_1"; return serial; }
+    if(o.dry) { serial.reason="dry_run"; return serial; }
+    if(o.gw_check) { serial.reason="gw_check"; return serial; }
+    if(o.gw_selftest) { serial.reason="gw_selftest"; return serial; }
+    if(o.explicit_tune_cli && o.tune_runtime) { serial.reason="explicit_tune_runtime"; return serial; }
+    if(o.backend=="eds" || o.backend=="ntt" || o.backend=="plain") {
+        serial.reason="backend_no_curve_pool";
         return serial;
-    if(o.backend=="eds" || o.backend=="ntt" || o.backend=="plain")
-        return serial;
-    if(ecm_gwpoly::load_error())
-        return serial;
+    }
+    if(ecm_gwpoly::load_error()) { serial.reason="no_gwnum"; return serial; }
 
     Integer n;
     mpz_set_str(n.v,record.n.c_str(),16);
@@ -1285,42 +1292,89 @@ CurveSchedule choose_curve_schedule(const Options& o,const s2prod::Record& recor
                     if(choice->plan.backend==ecm_cpu_tune::Backend::eds_gw)target_backend="eds-gw";
                 }
             } catch(const std::exception&) {
-                if(cancel())return serial;
+                if(cancel()) { serial.reason="cancelled"; return serial; }
             }
         }
     } else {
+        serial.reason="unsupported_backend";
         return serial;
     }
-    if(target_backend=="eds-gw" && !ecm_gwpoly::eds_lane_plans_available())
+    serial.backend=target_backend;
+    if(target_backend=="eds-gw" && !ecm_gwpoly::eds_lane_plans_available()) {
+        serial.reason="no_eds_lane_plans";
         return serial;
-    if(target_backend=="gwpoly" && ecm_gwpoly::stage2_abi()<4)
+    }
+    if(target_backend=="gwpoly" && ecm_gwpoly::stage2_abi()<4) {
+        serial.reason="old_gwpoly_abi";
         return serial;
+    }
 
-    const auto probe_plan=[&](uint64_t threads,uint64_t memory_mib,uint64_t bound,bool round_b2)
-        -> std::optional<ecm_cpu_tune::Candidate> {
+    const auto probe_plans=[&](uint64_t threads,uint64_t memory_mib,uint64_t bound,bool round_b2)
+        -> std::vector<ecm_cpu_tune::Candidate> {
         Options sub=o;
         sub.backend=target_backend;
         sub.threads=threads;
         sub.memory=memory_mib;
         sub.b2=bound;
         sub.round_b2=round_b2;
-        sub.tune_candidate_limit=1;
+        // Request enough candidates so eds-gw can emit its cached_challenger
+        // (eds_cache=1) and gwpoly can compare full vs segmented F-tree layouts.
+        const unsigned limit=target_backend=="eds-gw"
+            ? std::max<unsigned>(3u,o.tune_candidate_limit)
+            : std::max<unsigned>(2u,o.tune_candidate_limit);
+        sub.tune_candidate_limit=limit;
         auto gw=arithmetic_options(sub,cancel);
-        gw.tune_candidate_limit=1;
+        gw.tune_candidate_limit=limit;
         TunePlans local_probe;
         try {
             if(target_backend=="eds-gw") {
                 const auto round_cap=round_b2?sub.round_limit:0;
-                const auto& plans=local_probe.get_eds(row,n.v,lower,bound,gw,round_cap);
-                if(!plans.empty())return plans.front();
-            } else {
-                const auto& plans=local_probe.get(row,n.v,bound,gw,sub);
-                if(!plans.empty())return plans.front();
+                return local_probe.get_eds(row,n.v,lower,bound,gw,round_cap);
             }
+            return local_probe.get(row,n.v,bound,gw,sub);
         } catch(const std::exception&) {
-            if(cancel())return std::nullopt;
+            if(cancel())return {};
         }
-        return std::nullopt;
+        return {};
+    };
+
+    const auto pick_best_plan=[&](const std::vector<ecm_cpu_tune::Candidate>& plans,bool prefer_cache,
+                                  unsigned cw_for_tune) -> std::optional<ecm_cpu_tune::Candidate> {
+        if(plans.empty())return std::nullopt;
+        if(profile_available(o)) {
+            try {
+                const auto key=tune_key(o,n.v,lower,plans.front().actual_b2,cw_for_tune);
+                if(const auto idx=ecm_cpu_tune::select(o.tune_profile,key,plans,o.tune_policy,o.tune_runtime))
+                    return plans[*idx];
+            } catch(const std::exception&) {}
+        }
+        if(target_backend=="eds-gw") {
+            auto best_it=plans.end();
+            double best_score=std::numeric_limits<double>::infinity();
+            auto consider=[&](bool require_cache) {
+                for(auto it=plans.begin();it!=plans.end();++it) {
+                    if(require_cache && !it->eds_cache)continue;
+                    const double w=eds_forecast_work(*it,lower).total();
+                    if(w>0 && w<best_score) { best_score=w; best_it=it; }
+                }
+            };
+            if(prefer_cache)consider(true);
+            if(best_it==plans.end())consider(false);
+            return best_it!=plans.end()?*best_it:plans.front();
+        }
+        auto best_it=plans.end();
+        double best_score=std::numeric_limits<double>::infinity();
+        for(auto it=plans.begin();it!=plans.end();++it) {
+            const double w=gw_forecast_work(it->d,it->poly_size,it->f_tree_splits!=0,lower,it->actual_b2).total();
+            if(w>0 && w<best_score) { best_score=w; best_it=it; }
+        }
+        return best_it!=plans.end()?*best_it:plans.front();
+    };
+
+    const auto probe_plan=[&](uint64_t threads,uint64_t memory_mib,uint64_t bound,bool round_b2,
+                              bool prefer_cache,unsigned cw_for_tune=1)
+        -> std::optional<ecm_cpu_tune::Candidate> {
+        return pick_best_plan(probe_plans(threads,memory_mib,bound,round_b2),prefer_cache,cw_for_tune);
     };
 
     const uint64_t bound=prepared?prepared->plan.actual_b2:o.b2;
@@ -1330,22 +1384,36 @@ CurveSchedule choose_curve_schedule(const Options& o,const s2prod::Record& recor
         const uint64_t C=std::min<uint64_t>({o.curve_workers,o.threads,remaining});
         const uint64_t t_c=std::max<uint64_t>(1,o.threads/C);
         const uint64_t m_c=std::max<uint64_t>(1,o.memory/C);
-        auto cand=probe_plan(t_c,m_c,bound,round_b2);
-        return {C,t_c,m_c,target_backend,std::move(cand)};
+        auto cand=probe_plan(t_c,m_c,bound,round_b2,prepared?prepared->plan.eds_cache!=0:true,
+                             static_cast<unsigned>(C));
+        return {C,t_c,m_c,target_backend,std::move(cand),"explicit_workers",0};
     }
 
-    // Automatic budget-aware split: compare split-budget preflight plan against
-    // the full-budget 1xT baseline to avoid wheel/tree/cache degradation.
+    // Automatic budget-aware split: compare split-budget preflight plans against
+    // the full-budget 1xT baseline, and when runtime tuning is enabled allow
+    // multi-curve waves to measure and continuously update the fastest topology.
     std::optional<ecm_cpu_tune::Candidate> base_plan;
     if(prepared)base_plan=prepared->plan;
-    else base_plan=probe_plan(o.threads,o.memory,bound,round_b2);
-    if(!base_plan)return serial;
+    else base_plan=probe_plan(o.threads,o.memory,bound,round_b2,true,1);
+    if(!base_plan) {
+        serial.reason="no_base_plan";
+        return serial;
+    }
 
     const double base_work=target_backend=="eds-gw"
         ? eds_forecast_work(*base_plan,lower).total()
         : gw_forecast_work(base_plan->d,base_plan->poly_size,base_plan->f_tree_splits!=0,lower,base_plan->actual_b2).total();
 
+    struct AdmittedTopo {
+        uint64_t C=1, t_c=1, m_c=0;
+        ecm_cpu_tune::Candidate plan;
+        std::string static_reason;
+    };
+    std::vector<AdmittedTopo> admitted;
     const uint64_t max_c=std::min<uint64_t>(o.threads,remaining);
+    uint64_t diag_best_c=0;
+    double diag_best_ratio=std::numeric_limits<double>::infinity();
+    bool diag_lost_feature=false;
     for(uint64_t C=max_c;C>=2;--C) {
         const uint64_t t_c=o.threads/C;
         if(!t_c)continue;
@@ -1356,25 +1424,132 @@ CurveSchedule choose_curve_schedule(const Options& o,const s2prod::Record& recor
         if(!divides_threads && !single_wave_tail)continue;
         const uint64_t m_c=o.memory/C;
         if(!m_c)continue;
-        const auto cand=probe_plan(t_c,m_c,bound,round_b2);
+        const bool prefer_cache=target_backend=="eds-gw" && base_plan->eds_cache!=0;
+        const auto cand=probe_plan(t_c,m_c,bound,round_b2,prefer_cache,static_cast<unsigned>(C));
         if(!cand)continue;
         if(target_backend=="eds-gw") {
             const bool exact=cand->d==base_plan->d && cand->eds_length==base_plan->eds_length &&
                              cand->eds_cache==base_plan->eds_cache;
             const bool lost_cache=base_plan->eds_cache && !cand->eds_cache;
             const double cand_work=eds_forecast_work(*cand,lower).total();
-            if(exact || (!lost_cache && base_work>0 && cand_work>0 && cand_work<=base_work*1.12)) {
-                return {C,t_c,m_c,target_backend,*cand};
+            const double ratio=(base_work>0 && cand_work>0)?(cand_work/base_work):99.0;
+            const double limit_ratio=lost_cache?(C>=4?1.12:1.06):(C>=4?1.25:1.18);
+            if(exact || (base_work>0 && cand_work>0 && ratio<=limit_ratio)) {
+                admitted.push_back({C,t_c,m_c,*cand,exact?"auto_exact":"auto_work_ok"});
+                continue;
+            }
+            if(ratio<diag_best_ratio) {
+                diag_best_ratio=ratio; diag_best_c=C; diag_lost_feature=lost_cache;
             }
         } else {
             const bool exact=cand->d==base_plan->d && cand->poly_size==base_plan->poly_size &&
                              cand->f_tree_splits==base_plan->f_tree_splits;
             const bool lost_full_tree=(base_plan->f_tree_splits==0 && cand->f_tree_splits!=0);
             const double cand_work=gw_forecast_work(cand->d,cand->poly_size,cand->f_tree_splits!=0,lower,cand->actual_b2).total();
-            if(exact || (!lost_full_tree && base_work>0 && cand_work>0 && cand_work<=base_work*1.10)) {
-                return {C,t_c,m_c,target_backend,*cand};
+            const double ratio=(base_work>0 && cand_work>0)?(cand_work/base_work):99.0;
+            const double limit_ratio=lost_full_tree?(C>=4?1.10:1.04):(C>=4?1.20:1.12);
+            if(exact || (base_work>0 && cand_work>0 && ratio<=limit_ratio)) {
+                admitted.push_back({C,t_c,m_c,*cand,exact?"auto_exact":"auto_work_ok"});
+                continue;
+            }
+            if(ratio<diag_best_ratio) {
+                diag_best_ratio=ratio; diag_best_c=C; diag_lost_feature=lost_full_tree;
             }
         }
+    }
+    if(!admitted.empty()) {
+        // Always include the 1xT baseline as a topology contender when measuring.
+        admitted.push_back({1,o.threads,o.memory,*base_plan,"auto_serial_baseline"});
+        if(profile_available(o)) {
+            const auto target_b2=base_plan->actual_b2;
+            const auto key=tune_key(o,n.v,lower,target_b2,1);
+            std::vector<ecm_cpu_tune::TopologyQuery> queries;
+            queries.reserve(admitted.size());
+            for(const auto& topo:admitted) {
+                queries.push_back({static_cast<unsigned>(topo.C),topo.plan,static_cast<double>(topo.m_c)});
+            }
+            std::vector<ecm_cpu_tune::TopologyTiming> measured;
+            try {
+                measured=ecm_cpu_tune::query_topologies(o.tune_profile,key,queries,
+                                                        o.tune_policy.repeat_min,o.tune_runtime);
+            } catch(const std::exception&) {}
+
+            const auto find_timing=[&](uint64_t cw) -> const ecm_cpu_tune::TopologyTiming* {
+                for(const auto& item:measured)
+                    if(item.curve_workers==cw)return &item;
+                return nullptr;
+            };
+
+            const AdmittedTopo* fastest=nullptr;
+            double fastest_sec=std::numeric_limits<double>::infinity();
+            const AdmittedTopo* unvisited_topo=nullptr;
+            uint64_t fewest_any=o.tune_policy.repeat_min;
+            const AdmittedTopo* under_sampled_plan=nullptr;
+            uint64_t fewest_exact=o.tune_policy.repeat_min;
+
+            for(const auto& topo:admitted) {
+                const auto* t=find_timing(topo.C);
+                const uint64_t reps=t?t->repeats:0;
+                const uint64_t any_reps=t?t->any_repeats:0;
+                if(o.tune_runtime && remaining>=topo.C) {
+                    if(any_reps<fewest_any) {
+                        fewest_any=any_reps;
+                        unvisited_topo=&topo;
+                    }
+                    if(reps<fewest_exact) {
+                        fewest_exact=reps;
+                        under_sampled_plan=&topo;
+                    }
+                }
+                if(reps>=o.tune_policy.repeat_min && t && t->best_seconds>0 && t->best_seconds<fastest_sec) {
+                    fastest_sec=t->best_seconds;
+                    fastest=&topo;
+                }
+            }
+            if(const auto* explore_topo=unvisited_topo?unvisited_topo:under_sampled_plan) {
+                return {explore_topo->C,explore_topo->t_c,explore_topo->m_c,target_backend,
+                        explore_topo->plan,"auto_tune_explore",explore_topo->C};
+            }
+            if(fastest) {
+                if(o.tune_runtime) {
+                    const AdmittedTopo* close_trial=nullptr;
+                    uint64_t close_fewest=o.tune_policy.repeat_max;
+                    for(const auto& topo:admitted) {
+                        if(topo.C==fastest->C || remaining<topo.C)continue;
+                        const auto* t=find_timing(topo.C);
+                        if(!t || !o.tune_policy.close(fastest_sec,t->best_seconds))continue;
+                        if(t->repeats<close_fewest) {
+                            close_fewest=t->repeats;
+                            close_trial=&topo;
+                        }
+                    }
+                    const auto* fast_t=find_timing(fastest->C);
+                    if(close_trial && fast_t && fast_t->repeats<o.tune_policy.repeat_max &&
+                       fast_t->repeats<=close_fewest && remaining>=fastest->C) {
+                        return {fastest->C,fastest->t_c,fastest->m_c,target_backend,
+                                fastest->plan,"auto_tune_close",fastest->C};
+                    }
+                    if(close_trial) {
+                        return {close_trial->C,close_trial->t_c,close_trial->m_c,target_backend,
+                                close_trial->plan,"auto_tune_close",close_trial->C};
+                    }
+                }
+                return {fastest->C,fastest->t_c,fastest->m_c,target_backend,
+                        fastest->plan,"auto_measured_best",0};
+            }
+        }
+        // No measured topology winner yet (or tuning disabled): pick highest admitted C.
+        const auto& top=admitted.front();
+        return {top.C,top.t_c,top.m_c,target_backend,top.plan,top.static_reason,0};
+    }
+    if(diag_best_c) {
+        char buf[160];
+        std::snprintf(buf,sizeof(buf),"split_work_exceeded(best_C=%llu,ratio=%.2f%s)",
+                      static_cast<unsigned long long>(diag_best_c),diag_best_ratio,
+                      diag_lost_feature?(target_backend=="eds-gw"?",lost_cache":",lost_full_tree"):"");
+        serial.reason=buf;
+    } else {
+        serial.reason="no_admitted_split_plan";
     }
     return serial;
 }
@@ -1524,6 +1699,33 @@ int run_tasks(const Options &cpu,const ecm_stage2::LaunchConfig& launch) {
             return true;
         };
 
+        std::string last_schedule_note;
+        uint64_t reported_queue_workers=1, reported_queue_tc=0, reported_queue_mc=0;
+        const auto report_queue_mode=[&](uint64_t cw,uint64_t tc,uint64_t mc) {
+            if(!events)return;
+            if(cw<=1 && reported_queue_workers<=1)return;
+            if(cw==reported_queue_workers && tc==reported_queue_tc && mc==reported_queue_mc)return;
+            reported_queue_workers=cw;
+            reported_queue_tc=tc;
+            reported_queue_mc=mc;
+            queue.report("stage2_queue: workers="+std::to_string(cw)+
+                " threads_per_curve="+std::to_string(tc)+
+                " memory_mib_per_curve="+std::to_string(mc)+
+                " completed="+std::to_string(queue.restored+completed_count()),false);
+        };
+        const auto report_schedule=[&](const std::string& backend_name,uint64_t cw,uint64_t tc,uint64_t mc,
+                                       const std::string& reason) {
+            if(selected.threads<2)return;
+            if(!events && queued)return;
+            const std::string note="stage2_curve_schedule: backend="+backend_name+
+                " mode="+std::to_string(cw)+"x"+std::to_string(tc)+"T"+
+                " memory_mib_per_curve="+std::to_string(mc)+
+                " reason="+reason;
+            if(note==last_schedule_note)return;
+            last_schedule_note=note;
+            queue.report(note,false);
+        };
+
         while(state.done<queue.plan.size()) {
             if(stopped() || (queue.cancelled && queue.cancelled()))return false;
             const auto position=state.done;
@@ -1550,6 +1752,10 @@ int run_tasks(const Options &cpu,const ecm_stage2::LaunchConfig& launch) {
 
             // Drain any recovered in-flight reservation or single Auto-B2 trial serially.
             if(!state.reserved.empty() || trial_active) {
+                report_schedule(prepared?cpu_backend_name(prepared->plan.backend):selected.backend,
+                                1,selected.threads,selected.memory,
+                                trial_active?"auto_b2_trial":"reserved_recovery");
+                report_queue_mode(1,selected.threads,selected.memory);
                 uint64_t next_pos=position;
                 while(next_pos<queue.plan.size() && next_pos-state.done<state.reserved.size() &&
                       state.reserved[next_pos-state.done].completed)++next_pos;
@@ -1567,15 +1773,27 @@ int run_tasks(const Options &cpu,const ecm_stage2::LaunchConfig& launch) {
 
             const auto cancel_fn=queued?abort_queue_curve:stopped;
             const auto schedule=choose_curve_schedule(selected,record,batch_remaining,prepared,cancel_fn,tune);
+            report_schedule(schedule.backend,schedule.curve_workers,schedule.threads_per_curve,
+                            schedule.memory_per_curve,schedule.reason);
             if(schedule.curve_workers<=1) {
+                report_queue_mode(1,selected.threads,selected.memory);
                 if(!run_serial_one(position,std::move(prepared),selected.b2))return false;
                 continue;
             }
 
-            // Run batch [position, batch_end) concurrently across schedule.curve_workers slots.
+            // Run batch [position, wave_end) concurrently across schedule.curve_workers slots.
             const uint64_t workers=schedule.curve_workers;
             const uint64_t t_c=schedule.threads_per_curve;
             const uint64_t m_c=schedule.memory_per_curve;
+            const size_t wave_end=schedule.wave_limit
+                ? std::min<size_t>(batch_end, static_cast<size_t>(position + schedule.wave_limit))
+                : batch_end;
+            const bool full_load_wave=(wave_end - static_cast<size_t>(position)) >= workers;
+            const bool record_concurrent_tune=full_load_wave && selected.tune_runtime &&
+                profile_available(selected) && schedule.slot_plan.has_value();
+            Integer wave_modulus;
+            if(record_concurrent_tune) mpz_set_str(wave_modulus.v, record.n.c_str(), 16);
+            const uint64_t wave_lower=selected.b2_min?selected.b2_min:record.b1;
             std::vector<unsigned> pool_cpus;
             if(selected.thread_layout && !selected.thread_layout->logical_cpus.empty())
                 pool_cpus=ecm_config::affinity_indices(selected.thread_layout->logical_cpus);
@@ -1588,12 +1806,7 @@ int run_tasks(const Options &cpu,const ecm_stage2::LaunchConfig& launch) {
                       <<" memory_mib_per_curve="<<m_c<<'\n';
                 std::cout<<banner.str()<<std::flush;
             }
-            if(events) {
-                queue.report("stage2_queue: workers="+std::to_string(workers)+
-                    " threads_per_curve="+std::to_string(t_c)+
-                    " memory_mib_per_curve="+std::to_string(m_c)+
-                    " completed="+std::to_string(queue.restored+completed_count()),false);
-            }
+            report_queue_mode(workers,t_c,m_c);
 
             std::optional<TuneObservation> slot_prepared;
             if(schedule.slot_plan) {
@@ -1651,6 +1864,9 @@ int run_tasks(const Options &cpu,const ecm_stage2::LaunchConfig& launch) {
                 }
                 if(!slot_cpus.empty())slot_opt.thread_layout=build_slot_layout(slot_cpus);
                 ScopedThreadPolymult pm_guard(slot_opt.polymult);
+                struct ScopedEdsCacheGuard {
+                    ~ScopedEdsCacheGuard() { ecm_gwpoly::eds_clear_thread_cache(); }
+                } eds_cache_guard;
                 TunePlans local_tune;
 
                 for(;;) {
@@ -1659,11 +1875,11 @@ int run_tasks(const Options &cpu,const ecm_stage2::LaunchConfig& launch) {
                     {
                         std::unique_lock<std::mutex> lock(coord_mutex);
                         coord_cv.wait(lock,[&] {
-                            if(fatal_error || interrupted || stopped() || next_pos>=batch_end)return true;
+                            if(fatal_error || interrupted || stopped() || next_pos>=wave_end)return true;
                             if(engine.direct_comparison)return true;
                             return next_pos-state.done<max_window;
                         });
-                        if(fatal_error || interrupted || stopped() || next_pos>=batch_end)return;
+                        if(fatal_error || interrupted || stopped() || next_pos>=wave_end)return;
                         if(queue.cancelled && queue.cancelled()) {
                             interrupted=true;
                             coord_cv.notify_all();
@@ -1691,12 +1907,15 @@ int run_tasks(const Options &cpu,const ecm_stage2::LaunchConfig& launch) {
                         }
                     }
 
-                    const auto curve_tag=" curve="+std::to_string(queue.ordinal(pos));
+                    const auto curve_prefix="[curve "+std::to_string(queue.ordinal(pos))+"] ";
                     const s2prod::QueueReport slot_log=[&](const std::string& line,bool is_err) {
-                        if(events && line.find(" curve=")==std::string::npos &&
+                        if(events && line.rfind("[curve ",0)!=0 &&
                            (line.rfind("stage2_phase:",0)==0 || line.rfind("stage2_real:",0)==0 ||
-                            line.rfind("batched_progress:",0)==0 || line.rfind("stage2_memory:",0)==0)) {
-                            safe_report(line+curve_tag,is_err);
+                            line.rfind("stage2_execution_plan:",0)==0 || line.rfind("stage2_execution_memory:",0)==0 ||
+                            line.rfind("stage2_execution_estimate:",0)==0 || line.rfind("stage2_modulus:",0)==0 ||
+                            line.rfind("stage2_full_wall:",0)==0 || line.rfind("batched_progress:",0)==0 ||
+                            line.rfind("stage2_memory:",0)==0)) {
+                            safe_report(curve_prefix+line,is_err);
                         } else {
                             safe_report(line,is_err);
                         }
@@ -1724,6 +1943,20 @@ int run_tasks(const Options &cpu,const ecm_stage2::LaunchConfig& launch) {
                         coord_cv.notify_all();
                         return;
                     }
+                    // Continuously persist full-load NF observations under the coordinator lock.
+                    // Record effective per-curve throughput (elapsed / workers) alongside slot wall time.
+                    if(record_concurrent_tune && !report.stage && elapsed>0 &&
+                       (wave_end - pos >= workers || pos - position < (wave_end - position) - (wave_end - position) % workers)) {
+                        try {
+                            auto key=tune_key(selected,wave_modulus.v,wave_lower,schedule.slot_plan->actual_b2,
+                                              static_cast<unsigned>(workers));
+                            const double effective_seconds=elapsed/static_cast<double>(workers);
+                            ecm_cpu_tune::observe(selected.tune_profile,key,*schedule.slot_plan,
+                                                  effective_seconds,selected.tune_policy.repeat_max,elapsed);
+                        } catch(const std::exception& error) {
+                            safe_report("cpu-stage2-tune: cannot save concurrent observation: "+std::string(error.what()),true);
+                        }
+                    }
                     try {
                         if(engine.direct_comparison) {
                             direct_buffer.emplace(pos,CompletedDirect{std::move(row),std::move(report),std::move(json),elapsed});
@@ -1749,11 +1982,17 @@ int run_tasks(const Options &cpu,const ecm_stage2::LaunchConfig& launch) {
                                 if(events) {
                                     const auto ordinal=std::to_string(queue.ordinal(done_pos))+"/"+std::to_string(queue.task_total);
                                     const auto identity=" record="+std::to_string(done_rec.index)+" sigma="+std::to_string(done_rec.sigma);
+                                    const uint64_t done_now=queue.restored+completed_count();
+                                    const uint64_t rem=queue.task_total>done_now?queue.task_total-done_now:0;
+                                    const double eff_s=item.elapsed/static_cast<double>(workers);
+                                    const double eta_s=rem?(item.elapsed*static_cast<double>(rem)/static_cast<double>(std::min<uint64_t>(workers,rem))):0.;
                                     safe_report("stage2_result:"+identity+" B1="+std::to_string(done_rec.b1)+
                                         " curve_model=ed seconds="+std::to_string(item.elapsed)+" "+item.json,false);
                                     safe_report("curve_done: "+ordinal+identity+" completed="+
-                                        std::to_string(queue.restored+completed_count())+
-                                        " wall="+std::to_string(item.elapsed)+" active="+std::to_string(item.elapsed),false);
+                                        std::to_string(done_now)+
+                                        " eta="+std::to_string(eta_s)+
+                                        " wall="+std::to_string(item.elapsed)+" active="+std::to_string(item.elapsed)+
+                                        " queue_s_per_curve="+std::to_string(eff_s),false);
                                 }
                             }
                         } else {
@@ -1775,11 +2014,17 @@ int run_tasks(const Options &cpu,const ecm_stage2::LaunchConfig& launch) {
                             if(events) {
                                 const auto ordinal=std::to_string(queue.ordinal(pos))+"/"+std::to_string(queue.task_total);
                                 const auto identity=" record="+std::to_string(rec.index)+" sigma="+std::to_string(rec.sigma);
+                                const uint64_t done_now=queue.restored+completed_count();
+                                const uint64_t rem=queue.task_total>done_now?queue.task_total-done_now:0;
+                                const double eff_s=elapsed/static_cast<double>(workers);
+                                const double eta_s=rem?(elapsed*static_cast<double>(rem)/static_cast<double>(std::min<uint64_t>(workers,rem))):0.;
                                 safe_report("stage2_result:"+identity+" B1="+std::to_string(rec.b1)+
                                     " curve_model=ed seconds="+std::to_string(elapsed)+" "+json,false);
                                 safe_report("curve_done: "+ordinal+identity+" completed="+
-                                    std::to_string(queue.restored+completed_count())+
-                                    " wall="+std::to_string(elapsed)+" active="+std::to_string(elapsed),false);
+                                    std::to_string(done_now)+
+                                    " eta="+std::to_string(eta_s)+
+                                    " wall="+std::to_string(elapsed)+" active="+std::to_string(elapsed)+
+                                    " queue_s_per_curve="+std::to_string(eff_s),false);
                             }
                         }
                     } catch(...) {
@@ -2701,6 +2946,9 @@ int ecm_stage2::run_cpu_stage2(int argc,char **argv,const ecm_stage2::LaunchConf
         if(o.gw_selftest){ecm_gwpoly::selftest(static_cast<unsigned>(o.threads));return 0;}
         omp_set_num_threads(static_cast<int>(o.threads));
         PolymultSession session(o);
+        struct ScopedEdsCacheGuard {
+            ~ScopedEdsCacheGuard() { ecm_gwpoly::eds_clear_thread_cache(); }
+        } eds_cache_guard;
         return run_tasks(o,*launch);
     }catch(const std::exception &e){std::cerr<<"CPU Stage2: "<<e.what()<<'\n';try{s2prod::append_fatal_log(e.what());}catch(...){}return 1;}
 }

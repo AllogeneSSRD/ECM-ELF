@@ -440,9 +440,7 @@ function dispatch(action,trigger){
     case 'expandOne':case 'select':case 'inspect':case 'detail':case 'locate':case 'event':openWorker(Number(value),name);return;
     case 'toggleLanes':{
       const wid=Number(value);
-      const opening=extra==='row'&&!ui.expanded.has(wid);
-      if(opening)ui.expanded.add(wid);
-      if(opening||!ui.expandedLanes.has(wid))ui.expandedLanes.add(wid);
+      if(!ui.expandedLanes.has(wid))ui.expandedLanes.add(wid);
       else ui.expandedLanes.delete(wid);
       break;
     }
@@ -450,7 +448,7 @@ function dispatch(action,trigger){
       for(const w of filtered()){
         if(name==='expand'){
           ui.expanded.add(w.id);
-          if(laneCount(w)>1)ui.expandedLanes.add(w.id);
+          if(parallelCount(w)>1)ui.expandedLanes.add(w.id);
         }else{
           ui.expanded.delete(w.id);ui.expandedLanes.delete(w.id);
         }

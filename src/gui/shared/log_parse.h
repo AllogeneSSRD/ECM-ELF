@@ -125,18 +125,19 @@ struct CpuThreadLayout {
 };
 
 struct Stage2Event {
-    enum class Kind {None,Plan,Queue,CurvePrepare,CurveStart,GpuFree,CurveFailed,Modulus,Shape,Estimate,Memory,Phase,Batch,FullWall,Result,CurveDone,TaskDone,Complete};
+    enum class Kind {None,Plan,Queue,Schedule,CurvePrepare,CurveStart,GpuFree,CurveFailed,Modulus,Shape,Estimate,Memory,Phase,Batch,FullWall,Result,CurveDone,TaskDone,Complete};
     Kind kind=Kind::None;
     unsigned long long total=0,done=0,record=0,sigma=0,b1=0,b2=0,d=0,p=0,bits=0,batch=0,batches=0,carrier_exponent=0;
     unsigned long long fft_length=0,ntt_length=0;
     std::string fft_description,polymult_isa;
     bool carrier_known=false,has_completed=false;
-    unsigned long long curve=0,completed=0;
-    unsigned workers=1;
+    unsigned long long curve=0,completed=0,memory_mib_per_curve=0;
+    unsigned workers=1,threads_per_curve=0;
     double seconds=0,elapsed=0,left=0,eta=-1;
     double active_seconds=-1; // Negative when the worker uses the older log format.
+    double queue_s_per_curve=-1; // Effective per-curve throughput when reported by parallel queues.
     double estimated_stage1=0,estimated_stage2=0,runtime_ratio=0;
-    std::string save,phase,curve_model,backend;
+    std::string save,phase,curve_model,backend,schedule_mode,schedule_reason;
     Stage2Memory memory;
     int param=-1;
     std::vector<std::string> factors;
@@ -159,7 +160,9 @@ struct Stage2Curve {
 std::string format_stage2_estimate(const Stage2Curve&);
 struct Stage2Status : Stage2Curve {
     unsigned long long done=0,measured_curves=0;
-    unsigned long long planned_b2=0,planned_d=0;
+    unsigned long long planned_b2=0,planned_d=0,memory_mib_per_curve=0;
+    unsigned threads_per_curve=0;
+    std::string schedule_mode,schedule_reason;
     double seconds_sum=0,last_curve_seconds=0,queue_eta=-1;
     bool queue_events=false;
     std::map<unsigned long long,Stage2Curve> curves;

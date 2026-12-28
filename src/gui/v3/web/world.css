@@ -403,16 +403,19 @@
 /* A single worker clock stays outside all per-lane progress tracks. */
 .expanded .first-line{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:var(--sp);align-items:start}
 .expanded .first-line .elapsed{padding-left:var(--sp);border-left:1px solid var(--rule);flex-wrap:nowrap}
-.worker-row .row-meter:has(.lane-toggle){display:flex}
-.lane-toggle,.worker-row button.lane-toggle{display:inline-flex;align-items:center;justify-content:flex-start;
- gap:5px;min-width:0;max-width:100%;padding:2px 7px 2px 4px;min-height:24px;border:1px solid var(--rule);
- color:var(--on);background:var(--pale);font:500 var(--font)/1.2 var(--reading)}
-.lane-toggle span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.lane-toggle svg{flex:none;width:14px;height:14px}
-.lane-toggle[aria-expanded=true],.lane-toggle:hover{border-color:var(--on);background:var(--raised)}
+.expanded{padding-left:27px}
+.parallel-detail{position:relative;min-width:0;padding-left:24px}
+.expanded>.lane-toggle,.parallel-detail>.lane-toggle{
+ position:absolute;left:1px;top:5px;display:inline-grid;place-items:center;
+ width:24px;height:max(22px,1.65em);min-width:0;min-height:0;padding:0;
+ border:0;background:transparent;color:var(--on);font-size:var(--font)}
+.parallel-detail>.lane-toggle{top:0;left:0}
+.lane-toggle svg{width:16px;height:16px}
+.lane-toggle:is(:hover,:focus-visible){background:var(--raised);color:var(--ink)}
 .channels{container:lanes / inline-size;width:100%;min-width:0;font:400 var(--font)/1.55 var(--reading);font-variant-numeric:tabular-nums}
 /* Keep iteration counts, rates and meters aligned across both lane formats. */
 .channel-grid{--id:calc(var(--key,4.3em) - .6em)}
+.parallel-layout b,.active-slots b,.parallel-count b{white-space:nowrap}
 .channel-row{display:grid;align-items:center;min-height:1.76em;column-gap:.6em;overflow-wrap:anywhere;
  grid-template-columns:var(--id) 14.7em 17.5em 7.3em minmax(0,1fr) 4.3em 8.4em;
  grid-template-areas:"idx task count rate bar pct eta" ". note note note note note note"}
@@ -461,16 +464,15 @@
 .expanded .batch .scope{min-width:min(12em,100%)}
 /* Variable-length phase names and per-curve notes must not displace the meter. */
 @container work (min-width:721px){
- .s2 .expanded .batch{
+ .s2 .expanded .batch,.expanded .batch.cpu-batch{
   display:grid;grid-template-columns:minmax(12em,1.2fr) minmax(90px,1fr) 6.2ch 12em;
   align-items:center;row-gap:0;column-gap:10px
  }
- .s2 .expanded .batch>b:first-child{top:0}
- .s2 .expanded .batch .scope{grid-column:1;min-width:0}
- .s2 .expanded .batch .meter{grid-column:2;grid-row:1;min-width:0;width:100%}
- .s2 .expanded .batch strong{grid-column:3;grid-row:1}
- .s2 .expanded .batch .batch-eta{grid-column:4;grid-row:1;min-width:0}
- .s2 .expanded .batch .scope{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:1em}
+ :is(.s2 .expanded .batch,.expanded .batch.cpu-batch)>b:first-child{top:0}
+ :is(.s2 .expanded .batch,.expanded .batch.cpu-batch) .scope{grid-column:1;min-width:0;display:flex;flex-wrap:wrap;align-items:baseline;column-gap:1em}
+ :is(.s2 .expanded .batch,.expanded .batch.cpu-batch) .meter{grid-column:2;grid-row:1;min-width:0;width:100%}
+ :is(.s2 .expanded .batch,.expanded .batch.cpu-batch) strong{grid-column:3;grid-row:1}
+ :is(.s2 .expanded .batch,.expanded .batch.cpu-batch) .batch-eta{grid-column:4;grid-row:1;min-width:0}
 }
 .data-grid .actions{padding-inline:1px;gap:2px}
 .worker-row .row-id,.row-header>:first-child{padding-inline:2px;gap:2px;justify-content:center}
@@ -480,17 +482,11 @@
 .expanded .pair.transform b{overflow-wrap:anywhere;min-width:0}
 .detail-body :is(.detail-params,.detail-batch) .pair.transform{grid-column:span 2}
 .detail-body .detail-batch .pair.algorithm{grid-column:span 2}
-.cpu-batch strong{min-width:6.2ch;text-align:right}
-.cpu-batch .part-eta{min-width:13ch}
-.cpu-batch strong,.cpu-batch .part-eta{font-variant-numeric:tabular-nums}
 .expanded .batch .meter{flex:1;max-width:none;min-width:min(96px,100%);height:6px}
 .expanded .batch .batch-eta{flex:none;min-width:12em;text-align:right;white-space:nowrap}
 .expanded .batch strong{width:6.2ch;text-align:right}
 .expanded .batch small{display:block;margin:0;color:var(--muted)}
 .expanded details>summary{cursor:pointer;color:var(--muted);font-size:var(--font);padding-left:var(--key);line-height:1.7}
-.expanded .sub-batches{margin:0;border:0;background:none}
-.expanded .sub-batches summary{padding-block:0}
-.expanded .cpu-batch{padding-left:var(--key);font-family:var(--reading);font-size:var(--font)}
 .expanded details>summary:hover{color:var(--on)}
 .expanded .lane{font:400 var(--font)/1.6 var(--reading);padding-left:var(--key)}
 .side-detail .detail-journal .log-scroll{overflow:visible;overscroll-behavior:auto;scrollbar-gutter:auto}

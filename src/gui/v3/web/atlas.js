@@ -268,7 +268,7 @@ function workerRow(w){
   const name=empty?(w.last_completed?t('worker.last')+w.last_completed:''):
     d.iterations?.[0]?.number||taskName(w);
   const previous=!live&&!empty&&finite(w.fraction)&&['stopped','paused','error'].includes(code);
-  const reading=parallel?(live?laneToggle(w,true):''):code==='unknown'||code==='restarting'?'':code==='starting'?`<span>${t('status.waiting')}</span>${progress(null)}<b>${dash}</b>`:
+  const reading=parallel||code==='unknown'||code==='restarting'?'':code==='starting'?`<span>${t('status.waiting')}</span>${progress(null)}<b>${dash}</b>`:
     live?`<span>${workProgress(w)}</span>${progress(w.fraction)}<b>${pc(w.fraction)}</b>`:
     previous?`<small class="previous">${t('worker.last')}${pc(w.fraction)}${classic?'':progress(w.fraction)}</small>`:'';
   const cpu=d.cpu_work;
@@ -282,7 +282,7 @@ function workerRow(w){
       <button class="engine" data-action="expandOne:${w.id}" aria-expanded="${open}" title="${esc(device+'　'+backend)}">
         <strong>${esc(device)}</strong>${open?'':'<small>'+esc(backend)+'</small>'}</button>
       ${status(w,true)}
-      <${classic?'span':'button'} class="task-label" ${classic?'':'data-action="inspect:'+w.id+'" aria-label="'+esc(desc)+'"'} title="${esc(empty?name:w.task||name)}">${empty?'':tag(w)}${parallel&&live?'':'<b>'+esc(name||dash)+'</b>'}</${classic?'span':'button'}>
+      <${classic?'span':'button'} class="task-label" ${classic?'':'data-action="inspect:'+w.id+'" aria-label="'+esc(desc)+'"'} title="${esc(empty?name:w.task||name)}">${empty?'':tag(w)}<b>${parallel&&live?integer(laneCount(w))+t('worker.parallel'):esc(name||dash)}</b></${classic?'span':'button'}>
       <div class="row-meter" title="${live?esc((w.progress||'')+equivalent):''}">${reading}</div>
       <span class="iterations">${live?integer(iter?w.rate:w.iterations):''}</span>
       <span class="speed" title="${live?esc(rate(w)+' '+w.rate_unit):''}">${live?`<span class="wide-rate">${iter?dash:show(w.speed??w.rate)}</span>
@@ -303,11 +303,27 @@ function workerB2(b1,b2){
   }
   return '='+ratio+'*B1='+(valid(b2)?integer(b2):'--');
 }
+// A P-1 extension includes both endpoints. Only promote it to the task
+// line if all channels, including those still waiting for a sample, agree.
+function iterationSummary(d){
+  const lanes=d.iterations;
+  if(!(lanes?.length>1))return null;
+  const first=lanes[0],type=first.type||d.type;
+  const sameType=lanes.every(p=>(p.type||d.type)===type);
+  const sharedBound=present(first.target_b1)&&lanes.every(p=>p.valid!==false&&
+    String(p.target_b1)===String(first.target_b1)&&String(p.old_b1??'')===String(first.old_b1??''));
+  return {type:sameType?type:null,bound:sharedBound?first:null};
+}
 function setupFields(d,compact=false){
-  const items=[],it=d.iteration||d.iterations?.[0];
+  const items=[],group=iterationSummary(d);
+  const it=group?group.bound:d.iteration||d.iterations?.[0],type=group?group.type:d.type;
   const field=(label,value,cls='')=>{if(present(value))items.push(pair(label,value,cls))};
+  if(group){
+    field('',integer(d.iterations.length)+t('worker.parallel'),'parallel-count');
+    if(type)field('',esc(type));
+  }
   if(compact){
-    if(d.has_factors&&!d.type?.startsWith('PRP-CF'))field('',t('worker.known_factors'));
+    if(d.has_factors&&!group&&!type?.startsWith('PRP-CF'))field('',t('worker.known_factors'));
     const sources={saved:t('worker.save'),part:t('worker.partial_save'),saved_n:t('worker.n_save')};
     if(Object.hasOwn(sources,d.source))field(t('source'),sources[d.source]);
     if(!iterationTask(d)&&present(d.requested))field(d.source?t('worker.records'):t('worker.request'),integer(d.requested)+t('worker.curves'));
@@ -317,12 +333,12 @@ function setupFields(d,compact=false){
     if(['mont','montgomery'].includes(d.curve)&&present(d.param))field('param',show(d.param));
     if(present(d.sigma))field('σ',show(d.sigma),'sigma');
   }
-  if(!d.type?.startsWith('PRP')){
-    const target=it?.target_b1??d.B1;
+  if(!type?.startsWith('PRP')){
+    const target=it?.target_b1??(group?null:d.B1);
     if(present(target))field('B1',(it?.old_b1?integer(it.old_b1)+' → ':'')+integer(target));
     if(present(d.B2)&&(!compact||String(d.B2)!=='0'))field('B2',workerB2(target,d.B2),'bound-b2');
   }
-  if(compact&&d.type?.startsWith('PRP'))field(t('pn.target'),d.type.includes('CF')?t('worker.cofactor'):t('worker.full_number'));
+  if((compact||group)&&type?.startsWith('PRP'))field(t('pn.target'),type.includes('CF')?t('worker.cofactor'):t('worker.full_number'));
   if(compact)field('S2 →',handoffLabel(d),'handoff');
   return items.length?`<div class="parameters primary-fields">${items.join('')}</div>`:'';
 }
@@ -410,6 +426,8 @@ function runtimeFields(d,second,compact=false){
   }
   if(second)for(const key of ['D','P'])if(present(d[key]))add(key,integer(d[key]));
   if(compact&&present(d.threads))add(t('worker.threads'),integer(d.threads));
+  if(d.parallel_layout)add(t('worker.parallel_layout'),esc(d.parallel_layout),'parallel-layout');
+  if(d.active_slots)add(t('worker.active_label'),esc(d.active_slots),'active-slots');
   const mib=v=>/^\d+$/.test(String(v))&&finite(Number(v))?fmt(Number(v)/1048576,1):null;
   const memory=(label,used,budget,hint)=>{
     const n=mib(used),limit=mib(budget);
@@ -479,18 +497,13 @@ function phaseBreakdown(phases,d,identity){
   return `<details class="phase-list" data-key="phases-${esc(identity)}"><summary>${icon('next')}${label}
     <span class="phase-strip">${strip}</span><small>${hint}</small></summary>${rows}</details>`;
 }
-function cpuParts(b,identity){
-  if(!Array.isArray(b.parts)||b.parts.length<2)return '';
-  const parts=b.parts.slice(0,1024).filter(v=>v&&typeof v.label==='string');
-  if(!parts.length)return '';
-  const rows=parts.map(part=>`<div class="cpu-batch"><span>${part.curves?t('worker.curves_label')+esc(part.curves):esc(part.label)}</span>${progress(part.fraction)}
-    ${part.curves?`<strong>${pc(part.fraction)}</strong><span class="part-eta">ETA ${duration(part.eta_s)}</span>`:''}</div>`).join('');
-  return `<details class="phase-list sub-batches" data-key="cpu-${esc(identity)}"><summary>${icon('next')}
-    ${t('worker.cpu_batches')}　/　${parts.length}</summary><div>${rows}</div></details>`;
-}
 function batches(w,detailed=false){
-  if(iterationTask(w.details)||laneCount(w)>1)return iterationRows(w);
-  const lines=w.batches.map((b,i)=>{
+  const toggle=laneToggle(w,false);
+  const body=iterationTask(w.details)||laneCount(w)>1?iterationRows(w):batchDetails(w,detailed);
+  return toggle?`<div class="parallel-detail">${toggle}${body}</div>`:body;
+}
+function batchDetails(w,detailed){
+  const lines=visibleBatches(w).map((b,i)=>{
     const d=b.details||{};
     const phases=Array.isArray(b.phases)?b.phases.slice(0,32).filter(s=>typeof s?.key==='string'&&finite(s.weight)&&s.weight>=0&&s.weight<=1):[];
     const phase=[phaseName(d),d.batch&&d.batches?d.batch+' / '+d.batches:''].filter(Boolean).join('　');
@@ -501,16 +514,16 @@ function batches(w,detailed=false){
     const eta=left||(finite(b.eta_s)?t('worker.batch_eta')+duration(b.eta_s):'');
     const label=!detailed&&/^#\d/.test(b.label)?t('worker.curve_label')+b.label.slice(1):b.label;
     const scope=b.curves||batchRange(b);
-    return `<div class="batch${phases.length?' staged':''}"><b>${scope?t('worker.curves_label')+esc(scope):show(label)}</b><span title="${esc(d.phase)}">${esc(phase)}</span>
+    return `<div class="batch${phases.length?' staged':''}${b.cpuPart?' cpu-batch':''}"><b>${scope?t('worker.curves_label')+esc(scope):show(label)}</b><span title="${esc(d.phase)}">${esc(phase)}</span>
       ${progress(b.fraction,phases)}${!scope&&String(label).includes('%')?'':`<strong>${pc(b.fraction)}</strong>`}
       ${eta?`<span class="batch-eta">${eta}</span>`:''}
       ${present(d.sigma)&&!detailed&&(w.batches.length>1||d.sigma!==w.details.sigma)?`<small>σ　${esc(d.sigma)}</small>`:''}</div>
-      ${cpuParts(b,id)}${detailed?phaseBreakdown(phases,d,id)+(present(d.sigma)||present(d.B1)||present(d.fft_length)||present(d.ntt_length)?parameters(d,stage(w)===2):''):''}`;
+      ${detailed?phaseBreakdown(phases,d,id)+(present(d.sigma)||present(d.B1)||present(d.fft_length)||present(d.ntt_length)?parameters(d,stage(w)===2):''):''}`;
   });
   return lines.join('')+w.lanes.map(v=>`<div class="lane">${esc(v)}</div>`).join('');
 }
-function subProgress(title,scope,fraction,eta='',note='',phases=[]){
-  return `<div class="batch"><b>${title}</b><span class="scope">${scope}${note?'<small>'+note+'</small>':''}</span>
+function subProgress(title,scope,fraction,eta='',note='',phases=[],cls=''){
+  return `<div class="batch${cls}"><b>${title}</b><span class="scope">${scope}${note?'<small>'+note+'</small>':''}</span>
     ${progress(fraction,phases)}<strong>${pc(fraction)}</strong>${eta?'<span class="batch-eta">'+eta+'</span>':''}</div>`;
 }
 // An iteration lane owns its own meter and ETA. Never combine fractions
@@ -519,21 +532,36 @@ function laneCount(w){
   const d=w.details;
   return d.iterations?.length||(d.iteration?1:w.lanes.length);
 }
-function laneToggle(w,overview){
-  const count=laneCount(w),open=ui.expandedLanes.has(w.id)&&(!overview||ui.expanded.has(w.id));
-  const hint=open?t('worker.lanes_hide'):t('worker.lanes_show');
-  return `<button type="button" data-action="toggleLanes:${w.id}:${overview?'row':'detail'}" class="lane-toggle"
-    aria-expanded="${open}" title="${hint}" aria-label="${workerNo(w)} · ${hint}">${icon(open?'down':'next')}<span>${integer(count)}${t('worker.parallel')}</span></button>`;
+// CPU Stage1 emits a summary with parts. Keep the summary in cpu_work,
+// and use the actual first batch when the disclosure is closed.
+function activeBatches(w){
+  return w.batches.filter(b=>b.active!==false).flatMap(b=>{
+    if(stage(w)===2||!Array.isArray(b.parts)||!b.parts.length)return [b];
+    return b.parts.slice(0,1024).filter(p=>p&&typeof p.label==='string').map(p=>({...p,cpuPart:true}));
+  });
 }
-function iterationRows(w,overview=false){
+function parallelCount(w){
+  return laneCount(w)||activeBatches(w).length;
+}
+function visibleRows(w,rows){
+  return ui.expandedLanes.has(w.id)?rows:rows.slice(0,1);
+}
+const visibleBatches=w=>visibleRows(w,activeBatches(w));
+function laneToggle(w,overview){
+  const count=parallelCount(w);
+  if(count<2)return '';
+  const open=ui.expandedLanes.has(w.id);
+  const hint=(open?t('worker.collapse'):t('worker.expand'))+' · '+integer(count)+t('worker.parallel');
+  return `<button type="button" data-action="toggleLanes:${w.id}:${overview?'row':'detail'}" class="lane-toggle"
+    aria-expanded="${open}" title="${esc(hint)}" aria-label="${workerNo(w)} · ${esc(hint)}">${icon(open?'up':'down')}</button>`;
+}
+function iterationRows(w){
   const d=w.details,items=d.iterations?.length?d.iterations:d.iteration?[d.iteration]:[];
-  const parallel=laneCount(w)>1,open=ui.expandedLanes.has(w.id);
-  const toggle=parallel&&!overview?laneToggle(w,false):'';
-  const visible=list=>parallel&&!open?list.slice(0,1):list;
-  if(!items.length)return toggle+visible(w.lanes.length?w.lanes:w.batches.map(b=>b.label))
+  const parallel=laneCount(w)>1,group=iterationSummary(d);
+  if(!items.length)return visibleRows(w,w.lanes.length?w.lanes:w.batches.map(b=>b.label))
     .map(v=>`<div class="lane">${esc(v)}</div>`).join('');
   const phases={prepare:t('worker.prepare'),fold:t('worker.fold'),verify:t('worker.verify'),complete:t('worker.complete')};
-  const rows=visible(items).map((p,i)=>{
+  const rows=visibleRows(w,items).map((p,i)=>{
     const label=parallel?t('worker.lane')+show(p.lane??i+1):p.proof_phase?t('worker.proof'):t('worker.iteration');
     const parts=[];
     if(p.valid===false)parts.push(t('worker.awaiting_sample'));
@@ -551,34 +579,63 @@ function iterationRows(w,overview=false){
         return subProgress(label,scope,p.level_done/p.level_total,'',t('worker.level_progress'));
       return scope?`<div class="batch"><b>${label}</b><span>${scope}</span></div>`:'';
     }
-    const bound=p.target_b1?'B1 '+(p.old_b1?integer(p.old_b1)+' → ':'')+integer(p.target_b1):'';
+    const bound=!group?.bound&&p.target_b1?'B1 '+(p.old_b1?integer(p.old_b1)+' → ':'')+integer(p.target_b1):'';
     const sampled=p.valid!==false;
     const fraction=sampled&&finite(p.fraction)&&p.fraction>=0&&p.fraction<=1?p.fraction:null;
     const eta=sampled?[[p.prepare_eta_s,t('worker.prepare_label')],[p.fold_eta_s,t('worker.fold_label')],[p.eta_s,'ETA ']]
       .find(([seconds])=>finite(seconds)&&seconds>=0):null;
     const speed=sampled&&finite(p.iter_s)&&p.iter_s>=0?integer(Math.round(p.iter_s))+' iter/s':dash;
     return `<div class="channel-row" data-key="channel-${esc(p.lane??i+1)}">
-      <b class="channel-id">${label}</b><span class="channel-task">${show(p.type||d.type)} ${show(p.number)}</span>
+      <b class="channel-id">${label}</b><span class="channel-task">${group?.type?'':show(p.type||d.type)+' '}${show(p.number)}</span>
       <span class="channel-bound">${bound}</span><span class="channel-count">${sampled&&count?count:dash}</span>
       <span class="channel-rate">${speed}</span>${progress(fraction)}<strong>${pc(fraction)}</strong>
       <span class="channel-eta">${eta?eta[1]+duration(eta[0]):dash}</span>
       ${parts.length?`<small class="channel-note">${parts.join('　')}</small>`:''}</div>`;
   }).join('');
   if(!parallel)return rows;
-  const bounds=items.some(p=>p.target_b1);
-  return toggle+`<div class="channels"><div class="channel-grid${bounds?' with-bounds':''}">${rows}</div></div>`;
+  const bounds=!group?.bound&&items.some(p=>p.target_b1);
+  return `<div class="channels"><div class="channel-grid${bounds?' with-bounds':''}">${rows}</div></div>`;
 }
 const transformKeys=['backend','fft_length','fft_description','polymult_isa','ntt_length'];
+const memoryKeys=['memory_scope','used_bytes','budget_bytes'];
+const executionGroups=[transformKeys,memoryKeys,['curve','param'],['bits']];
+const curveGroups=[...executionGroups,['B1'],['B2'],['D'],['P'],['sigma']];
 function commonExecution(w){
-  const d=w.details;
-  if(stage(w)!==2||w.batches.length<2)return d;
+  const d=w.details,second=stage(w)===2;
+  if(iterationTask(d)||!activeReading(w))return d;
+  const rows=activeBatches(w),count=rows.length;
+  const slots=second&&Number.isSafeInteger(d.curve_workers)&&d.curve_workers>1?d.curve_workers:0;
+  if(!slots&&count<(second?1:2))return d;
   const copy={...d};
-  // A layout belongs to its engine. Move the whole group to each curve if any part differs.
-  if(w.batches.some(b=>transformKeys.some(k=>b.details?.[k]!==d[k])))
-    for(const k of transformKeys)delete copy[k];
-  for(const k of ['curve','param','sigma','B1','B2','bits','D','P','memory_scope','used_bytes','budget_bytes']){
-    if(k==='sigma'||w.batches.some(b=>b.details?.[k]!==d[k]))delete copy[k];
+  const threads=d.threads_per_curve;
+  if(slots||count>1){
+    copy.parallel_layout=slots&&Number.isSafeInteger(threads)&&threads>0?
+      slots+'×'+threads+'T':String(slots||count);
   }
+  if(slots&&count>0&&count<slots)copy.active_slots=count+' / '+slots;
+  if(!second||!count)return copy;
+  if(count>1)for(const k of ['current','record','phase','phase_key','phase_eta_s','curve_elapsed_s','batch','batches'])delete copy[k];
+  // Missing fields are not conflicts. Only promote a part-only value when
+  // every active curve confirms it. Never infer a curve's sigma from another.
+  for(const keys of curveGroups){
+    let conflict=false;
+    for(const key of keys){
+      const values=rows.map(b=>b.details?.[key]).filter(present);
+      if(count===1){
+        if(values.length)copy[key]=values[0];
+        continue;
+      }
+      const value=present(d[key])?d[key]:values[0];
+      if(values.some(v=>String(v)!==String(value))||
+         (key==='sigma'&&values.length<count)){
+        conflict=true;break;
+      }
+      if(values.length===count)copy[key]=value;
+    }
+    if(conflict)for(const key of keys)delete copy[key];
+  }
+  // B2 uses a B1-relative label. A different B1 needs its own ratio.
+  if(!present(copy.B1)&&rows.some(b=>present(b.details?.B1)))delete copy.B2;
   return copy;
 }
 function batchRange(b){
@@ -586,37 +643,40 @@ function batchRange(b){
   return b.first+(String(b.count)==='1'?'':'–'+String(BigInt(b.first)+BigInt(b.count)-1n));
 }
 function batchRows(w,d){
-  if(iterationTask(d)||laneCount(w)>1)return iterationRows(w,true);
+  if(iterationTask(d)||laneCount(w)>1)return iterationRows(w);
   const second=stage(w)===2;
-  const rows=w.batches.filter(b=>b.active!==false).map((b,i)=>{
+  const rows=visibleBatches(w).map((b,i)=>{
     const v=b.details||{};
     if(second){
       const phase=phaseName(v);
       const step=v.batch&&v.batches?integer(v.batch)+' / '+integer(v.batches):'';
       const scope=[v.current?'#'+integer(v.current):esc(b.label),phase?esc(phase):'',step].filter(Boolean).join('　');
       const notes=[];
-      if(present(v.sigma)&&v.sigma!==d.sigma)notes.push('σ '+show(v.sigma));
-      for(const k of ['D','P'])if(present(v[k])&&v[k]!==d[k])notes.push(k+' '+integer(v[k]));
-      const different=transformKeys.some(k=>present(v[k])&&v[k]!==d[k]);
-      const transform=different?runtimeFields(Object.fromEntries(transformKeys.map(k=>[k,v[k]])),true,true):'';
+      if(present(v.sigma)&&!present(d.sigma))notes.push('σ '+show(v.sigma));
+      for(const k of ['D','P'])if(present(v[k])&&!present(d[k]))notes.push(k+' '+integer(v[k]));
+      const extras={};
+      for(const keys of executionGroups){
+        if(keys.some(k=>present(v[k])&&!present(d[k])))
+          for(const k of keys)extras[k]=v[k]??d[k];
+      }
+      if(present(v.B1)&&!present(d.B1))notes.push('B1 '+integer(v.B1));
+      if(present(v.B2)&&!present(d.B2)&&String(v.B2)!=='0')
+        notes.push('B2'+workerB2(v.B1??d.B1,v.B2));
+      const fields=setupFields(extras,true)+runtimeFields(extras,true,true);
       const phases=Array.isArray(b.phases)?b.phases.filter(x=>finite(x?.weight)&&x.weight>=0&&x.weight<=1).slice(0,32):[];
       const eta=finite(v.phase_eta_s)&&v.phase_eta_s>=0?t('worker.phase_eta')+duration(v.phase_eta_s):'';
-      return (transform?`<div class="runtime-fields"><span class="line-key">#${integer(v.current??i+1)}</span>${transform}</div>`:'')+
+      return (fields?`<div class="runtime-fields"><span class="line-key">#${integer(v.current??i+1)}</span>${fields}</div>`:'')+
         subProgress(t('worker.curve'),scope,b.fraction,eta,notes.join('　'),phases);
     }
-    const cpu=Array.isArray(b.parts)&&b.parts.length>1;
     const range=esc(batchRange(b)||b.curves);
-    const identity=[w.id,w.stage,w.details.number,i].join('-');
-    const eta=finite(b.eta_s)&&b.eta_s>=0?(cpu?t('worker.active_eta'):t('worker.batch_eta'))+duration(b.eta_s):'';
+    const eta=finite(b.eta_s)&&b.eta_s>=0?t('worker.batch_eta')+duration(b.eta_s):'';
     const scope=range?t('worker.curves_label')+range:esc(b.label);
-    const summary=!range&&String(b.label).includes('%')?
+    return !range&&String(b.label).includes('%')?
       `<div class="batch"><b>${t('batch')}</b><span>${scope}</span>${progress(b.fraction)}</div>`:
-      subProgress(cpu?t('worker.active_label'):t('batch'),scope,b.fraction,eta);
-    return summary+cpuParts(b,identity);
+      subProgress(t('batch'),scope,b.fraction,eta,'',[],b.cpuPart?' cpu-batch':'');
   });
-  if(w.lanes.length)rows.push(...w.lanes.map(v=>`<div class="lane">${esc(v)}</div>`));
-  if(rows.length<=2)return rows.join('');
-  return rows.slice(0,2).join('')+`<details data-key="more-${w.id}-${esc(d.number)}"><summary>${t('worker.show')}${rows.length-2}${t('worker.more_active')}</summary>${rows.slice(2).join('')}</details>`;
+  if(w.lanes.length)rows.push(...visibleRows(w,w.lanes).map(v=>`<div class="lane">${esc(v)}</div>`));
+  return rows.join('');
 }
 function expanded(w){
   const d=commonExecution(w),state=w.state_code,live=activeReading(w),empty=state==='empty';
@@ -645,20 +705,19 @@ function expanded(w){
       if(summary||runtime)info+=`<details data-key="last-${w.id}"><summary>${t('worker.previous_execution')}</summary>${line(t('notice.task'),summary)}${line(t('worker.run'),runtime)}</details>`;
     }else info+=line(t('worker.config'),pair(t('worker.role'),'S'+stage(w))+(handoffLabel(d)?pair('S2 →',handoffLabel(d)):''));
   }else{
-    const count=laneCount(w);
-    if(count<2||!live){
-      const task=count>1?pair(t('worker.parallel_tasks'),integer(count)):summary;
-      info+=line(t('notice.task'),task||(!live&&!d.number?pair('',t('worker.no_task')):''));
-    }
+    const parallel=live&&parallelCount(w)>1;
+    const task=summary||(parallel?pair('',show(d.number||workerType(w))):
+      !live&&!d.number?pair('',t('worker.no_task')):'');
+    info+=line(t('notice.task'),task);
     const resume=finite(d.resume_pct)&&history?pair(t('worker.resumed_at'),fmt(d.resume_pct)+'%'):'';
     const note=state==='paused'&&w.scheduled_pause?pair('',t('worker.scheduled_pause')):'';
     const lanes=live?batchRows(w,d):'';
-    const run=runtime+recorded+resume+note||(!last&&live&&!lanes||state==='starting'?pair('',t('worker.awaiting_sample')):'');
+    const run=runtime+recorded+resume+note||(parallel||!last&&live&&!lanes||state==='starting'?pair('',t('worker.awaiting_sample')):'');
     if(run)info+=line(history?t('worker.record'):t('worker.run'),run,'runtime-fields');
     else if(!info&&totalTime)info+=line(t('status'),esc(stateName(w)));
     if(lanes)info+=`<div class="run-lanes">${lanes}</div>`;
   }
-  return `<div class="expanded">${info||line(t('status'),esc(stateName(w)))}${button('detail:'+w.id,t('worker.full_details'),'open','','link')}</div>`;
+  return `<div class="expanded">${info||line(t('status'),esc(stateName(w)))}${live?laneToggle(w,true):''}${button('detail:'+w.id,t('worker.full_details'),'open','','link')}</div>`;
 }
 const showFocus=()=>ui.view==='overview'&&workers().length<=4&&selected()&&!workerFiltered();
 function focusBoard(w){

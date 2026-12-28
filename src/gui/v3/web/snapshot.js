@@ -111,7 +111,7 @@ function createReview(count=16){
         const lead=entry.percent*(1-entry.percent);
         batch.parts=[entry.percent-lead,entry.percent+lead].map((fraction,index)=>{
           const eta_s=Math.round((1-fraction)*rate*4),first=entry.done+1+index*2;
-          return {label:'curve '+first+'–'+(first+1)+'   '+pc(fraction)+'   ETA '+eta_s+' s',fraction,eta_s};
+          return {label:'#'+first+'–'+(first+1),curves:first+'–'+(first+1),fraction,eta_s};
         });
         batch.fraction=(batch.parts[0].fraction+batch.parts[1].fraction)/2;
         batch.label='#'+(entry.done+1)+'–'+(entry.done+4);

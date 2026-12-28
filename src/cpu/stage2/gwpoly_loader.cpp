@@ -39,6 +39,7 @@ struct Plugin {
     ecm_gw_eds_run_progress_fn eds_run_progress{};
     ecm_gw_eds_search_lanes_fn eds_search_lanes{};
     ecm_gw_eds_run_lanes_fn eds_run_lanes{};
+    ecm_gw_eds_clear_thread_cache_fn eds_clear_cache{};
     std::string error;
 #ifdef _WIN32
     Plugin() {
@@ -59,6 +60,7 @@ struct Plugin {
         eds_run_progress=reinterpret_cast<ecm_gw_eds_run_progress_fn>(GetProcAddress(module,"ecm_gw_eds_run_progress_v3"));
         eds_search_lanes=reinterpret_cast<ecm_gw_eds_search_lanes_fn>(GetProcAddress(module,"ecm_gw_eds_search_lanes_v3"));
         eds_run_lanes=reinterpret_cast<ecm_gw_eds_run_lanes_fn>(GetProcAddress(module,"ecm_gw_eds_run_lanes_v4"));
+        eds_clear_cache=reinterpret_cast<ecm_gw_eds_clear_thread_cache_fn>(GetProcAddress(module,"ecm_gw_eds_clear_thread_cache_v1"));
         exchange=reinterpret_cast<ecm_pm::Exchange>(GetProcAddress(module,"ecm_gw_polymult_exchange_v1"));
         measure=reinterpret_cast<ecm_gw_stage2_measure_fn>(GetProcAddress(module,"ecm_gw_stage2_measure_v1"));
         auto get = reinterpret_cast<ecm_gw_stage2_get_api_fn>(GetProcAddress(module, "ecm_gw_stage2_get_api"));
@@ -98,6 +100,7 @@ struct Plugin {
         if (bench && bench->abi == 1 && bench->size >= sizeof(*bench) && bench->build && bench->cpu) fft = bench;
     }
     ~Plugin() {
+        if (eds_clear_cache) eds_clear_cache();
         g_gwpoly_set_cpu_isa_mask.store(nullptr, std::memory_order_release);
         if (module) FreeLibrary(module);
     }
@@ -207,6 +210,9 @@ ecm_eds_result eds_stage2(mpz_ptr factor, mpz_srcptr n, mpz_srcptr x, mpz_srcptr
     if (rc==ECM_EDS_FACTOR) mpz_import(factor,words,-1,4,0,0,output.data());
     if (rc>ECM_EDS_STOPPED) throw std::runtime_error("Invalid GWNUM EDS result");
     return static_cast<ecm_eds_result>(rc);
+}
+void eds_clear_thread_cache() noexcept {
+    if (plugin().eds_clear_cache) plugin().eds_clear_cache();
 }
 ecm_pm::Exchange polymult_exchange(){return plugin().exchange;}
 unsigned stage2_abi() { return plugin().api_v6 ? 6 : plugin().api_v5 ? 5 : plugin().api_v4 ? 4 : plugin().api_v3 ? 3 : plugin().api_v2 ? 2 : plugin().api ? 1 : 0; }

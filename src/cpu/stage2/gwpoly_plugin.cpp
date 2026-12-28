@@ -216,6 +216,10 @@ extern "C" __declspec(dllexport) int ecm_gw_eds_run_lanes_v4(
     return run_eds(request?&request->base.base:nullptr,factor,stats,error,capacity,request,length,progress,context,lanes,actual);
 }
 
+extern "C" __declspec(dllexport) void ecm_gw_eds_clear_thread_cache_v1() noexcept {
+    ecm_gwpoly::eds_clear_thread_cache();
+}
+
 static int search_eds(
     const ecm_gw_stage2_request_v6* request,ecm_gw_eds_tune_plan* output,
     uint32_t count,char* error,uint32_t capacity,int32_t lanes,uint64_t length,bool explore_lanes) noexcept {

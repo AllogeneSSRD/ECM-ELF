@@ -4,7 +4,7 @@ namespace gw_eds_core {
 using mpres_t = gwnum[1];
 using eds_ref = gwnum*;
 using spv_size_t = size_t;
-constexpr size_t helper_scratch_size = 4;
+constexpr size_t helper_scratch_size = 6;
 
 struct eds_modulus {
     mpz_srcptr orig_modulus;
@@ -25,6 +25,7 @@ struct eds_modulus {
     gwarray helper_scratch = nullptr;
     Integer value;
     std::vector<uint32_t> binary;
+    std::vector<std::vector<uint32_t>> helper_binary;
     size_t parallel_chains = 0, parallel_vectors = 0, chain_replays = 0;
     double chain_seconds = 0, vector_seconds = 0;
     uint64_t poly_calls = 0;
@@ -162,7 +163,8 @@ static bool gw_middle(mpmod_t m, gwarray out, gwarray source, gwarray* prepared,
         ++c.stats.checked_values;
     }
     if (gw_test_for_error(&c.gw) || gw_get_maxerr(&c.gw)>0.40)
-        throw std::runtime_error("GWNUM EDS polynomial arithmetic failed roundoff checking");
+        throw std::runtime_error("GWNUM EDS polynomial arithmetic failed roundoff checking; flags=" +
+            std::to_string(gw_test_for_error(&c.gw)) + " maxerr=" + std::to_string(gw_get_maxerr(&c.gw)));
     return reuse;
 }
 static long cputime() {
@@ -241,33 +243,50 @@ static int run_ranges(eds_t* parent, size_t count, size_t min_chunk, bool chains
     if (chunks<2) return function(parent,0,count,0);
     struct Result {
         int code=EDS_OK;
-        unsigned long long muls=0, inversions=0;
+        unsigned long long muls=0, inversions=0, singles=0, mul_singles=0;
         std::exception_ptr error;
     };
-    std::vector<Result> results(chunks);
+    std::array<Result,64> stack_results{};
+    std::vector<Result> heap_results;
+    Result* results_ptr=stack_results.data();
+    if (chunks>stack_results.size()) {
+        heap_results.resize(chunks);
+        results_ptr=heap_results.data();
+    }
     struct Work {
         eds_t& parent;
         const Function& function;
         size_t count;
-        std::vector<Result>& results;
+        Result* results;
+        size_t chunks;
         bool chains;
         std::atomic<size_t> next{0};
         void execute(gwhandle& gw) noexcept {
             for (;;) {
                 const auto i=next.fetch_add(1,std::memory_order_relaxed);
-                if (i>=results.size()) return;
+                if (i>=chunks) return;
                 auto& result=results[i];
                 try {
                     PointerTables workspace;
                     ActiveTables active(&workspace);
                     eds_modulus modulus{parent.N,parent.mod->residue_bytes};
                     modulus.arithmetic=&gw;
-                    // The parent's zero is fully FFTed before any helpers run.
-                    modulus.zero=parent.mod->zero;
-                    modulus.speculative=chains;
-                    if (chains) modulus.binary.resize(parent.mod->binary.size());
+                    const bool borrowed_bin=chains && i<parent.mod->helper_binary.size();
+                    if (borrowed_bin) modulus.binary.swap(parent.mod->helper_binary[i]);
+                    else if (chains) modulus.binary.resize(parent.mod->binary.size());
+                    struct BinaryRestore {
+                        bool active;
+                        std::vector<uint32_t>& dst;
+                        std::vector<uint32_t>* src;
+                        ~BinaryRestore() { if (active && src) dst.swap(*src); }
+                    } bin_guard{borrowed_bin, modulus.binary,
+                                borrowed_bin ? &parent.mod->helper_binary[i] : nullptr};
                     auto local=parent.mod->helper_scratch+i*helper_scratch_size;
-                    if (chains) modulus.scratch=local[3];
+                    // Each helper owns a private FFTed zero slot so GENERAL_MMGW_MOD
+                    // operations can never race on shared zero header state.
+                    modulus.zero=local[5];
+                    modulus.speculative=chains;
+                    if (chains) modulus.scratch=local[4];
                     eds_t worker{};
                     worker.mod=&modulus;
                     worker.N=parent.N;
@@ -275,17 +294,19 @@ static int run_ranges(eds_t* parent, size_t count, size_t min_chunk, bool chains
                     worker.stop=parent.stop;
                     worker.IF=parent.IF;
                     worker.nIF=parent.nIF;
-                    worker.t0[0]=local[0]; worker.t1[0]=local[1]; worker.t2[0]=local[2];
-                    result.code=function(&worker,count*i/results.size(),
-                                         count*(i+1)/results.size(),i);
+                    worker.t0[0]=local[0]; worker.t1[0]=local[1]; worker.t2[0]=local[2]; worker.t3[0]=local[3];
+                    result.code=function(&worker,count*i/chunks,
+                                         count*(i+1)/chunks,i);
                     result.muls=worker.nmul;
                     result.inversions=worker.ninv;
+                    result.singles=worker.nsingle;
+                    result.mul_singles=worker.nmul_single;
                 } catch (...) {
                     result.error=std::current_exception();
                 }
             }
         }
-    } work{*parent,function,count,results,chains};
+    } work{*parent,function,count,results_ptr,chunks,chains};
     const auto started=Clock::now();
     polymult_set_num_threads(&pm,static_cast<unsigned>(chunks));
     pm.helper_callback=[](int,gwhandle* gw,void* data) {
@@ -303,10 +324,13 @@ static int run_ranges(eds_t* parent, size_t count, size_t min_chunk, bool chains
         parent->mod->vector_seconds+=seconds(started);
     }
     int code=EDS_OK;
-    for (const auto& item:results) {
+    for (size_t idx=0; idx<chunks; ++idx) {
+        const auto& item=results_ptr[idx];
         if (item.error) std::rethrow_exception(item.error);
         parent->nmul+=item.muls;
         parent->ninv+=item.inversions;
+        parent->nsingle+=item.singles;
+        parent->nmul_single+=item.mul_singles;
         if (item.code==EDS_STOP || code==EDS_OK) code=item.code;
     }
     if (code==EDS_STOP) parent->status=EDS_STOP;
@@ -351,6 +375,136 @@ bool eds_lane_plans_available() { return true; }
 bool eds_progress_available() { return true; }
 
 namespace {
+struct EdsContextKey {
+    std::vector<uint32_t> modulus_words;
+    uint64_t exponent = 0;
+    unsigned threads = 0;
+    int isa_flags = 0;
+    size_t cap = 0;
+    size_t phi_cap = 0;
+    std::vector<ecm_gw_fft_layout> fft_layouts;
+    bool same_base(const EdsContextKey& other) const {
+        if (exponent != other.exponent || threads != other.threads || isa_flags != other.isa_flags ||
+            modulus_words != other.modulus_words || fft_layouts.size() != other.fft_layouts.size())
+            return false;
+        for (size_t i = 0; i < fft_layouts.size(); ++i)
+            if (!gw_same_fft_layout(fft_layouts[i], other.fft_layouts[i])) return false;
+        return true;
+    }
+};
+
+struct EdsPlanKey {
+    uint64_t lower = 0;
+    uint64_t upper = 0;
+    uint64_t d_opt = 0;
+    uint64_t eds_length = 0;
+    int eds_lanes = eds_lanes_auto;
+    uint64_t memory_mib = 0;
+    bool check = false;
+    uint32_t pm_rules_count = 0;
+    const ecm_pm::Sample* pm_rules_rows = nullptr;
+    bool operator==(const EdsPlanKey& o) const {
+        return lower == o.lower && upper == o.upper && d_opt == o.d_opt &&
+               eds_length == o.eds_length && eds_lanes == o.eds_lanes &&
+               memory_mib == o.memory_mib && check == o.check &&
+               pm_rules_count == o.pm_rules_count && pm_rules_rows == o.pm_rules_rows;
+    }
+};
+
+struct CachedEdsContext {
+    EdsContextKey key;
+    EdsPlanKey plan_key;
+    bool has_plan = false;
+    gw_eds_core::eds_plan_t cached_plan{};
+    double cached_fixed = 0;
+    double cached_residue_bytes = 0;
+    double cached_spectrum_bytes = 0;
+    size_t entry_cap = 0;
+    size_t entry_phi_cap = 0;
+    bool shrunk_to_exact = false;
+    std::unique_ptr<Options> owned_o;
+    std::unique_ptr<Stats> owned_stats;
+    std::unique_ptr<Integer> owned_n;
+    std::unique_ptr<Integer> owned_factor;
+    Stats base_stats{};
+    std::unique_ptr<Context> ctx;
+};
+
+static thread_local std::unique_ptr<CachedEdsContext> g_eds_ctx_cache;
+
+static EdsPlanKey make_eds_plan_key(uint64_t lower, uint64_t upper, const Options& o) {
+    return {lower, upper, o.d, o.eds_length, o.eds_lanes, o.memory_mib, o.check,
+            pm_rules.count, pm_rules.rows};
+}
+
+static EdsContextKey make_eds_context_key(mpz_srcptr n, const Options& o, size_t cap, size_t phi_cap) {
+    EdsContextKey key;
+    const size_t words = (mpz_sizeinbase(n, 2) + 31) / 32;
+    key.modulus_words.resize(words);
+    size_t count = 0;
+    mpz_export(key.modulus_words.data(), &count, -1, sizeof(uint32_t), 0, 0, n);
+    key.modulus_words.resize(count);
+    key.exponent = o.exponent;
+    key.threads = o.threads;
+    ecm_gwnum_isa::ensure_cpu_detected();
+    key.isa_flags = ecm_gwnum_isa::effective_cpu_flags(CPU_FLAGS);
+#ifdef ECM_GWPOLY_TEST_NO_AVX512
+    key.isa_flags &= ~(CPU_AVX512F | CPU_AVX512PF | CPU_AVX512DQ | CPU_AVX512VL);
+#endif
+    key.cap = cap;
+    key.phi_cap = phi_cap;
+    key.fft_layouts = o.fft_layouts;
+    return key;
+}
+
+static void tune_eds_polymult(pmhandle& pm);
+
+static std::unique_ptr<CachedEdsContext> create_cached_eds_context(
+    mpz_srcptr n, const Options& o, const EdsContextKey& key,
+    size_t entry_cap, size_t entry_phi_cap, bool shrunk) {
+    auto entry = std::make_unique<CachedEdsContext>();
+    entry->key = key;
+    entry->entry_cap = entry_cap;
+    entry->entry_phi_cap = entry_phi_cap;
+    entry->shrunk_to_exact = shrunk;
+    entry->owned_o = std::make_unique<Options>(o);
+    entry->owned_stats = std::make_unique<Stats>();
+    entry->owned_n = std::make_unique<Integer>();
+    mpz_set(entry->owned_n->v, n);
+    entry->owned_factor = std::make_unique<Integer>();
+    entry->ctx = std::make_unique<Context>(
+        entry->owned_n->v, entry->owned_factor->v, *entry->owned_o, *entry->owned_stats,
+        key.cap, false, key.phi_cap);
+    tune_eds_polymult(entry->ctx->pm);
+    entry->base_stats = *entry->owned_stats;
+    return entry;
+}
+
+static void reset_reused_eds_context(CachedEdsContext& entry, const Options& o) {
+    *entry.owned_o = o;
+    *entry.owned_stats = entry.base_stats;
+    auto& ctx = *entry.ctx;
+    gw_clear_error(&ctx.gw);
+    gw_clear_maxerr(&ctx.gw);
+    gw_clear_fft_count(&ctx.gw);
+    ctx.pack_seconds = 0;
+    ctx.unpack_seconds = 0;
+    ctx.giant_timing = {};
+    if (ctx.pm.thread_ids != nullptr && ctx.pm.max_num_threads > 1) {
+        polymult_set_num_threads(&ctx.pm, ctx.pm.max_num_threads);
+        ctx.pm.helper_callback = [](int, gwhandle* gw, void*) {
+            if (!gw) return;
+            gw_clear_error(gw);
+            gw_clear_maxerr(gw);
+            gw_clear_fft_count(gw);
+        };
+        ctx.pm.helper_callback_data = nullptr;
+        polymult_launch_helpers(&ctx.pm);
+        ctx.pm.helper_callback = nullptr;
+        ctx.pm.helper_callback_data = nullptr;
+    }
+}
+
 void validate_eds(mpz_srcptr n,uint64_t lower,uint64_t upper,const Options& o) {
     if(lower<2 || lower>=upper || upper>=(uint64_t{1}<<61) || o.d>INT32_MAX || o.d==1 ||
        o.eds_length>(1u<<19) || !o.memory_mib || !o.threads || o.threads>1024 ||
@@ -360,13 +514,22 @@ void validate_eds(mpz_srcptr n,uint64_t lower,uint64_t upper,const Options& o) {
 }
 
 // GWNUM 31.6 derives its FFT cutoffs from a vector size in doubles
-// and cache capacities in bytes. Keep small transforms on the stock
-// path. For large AVX-512 convolutions compare like units instead.
+// and cache capacities in bytes. Divide by sizeof(double) for AVX-512;
+// for multi-threaded plans lower the floor to 8192 so 16K..48K convolutions
+// also enter cache-fitting two-pass / mt_ffts, while keeping single-threaded
+// plans on the lower-overhead one-pass path below 49152.
 static void tune_eds_polymult(pmhandle& pm) {
     if (!(pm.cpu_flags & CPU_AVX512F)) return;
-    constexpr uint32_t floor = 49152;
-    pm.two_pass_start=std::min(pm.two_pass_start,std::max<uint32_t>(floor,pm.two_pass_start/sizeof(double)));
-    pm.mt_ffts_start=std::min(pm.mt_ffts_start,std::max<uint64_t>(floor+1,pm.mt_ffts_start/sizeof(double)));
+    if (pm.max_num_threads > 1) {
+        constexpr uint32_t floor = 8192;
+        pm.two_pass_start=std::min(pm.two_pass_start,std::max<uint32_t>(floor,pm.two_pass_start/sizeof(double)));
+        pm.max_pass2_size=std::min(pm.max_pass2_size,std::max<uint32_t>(2048,pm.max_pass2_size/sizeof(double)));
+        pm.mt_ffts_start=std::min(pm.mt_ffts_start,std::max<uint64_t>(floor+1,pm.mt_ffts_start/sizeof(double)));
+    } else {
+        constexpr uint32_t floor = 49152;
+        pm.two_pass_start=std::min(pm.two_pass_start,std::max<uint32_t>(floor,pm.two_pass_start/sizeof(double)));
+        pm.mt_ffts_start=std::min(pm.mt_ffts_start,std::max<uint64_t>(floor+1,pm.mt_ffts_start/sizeof(double)));
+    }
 }
 
 uint64_t max_polymult_scratch(pmhandle& pm,size_t cap) {
@@ -384,11 +547,13 @@ struct EdsWorkspace {
     gw_eds_core::eds_plan_t plan{};
     Stats gwstats{};
     Integer lo,hi;
-    std::unique_ptr<Context> context;
+    std::unique_ptr<Context> owned_context;
+    std::unique_ptr<CachedEdsContext> cached_entry;
+    Context* context = nullptr;
     double budget, fixed=0;
 
     EdsWorkspace(mpz_srcptr n,mpz_ptr factor,uint64_t lower,uint64_t upper,const Options& o,
-                 std::vector<std::pair<double,int64_t>>* wheels=nullptr)
+                 std::vector<std::pair<double,int64_t>>* wheels=nullptr,bool allow_cache=false)
         : mod{n,static_cast<double>(o.exponent?o.exponent:mpz_sizeinbase(n,2))*(o.exponent?0.45:0.70)+256},
           budget(static_cast<double>(o.memory_mib)*1048576.0) {
         using namespace gw_eds_core;
@@ -398,6 +563,29 @@ struct EdsWorkspace {
         mod.preferred_lanes=o.eds_lanes;
         mod.ranked_wheels=wheels;
         mod.planned_threads=o.threads;
+
+        // Fast path: reuse both the verified EDS plan and live GWNUM/polymult context
+        // across consecutive curves with identical geometry and budget.
+        if (allow_cache && !wheels && g_eds_ctx_cache && g_eds_ctx_cache->ctx && g_eds_ctx_cache->has_plan) {
+            const auto base_key = make_eds_context_key(n, o, 0, 0);
+            const auto pkey = make_eds_plan_key(lower, upper, o);
+            if (g_eds_ctx_cache->key.same_base(base_key) && g_eds_ctx_cache->plan_key == pkey) {
+                cached_entry = std::move(g_eds_ctx_cache);
+                reset_reused_eds_context(*cached_entry, o);
+                context = cached_entry->ctx.get();
+                gwstats = *cached_entry->owned_stats;
+                plan = cached_entry->cached_plan;
+                fixed = cached_entry->cached_fixed;
+                mod.context = context;
+                mod.arithmetic = &context->gw;
+                mod.binary.resize(context->binary.size());
+                mod.residue_bytes = cached_entry->cached_residue_bytes;
+                mod.spectrum_bytes = cached_entry->cached_spectrum_bytes;
+                mod.plan = &plan;
+                return;
+            }
+        }
+
         // The first pass bounds the coefficient FFT safety margin. Replan using
         // the library's actual coefficient and scratch sizes before allocating.
         const auto d=static_cast<long>(o.d);
@@ -413,26 +601,83 @@ struct EdsWorkspace {
         // Bound the shorter operand separately from the transform size.
         const auto phi_cap=pinned?static_cast<unsigned long>(plan.phi):static_cast<unsigned long>(std::min<double>(cap,
             std::max<double>(plan.phi,budget/mod.residue_bytes/7.0)));
-        context=std::make_unique<Context>(n,factor,o,gwstats,cap,false,phi_cap);
-        if (!fit_layout(*context,d,cap,phi_cap,mod.preferred_length))
-            throw std::runtime_error("GWNUM EDS has no plan within the memory budget");
+
+        bool reused_shrunk = false;
+        if (allow_cache) {
+            const auto req_key = make_eds_context_key(n, o, cap, phi_cap);
+            if (g_eds_ctx_cache && g_eds_ctx_cache->ctx && g_eds_ctx_cache->key.same_base(req_key)) {
+                const bool exact_match = (g_eds_ctx_cache->key.cap == cap && g_eds_ctx_cache->key.phi_cap == phi_cap);
+                const bool shrunk_match = (g_eds_ctx_cache->shrunk_to_exact &&
+                                           g_eds_ctx_cache->entry_cap == cap &&
+                                           g_eds_ctx_cache->entry_phi_cap == phi_cap);
+                if (exact_match || shrunk_match) {
+                    auto candidate = std::move(g_eds_ctx_cache);
+                    reset_reused_eds_context(*candidate, o);
+                    if (fit_layout(*candidate->ctx, d, candidate->key.cap,
+                                   static_cast<unsigned long>(candidate->key.phi_cap), mod.preferred_length) &&
+                        std::max(plan.l, plan.lb) <= candidate->key.cap &&
+                        plan.phi <= candidate->key.phi_cap) {
+                        cached_entry = std::move(candidate);
+                        context = cached_entry->ctx.get();
+                        gwstats = *cached_entry->owned_stats;
+                        reused_shrunk = shrunk_match;
+                    }
+                }
+            }
+            if (!context) {
+                cached_entry = create_cached_eds_context(n, o, req_key, cap, phi_cap, false);
+                context = cached_entry->ctx.get();
+                gwstats = *cached_entry->owned_stats;
+                if (!fit_layout(*context, d, cap, phi_cap, mod.preferred_length))
+                    throw std::runtime_error("GWNUM EDS has no plan within the memory budget");
+            }
+        } else {
+            owned_context=std::make_unique<Context>(n,factor,o,gwstats,cap,false,phi_cap);
+            tune_eds_polymult(owned_context->pm);
+            context=owned_context.get();
+            if (!fit_layout(*context,d,cap,phi_cap,mod.preferred_length))
+                throw std::runtime_error("GWNUM EDS has no plan within the memory budget");
+        }
 
         // The first layout reserves capacity for other wheels that can win
         // the memory-based replan. The selected wheel needs only its own
         // coefficient count and polynomial FFT length.
         const auto exact_cap=std::max(plan.l,plan.lb);
         const auto exact_phi=static_cast<unsigned long>(plan.phi);
-        if (exact_cap<cap || exact_phi<phi_cap) {
+        if (!reused_shrunk && (exact_cap<cap || exact_phi<phi_cap)) {
             Stats exact_stats{};
             Context preflight(n,factor,o,exact_stats,exact_cap,true,exact_phi);
             if (exact_stats.fft_length<gwstats.fft_length) {
                 const auto original_stats=gwstats;
-                auto exact=std::make_unique<Context>(n,factor,o,gwstats,exact_cap,false,exact_phi);
-                if (fit_layout(*exact,static_cast<long>(plan.D),exact_cap,exact_phi,plan.l))
-                    context=std::move(exact);
-                else
-                    gwstats=original_stats;
+                if (allow_cache) {
+                    const auto exact_key = make_eds_context_key(n, o, exact_cap, exact_phi);
+                    auto exact_entry = create_cached_eds_context(n, o, exact_key, cap, phi_cap, true);
+                    if (fit_layout(*exact_entry->ctx, static_cast<long>(plan.D), exact_cap, exact_phi, plan.l)) {
+                        cached_entry = std::move(exact_entry);
+                        context = cached_entry->ctx.get();
+                        gwstats = *cached_entry->owned_stats;
+                    } else {
+                        gwstats = original_stats;
+                    }
+                } else {
+                    auto exact=std::make_unique<Context>(n,factor,o,gwstats,exact_cap,false,exact_phi);
+                    tune_eds_polymult(exact->pm);
+                    if (fit_layout(*exact,static_cast<long>(plan.D),exact_cap,exact_phi,plan.l)) {
+                        owned_context=std::move(exact);
+                        context=owned_context.get();
+                    } else {
+                        gwstats=original_stats;
+                    }
+                }
             }
+        }
+        if (cached_entry) {
+            cached_entry->plan_key = make_eds_plan_key(lower, upper, o);
+            cached_entry->cached_plan = plan;
+            cached_entry->cached_fixed = fixed;
+            cached_entry->cached_residue_bytes = mod.residue_bytes;
+            cached_entry->cached_spectrum_bytes = mod.spectrum_bytes;
+            cached_entry->has_plan = true;
         }
         mod.plan=&plan;
     }
@@ -447,7 +692,6 @@ struct EdsWorkspace {
         const int flags=ctx.pm.cpu_flags;
         const unsigned lanes=(flags&CPU_AVX512F)?8:(flags&CPU_AVX)?4:(flags&CPU_SSE2)?2:1;
         layout.spectrum_bytes=static_cast<double>(ctx.pm.num_lines)*lanes*2*sizeof(double);
-        tune_eds_polymult(ctx.pm);
         const auto scratch=max_polymult_scratch(ctx.pm,cap);
         // In 31.6 the FFT term in the scratch estimate counts doubles.
         const auto threads=ctx.o.threads;
@@ -618,45 +862,67 @@ ecm_eds_result eds_stage2(mpz_ptr factor, mpz_srcptr n, mpz_srcptr u, mpz_srcptr
     const auto start=Clock::now();
     Integer x,y,a;
     if(!convert_point(factor,n,u,a24,x,y,a))return ECM_EDS_FACTOR;
-    EdsWorkspace execution(n,factor,lower,upper,o);
+    EdsWorkspace execution(n,factor,lower,upper,o,nullptr,true);
     if(actual)*actual={static_cast<int32_t>(execution.plan.lanes),execution.plan.cache};
     auto& ctx=*execution.context;
     auto& mod=execution.mod;
     auto& gwstats=execution.gwstats;
-    auto values=Array(ctx.gw,5);
-    // Helper launches are synchronous. The same disjoint slots can serve
-    // each vector pass without allocating and freeing coefficient pages.
-    const auto helper_count=ctx.pm.max_num_threads;
-    Array helper_scratch(ctx.gw,helper_count>1?helper_scratch_size*helper_count:0);
-    mod.helper_scratch=helper_scratch.v;
-    mod.scratch=values[3];
-    mod.zero=values[4];
-    u64togw(&ctx.gw,0,mod.zero);
-    gwfft(&ctx.gw,mod.zero,mod.zero);
-    ctx.put(x.v,values[0]); ctx.put(y.v,values[1]); ctx.put(a.v,values[2]);
-    curve point{{values[0]},{values[1]},{values[2]}};
-    gwstats.init_seconds=seconds(start);
-    const auto main=Clock::now();
-    PointerTables workspace;
-    ActiveTables active(&workspace);
-    // Make the selected GW layout visible to the synchronous progress callback.
-    stats.gw=gwstats;
-    const auto result=gw_eds_core::eds_stage2(factor,&point,&mod,execution.lo.v,execution.hi.v,
-        static_cast<long>(o.d),execution.budget,o.threads,o.stop,&stats.eds,execution.fixed,o.progress,o.progress_context);
-    if (result==EDS_STOP || (o.stop && o.stop())) return ECM_EDS_STOPPED;
-    ctx.check("EDS-BGS");
-    gwstats.main_seconds=seconds(main);
-    outputf(OUTPUT_VERBOSE,
-            "EDS GWNUM helpers: %zu chain groups in %.6fs, %zu vector passes in %.6fs, %zu serial replays\n",
-            mod.parallel_chains,mod.chain_seconds,mod.parallel_vectors,mod.vector_seconds,mod.chain_replays);
-    gwstats.d=stats.eds.d;
-    gwstats.poly_size=stats.eds.phi;
-    gwstats.polymults=mod.poly_calls;
-    gwstats.estimated_memory_mib=stats.eds.planned_bytes/1048576.0;
-    stats.gw=gwstats;
-    stats.fft_count=gw_get_fft_count(&ctx.gw);
+    int result=ECM_ERROR;
+    {
+        auto values=Array(ctx.gw,5);
+        // Helper launches are synchronous. The same disjoint slots can serve
+        // each vector pass without allocating and freeing coefficient pages.
+        const auto helper_count=ctx.pm.max_num_threads;
+        Array helper_scratch(ctx.gw,helper_count>1?helper_scratch_size*helper_count:0);
+        mod.helper_scratch=helper_scratch.v;
+        if (helper_count>1) {
+            mod.helper_binary.resize(helper_count);
+            for (auto& hb : mod.helper_binary) hb.resize(mod.binary.size());
+        }
+        mod.scratch=values[3];
+        mod.zero=values[4];
+        u64togw(&ctx.gw,0,mod.zero);
+        gwfft(&ctx.gw,mod.zero,mod.zero);
+        if (helper_count>1) {
+            for (unsigned h=0; h<helper_count; ++h)
+                gwcopy(&ctx.gw, mod.zero, helper_scratch[h*helper_scratch_size+5]);
+        }
+        ctx.put(x.v,values[0]); ctx.put(y.v,values[1]); ctx.put(a.v,values[2]);
+        curve point{{values[0]},{values[1]},{values[2]}};
+        gwstats.init_seconds=seconds(start);
+        const auto main=Clock::now();
+        PointerTables workspace;
+        ActiveTables active(&workspace);
+        // Make the selected GW layout visible to the synchronous progress callback.
+        stats.gw=gwstats;
+        result=gw_eds_core::eds_stage2(factor,&point,&mod,execution.lo.v,execution.hi.v,
+            static_cast<long>(o.d),execution.budget,o.threads,o.stop,&stats.eds,execution.fixed,o.progress,o.progress_context);
+        if (result==EDS_STOP || (o.stop && o.stop())) return ECM_EDS_STOPPED;
+        ctx.check("EDS-BGS");
+        gwstats.main_seconds=seconds(main);
+        outputf(OUTPUT_VERBOSE,
+                "EDS GWNUM helpers: %zu chain groups in %.6fs, %zu vector passes in %.6fs, %zu serial replays\n",
+                mod.parallel_chains,mod.chain_seconds,mod.parallel_vectors,mod.vector_seconds,mod.chain_replays);
+        gwstats.max_roundoff=std::max(gwstats.max_roundoff,ctx.stats.max_roundoff);
+        gwstats.checked_values=ctx.stats.checked_values;
+        gwstats.d=stats.eds.d;
+        gwstats.poly_size=stats.eds.phi;
+        gwstats.polymults=mod.poly_calls;
+        gwstats.estimated_memory_mib=stats.eds.planned_bytes/1048576.0;
+        stats.gw=gwstats;
+        stats.fft_count=gw_get_fft_count(&ctx.gw);
+    }
+    // All gwalloc_array buffers above are now released; return healthy context to thread-local cache.
+    if (execution.cached_entry && result != ECM_ERROR &&
+        gw_test_for_error(&ctx.gw) == 0 && gw_get_maxerr(&ctx.gw) <= 0.40) {
+        g_eds_ctx_cache = std::move(execution.cached_entry);
+    }
     if (result>0) return ECM_EDS_FACTOR;
     return result==ECM_NO_FACTOR_FOUND?ECM_EDS_COMPLETE:ECM_EDS_ERROR;
+}
+
+void eds_clear_thread_cache() noexcept {
+    g_eds_ctx_cache.reset();
 }
 } // namespace ecm_gwpoly
 

@@ -324,7 +324,7 @@ extra_args='--scenario v2-stage2-paired'
     await click(p,'inspect:1');
     await p.locator('#inspector').getByText('AVX-512',{exact:true}).waitFor();
     assert.deepEqual(await p.locator('#inspector .cpu-work .pair b').allInnerTexts(),['27','32','8 / 2','9.2 s','1800']);
-    await p.locator('#inspector .sub-batches summary').click();
+    await p.locator('#inspector .lane-toggle[aria-expanded=false]').click();
     assert.equal(await p.locator('#inspector .cpu-batch:visible').count(),2);
     await p.locator('#rail [data-action="device:cpu"]').waitFor();
     assert.equal(await p.evaluate(secret=>JSON.stringify(localStorage).includes(secret),token),false);
@@ -344,18 +344,24 @@ extra_args='--scenario v2-stage2-paired'
     await click(p,'control:start:2');
     const pair=await until(async()=>{
       const w=await read(1);
-      return w?.batches?.length===2&&w.batches[0].details?.phase_eta_s===12&&w;
+      const parts=w?.batches?.[0]?.parts;
+      return parts?.length===2&&parts[0].details?.phase_eta_s===12&&w;
     },'paired worker slots');
     assert.equal(pair.stage,'stage2');
+    assert.equal(pair.details.curve_workers,2);
     assert.equal((await fetch(url+'api/workers').then(r=>r.json())).external_revision,1);
-    assert.deepEqual(pair.batches.map(b=>b.details.sigma),['17','18']);
-    assert.deepEqual(pair.batches.map(b=>b.details.P),['24','40']);
-    assert.deepEqual(pair.batches.map(b=>b.details.D),['210','330']);
-    assert.deepEqual(pair.batches.map(b=>b.details.phase_key),['giant','baby']);
-    assert(pair.batches.every(b=>b.phases.length===11));
+    const curves=pair.batches[0].parts;
+    assert.deepEqual(curves.map(b=>b.details.current),['2','3']);
+    assert.deepEqual(curves.map(b=>b.details.sigma),['17','18']);
+    assert.deepEqual(curves.map(b=>b.details.P),['24','40']);
+    assert.deepEqual(curves.map(b=>b.details.D),['210','330']);
+    assert.deepEqual(curves.map(b=>b.details.phase_key),['giant','baby']);
+    assert(curves.every(b=>b.phases.length===11));
+    assert.notEqual(curves[0].fraction,curves[1].fraction);
     assert(!JSON.stringify(pair).includes('fixture.save'));
     fs.writeFileSync(file('paired.json'),JSON.stringify(pair,null,2));
     await click(p,'refresh');
+    await p.locator('#inspector .lane-toggle[aria-expanded=false]').click();
     await p.locator('#inspector .phase-list').nth(1).waitFor({state:'attached'});
     await until(async()=>{
       const stopped=await read(1);
@@ -1914,7 +1920,7 @@ async function preview(browser,url){
   assert.deepEqual(await labels(2),['曲线','param','B1','B2']);
   const runLabels=n=>p.locator('[data-worker="'+n+'"] .expanded .runtime-fields>.pair>span').allTextContents();
   assert.deepEqual(await runLabels(1),['','length','位宽','NAF','内存','显存/曲线']);
-  assert.deepEqual(await runLabels(2),['','length','D','P','显存']);
+  assert.deepEqual(await runLabels(2),['','length','D','P','并行','显存']);
   for(const n of [1,2]){
     const block=p.locator('[data-worker="'+n+'"] .expanded');
     assert.equal(await block.locator('.elapsed').count(),1);
@@ -1947,6 +1953,7 @@ async function preview(browser,url){
   await p.locator('#inspector [data-key="details-2"]').waitFor();
   assert.deepEqual(await p.locator('#inspector .detail-params .primary-fields .pair>span').allTextContents(),['曲线','param','B1','B2']);
   assert.deepEqual((await p.locator('#inspector .detail-params .runtime-fields .pair>span').allTextContents()).slice(0,4),['','length','D','P']);
+  await p.locator('#inspector .lane-toggle[aria-expanded=false]').click();
   assert.deepEqual(await p.locator('#inspector .detail-batch .sigma b').allTextContents(),['584496775354915','68517420308816']);
   await p.setViewportSize({width:1536,height:640});
   const scroll=p.locator('#inspector .drawer-scroll');
@@ -1988,7 +1995,8 @@ async function preview(browser,url){
   await act('expandOne:10');
   assert.equal(await p.locator('[data-worker="10"] .cpu-work').count(),0);
   assert.match(await p.locator('[data-worker="10"] .runtime-fields').innerText(),/AVX-512\/IBDWT[\s\S]*640, 5x128[\s\S]*17,520 bit/);
-  await p.locator('[data-worker="10"] .sub-batches summary').click();
+  assert.equal(await p.locator('[data-worker="10"] .cpu-batch:visible').count(),1);
+  await p.locator('[data-worker="10"] .expanded>.lane-toggle').click();
   assert.equal(await p.locator('[data-worker="10"] .cpu-batch:visible').count(),2);
   await act('inspect:10');
   const cpuWork=p.locator('#inspector .cpu-work');
@@ -1997,11 +2005,15 @@ async function preview(browser,url){
   assert(Number(fields[1])>Number(fields[0])&&Number(fields[1])<=Number(fields[0])+4);
   assert.equal(fields[2],'4 / 2');
   assert.match(fields[3],/ s$/);
-  await p.locator('#inspector .sub-batches summary').click();
+  await p.locator('#inspector .lane-toggle[aria-expanded=true]').click();
+  assert.equal(await p.locator('[data-worker="10"] .cpu-batch:visible').count(),1);
+  assert.equal(await p.locator('#inspector .cpu-batch:visible').count(),1);
+  await p.locator('#inspector .lane-toggle').click();
   assert.equal(await p.locator('#inspector .cpu-batch:visible').count(),2);
   await act('detail:10');
   await p.locator('#sheet .cpu-work').waitFor();
-  await p.locator('#sheet .sub-batches summary').click();
+  await p.locator('#sheet .detail-batch .lane-toggle[aria-expanded=true]').click();
+  await p.locator('#sheet .detail-batch .lane-toggle[aria-expanded=false]').click();
   await shot(p,'01b-cpu-work');
   await esc();await esc();
   await act('expandOne:10');
@@ -2010,6 +2022,8 @@ async function preview(browser,url){
   await check('#columns','data-rail','mini');
   await check('#columns','data-drawer','side');
   const phases=p.locator('#inspector .phase-list');
+  if(await p.locator('#inspector .lane-toggle[aria-expanded=false]').count())
+    await p.locator('#inspector .lane-toggle').click();
   assert.equal(await phases.count(),2);
   assert.equal(await p.locator('#inspector .batch .meter line').count(),20);
   await phases.first().locator('summary').click();
@@ -2687,9 +2701,84 @@ async function transport(browser,url,assets=null){
     polymult_isa:'AVX-512',current:'7',sigma:'17',D:'30',P:'5'};
   const eds={...gw,backend:'eds-gw',fft_description:'FMA3 FFT length 4K',current:'8',sigma:'29',P:undefined};
   source[0]={...original,stage:'stage2',target:'cpu',lanes:[],details:gw,batches:[gw,eds].map(details=>({details,label:'#'+details.current,fraction:.5}))};
+  const toggle=n=>act('toggleLanes:'+n+':row');
+  await expanded.locator('.lane-toggle[aria-expanded=false]').waitFor();
+  await toggle(1);
   await until(async()=> (await expanded.innerText()).includes('FMA3/GWEDS'),'independent CPU layouts');
   assert.deepEqual(await expanded.locator('.run-lanes .algorithm b').allTextContents(),['AVX-512/GWPoly','FMA3/GWEDS']);
   assert.equal(await expanded.locator(':scope > .runtime-fields .transform').count(),0);
+  const curves=[.457,.29,.87].map((fraction,i)=>({
+    label:'#'+(105+i),curves:String(105+i),fraction,
+    details:{...eds,number:'M16963',current:String(105+i),sigma:String(7600455557996635n+BigInt(i)),D:'249690',
+      curve:'ed',B1:'44000000',B2:'248334425531',fft_description:'AVX-512 FFT length 1K',fft_length:'1024',
+      bits:'16820',memory_scope:'RAM',used_bytes:'29045555',budget_bytes:'5368709120',
+      phase:'EDS giant steps',phase_key:'giant',batch:String([4,2,12][i]),batches:'14',phase_eta_s:[14,29,0][i]},
+    phases:[{key:'baby',weight:.25},{key:'giant',weight:.75}]
+  }));
+  delete curves[1].details.fft_description;
+  delete curves[1].details.B2;
+  source[0]={...original,name:'HX370 P-Core',device:'CPU / HX370 P-Core',task:'ECM M16963',stage:'stage2',target:'cpu',lanes:[],fraction:.813,
+    progress:'104 / 128',speed:'27.75',rate_unit:'s/curve',eta:'607 s',details:{...curves[0].details,
+      source:'part',requested:'128',has_factors:true,threads:6,curve_workers:3,threads_per_curve:2,completed:'104',total:'128',elapsed_s:5},
+    batches:[{label:'3x1T',fraction:.539,details:curves[0].details,parts:curves}]};
+  const bars=expanded.locator('.run-lanes .batch');
+  await until(async()=>await bars.count()===3,'all Stage2 parts');
+  assert.deepEqual(await bars.locator('strong').allTextContents(),['45.7%','29%','87%']);
+  assert.deepEqual(await bars.locator('.meter rect').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('transform'))),
+    ['scale(0.4570 1)','scale(0.2900 1)','scale(0.8700 1)']);
+  assert.equal(await bars.locator('.meter line').count(),3);
+  assert.match(await bars.nth(1).innerText(),/#106.*EDS giant steps.*2 \/ 14[\s\S]*00:00:29/);
+  assert.match(await bars.nth(2).innerText(),/00:00:00/);
+  assert.match(await row.locator('.row-meter').innerText(),/104 \/ 128[\s\S]*81.3%/);
+  assert.equal(await row.locator('.row-meter button').count(),0);
+  await checkFirstClock(expanded);
+  const summary=async block=>block.locator('.first-line, :scope > .runtime-fields').allInnerTexts();
+  const fixed=await summary(expanded);
+  assert.match(fixed[0],/分段存档[\s\S]*128[\s\S]*Edwards[\s\S]*44,000,000[\s\S]*=5643.96\*B1=248,334,425,531/);
+  assert.match(fixed[1],/AVX-512\/GWEDS[\s\S]*1K[\s\S]*16,820 bit[\s\S]*249,690[\s\S]*3×2T[\s\S]*27.7 \/ 5120 MiB/);
+  assert.equal(await expanded.locator('.run-lanes .transform').count(),0);
+  const viewport=p.viewportSize(),pendingWorker=source[1];
+  source[1]={...laneFixture()[0],id:2};
+  await p.setViewportSize({width:1707,height:960});
+  const other=p.locator('[data-worker="2"]');
+  await other.locator('.stage').filter({hasText:'P-1'}).waitFor();
+  const folded=await other.locator('.engine').getAttribute('aria-expanded')==='false';
+  if(folded)await act('expandOne:2');
+  await toggle(2);
+  assert.equal(await other.locator('.channel-row').count(),3);
+  const list=p.locator('.worker-list');
+  await list.evaluate(el=>el.scrollIntoView({block:'start'}));
+  for(const block of [row,other]){
+    const arrow=await block.locator('.expanded>.lane-toggle').boundingBox();
+    const key=await block.locator('.first-line .line-key').boundingBox();
+    assert(arrow.x+arrow.width<=key.x+1 && Math.abs(arrow.y-key.y)<5,'Toggle must sit left of the first line');
+    assert.equal(await block.locator('.row-meter button').count(),0);
+  }
+  await list.screenshot({path:file('parallel-stage2.png'),animations:'disabled'});
+  await act('theme');
+  await list.screenshot({path:file('parallel-stage2-dark.png'),animations:'disabled'});
+  await act('theme');
+  await toggle(2);
+  if(folded)await act('expandOne:2');
+  source[1]=pendingWorker;
+  await p.setViewportSize(viewport);
+  await toggle(1);
+  assert.equal(await bars.count(),1);
+  assert.deepEqual(await summary(expanded),fixed);
+  assert.equal(await bars.locator('strong').innerText(),'45.7%');
+  assert.equal(await row.locator('.row-meter b').innerText(),'81.3%');
+  curves[1].details.D='330330';
+  curves[1].details.B2='22000000000';
+  curves[1].details.used_bytes='1048576';
+  curves.pop();
+  await until(async()=>(await expanded.locator('.active-slots b').allTextContents())[0]==='2 / 3','fewer active curves');
+  await toggle(1);
+  assert.match(await expanded.locator('.first-line').innerText(),/44,000,000/);
+  assert.equal(await expanded.locator('.first-line .bound-b2').count(),0);
+  assert.match(await bars.nth(1).innerText(),/D 330,330[\s\S]*B2=500\*B1=22,000,000,000/);
+  assert.deepEqual(await expanded.locator('.run-lanes .mem b').allInnerTexts(),['27.7 / 5120 MiB','1 / 5120 MiB']);
+  assert.equal(await expanded.locator(':scope > .runtime-fields .mem').count(),0);
+  await toggle(1);
   source[0]={...original,lanes:[],batches:[],details:{backend:'cpu',cpu_impl:'gwnum',fft_length:'8192',
     fft_description:'FMA3 FFT length 8K, Pass1=128, Pass2=64'}};
   await until(async()=> (await expanded.innerText()).includes('FMA3/GWNUM'),'stage 1 GWNUM');
@@ -2712,12 +2801,19 @@ async function transport(browser,url,assets=null){
   assert.match(await expanded.innerText(),/3 \/ 6[\s\S]*16 \/ 32[\s\S]*50%/);
   assert.equal(await row.locator('.stage').innerText(),'PRP-CF DC');
   const second=source[1];
-  const toggle=n=>act('toggleLanes:'+n+':row');
   const channels=n=>p.locator('[data-worker="'+n+'"] .expanded .channel-row');
   const samples=laneFixture();
   source.splice(0,2,...samples);
   await until(async()=> (await expanded.innerText()).includes('M19416421'),'first lane');
+  const pmSummary=await summary(expanded);
+  assert.match(pmSummary[0],/3 项并行[\s\S]*P-1[\s\S]*2,000,000/);
+  assert.match(pmSummary[1],/384K[\s\S]*190.5 MiB/);
+  assert.equal(await expanded.locator('.channel-bound:visible').count(),0);
+  assert.equal(await expanded.locator('.parallel-layout').count(),0);
   assert.equal(await channels(1).count(),1);
+  assert.equal(await p.locator('.row-meter .lane-toggle').count(),0);
+  assert.equal(await expanded.locator(':scope > .lane-toggle').innerText(),'');
+  if(await p.locator('[data-worker="2"] .expanded').count()===0)await act('expandOne:2');
   await toggle(1);
   await toggle(2);
   const checkLanes=async(n,count)=>{
@@ -2740,19 +2836,38 @@ async function transport(browser,url,assets=null){
     }
   };
   await checkLanes(1,3);await checkLanes(2,2);
+  assert.deepEqual(await summary(expanded),pmSummary);
+  const prpSummary=await summary(other.locator('.expanded'));
+  assert.match(prpSummary[0],/2 项并行[\s\S]*PRP-CF DC[\s\S]*余因子/);
+  assert.match(prpSummary[1],/线程[\s\S]*12[\s\S]*166\.7 MiB/);
+  assert.deepEqual(await channels(2).locator('.channel-task').allInnerTexts(),['M19550581','M19550623']);
+  await toggle(2);
+  assert.equal(await channels(2).count(),1);
+  assert.deepEqual(await summary(other.locator('.expanded')),prpSummary);
+  await toggle(2);
   assert.deepEqual(await channels(1).locator('.channel-eta').allInnerTexts(),['ETA 00:01:45','ETA 00:04:15','ETA 00:04:33']);
   assert.deepEqual(await channels(2).locator('.channel-id').allInnerTexts(),['通道 1','通道 3']);
   await toggle(1);
   assert.equal(await channels(1).count(),1);
   await checkLanes(2,2);
   await act('expandOne:1');assert.equal(await channels(1).count(),0);
+  assert.equal(await row.locator('.lane-toggle').count(),0);
+  await act('expandOne:1');
   await toggle(1);await checkLanes(1,3);
   const prior=p.viewportSize();
   for(const width of [1707,1090,390]){
     await p.setViewportSize({width,height:960});
     await checkLanes(1,3);await checkLanes(2,2);
+    if(width===1707){
+      await list.evaluate(el=>el.scrollIntoView({block:'start'}));
+      await list.screenshot({path:file('parallel-iterations.png'),animations:'disabled'});
+    }
   }
   await p.setViewportSize(prior);
+  samples[0].details.iterations[1].target_b1='3000000';
+  await until(async()=>await channels(1).locator('.channel-bound:visible').count()===3,'individual P-1 bounds');
+  assert.deepEqual(await channels(1).locator('.channel-bound').allInnerTexts(),['B1 2,000,000','B1 3,000,000','B1 2,000,000']);
+  assert.doesNotMatch((await summary(expanded))[0],/B1/);
   samples[0].details.iterations[1]={lane:2,type:'P-1',number:'M109',valid:false};
   await until(async()=> (await expanded.innerText()).includes('M109'),'pending lane sample');
   await checkLanes(1,3);
@@ -2999,7 +3114,7 @@ async function soak(p,url){
   const state=async()=>p.evaluate(()=>({
     native:typeof window.chrome?.webview?.postMessage==='function',visible:!document.hidden,
     workersCPU:document.querySelectorAll('[data-worker="10"] .cpu-work .pair b').length,
-    parallelParts:document.querySelectorAll('[data-worker="10"] .sub-batches .cpu-batch').length,
+    parallelParts:document.querySelectorAll('[data-worker="10"] .run-lanes .cpu-batch').length,
     width:innerWidth,height:innerHeight,
     clock:document.querySelector('#foot time').textContent,
     theme:document.documentElement.dataset.theme,

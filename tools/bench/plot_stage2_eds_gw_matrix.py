@@ -570,6 +570,153 @@ def publish_prime95_rss(summary, out_dir, csv_out, width_manifest):
         writer.writerows(exported)
 
 
+def publish_batch_concurrency(csv_path, out_dir):
+    with csv_path.open(encoding="utf-8-sig", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    if not rows:
+        raise ValueError(f"Empty batch concurrency CSV: {csv_path}")
+    summary_path = csv_path.with_name("summary.json")
+    summary = json.loads(summary_path.read_bytes()) if summary_path.is_file() else {}
+    version = summary.get("short_version", "")
+    cpu = summary.get("cpu", "AMD Ryzen AI 9 HX 370")
+    threads = int(rows[0]["threads"])
+    memory_mib = int(rows[0]["memory_mib"])
+    curves = int(rows[0]["curves"])
+    subtitle = "  |  ".join(filter(None, [
+        f"ELF EDS-GW {version}".strip(),
+        cpu,
+        f"{threads} CPU threads",
+        f"{memory_mib} MiB budget",
+        f"{curves}-curve batch",
+    ]))
+
+    bounds = sorted({int(r["b2"]) for r in rows})
+    widths = sorted({int(r["bits"]) for r in rows})
+    by_key = {(int(r["bits"]), int(r["b2"])): r for r in rows}
+    exp_by_bits = {int(r["bits"]): int(r["exponent"]) for r in rows}
+    xlabels = [f"M{exp_by_bits[w]}\n{w:,}" if w != exp_by_bits[w] else f"M{exp_by_bits[w]}\n"
+               for w in widths]
+    ylabels = [bound_label(b) for b in bounds]
+
+    # 1) Faceted curves: top = effective s/curve (log), bottom = speedup vs 1x4T
+    fig, axes = plt.subplots(2, len(bounds), figsize=(3.5 * len(bounds), 6.4),
+                             layout="constrained", sharex="col")
+    series = (
+        ("cw1_wall_per_curve", None, "1×4T (4096 MiB/slot)", "#2b2b2b", "o", "-"),
+        ("cw2_wall_per_curve", "cw2_speedup", "2×2T (2048 MiB/slot)", "#d06026", "s", "-"),
+        ("cw4_wall_per_curve", "cw4_speedup", "4×1T (1024 MiB/slot)", "#2166ac", "^", "-"),
+        ("auto_wall_per_curve", "auto_speedup", "auto", "#19814b", "D", "--"),
+    )
+    for col_idx, b2 in enumerate(bounds):
+        ax_t = axes[0, col_idx]
+        ax_s = axes[1, col_idx]
+        xs = [w for w in widths if (w, b2) in by_key]
+        for y_col, sp_col, label, color, marker, ls in series:
+            ys = [float(by_key[(w, b2)][y_col]) for w in xs]
+            ax_t.plot(xs, ys, ls=ls, marker=marker, color=color, lw=1.8 if ls == "-" else 1.5,
+                      ms=4, label=label)
+            if sp_col:
+                sps = [float(by_key[(w, b2)][sp_col]) for w in xs]
+                ax_s.plot(xs, sps, ls=ls, marker=marker, color=color, lw=1.8 if ls == "-" else 1.5,
+                          ms=4, label=label)
+        ax_t.set_xscale("log")
+        ax_t.set_yscale("log")
+        ax_t.set_title(r"$B_2=$ " + bound_label(b2), loc="left")
+        ax_t.grid(which="major", color="#dddddd", linewidth=.8)
+        ax_s.axhline(1.0, color="#666666", ls=":", lw=1.0)
+        ax_s.set_xscale("log")
+        ax_s.set_xlabel("Cofactor width (bits)")
+        ax_s.xaxis.set_major_locator(LogLocator(base=10))
+        ax_s.xaxis.set_major_formatter(FuncFormatter(lambda bits, _: f"{bits:,.0f}"))
+        ax_s.xaxis.set_minor_locator(NullLocator())
+        ax_s.grid(which="major", color="#dddddd", linewidth=.8)
+        ax_s.set_ylim(0.45, 1.75)
+    axes[0, 0].set_ylabel("Effective seconds / curve (batch wall / 4)")
+    axes[1, 0].set_ylabel("Speedup vs 1×4T")
+    axes[0, 0].legend(loc="upper left", fontsize=8.5)
+    fig.suptitle("CPU Stage 2 batch concurrency\n" + subtitle, x=.03, ha="left")
+    save_chart(fig, out_dir / "stage2-cpu-batch-concurrency-curves")
+
+    # 2) Three-panel heatmap matching draw_heatmap style (normal weight, white grid, origin='lower')
+    fig, (ax1, ax2, ax3) = plt.subplots(
+        3, 1, figsize=(max(11.5, 1.15 * len(widths)), 10.2), layout="constrained"
+    )
+    cmap_div = plt.get_cmap("RdBu").copy()
+    cmap_div.set_bad("#e6e6e6")
+    cmap_seq = plt.get_cmap("YlGnBu").copy()
+    cmap_seq.set_bad("#e6e6e6")
+
+    def style_grid(ax, title):
+        ax.set_title(title, loc="left")
+        ax.set_xticks(range(len(widths)), xlabels)
+        ax.set_yticks(range(len(bounds)), ylabels)
+        ax.set_ylabel(r"Requested $B_2$")
+        ax.set_xticks(np.arange(len(widths)) - .5, minor=True)
+        ax.set_yticks(np.arange(len(bounds)) - .5, minor=True)
+        ax.grid(which="minor", color="white", linewidth=1.3)
+        ax.tick_params(which="minor", bottom=False, left=False)
+
+    # Panel 1: Best topology & speedup
+    best_vals = np.full((len(bounds), len(widths)), np.nan)
+    for iy, b2 in enumerate(bounds):
+        for ix, w in enumerate(widths):
+            r = by_key.get((w, b2))
+            if r:
+                best_vals[iy, ix] = float(r["best_speedup"])
+    vmax_best = max(1.6, float(np.nanmax(best_vals)))
+    im1 = ax1.imshow(np.ma.masked_invalid(best_vals), origin="lower", interpolation="nearest",
+                     aspect="auto", cmap=cmap_seq, vmin=1.0, vmax=vmax_best)
+    style_grid(ax1, "Best topology and speedup vs 1×4T  (* = auto within 3% of best)")
+    for iy, b2 in enumerate(bounds):
+        for ix, w in enumerate(widths):
+            r = by_key.get((w, b2))
+            if not r:
+                continue
+            sp = float(r["best_speedup"])
+            auto_sp = float(r["auto_speedup"])
+            mark = "*" if auto_sp >= sp * 0.97 else ""
+            sec = float(r["best_wall_per_curve"])
+            txt = f'{r["best_mode"]}{mark}\n{sp:.2f}×  ({sec:.2f}s)'
+            ax1.text(ix, iy, txt, ha="center", va="center", fontsize=8.5,
+                     color="white" if sp >= 1.32 else "#202020")
+    bar1 = fig.colorbar(im1, ax=ax1, fraction=.04, pad=.025)
+    bar1.ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}×"))
+    bar1.set_label("Best speedup vs 1×4T")
+
+    # Panel 2 & 3: 2x2T and 4x1T log2 speedup vs 1x4T
+    ticks = [math.log2(r) for r in (0.5, 0.75, 1.0, 1.25, 1.5)]
+    norm = TwoSlopeNorm(vmin=ticks[0], vcenter=0.0, vmax=ticks[-1])
+    for ax, col, cache_col, title, bar_label in (
+        (ax2, "cw2_speedup", "cw2_cache", "2×2T (2048 MiB/slot) vs 1×4T", "2×2T speedup\nBlue: faster"),
+        (ax3, "cw4_speedup", "cw4_cache", "4×1T (1024 MiB/slot) vs 1×4T", "4×1T speedup\nBlue: faster"),
+    ):
+        vals = np.full((len(bounds), len(widths)), np.nan)
+        for iy, b2 in enumerate(bounds):
+            for ix, w in enumerate(widths):
+                r = by_key.get((w, b2))
+                if r:
+                    vals[iy, ix] = math.log2(float(r[col]))
+        im = ax.imshow(np.ma.masked_invalid(vals), origin="lower", interpolation="nearest",
+                       aspect="auto", cmap=cmap_div, norm=norm)
+        style_grid(ax, title)
+        for iy, b2 in enumerate(bounds):
+            for ix, w in enumerate(widths):
+                r = by_key.get((w, b2))
+                if not r:
+                    continue
+                sp = float(r[col])
+                cflag = "" if int(r[cache_col]) == int(r["cw1_cache"]) else "\nno-cache"
+                pos = norm(vals[iy, ix])
+                ax.text(ix, iy, f"{sp:.2f}×{cflag}", ha="center", va="center", fontsize=9,
+                        color="white" if pos < .19 or pos > .78 else "#202020")
+        bar = fig.colorbar(im, ax=ax, fraction=.04, pad=.025, ticks=ticks)
+        bar.ax.yaxis.set_major_formatter(FuncFormatter(lambda e, _: f"{2.0**e:g}×"))
+        bar.set_label(bar_label)
+    ax3.set_xlabel("Mersenne carrier and cofactor width (bits)")
+    fig.suptitle("CPU Stage 2 batch concurrency ratio\n" + subtitle, x=.03, ha="left")
+    save_chart(fig, out_dir / "stage2-cpu-batch-concurrency-heatmap")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", nargs="?", type=Path, help="input matrix or Prime95 settings.json")
@@ -579,6 +726,8 @@ def main():
     mode.add_argument("--four-way", action="store_true", help="plot shared Prime95 and same-backend comparisons")
     mode.add_argument("--prime95-rss-budget", action="store_true",
                       help="compare 4096 MiB with an ELF budget raised to the Prime95 peak RSS when larger")
+    mode.add_argument("--batch-concurrency", type=Path,
+                      help="plot 1/2/4 batch concurrency matrix CSV in the same matrix style")
     parser.add_argument("--shared-summary", type=Path, help="overlay shared four-way cases on the ELF heatmap")
     parser.add_argument("--width-manifest", type=Path, help="align comparison heatmaps to this ELF width/B2 matrix")
     parser.add_argument("--out-dir", type=Path)
@@ -597,6 +746,11 @@ def main():
     full_width_data = LANE_TUNED / "full-width-historical-b2" if tuned_available else FULL_WIDTH_DATA
     if measured == CPU_REPLAY:
         full_width_data = CPU_REPLAY / "full-width-historical-b2"
+    if args.batch_concurrency:
+        out_dir = args.out_dir or args.batch_concurrency.parent / "figures"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        publish_batch_concurrency(args.batch_concurrency, out_dir)
+        return
     if args.prime95_rss_budget:
         data, filename = rss_data, "summary.json"
     elif args.four_way:
@@ -610,6 +764,11 @@ def main():
     out_dir = args.out_dir or manifest.parent / "figures"
     csv_out = args.csv_out or manifest.parent / "matrix.csv"
     out_dir.mkdir(parents=True, exist_ok=True)
+    if args.batch_concurrency:
+        out_dir = args.out_dir or args.batch_concurrency.parent / "figures"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        publish_batch_concurrency(args.batch_concurrency, out_dir)
+        return
     if args.prime95_rss_budget:
         width_manifest = args.width_manifest
         if width_manifest is None and (fixed_data / "matrix.json").is_file():

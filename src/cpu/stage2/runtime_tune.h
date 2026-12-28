@@ -27,6 +27,7 @@ struct Key {
     CpuIdentity cpu;
     std::string gw_version;
     ThreadLayout layout;
+    unsigned curve_workers = 1;
     bool mersenne = false;
     uint64_t width = 0, b1 = 0, b2 = 0;
 };
@@ -85,7 +86,23 @@ AutoTimingProfile auto_timings(const std::filesystem::path&,uint64_t repeat_min)
 AutoTimingProfile parse_auto_timings(const std::string&,uint64_t repeat_min);
 
 void observe(const std::filesystem::path&, const Key&, const Candidate&, double seconds,
-             uint64_t sample_limit);
+             uint64_t sample_limit, double slot_seconds = 0);
+
+struct TopologyQuery {
+    unsigned curve_workers = 1;
+    Candidate plan;
+    double budget_mib = 0;
+};
+struct TopologyTiming {
+    unsigned curve_workers = 1;
+    double best_seconds = 0;
+    double slot_seconds = 0;
+    uint64_t repeats = 0;
+    uint64_t any_repeats = 0; // Highest repeat count of any budget-fitting plan for this topology.
+};
+std::vector<TopologyTiming> query_topologies(const std::filesystem::path&, const Key&,
+                                             const std::vector<TopologyQuery>&,
+                                             uint64_t repeat_min, bool exact_plan_only);
 
 struct RefreshResult {
     std::size_t scanned = 0, merged = 0, verified = 0, updated = 0, memory_updated = 0;

@@ -35,12 +35,13 @@ Stage1 的 N 由标准输入提供；上例的 `--exponent 127` 仅适用于保�
 中短位宽与中等 $B_2$ 下，单条曲线开多线程受限于递推同步与缓存行切换，多核扩展效率低于多曲线独立并行。CPU Stage2 在 [cpu_driver.cpp](../../src/application/stage2/cpu_driver.cpp) 提供预算感知的同进程多曲线并发调度，并在 [gwpoly.cpp](../../src/cpu/stage2/gwpoly.cpp) 与 [gwnum_isa_mask.h](../../src/cpu/gwnum/gwnum_isa_mask.h) 串行保护 GWNUM 31.6 生命周期调用（`gwinit`/`gwsetup`/`gwclone`/`gwdone`）。
 
 - **配置与优先级**：在 `[stage2]` 或 `[worker.N]` 设置 `stage2_cpu_curve_workers`（默认 `"auto"`，整数范围 `1..1024`）；命令行 `--curve-workers` 优先于 TOML。
-- **自动选型（`auto`，默认）**：按实际总线程数 $T$、待算连续同 $(N, B_1)$ 曲线数 $R$ 与总内存预算 $M$，优先从大到小枚举整除 $T$ 的并发度 $C$（保证 100% 核心利用率；若 $R < T$ 且单波核心利用率 $\ge 75\%$ 则允许 $C=R$），以 $(T/C,\, M/C)$ 做单候选预检并与全预算 $1\times T$ 基线对比：
-  - **`eds-gw`**：若切分后保持相同的 $(D, L, \text{eds\_cache})$，或未丢失频谱缓存且预估工作量增幅不超过 12%，则采用该最大无退化并发度 $C$。
-  - **`gwpoly`**：若切分后保持相同的 $(D, P, \text{f\_tree\_splits})$，或未从完整 F 树退化为分段树且预估工作量增幅不超过 10%，则采用该并发度 $C$。
-  - 若所有 $C\ge 2$ 均会导致轮/树/缓存退化（例如宽位深 $B_2$ 吃满总预算），自动回退至 $1\times T$ 串行执行，避免负优化。
+- **自动选型（`auto`，默认）**：按实际总线程数 $T$、待算连续同 $(N, B_1)$ 曲线数 $R$ 与总内存预算 $M$，优先从大到小枚举整除 $T$ 的并发度 $C$（保证 100% 核心利用率；若 $R < T$ 且单波核心利用率 $\ge 75\%$ 则允许 $C=R$），以 $(T/C,\, M/C)$ 做多候选预检（允许 `eds-gw` 产出频谱缓存候选 `eds_cache=1`，并择优对比）并与全预算 $1\times T$ 基线比较：
+  - **`eds-gw`**：若切分后保持相同的 $(D, L, \text{eds\_cache})$，或未丢失频谱缓存且预估工作量增幅不超过 25%（$C\ge 4$）/ 18%（$C<4$），或即便丢失缓存但工作量增幅不超过 12%（$C\ge 4$）/ 6%（$C<4$），则采用该并发度 $C$。
+  - **`gwpoly`**：若切分后保持相同的 $(D, P, \text{f\_tree\_splits})$，或未从完整 F 树退化为分段树且预估工作量增幅不超过 20%（$C\ge 4$）/ 12%（$C<4$），或分段后增幅不超过 10%（$C\ge 4$）/ 4%（$C<4$），则采用该并发度 $C$。
+  - 若所有 $C\ge 2$ 均会导致显著退化（例如宽位深 $B_2$ 吃满总预算），自动回退至 $1\times T$ 串行执行，避免负优化。调度结果通过 `stage2_curve_schedule: backend=... mode=... reason=...` 记入日志，便于排查回退原因（如 `auto_b2_trial`、`reserved_recovery`、`single_curve_remaining`、`split_work_exceeded(...)` 等）。
 - **显式控制与回退边界**：`--curve-workers 1` 强制串行；`--curve-workers N` 显式要求最多 $N$ 条并发曲线（每槽分配 $\max(1, T/C)$ 线程与 $\max(1, M/C)$ MiB）。以下场景自动保持 $1\times T$ 串行：`--dry-run`、`--gw-check`、`--selftest-gwpoly`、显式 CLI 调优采集（`--tune-profile` / `--cpu-tune-candidates` 且开启 `tune_runtime`）、`Auto B2` 试探采样曲线、以及历史 checkpoint 遗留的在途 `reserved` 恢复窗口。
-- **绑核、检查点与日志**：当配置了 `cpu_affinity` 时，进程逻辑 CPU 池按槽均分并经 `SetThreadGroupAffinity` / `sched_setaffinity` 绑定到各并发工作线程（`T/C=1` 时每曲线独占 1 核零迁移）；各线程独立安装只读 `polymult` 规则且不向 `tune.toml` 写回并发脏数据。队列模式与带 checkpoint 的 `gwpoly` 支持乱序完成立即提交与断点恢复；无 checkpoint 的 `eds-gw --save` 比较模式在主协调锁内按原始行序缓冲提交，保证 JSONL 与标准输出顺序一致。日志发射 `stage2_queue: workers=C threads_per_curve=T/C memory_mib_per_curve=M/C`，阶段与批次事件附带 `curve=<ordinal>`，可直接被 GUI 进度模型解析。实测加速比见 [CPU Stage2 同进程多曲线并发实测](../performance/STAGE2.md#cpu-stage2-同进程多曲线并发实测4k20k-梅森素数4p-核)。
+- **跨拓扑运行时调优与持续更新（`tune.toml` `format = 5`）**：当 `stage2_cpu_curve_workers = "auto"` 且启用 `tune_runtime_enabled = true` 时，主协调器按各拓扑当前预算下选出的**精确候选计划**查询 `tune.toml`，在所有通过预算预检的拓扑（含 `1×T` 基线及各合法 $C\times t_c$）之间用满载波次（每波 $C$ 条完整 NF 曲线）自动对比实测**等效单曲线时间** $t_{\text{eff}} = t_{\text{slot}} / C$；当提高内存上限解锁了新的每槽计划（如更大 $D$ / 长度或开启 `eds_cache = 1`）时，新计划未在 `tune.toml` 测满 `repeat_min` 次，会自动重新触发探索并更新选型。样本补足并拉开差距后锁定实测最快拓扑（`reason=auto_measured_best`），并在后续满载波次持续刷新最佳耗时。`[cpu_stage2]` 使用 `format = 5`，在 `best_seconds` 后紧接 `curve_workers` 与 `slot_seconds` 两列（`threads` 保持 Worker 总核数，`best_seconds` / `mean_seconds` 存等效时间 $t_{\text{eff}}$，`slot_seconds` 存单槽墙钟），向下兼容只读 `format = 2/3/4` 及旧列序 `format = 5`（旧行默认 `curve_workers = 1`）。
+- **绑核、检查点与 GUI 多批次展示**：当配置了 `cpu_affinity` 时，进程逻辑 CPU 池按槽均分并经 `SetThreadGroupAffinity` / `sched_setaffinity` 绑定到各并发工作线程（`T/C=1` 时每曲线独占 1 核零迁移）；各线程独立安装只读 `polymult` 规则，满载稳态观测由主协调器单点原子写回 `tune.toml`。队列模式与带 checkpoint 的 `gwpoly` 支持乱序完成立即提交与断点恢复；无 checkpoint 的 `eds-gw --save` 比较模式在主协调锁内按原始行序缓冲提交，保证 JSONL 与标准输出顺序一致。日志发射 `stage2_curve_schedule:` 与 `stage2_queue: workers=C threads_per_curve=T/C memory_mib_per_curve=M/C`，阶段与批次事件附带 `curve=<ordinal>`；GUI（v2 与 v3）在多曲线并行时使用与 CPU Stage1 一致的多批次聚合进度条与可折叠子曲线列表展示，并按实际剩余并行度修正任务 ETA。实测加速比见 [CPU Stage2 同进程多曲线并发实测](../performance/STAGE2.md#cpu-stage2-同进程多曲线并发实测4k20k-梅森素数4p-核)。
 
 `--b2` 使用精确十进制整数，必须大于所选记录 B1。libecm 入口限制为 10^12，gwpoly 的整数规划范围为 10^15；后者不是最大界限的性能资格，当前实际完成的正确性界限为 B2=2.6×10^12、N=M347。单 worker 主机内存预算由 `stage2_cpu_memory_mib`（兼容旧名 `cpu_memory_mib`，同表共存报错）或 `--memory-mib` 指定，默认 **4096 MiB**；实际执行前额外检测主机剩余可用内存（预留安全余量），取较小值封顶并告警。该预算用于规划工作区，不强制截断进程全部运行时开销。GW 以实际 FFT 布局估计 F 树、G 工作区及临时系数，自动选择平滑 D；`--d D` 可固定偶数 D（6…20,000,000），P=φ(D)/2，预算不足拒绝执行。自动选择是静态成本估计，未保证最快。
 
@@ -148,7 +149,7 @@ ecm_stage2.exe --save ed.save --backend gwpoly --threads 4 --memory-mib 4096 --b
 
 分块要求实际模数至少 4,096 位、$h\ge4096$ 且能被 4 整除、$K\ge16h$。这是为摊薄额外递推成本设置的选型条件。规划器还会计入保留槽和固定开销。两半仍放不下时，自动搜索改选其他形状，固定计划按预算拒绝。
 
-**长卷积。** GWNUM 31.6 的 AVX-512 多项式内核按缓存字节数选择单遍或两遍 FFT，并选择线程间分配独立数据行还是共同变换一行。EDS-GW 仅在多项式长度超过 49,152 时提前切换。该数值是选型保护线，实际切换还取决于缓存、线程数和库的原门限。它与单个残基的 FFT 长度不同。其他指令集、乘积树和 Stage1 维持各自的策略。[生产 B2 实测](../performance/STAGE2.md#cpu-eds-gw-生产区间)
+**长卷积与跨曲线复用。** GWNUM 31.6 的 AVX-512 多项式内核按缓存字节数选择单遍或两遍 FFT，并决定线程间分配独立数据行还是共同变换一行。EDS-GW 对多线程计划（`threads > 1`）在多项式长度超过 8,192 时提前按 `sizeof(double)` 换算切换阈值并缩放 `max_pass2_size`，使 16K–48K 卷积也能进入缓存友好的两遍与多线程 FFT；单线程计划维持 49,152 保护线以保留单遍低开销。原生梅森模数的 AVX-512/FMA3 缓存计划全位宽启用输出融合归约（`POLYMULT_NO_UNFFT` + `reduce_middle`），并在 `threads > 1 && lanes >= 32` 时启用单趟流式逆元递推。每个工作线程在相同模数、端点、预算与 ISA 条件下跨曲线复用 `eds_plan` 与 `gwhandle`/`pmhandle` 上下文（宿主在线程与进程退出前显式调用 `ecm_gw_eds_clear_thread_cache_v1` 释放），大幅削减连续曲线的重复初始化耗时。[实测数据](../performance/STAGE2.md#eds-gw-并行瓶颈分项优化实测4p-核4k20k-梅森素数)
 
 启用运行时调优时，优先补测记录数低于 `cpu_tune_repeat_min` 的候选。最快结果相差小于 `cpu_tune_time_gap` 时，先补采样较少的竞争方案，直到差距拉开或达到 `cpu_tune_repeat_max`。相同 D 的完整树和分段树各自记录。ABI 6 可用 `[cpu_gwnum_fft]` 中同 CPU、同库和同 P/E、SMT 拓扑的并发样本选出 FFT 布局，候选数允许时保留默认 FFT 计划作整曲线对照。试用候选遇到算术或分配失败时，本进程移除该 D、树布局和 FFT 的组合并重试该条曲线，重试不计入观测。启用 B2 取整时，重试需为当前模数和请求边界选到另一项已通过预检的计划。调优耗用正常的无因子曲线，候选越多，填满各自样本需要的曲线越多。[GWNUM 显式基准](TUNE.md#gwnum-系数-fft-调优)
 
@@ -177,7 +178,7 @@ tune_runtime_enabled = true
 
 紧凑整块计划按各阶段同时存活的系数行计算峰值。每个 GW 系数槽为 8–10 MiB 且 P≤120 时，工作区按每线程 32 个槽计算，至少为 64 个槽。射影路径在完整块足够多且预算容许时预转置 F 和倒数多项式。整块折叠复用预转置结果，短尾使用原系数。日志 `gwpoly-fold-preprocess` 记录启用及准备耗时，`planned_mib` 包含预转置副本和跨块点链占用。[宽位对照与内存实测](../performance/CPU_GWPOLY_STAGE2.md#1956m-位原生梅森模数4t--8-gib)
 
-CPU 与 CUDA 可以共用同一个 `tune.toml`。CPU 使用 `[cpu_stage2]` 的 `format = 4`，附加主机表为 `[cpu_stage2.host.N]`。两种后端均记录 `best_seconds` 及汇总统计。EDS 的长度、路数和缓存列保留在匹配键中。EDS-GW 行的 `p` 为 $\varphi(D)$，`f_tree_splits` 为 0。计时包含 GW 初始化及清理，排除调优预检、读写文件和结果发布。
+CPU 与 CUDA 可以共用同一个 `tune.toml`。CPU 使用 `[cpu_stage2]` 的 `format = 5`（向下兼容 `format = 2/3/4`），附加主机表为 `[cpu_stage2.host.N]`。两种后端均记录等效每曲线最佳耗时 `best_seconds`、单槽墙钟 `slot_seconds`、并发槽数 `curve_workers` 及汇总统计。EDS 的长度、路数和缓存列保留在匹配键中。EDS-GW 行的 `p` 为 $\varphi(D)$，`f_tree_splits` 为 0。计时包含 GW 初始化及清理，排除调优预检、读写文件和结果发布。
 
 默认每个物理核只分配一个逻辑 CPU，先选 Windows 报告的性能核，再选能效核。相同的两组双 P 核都记为 `threads = [2, 0]`。显式 `cpu_affinity` 列表用完其中的独立物理核后，才会使用列表内的 SMT 兄弟线程。出现这类样本时，矩阵在末尾增加 `smt_extra` 列。CPU Stage2 设置 `cpu_affinity = "none"` 时由系统调度，暂停调优读写。
 

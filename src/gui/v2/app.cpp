@@ -853,14 +853,20 @@ void App::draw_workers(const ui::Settings& active, const ui::Fonts& fonts) {
     worker_table_scroll_max_x=0;worker_field_overflow=0;worker_table_columns=0;
     worker_summary_rects.clear();worker_summary_texts.clear();iteration_toggle_controls.clear();
     const float arrow_width=ImGui::GetFrameHeight()+2*cell_pad+6*scale;
+    const auto has_stage2_multi=[](const ecmgui::WorkerView& worker){
+        return worker.stage2&&worker.stage2_status.workers>1&&worker.running()&&worker.stage2_status.visible_curves().size()>1;
+    };
     const auto summary_height=[&](const ecmgui::WorkerView& worker,const std::string& summary,float width){
-        const bool toggle=worker.iteration_lanes.size()>1 || ui::has_cpu_batches(worker);
+        const bool toggle=worker.iteration_lanes.size()>1 || ui::has_cpu_batches(worker) || has_stage2_multi(worker);
         return std::max(toggle?ImGui::GetFrameHeight():0.f,ImGui::CalcTextSize(summary.c_str(),nullptr,false,
                         std::max(1.f,width-(toggle?arrow_width:0.f))).y);
     };
     const float curve_bar_pitch=std::max(8*scale,ImGui::GetTextLineHeight());
-    const auto show_curve_bars=[](const ecmgui::WorkerView& worker){
-        return worker.stage2&&worker.stage2_status.workers==2&&worker.running()&&!worker.stage2_status.curves.empty();
+    const auto show_curve_bars=[&](const ecmgui::WorkerView& worker){
+        return has_stage2_multi(worker) && (worker.stage2_status.workers==2 || expanded_iterations.count(worker.index));
+    };
+    const auto show_stage2_summary_bar=[&](const ecmgui::WorkerView& worker){
+        return has_stage2_multi(worker) && worker.stage2_status.workers>2 && !expanded_iterations.count(worker.index);
     };
     const auto show_batches=[this](const ecmgui::WorkerView& worker) {
         return ui::has_cpu_batches(worker) && expanded_iterations.count(worker.index);
@@ -873,6 +879,7 @@ void App::draw_workers(const ui::Settings& active, const ui::Fonts& fonts) {
         content_height+=control_height+padding+ImGui::GetStyle().FramePadding.y;
         content_height+=summary_height(worker,summary,visible_width-24*scale)+padding;
         if(show_curve_bars(worker))content_height+=curve_bar_pitch*worker.stage2_status.visible_curves().size();
+        else if(show_stage2_summary_bar(worker))content_height+=curve_bar_pitch;
         if(show_batches(worker))content_height+=curve_bar_pitch*worker.progress.cpu_batches.size();
         else if(ntt_bar(worker).visible)content_height+=curve_bar_pitch;
     }
@@ -983,12 +990,25 @@ void App::draw_workers(const ui::Settings& active, const ui::Fonts& fonts) {
             ImGui::TableNextRow();ImGui::TableSetColumnIndex(0);
             const auto row=ImGui::GetCursorScreenPos();worker_row_height=row.y-main_row_top;
             const ImVec2 pos{std::max(left.x+12*scale,row.x),row.y};const float right=left.x+visible_width-12*scale;
-            const bool toggle=worker.iteration_lanes.size()>1 || ui::has_cpu_batches(worker);
+            const bool toggle=worker.iteration_lanes.size()>1 || ui::has_cpu_batches(worker) || has_stage2_multi(worker);
             const float wrap=std::max(1.f,right-pos.x-(toggle?arrow_width:0.f));
             const float text_height=summary_height(worker,summary,right-pos.x);
             std::vector<std::pair<std::string,float>> curves;
             if(show_curve_bars(worker))
                 for(const auto* curve:worker.stage2_status.visible_curves())curves.emplace_back("#"+std::to_string(curve->current),display_.visual(worker,*curve).high_water);
+            else if(show_stage2_summary_bar(worker)) {
+                const auto visible=worker.stage2_status.visible_curves();
+                std::vector<unsigned> ids;
+                double frac_sum=0;
+                for(const auto* curve:visible){
+                    ids.push_back(static_cast<unsigned>(curve->current));
+                    frac_sum+=std::clamp(static_cast<double>(display_.visual(worker,*curve).high_water),0.,1.);
+                }
+                std::string label=worker.stage2_status.schedule_mode.empty()
+                    ?(std::to_string(worker.stage2_status.workers)+"x"):worker.stage2_status.schedule_mode;
+                label+=" #"+ecmgui::ui::curve_ranges(ids);
+                curves.emplace_back(std::move(label),static_cast<float>(frac_sum/static_cast<double>(visible.size())));
+            }
             if(show_batches(worker)) {
                 for(const auto& item:worker.progress.cpu_batches) {
                     const auto bar=ui::cpu_batch_bar(item);
@@ -1298,11 +1318,35 @@ void App::draw_logs(const ui::Fonts& fonts,const ecmgui::WorkerView* active_work
         if(!parallel && ImGui::IsItemHovered())ImGui::SetTooltip("%s\n%s",active_worker->task.c_str(),ui::worker_phase(*active_worker,zh).c_str());
         if(active_worker->stage2){
             const auto& stage2_status=active_worker->stage2_status;
-            const bool paired=stage2_status.workers==2;
-            if(paired)ImGui::TextDisabled("%s",ui::text("stage2.paired",zh));
-            for(const auto* curve:stage2_status.visible_curves()){
+            const bool multi=stage2_status.workers>1;
+            const auto visible=stage2_status.visible_curves();
+            if(multi){
+                if(!stage2_status.schedule_mode.empty()){
+                    std::string header=stage2_status.schedule_mode;
+                    if(!stage2_status.schedule_reason.empty())header+=" ("+stage2_status.schedule_reason+")";
+                    ImGui::TextDisabled("%s",header.c_str());
+                } else {
+                    ImGui::TextDisabled("%s",ui::text("stage2.paired",zh));
+                }
+                if(visible.size()>2){
+                    iteration_toggle(*active_worker,zh);
+                    ImGui::SameLine();
+                    std::vector<unsigned> ids;
+                    double frac_sum=0;
+                    for(const auto* c:visible){
+                        ids.push_back(static_cast<unsigned>(c->current));
+                        frac_sum+=std::clamp(static_cast<double>(display_.visual(*active_worker,*c).high_water),0.,1.);
+                    }
+                    const float avg=static_cast<float>(frac_sum/static_cast<double>(visible.size()));
+                    const std::string bar_label=std::to_string(visible.size())+" curves (#"+ecmgui::ui::curve_ranges(ids)+")";
+                    ImGui::ProgressBar(avg,{-1,0},bar_label.c_str());
+                }
+            }
+            const bool show_each=!multi || visible.size()<=2 || expanded_iterations.count(active_worker->index);
+            if(show_each)
+            for(const auto* curve:visible){
                 const auto shape=ui::stage2_shape(*curve);
-                if(!paired){
+                if(!multi){
                     if(!shape.empty()){
                         ImGui::TextColored(p.stage2,"%s",shape.c_str());
                         if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",shape.c_str());
@@ -1311,14 +1355,14 @@ void App::draw_logs(const ui::Fonts& fonts,const ecmgui::WorkerView* active_work
                 ImGui::TextWrapped("%s",ui::stage2_estimate_line(*curve,zh).c_str());
                 const auto name=ui::stage2_phase_name(*curve,zh);
                 char phase_line[512];std::snprintf(phase_line,sizeof(phase_line),ui::text("logs.phase_only",zh),name.c_str());
-                std::string label=paired?ui::stage2_curve_label(*curve,zh)+" | "+phase_line:phase_line;
+                std::string label=multi?ui::stage2_curve_label(*curve,zh)+" | "+phase_line:phase_line;
                 const auto batch=ui::stage2_batch(*curve,zh);
                 if(batch.visible)label+=" | "+batch.label+" | "+batch.remaining;
                 ImGui::TextColored(p.stage2,"%s",label.c_str());
                 if(ImGui::IsItemHovered())ImGui::SetTooltip("%s\n%s",label.c_str(),shape.c_str());
-                draw_stage2_progress(*active_worker,*curve,p,zh,paired);
+                draw_stage2_progress(*active_worker,*curve,p,zh,multi);
             }
-            if(active_worker->stop_requested)ImGui::TextColored(p.warning,"%s",ui::text(paired?"stage2.stop_active":"stop_after_the_current_stage2_curve",zh));
+            if(active_worker->stop_requested)ImGui::TextColored(p.warning,"%s",ui::text(multi?"stage2.stop_active":"stop_after_the_current_stage2_curve",zh));
         } else {
             const auto execution = ui::stage1_log_execution(active_worker->stage1_execution, zh,
                                                              &active_worker->progress);

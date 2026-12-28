@@ -37,13 +37,30 @@ constexpr std::size_t max_row_bytes = 16 * 1024;
 constexpr uint64_t max_repeats = 1000;
 constexpr unsigned row_cpu_format = 2;
 constexpr unsigned legacy_host_format = 3;
-constexpr unsigned format = 4;
-constexpr const char* columns[] = {
+constexpr unsigned v4_format = 4;
+constexpr unsigned format = 5;
+constexpr const char* v4_columns[] = {
     "threads", "fft_length", "max_exponent", "backend",
     "b1", "b2", "d", "p", "eds_length", "eds_lanes", "planned_mib", "best_seconds", "version",
     "fft_impl", "eds_cache", "updated_at", "f_tree_splits", "gw_version", "modulus_mode", "polymult_isa",
     "tested_min", "tested_max",
     "mean_seconds", "repeats", "stddev_seconds",
+};
+constexpr const char* columns[] = {
+    "threads", "fft_length", "max_exponent", "backend",
+    "b1", "b2", "d", "p", "eds_length", "eds_lanes", "planned_mib", "best_seconds",
+    "curve_workers", "slot_seconds",
+    "version", "fft_impl", "eds_cache", "updated_at", "f_tree_splits", "gw_version", "modulus_mode", "polymult_isa",
+    "tested_min", "tested_max",
+    "mean_seconds", "repeats", "stddev_seconds",
+};
+constexpr const char* v5_trailing_columns[] = {
+    "threads", "fft_length", "max_exponent", "backend",
+    "b1", "b2", "d", "p", "eds_length", "eds_lanes", "planned_mib", "best_seconds", "version",
+    "fft_impl", "eds_cache", "updated_at", "f_tree_splits", "gw_version", "modulus_mode", "polymult_isa",
+    "tested_min", "tested_max",
+    "mean_seconds", "repeats", "stddev_seconds",
+    "curve_workers", "slot_seconds",
 };
 constexpr const char* legacy_columns[] = {
     "threads", "gw_version", "modulus_mode", "polymult_isa", "fft_length",
@@ -55,7 +72,7 @@ struct Row {
     Key key;
     Candidate plan;
     uint64_t repeats = 0, tested_min = 0, tested_max = 0;
-    double best_seconds = 0, mean_seconds = 0, stddev_seconds = 0;
+    double best_seconds = 0, mean_seconds = 0, stddev_seconds = 0, slot_seconds = 0;
     std::string version, updated_at;
 };
 
@@ -65,7 +82,7 @@ auto cpu_scope(const CpuIdentity& cpu) {
 
 auto scope(const Key& key, const Candidate& plan) {
     return std::tuple_cat(cpu_scope(key.cpu), std::tie(plan.fft_length, key.layout.threads, key.layout.smt_extra,
-                    key.gw_version, key.mersenne, plan.isa, key.b1, key.b2, plan.d,
+                    key.curve_workers, key.gw_version, key.mersenne, plan.isa, key.b1, key.b2, plan.d,
                     plan.poly_size, plan.f_tree_splits, plan.backend, plan.eds_length,
                     plan.eds_lanes, plan.eds_cache),std::make_tuple(fft_identity(plan.fft_layout)));
 }
@@ -99,6 +116,7 @@ bool valid(const Row& row) {
     const auto& extra = key.layout.smt_extra;
     return !key.cpu.name.empty() && !key.gw_version.empty() && !plan.isa.empty() &&
            (threads[0] || threads[1]) && threads[0] <= 1024 && threads[1] <= 1024 &&
+           key.curve_workers >= 1 && key.curve_workers <= 1024 &&
            (threads[0] ? extra[0] < threads[0] : !extra[0]) &&
            (threads[1] ? extra[1] < threads[1] : !extra[1]) &&
            key.b1 && key.b2 > key.b1 && plan.d >= 6 && plan.d % 2 == 0 &&
@@ -110,6 +128,7 @@ bool valid(const Row& row) {
               plan.eds_cache<=1) &&
            std::isfinite(plan.planned_mib) && plan.planned_mib > 0 &&
            std::isfinite(row.best_seconds) && row.best_seconds > 0 &&
+           std::isfinite(row.slot_seconds) && row.slot_seconds > 0 &&
            row.repeats && row.repeats <= max_repeats && std::isfinite(row.mean_seconds) &&
            row.mean_seconds > 0 && std::isfinite(row.stddev_seconds) && row.stddev_seconds >= 0;
 }
@@ -204,11 +223,16 @@ Row decode_legacy(const std::vector<json::Value>& cells, bool with_smt, bool wit
         row.plan.eds_lanes=number<unsigned>(cells[i++]);
         row.plan.eds_cache=number<unsigned>(cells[i++]);
     }
+    row.key.curve_workers = 1;
+    row.slot_seconds = row.best_seconds;
     return row;
 }
 
-Row decode(const std::vector<json::Value>& cells,bool with_smt,const CpuIdentity& cpu) {
-    if(cells.size()!=std::size(columns)+with_smt)throw std::runtime_error("invalid CPU Stage2 tune row size");
+enum class RowLayout { v4, v5, v5_trailing };
+
+Row decode(const std::vector<json::Value>& cells,bool with_smt,RowLayout layout,const CpuIdentity& cpu) {
+    const std::size_t base_size = layout == RowLayout::v4 ? std::size(v4_columns) : std::size(columns);
+    if(cells.size()!=base_size+with_smt)throw std::runtime_error("invalid CPU Stage2 tune row size");
     Row row;
     std::size_t i=0;
     const auto u=[&] {return number<uint64_t>(cells[i++]);};
@@ -230,6 +254,10 @@ Row decode(const std::vector<json::Value>& cells,bool with_smt,const CpuIdentity
     plan.eds_lanes=number<unsigned>(cells[i++]);
     plan.planned_mib=real();
     row.best_seconds=real();
+    if(layout==RowLayout::v5) {
+        row.key.curve_workers=number<unsigned>(cells[i++]);
+        row.slot_seconds=real();
+    }
     row.version=s();
     const auto implementation=s();
     if(!implementation.empty())plan.fft_layout=", tune_impl="+implementation;
@@ -246,6 +274,13 @@ Row decode(const std::vector<json::Value>& cells,bool with_smt,const CpuIdentity
     row.mean_seconds=real();
     row.repeats=u();
     row.stddev_seconds=real();
+    if(layout==RowLayout::v5_trailing) {
+        row.key.curve_workers=number<unsigned>(cells[i++]);
+        row.slot_seconds=real();
+    } else if(layout==RowLayout::v4) {
+        row.key.curve_workers=1;
+        row.slot_seconds=row.best_seconds;
+    }
     if(with_smt)row.key.layout.smt_extra=counts(cells[i++]);
     return row;
 }
@@ -255,12 +290,14 @@ struct Profile {
     std::vector<Range> sections;
     std::vector<Row> rows;
     unsigned source_format = 0;
+    bool legacy_v5_order = false;
 };
 
 Profile parse_profile(const std::string& bytes, bool strict = false) {
     Profile result;
     bool cpu_root = false, cpu = false, legacy = false, matrix = false, header = false, closed = false;
     bool with_smt = false, with_fft = false, with_backend = false, with_lane_plan = false;
+    RowLayout row_layout = RowLayout::v5;
     CpuIdentity cpu_model;
     const auto check_end = [&] {
         if (strict && cpu && (!matrix || !header || !closed))
@@ -292,7 +329,8 @@ Profile parse_profile(const std::string& bytes, bool strict = false) {
                 const auto value = equals == line.npos ? std::string{} : ecm_config::trim(line.substr(equals + 1));
                 if (!matrix && cpu_root && key == "format") {
                     result.source_format = number<unsigned>(json::parse(value));
-                    if (result.source_format != format && result.source_format != legacy_host_format &&
+                    if (result.source_format != format && result.source_format != v4_format &&
+                        result.source_format != legacy_host_format &&
                         result.source_format != row_cpu_format)
                         throw std::runtime_error("unsupported CPU Stage2 tune matrix format");
                 } else if (!matrix && key == "cpu") {
@@ -311,16 +349,30 @@ Profile parse_profile(const std::string& bytes, bool strict = false) {
                     try {
                         const auto values = json::parse(line);
                         if (values.type != 'a') throw std::runtime_error("invalid CPU Stage2 tune array");
-                        if(result.source_format==format) {
+                        if(result.source_format==format || result.source_format==v4_format) {
                             if(!header) {
-                                const auto size=std::size(columns);
-                                with_smt=values.items.size()==size+1 && string(values.items.back())=="smt_extra";
-                                if(values.items.size()!=size+with_smt)throw std::runtime_error("invalid tune columns");
-                                for(std::size_t i=0;i<size;++i)
-                                    if(string(values.items[i])!=columns[i])throw std::runtime_error("invalid tune columns");
+                                const auto matches_cols=[&](const char* const* expected,std::size_t size) {
+                                    const bool smt=values.items.size()==size+1 && string(values.items.back())=="smt_extra";
+                                    if(values.items.size()!=size+smt)return false;
+                                    for(std::size_t i=0;i<size;++i)
+                                        if(string(values.items[i])!=expected[i])return false;
+                                    with_smt=smt;
+                                    return true;
+                                };
+                                if(result.source_format==v4_format) {
+                                    if(!matches_cols(v4_columns,std::size(v4_columns)))throw std::runtime_error("invalid tune columns");
+                                    row_layout=RowLayout::v4;
+                                } else if(matches_cols(columns,std::size(columns))) {
+                                    row_layout=RowLayout::v5;
+                                } else if(matches_cols(v5_trailing_columns,std::size(v5_trailing_columns))) {
+                                    row_layout=RowLayout::v5_trailing;
+                                    result.legacy_v5_order=true;
+                                } else {
+                                    throw std::runtime_error("invalid tune columns");
+                                }
                                 header=true;
                             } else {
-                                add_row(decode(values.items,with_smt,cpu_model));
+                                add_row(decode(values.items,with_smt,row_layout,cpu_model));
                             }
                             at=end;
                             continue;
@@ -390,7 +442,9 @@ void encode_host(std::ostream& out, std::vector<Row>::const_iterator first, std:
             thread_pair(k.layout.threads), to_string(p.fft_length), to_string(p.max_exponent),
             json::quote(p.backend==Backend::eds_gw?"eds-gw":"gwpoly"), to_string(k.b1), to_string(k.b2),
             to_string(p.d), to_string(p.poly_size), to_string(p.eds_length), to_string(p.eds_lanes),
-            real_literal(p.planned_mib), real_literal(row.best_seconds), json::quote(row.version),
+            real_literal(p.planned_mib), real_literal(row.best_seconds),
+            to_string(k.curve_workers), real_literal(row.slot_seconds),
+            json::quote(row.version),
             json::quote(std::string(fft_identity(p.fft_layout))), to_string(p.eds_cache), json::quote(row.updated_at),
             to_string(p.f_tree_splits), json::quote(k.gw_version), json::quote(k.mersenne ? "mersenne" : "general"),
             json::quote(p.isa), to_string(row.tested_min), to_string(row.tested_max),
@@ -442,6 +496,7 @@ void write_profile(const ecm_io::TuneFileWriter& writer, std::string bytes, Prof
 void merge_snapshot(Row& kept, Row& row) {
     const auto memory=std::min(kept.plan.planned_mib,row.plan.planned_mib);
     const auto best = std::min(kept.best_seconds, row.best_seconds);
+    const auto best_slot = std::min(kept.slot_seconds, row.slot_seconds);
     const auto ceiling = std::max(kept.plan.max_exponent, row.plan.max_exponent);
     include_tested_range(kept, row);
     // The repeat counts can describe overlapping snapshots of the same observations.
@@ -453,6 +508,7 @@ void merge_snapshot(Row& kept, Row& row) {
         kept.updated_at = std::move(row.updated_at);
     }
     kept.best_seconds = best;
+    kept.slot_seconds = best_slot;
     kept.plan.max_exponent = ceiling;
     kept.plan.planned_mib=memory;
 }
@@ -462,8 +518,11 @@ struct VerifiedPlan { uint64_t ceiling; double mib; };
 std::optional<VerifiedPlan> refresh_plan(const Row& row, uint64_t memory_mib, int (*stop)()) {
     const auto& saved = row.plan;
     const bool eds = saved.backend == Backend::eds_gw;
-    const auto threads = row.key.layout.threads[0] + row.key.layout.threads[1];
-    if (row.tested_max > 1000000000 || threads > 1024 ||
+    const auto total_threads = row.key.layout.threads[0] + row.key.layout.threads[1];
+    const auto cw = std::max(1u, row.key.curve_workers);
+    const auto threads = std::max(1u, total_threads / cw);
+    const auto slot_memory_mib = std::max<uint64_t>(1, memory_mib / cw);
+    if (row.tested_max > 1000000000 || total_threads > 1024 ||
         (eds ? !ecm_gwpoly::eds_lane_plans_available() : ecm_gwpoly::stage2_abi() < 4))
         return {};
 
@@ -531,11 +590,11 @@ std::optional<VerifiedPlan> refresh_plan(const Row& row, uint64_t memory_mib, in
         if (!lower) return {};
         return VerifiedPlan{std::min(lower->ceiling,upper->ceiling),std::max(lower->mib,upper->mib)};
     };
-    if (const auto upper = check_budget(memory_mib)) return upper;
+    if (const auto upper = check_budget(slot_memory_mib)) return upper;
     // Historical rows record the estimated allocation, not the original budget.
-    if(saved.planned_mib>=memory_mib)return {};
+    if(saved.planned_mib>=slot_memory_mib)return {};
     const auto minimum = static_cast<uint64_t>(std::ceil(saved.planned_mib));
-    return minimum < memory_mib ? check_budget(minimum) : std::nullopt;
+    return minimum < slot_memory_mib ? check_budget(minimum) : std::nullopt;
 }
 } // namespace
 
@@ -679,9 +738,10 @@ std::optional<std::size_t> select(const fs::path& path, const Key& key, const st
 }
 
 void observe(const fs::path& path, const Key& key, const Candidate& plan, double seconds,
-             uint64_t sample_limit) {
+             uint64_t sample_limit, double slot_seconds) {
     if (path.empty()) return;
-    Row update{key, plan, 1, key.width, key.width, seconds, seconds, 0, ecm_program::version,
+    const double actual_slot = slot_seconds > 0 ? slot_seconds : seconds * std::max(1u, key.curve_workers);
+    Row update{key, plan, 1, key.width, key.width, seconds, seconds, 0, actual_slot, ecm_program::version,
                ecm_results::utc_timestamp() + " UTC"};
     if (!valid(update) || plan.fft_exponent > plan.max_exponent || sample_limit < 1 || sample_limit > max_repeats)
         throw std::runtime_error("invalid CPU Stage2 tune sample");
@@ -702,6 +762,7 @@ void observe(const fs::path& path, const Key& key, const Candidate& plan, double
     } else if (found->repeats < sample_limit) {
         auto& old = *found;
         update.best_seconds = std::min(old.best_seconds, seconds);
+        update.slot_seconds = std::min(old.slot_seconds, actual_slot);
         update.repeats = old.repeats + 1;
         const double delta = seconds - old.mean_seconds;
         update.mean_seconds = old.mean_seconds + delta / update.repeats;
@@ -723,12 +784,65 @@ void observe(const fs::path& path, const Key& key, const Candidate& plan, double
         found->plan.max_exponent=ceiling;
         if(faster) {
             found->best_seconds=seconds;
+            found->slot_seconds=std::min(found->slot_seconds, actual_slot);
             found->version=std::move(update.version);
             found->updated_at=std::move(update.updated_at);
         }
-        if (!merged && !faster && !changed && !refresh_ceiling && !range_changed && profile.source_format == format) return;
+        if (!merged && !faster && !changed && !refresh_ceiling && !range_changed &&
+            profile.source_format == format && !profile.legacy_v5_order) return;
     }
     write_profile(writer, std::move(bytes), profile);
+}
+
+std::vector<TopologyTiming> query_topologies(const fs::path& path, const Key& key,
+                                             const std::vector<TopologyQuery>& queries,
+                                             uint64_t repeat_min, bool exact_plan_only) {
+    if (path.empty() || queries.empty()) return {};
+    const auto bytes = ecm_io::read_tune_file(path);
+    if (!bytes) return {};
+    const auto profile = parse_profile(*bytes);
+    const auto host = [](const Key& k) {
+        return std::tuple_cat(cpu_scope(k.cpu), std::tie(k.layout.threads, k.layout.smt_extra,
+                              k.gw_version, k.mersenne, k.b1));
+    };
+    const auto target_host = host(key);
+    std::vector<TopologyTiming> result;
+    result.reserve(queries.size());
+    for (const auto& q : queries) {
+        Key qkey = key;
+        qkey.curve_workers = std::max(1u, q.curve_workers);
+        qkey.b2 = q.plan.actual_b2 ? q.plan.actual_b2 : key.b2;
+        uint64_t max_any_repeats = 0;
+        const Row* best_fitting = nullptr;
+        const auto rank = [repeat_min](const Row& r) {
+            return std::pair{r.repeats < repeat_min, r.best_seconds};
+        };
+        for (const auto& row : profile.rows) {
+            if (row.key.curve_workers != qkey.curve_workers ||
+                row.plan.backend != q.plan.backend || row.key.b2 != qkey.b2 ||
+                key.width > row.plan.max_exponent || host(row.key) != target_host)
+                continue;
+            if (q.budget_mib > 0 && row.plan.planned_mib > q.budget_mib) continue;
+            if (row.repeats > max_any_repeats) max_any_repeats = row.repeats;
+            if (!best_fitting || rank(row) < rank(*best_fitting)) best_fitting = &row;
+        }
+        if (const auto* exact = matching_observation(profile, qkey, q.plan, repeat_min)) {
+            result.push_back({qkey.curve_workers, exact->best_seconds, exact->slot_seconds,
+                              exact->repeats, std::max(max_any_repeats, exact->repeats)});
+            continue;
+        }
+        if (exact_plan_only) {
+            if (max_any_repeats > 0) {
+                result.push_back({qkey.curve_workers, 0, 0, 0, max_any_repeats});
+            }
+            continue;
+        }
+        if (best_fitting) {
+            result.push_back({qkey.curve_workers, best_fitting->best_seconds, best_fitting->slot_seconds,
+                              best_fitting->repeats, max_any_repeats});
+        }
+    }
+    return result;
 }
 
 RefreshResult refresh(const std::filesystem::path& path, uint64_t memory_mib, int (*stop)()) {

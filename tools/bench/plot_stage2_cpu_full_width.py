@@ -198,7 +198,8 @@ def current_overlay(path):
     return history, sorted(current, key=lambda row: row["bits"]), subtitle, version, gw_version
 
 
-def plot(rows, scale, figures, version, overlay=None, overlay_subtitle="", overlay_gw_version=None):
+def plot(rows, scale, figures, version, overlay=None, overlay_subtitle="", overlay_gw_version=None,
+         stem_override=None):
     fig, (zoom, full, legend) = plt.subplots(
         1, 3, figsize=(14.5, 5.7), gridspec_kw={"width_ratios": [1.5, 2.4, 1.05]},
         layout="constrained"
@@ -250,12 +251,13 @@ def plot(rows, scale, figures, version, overlay=None, overlay_subtitle="", overl
         ax.set_axisbelow(True)
     zoom.set_ylabel("Seconds per curve")
     if overlay is None:
-        fig.suptitle("Edwards Stage 2   |   13 cofactors, small B2", fontweight="bold")
+        fig.suptitle("Edwards Stage 2   |   13 cofactors, small B2", x=0.04, ha="left")
         suffix = f"-{version}" if version else ""
     else:
-        fig.suptitle("Edwards Stage 2   |   CPU 4T\n" + overlay_subtitle, fontweight="bold")
+        fig.suptitle("Edwards Stage 2   |   CPU 4T\n" + overlay_subtitle, x=0.04, ha="left")
         suffix = f"-{version.replace('.', '') if version else 'current'}-overlay"
-    output = figures / f"stage2-edwards-cpu-gpu-full{suffix}-{scale}.png"
+    stem = stem_override if stem_override else f"stage2-edwards-cpu-gpu-full{suffix}"
+    output = figures / f"{stem}-{scale}.png"
     fig.savefig(output, dpi=160)
     fig.savefig(output.with_suffix(".svg"))
     if overlay is None:
@@ -269,14 +271,16 @@ def main():
     mode.add_argument("--current", type=Path, help="Complete summary.json from bench_cpu_stage2_full_width.py")
     mode.add_argument("--overlay", type=Path, nargs="?", const=CURRENT_CSV,
                       help="Combine the original comparison with the paired CPU 4T curves")
+    parser.add_argument("--out-dir", type=Path, help="Optional output directory for overlay figures")
+    parser.add_argument("--stem", help="Optional output filename stem (without -log/-linear.png)")
     args = parser.parse_args()
     if args.overlay:
         history, current, subtitle, version, gw_version = current_overlay(args.overlay)
-        figures = args.overlay.parent / "figures"
+        figures = args.out_dir or (args.overlay.parent / "figures")
         figures.mkdir(parents=True, exist_ok=True)
         for scale in ("log", "linear"):
             plot(history, scale, figures, version, overlay=current, overlay_subtitle=subtitle,
-                 overlay_gw_version=gw_version)
+                 overlay_gw_version=gw_version, stem_override=args.stem)
         return
     rows = collect()
     version = add_current(rows, read_json(args.current)) if args.current else None

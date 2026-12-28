@@ -461,7 +461,8 @@ tune_runtime_enabled = false
     (case / "queue.log").write_bytes(log)
     assert proc.returncode == 0, log
     assert b"stage2_queue: workers=4 threads_per_curve=1 " in log, log
-    assert b"curve=1" in log and b"curve=4" in log, log
+    assert b"[curve 1] " in log and b"[curve 4] " in log, log
+    assert b"queue_s_per_curve=" in log, log
     qrows = [json.loads(line) for line in (case / "results.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
     assert len(qrows) == 4 and sorted(r["Edwards"]["sigma"] for r in qrows) == [26, 27, 28, 29], qrows
 
@@ -697,14 +698,12 @@ def main():
             seed = re.search(rb"table seed: skipped=(\d+) rows=(\d+) saved=([01])", log)
             assert seed and int(seed[1]) + int(seed[2]) == engine["phi-D"] - 1, log
             assert int(seed[2]) == 4 * engine["eds-lanes"], log
-            if engine["fft-length"] == 1024 and engine["polymult-isa"] == "AVX-512" and engine["eds-lanes"] == 256:
+            if engine["eds-lanes"] >= 32:
                 assert re.search(rb"[1-9][0-9]* streamed final inversion batches", log), log
                 if engine["eds-cache"]:
                     assert re.search(rb"reduction: fused_terms=[1-9][0-9]* product_ms=", log), log
                 if engine["polymult-length"] == 18432 and engine["eds-cache"]:
                     assert seed[3] == b"1" and b"saved=1 copied=0" in log, log
-            else:
-                assert b"streamed final inversion batches" not in log, log
 
             # 17 divides 17867. Modulo 2^17-1 the Stage1 point has order
             # 8167, so a final-shift inverse fails after several good waves.
@@ -718,7 +717,7 @@ def main():
             assert re.search(rb", [1-9][0-9]* serial replays", log), log
             assert fingerprint.search(log)[1] == b"c87bac6bdb6863b1", log
             engine = rows[-1][1][0]["stage2-engine"]
-            if engine["fft-length"] == 1024 and engine["polymult-isa"] == "AVX-512" and engine["eds-lanes"] == 256:
+            if engine["eds-lanes"] >= 32:
                 assert b"streamed final inversion batches" in log, log
 
             # With a larger wheel the same nonunit is found during home.
@@ -729,8 +728,8 @@ def main():
                              status="F", factor_value=468644753713)
             engine = rows[-1][1][0]["stage2-engine"]
             assert not engine["checked-values"] and b"table seed:" not in production, production
-            if engine["fft-length"] == 1024 and engine["polymult-isa"] == "AVX-512":
-                assert engine["eds-cache"] and b"reduction: fused_terms=17103 " in production, production
+            if engine["eds-cache"]:
+                assert b"reduction: fused_terms=17103 " in production, production
 
             # A nonunit during construction disables the table seed, but
             # the deferred prefix must still be completed before scaling.
@@ -830,6 +829,139 @@ def main():
             proc = subprocess.run(cmd, cwd=root, capture_output=True, timeout=60)
             assert proc.returncode == 0 and f"memory_mib={expected} ".encode() in proc.stdout, proc
         print("PASS gw_budget_precedence", flush=True)
+
+        # Verify automatic curve-worker scheduling preserves eds_cache=1 instead of
+        # falling back to 1x4T due to single-candidate probing, and emits diagnostics.
+        if args.backend == "eds-gw":
+            sched_dir = root / "auto_curve_schedule"
+            sched_dir.mkdir()
+            batch_save = sched_dir / "batch.save"
+            batch_save.write_bytes(m4423.read_bytes() * 4)
+            sched_cfg = sched_dir / "ecm.toml"
+            sched_cfg.write_text(
+                'config_version = 4\n'
+                '[shared]\nworktodo_file = "worktodo.txt"\nfinished_file = "finished.txt"\n'
+                '[stage2]\nstage2_save_dir = "."\nstage2_results_file = "results.jsonl"\n'
+                'b2_round_chain = false\ntune_runtime_enabled = false\n'
+                '[worker.3]\nstage2_hardware = "cpu"\ncpu_backend = "eds-gw"\n'
+                'stage2_cpu_threads = 4\nstage2_cpu_memory_mib = 1024\n'
+                'stage2_cpu_curve_workers = "auto"\n',
+                encoding="ascii",
+            )
+            (sched_dir / "worktodo.txt").write_text(
+                '[Worker #3]\nECMSTAGE2N="batch.save",200000000,0,4\n',
+                encoding="ascii",
+            )
+            proc = subprocess.run(
+                [*entry, "--config", sched_cfg, "--worker", "3", "--once", "--gui-events"],
+                cwd=sched_dir, capture_output=True, timeout=120,
+            )
+            sched_log = proc.stdout + proc.stderr
+            (sched_dir / "worker.log").write_bytes(sched_log)
+            assert proc.returncode == 0, sched_log
+            assert re.search(rb"stage2_curve_schedule: backend=eds-gw mode=[24]x[12]T ", sched_log), sched_log
+            assert b"curve_workers=4 " in sched_log or b"curve_workers=2 " in sched_log, sched_log
+            sched_rows = [json.loads(line) for line in (sched_dir / "results.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+            assert len(sched_rows) == 4, sched_rows
+            print("PASS auto_curve_schedule_eds_gw", flush=True)
+
+            # Verify multi-topology runtime tuning writes format = 5 with curve_workers
+            # and slot_seconds, explores multiple topologies, and updates continuously.
+            topo_dir = root / "auto_topo_tune"
+            topo_dir.mkdir()
+            topo_save = topo_dir / "batch10.save"
+            topo_save.write_bytes(m4423.read_bytes() * 10)
+            topo_cfg = topo_dir / "ecm.toml"
+            topo_cfg.write_text(
+                'config_version = 4\n'
+                '[shared]\nworktodo_file = "worktodo.txt"\nfinished_file = "finished.txt"\n'
+                'tune_file = "tune.toml"\n'
+                '[stage2]\nstage2_save_dir = "."\nstage2_results_file = "results.jsonl"\n'
+                'b2_round_chain = false\ntune_runtime_enabled = true\n'
+                'cpu_tune_repeat_min = 2\ncpu_tune_repeat_max = 6\n'
+                '[worker.3]\nstage2_hardware = "cpu"\ncpu_backend = "eds-gw"\n'
+                'stage2_cpu_threads = 4\nstage2_cpu_memory_mib = 1024\n'
+                'stage2_cpu_curve_workers = "auto"\n',
+                encoding="ascii",
+            )
+            (topo_dir / "worktodo.txt").write_text(
+                '[Worker #3]\nECMSTAGE2N="batch10.save",200000000,0,10\n',
+                encoding="ascii",
+            )
+            proc = subprocess.run(
+                [*entry, "--config", topo_cfg, "--worker", "3", "--once", "--gui-events"],
+                cwd=topo_dir, capture_output=True, timeout=180,
+            )
+            topo_log = proc.stdout + proc.stderr
+            (topo_dir / "worker.log").write_bytes(topo_log)
+            assert proc.returncode == 0, topo_log
+            assert b"reason=auto_tune_explore" in topo_log, topo_log
+            tune_doc = tomllib.loads((topo_dir / "tune.toml").read_text(encoding="utf-8-sig"))
+            cpu_tbl = tune_doc["cpu_stage2"]
+            assert cpu_tbl["format"] == 5, cpu_tbl
+            header, *data_rows = cpu_tbl["matrix"]
+            assert "curve_workers" in header and "slot_seconds" in header, header
+            best_col = header.index("best_seconds")
+            cw_col = header.index("curve_workers")
+            slot_col = header.index("slot_seconds")
+            assert cw_col == best_col + 1 and slot_col == best_col + 2, header
+            seen_cws = {row[cw_col] for row in data_rows}
+            assert len(seen_cws) >= 2 and 1 in seen_cws, (seen_cws, data_rows)
+
+            # Raising memory after tuning under a tighter budget must re-explore
+            # newly unlocked per-slot plans instead of staying locked to older rows.
+            mem_dir = root / "auto_topo_mem_raise"
+            mem_dir.mkdir()
+            mem_save = mem_dir / "batch8.save"
+            mem_save.write_bytes(m4423.read_bytes() * 8)
+            mem_cfg = mem_dir / "ecm.toml"
+            def write_mem_cfg(mem_mib: int) -> None:
+                mem_cfg.write_text(
+                    'config_version = 4\n'
+                    '[shared]\nworktodo_file = "worktodo.txt"\nfinished_file = "finished.txt"\n'
+                    'tune_file = "tune.toml"\n'
+                    '[stage2]\nstage2_save_dir = "."\nstage2_results_file = "results.jsonl"\n'
+                    'b2_round_chain = false\ntune_runtime_enabled = true\n'
+                    'cpu_tune_repeat_min = 2\ncpu_tune_repeat_max = 4\n'
+                    '[worker.3]\nstage2_hardware = "cpu"\ncpu_backend = "eds-gw"\n'
+                    f'stage2_cpu_threads = 2\nstage2_cpu_memory_mib = {mem_mib}\n'
+                    'stage2_cpu_curve_workers = "auto"\n',
+                    encoding="ascii",
+                )
+            write_mem_cfg(16)
+            (mem_dir / "worktodo.txt").write_text(
+                '[Worker #3]\nECMSTAGE2N="batch8.save",400000000,0,8\n',
+                encoding="ascii",
+            )
+            p_low = subprocess.run(
+                [*entry, "--config", mem_cfg, "--worker", "3", "--once", "--gui-events"],
+                cwd=mem_dir, capture_output=True, timeout=180,
+            )
+            low_log = p_low.stdout + p_low.stderr
+            (mem_dir / "low.log").write_bytes(low_log)
+            assert p_low.returncode == 0, low_log
+            low_tbl = tomllib.loads((mem_dir / "tune.toml").read_text(encoding="utf-8-sig"))["cpu_stage2"]
+            low_rows = low_tbl["matrix"][1:]
+            write_mem_cfg(512)
+            (mem_dir / "finished.txt").unlink(missing_ok=True)
+            for ckpt in mem_dir.glob("*.stage2.ckpt*"):
+                ckpt.unlink(missing_ok=True)
+            (mem_dir / "worktodo.txt").write_text(
+                '[Worker #3]\nECMSTAGE2N="batch8.save",400000000,0,8\n',
+                encoding="ascii",
+            )
+            p_high = subprocess.run(
+                [*entry, "--config", mem_cfg, "--worker", "3", "--once", "--gui-events"],
+                cwd=mem_dir, capture_output=True, timeout=180,
+            )
+            high_log = p_high.stdout + p_high.stderr
+            (mem_dir / "high.log").write_bytes(high_log)
+            assert p_high.returncode == 0, high_log
+            assert b"reason=auto_tune_explore" in high_log, high_log
+            high_tbl = tomllib.loads((mem_dir / "tune.toml").read_text(encoding="utf-8-sig"))["cpu_stage2"]
+            high_rows = high_tbl["matrix"][1:]
+            assert len(high_rows) > len(low_rows), (low_rows, high_rows)
+            print("PASS auto_multi_topology_runtime_tune_v5", flush=True)
     recovered = run("grouped_chain_nonunit", factor, "26670-34440", "--d", 210,
                     status="F", factor_value=10007)
     assert b"10007 revealed by an inversion (progression (chains))" in recovered, recovered

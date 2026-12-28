@@ -318,9 +318,17 @@ bool parse_stage2(const std::string &line,Stage2Event &e) {
         const auto a=line.find("save="),b=line.find(" requested=");
         if(a!=line.npos && b!=line.npos && b>a+5)e.save=line.substr(a+5,b-a-5);
     } else if(starts_with(line,"stage2_queue:")) {
-        unsigned long long workers=0;integer("workers",workers);
-        if(workers!=1&&workers!=2)return false;
+        unsigned long long workers=0,t_c=0,m_c=0;integer("workers",workers);
+        if(workers<1||workers>1024)return false;
         e.kind=Kind::Queue;e.workers=static_cast<unsigned>(workers);integer("completed",e.completed);
+        if(integer("threads_per_curve",t_c))e.threads_per_curve=static_cast<unsigned>(t_c);
+        if(integer("memory_mib_per_curve",m_c))e.memory_mib_per_curve=m_c;
+    } else if(starts_with(line,"stage2_curve_schedule:")) {
+        e.kind=Kind::Schedule;
+        read_kv_token(line,"backend",e.backend);
+        read_kv_token(line,"mode",e.schedule_mode);
+        read_kv_token(line,"reason",e.schedule_reason);
+        integer("memory_mib_per_curve",e.memory_mib_per_curve);
     } else if(starts_with(line,"curve_start:") || starts_with(line,"curve_prepare:")) {
         const bool prepare=starts_with(line,"curve_prepare:");
         if (!curve()) return false;
@@ -398,6 +406,7 @@ bool parse_stage2(const std::string &line,Stage2Event &e) {
         e.kind=Kind::CurveDone;read_after(line,"wall=",e.seconds);
         read_after(line,"eta=",e.eta);
         read_after(line," active=",e.active_seconds);
+        read_after(line," queue_s_per_curve=",e.queue_s_per_curve);
     } else if(starts_with(line,"task_done:") || starts_with(line,"stage2_part_done:")) {
         e.kind=Kind::TaskDone;integer("completed",e.done);
     } else if(starts_with(line,"stage2_complete:") || starts_with(line,"stage2_stopped:"))e.kind=Kind::Complete;
@@ -594,6 +603,14 @@ void Stage2Status::apply(const Stage2Event &e) {
     }
     if(e.kind==Kind::Queue){
         queue_events=true;workers=e.workers;done=std::min(e.completed,total);queue_eta=-1;
+        if(e.threads_per_curve)threads_per_curve=e.threads_per_curve;
+        if(e.memory_mib_per_curve)memory_mib_per_curve=e.memory_mib_per_curve;
+        return;
+    }
+    if(e.kind==Kind::Schedule){
+        if(!e.schedule_mode.empty())schedule_mode=e.schedule_mode;
+        if(!e.schedule_reason.empty())schedule_reason=e.schedule_reason;
+        if(e.memory_mib_per_curve)memory_mib_per_curve=e.memory_mib_per_curve;
         return;
     }
     if(e.kind==Kind::TaskDone||e.kind==Kind::Complete){
@@ -619,10 +636,18 @@ void Stage2Status::apply(const Stage2Event &e) {
         static_cast<Stage2Curve&>(*this)=std::move(finished);
         total=e.total;done=std::min(e.has_completed?e.completed:e.done,total);queue_eta=e.eta;
         // Older parallel workers only report wall times that can include locks.
-        const auto seconds=e.active_seconds>=0 ? e.active_seconds :
+        // When a parallel queue reports queue_s_per_curve, store that effective
+        // per-curve throughput directly so topology transitions (e.g. 2x1T -> 1x2T)
+        // keep the main rate, history chart, and ETA on the exact same basis.
+        const auto seconds=e.queue_s_per_curve>0 ? e.queue_s_per_curve :
+            e.active_seconds>=0 ? e.active_seconds :
             workers>1 ? 0 : engine_seconds>0 ? engine_seconds : e.seconds;
         last_curve_seconds=seconds>0&&std::isfinite(seconds)?seconds:0;
         if(last_curve_seconds>0){seconds_sum+=seconds;++measured_curves;}
+        if(queue_events && queue_eta<0 && measured_curves>0){
+            const auto rem=total>done?total-done:0;
+            queue_eta=rem?(seconds_sum/measured_curves)*static_cast<double>(rem):0;
+        }
     }else if(e.kind==Kind::CurveFailed){
         curves.erase(e.curve);phase="failed";queue_eta=-1;
     }else if(!queue_events)Stage2Curve::apply(e);

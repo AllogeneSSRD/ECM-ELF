@@ -1691,6 +1691,7 @@
       <Item id="worker.on" name="已开启" />
       <Item id="worker.output" name="原始输出" />
       <Item id="worker.parallel" name=" 项并行" />
+      <Item id="worker.parallel_layout" name="并行" />
       <Item id="worker.parallel_tasks" name="并行任务" />
       <Item id="worker.partial_save" name="分段存档" />
       <Item id="worker.pause_details" name="查看暂停原因" />

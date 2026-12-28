@@ -950,7 +950,11 @@ prog_proj (eds_t *E, mpres_t *out, mpres_t *inv, int64_t e, int64_t step,
       MUL (E, out[i], out[i], d[i - 4]);
   vec_clear (x, 4, E);
   vec_clear (d, L - 4, E);
-  if (r != EDS_OK)
+  if (r != EDS_OK
+#ifdef ECM_EDS_GW_CORE
+      && r != EDS_RETRY
+#endif
+  )
     r = prog_proj_recover (E, out, L, A, B);
   if (r == EDS_OK && inv_count != 0)
     r = batch_inv (E, inv, out, inv_count, "progression inverses");
@@ -1069,11 +1073,107 @@ prog_chains (eds_t *E, mpres_t *out, mpres_t *inv, int64_t e, int64_t step,
     {
       r = get_coef (E, (int64_t) Lc * step, &coarse_a, &coarse_b);
       if (r == EDS_OK)
-        for (c = 0; c < 4; c++)
-          for (t = 0; t < 4; t++)
-            psi_single (E, out[c * Lc + t], e + (int64_t) (c * Lc + t) * step);
+        {
+#ifdef ECM_EDS_GW_CORE
+          if (E->dead->n == 0 && E->mod->context->pm.max_num_threads > 1)
+            {
+              // Four columns of seeds are independent; adjacent terms within a
+              // column share binary prefixes in each helper's local seed cache.
+              run_ranges (E, 4, 1, true, [&] (eds_t *W, size_t lo, size_t hi, size_t) {
+                Array constants (*W->mod->arithmetic, 6);
+                W->one[0] = constants.v[0]; mpres_set (W->one, E->one, W->mod);
+                W->p2[0] = constants.v[1];  mpres_set (W->p2, E->p2, W->mod);
+                W->p3[0] = constants.v[2];  mpres_set (W->p3, E->p3, W->mod);
+                W->p4[0] = constants.v[3];  mpres_set (W->p4, E->p4, W->mod);
+                W->p5[0] = constants.v[4];  mpres_set (W->p5, E->p5, W->mod);
+                W->ip2[0] = constants.v[5]; mpres_set (W->ip2, E->ip2, W->mod);
+                struct SeedCleanup {
+                  eds_t *w;
+                  ~SeedCleanup () {
+                    if (w->seeds) {
+                      for (int lv = 0; lv < EDS_SEED_LEVELS; ++lv)
+                        if (w->seeds[lv].index)
+                          for (int j = 0; j < 8; ++j)
+                            mpres_clear (w->seeds[lv].v[j], w->mod);
+                      free (w->seeds);
+                      vec_clear (w->seed_powers, 12, w);
+                      w->seeds = NULL;
+                      w->seed_powers = NULL;
+                    }
+                  }
+                } cleanup {W};
+                for (size_t col = lo; col < hi; ++col)
+                  for (size_t row = 0; row < 4; ++row)
+                    psi_single (W, out[col * Lc + row],
+                                e + (int64_t) (col * Lc + row) * step);
+                return EDS_OK;
+              });
+            }
+          else
+#endif
+            for (c = 0; c < 4; c++)
+              for (t = 0; t < 4; t++)
+                psi_single (E, out[c * Lc + t], e + (int64_t) (c * Lc + t) * step);
+        }
     }
   /* starts: term t of chain c = psi_{e + (c Lc + t) step} */
+#ifdef ECM_EDS_GW_CORE
+  if (r == EDS_OK && seeded && Lc >= 4 && E->dead->n == 0 &&
+      E->mod->context->pm.max_num_threads > 1)
+    {
+      // Four coarse projective progressions (t=0..3) write disjoint rows.
+      r = run_ranges (E, 4, 1, true, [&] (eds_t *W, size_t lo, size_t hi, size_t) {
+        Array constants (*W->mod->arithmetic, 3);
+        W->one[0] = constants.v[0]; mpres_set (W->one, E->one, W->mod);
+        mpres_t ca, cb;
+        ca[0] = constants.v[1]; mpres_set (ca, coarse_a, W->mod);
+        cb[0] = constants.v[2]; mpres_set (cb, coarse_b, W->mod);
+        mpres_t *local_st = vec_init (C, W);
+        struct StCleanup {
+          eds_t *w; mpres_t *buf; size_t len;
+          ~StCleanup () { vec_clear (buf, len, w); }
+        } cleanup {W, local_st, C};
+        for (size_t row = lo; row < hi; ++row)
+          {
+            size_t Ct = (row < Llast) ? C : C - 1;
+            if (Ct == 0) continue;
+            for (size_t col = 0; col < 4; ++col)
+              mpres_set (local_st[col], out[col * Lc + row], W->mod);
+            int rc = prog_proj (W, local_st, NULL, 0, 0, Ct, 0, ca, cb, 1);
+            if (rc != EDS_OK) return rc;
+            for (size_t col = 4; col < Ct; ++col)
+              mpres_set (out[col * Lc + row], local_st[col], W->mod);
+          }
+        return EDS_OK;
+      });
+      if (r == EDS_OK)
+        {
+          for (t = 0; t < 4 && t < Lc; t++)
+            {
+              size_t Ct = (t < Llast) ? C : C - 1;
+              if (Ct) { E->nseq++; E->seqterms += Ct; }
+            }
+        }
+      else if (r == EDS_RETRY)
+        {
+          E->mod->chain_replays++;
+          r = EDS_OK;
+          for (t = 0; t < 4 && t < Lc && r == EDS_OK; t++)
+            {
+              size_t Ct = (t < Llast) ? C : C - 1;
+              if (Ct == 0) continue;
+              E->nseq++;
+              E->seqterms += Ct;
+              for (c = 0; c < 4; c++)
+                residue_move (E, st[c], out[c * Lc + t]);
+              r = prog_proj (E, st, NULL, 0, 0, Ct, 0, coarse_a, coarse_b, 1);
+              for (c = 0; c < Ct && r == EDS_OK; c++)
+                residue_move (E, out[c * Lc + t], st[c]);
+            }
+        }
+    }
+  else
+#endif
   for (t = 0; t < 4 && t < Lc && r == EDS_OK; t++)
     {
       size_t Ct = (t < Llast) ? C : C - 1;
@@ -1096,11 +1196,11 @@ prog_chains (eds_t *E, mpres_t *out, mpres_t *inv, int64_t e, int64_t step,
   if (r == EDS_OK)
     {
 #ifdef ECM_EDS_GW_CORE
-      if (L >= 384 && E->dead->n == 0 && E->mod->context->pm.max_num_threads > 1)
+      if (L >= 192 && E->dead->n == 0 && E->mod->context->pm.max_num_threads > 1)
         {
           /* A and B are private to each helper because GWNUM may update a
              multiply operand's FFT state. The chain slices are disjoint. */
-          r = run_ranges (E, C, 4, true, [&] (eds_t *W, size_t lo, size_t hi, size_t) {
+          r = run_ranges (E, C, 2, true, [&] (eds_t *W, size_t lo, size_t hi, size_t) {
             if (W == E)
               return chains_group (W, out, inv, inv_count, Lc, C, Llast, lo, hi, A, B);
             Array coefficients (*W->mod->arithmetic, 2);
@@ -1323,9 +1423,9 @@ prefix_prod (eds_t *E, mpres_t *v, size_t n)
 {
   size_t i;
 #ifdef ECM_EDS_GW_CORE
-  const size_t chunk = 512;
+  const size_t chunk = 256;
   const size_t groups = MIN ((size_t) E->mod->context->pm.max_num_threads, n / chunk);
-  if (groups >= 3)
+  if (groups >= 2)
     {
       mpres_t *off = vec_init (groups, E);
       run_ranges (E, n, chunk, false, [&] (eds_t *W, size_t lo, size_t hi, size_t) {
@@ -2147,9 +2247,27 @@ build_home (eds_t *E, home_t *H)
               if (E->status == EDS_OK)
                 {
 #ifdef ECM_EDS_GW_CORE
-                  if (!newT)
-                    newT = vec_init (n2, E);
-#endif
+                  if (first && !newT)
+                    {
+                      newT = vals;
+                      vals = NULL;
+                    }
+                  else
+                    {
+                      if (!newT)
+                        newT = vec_init (n2, E);
+                      run_ranges (E, n2, 256, false, [&] (eds_t *W, size_t lo, size_t hi, size_t) {
+                        for (size_t ii = lo; ii < hi; ++ii)
+                          {
+                            if (first)
+                              residue_move (W, newT[ii], vals[ii]);
+                            else
+                              MUL (W, newT[ii], newT[ii], vals[ii]);
+                          }
+                        return EDS_OK;
+                      });
+                    }
+#else
                   long ii;
 #if defined(_OPENMP) && !defined(ECM_EDS_GW_CORE)
 #pragma omp parallel for if (PAR (E, n2)) num_threads (E->nthr) schedule (static)
@@ -2163,9 +2281,11 @@ build_home (eds_t *E, home_t *H)
                         MUL (W, newT[ii], newT[ii], vals[ii]);
                     }
                   workers_merge (E);
+#endif
                 }
               first = 0;
-              vec_clear (vals, n2, E);
+              if (vals)
+                vec_clear (vals, n2, E);
             }
           else
             {
@@ -2321,7 +2441,7 @@ struct final_progression
   size_t lanes, total, emitted = 0, used = 0, ready = 0;
   size_t shared_batches = 0, streamed_batches = 0;
   mpres_t *coefficients = NULL;
-  static constexpr size_t stream_groups = 4;
+  size_t stream_groups = 0;
   double shared_inverse_seconds = 0;
   mpres_t *rows = NULL, *next = NULL, *inverse = NULL;
   mpres_t *segment = NULL, *segment_prefix = NULL;
@@ -2400,12 +2520,14 @@ struct final_progression
     int r = emitted ? EDS_OK : prog (E, rows, NULL, e, D, width);
     if (r == EDS_OK)
       r = get_coef (E, (int64_t) lanes * D, &A, &B);
-    // Restrict the locality trade-off to the measured working set.
+    // Pre-allocate per-group recurrence coefficient pairs so single-pass
+    // streamed inversion + recurrence + kernel multiply avoids second dispatch
+    // and per-batch allocation across all multi-threaded widths and lane counts.
     const auto &ctx = *E->mod->context;
-    if (r == EDS_OK && !segment && lanes == 256 && ctx.o.exponent &&
-        ctx.stats.fft_length == 1024 && (ctx.pm.cpu_flags & CPU_AVX512F) &&
-        ctx.pm.max_num_threads == stream_groups)
+    if (r == EDS_OK && !segment && ctx.pm.max_num_threads > 1 &&
+        lanes >= group_min * 2)
       {
+        stream_groups = MIN ((size_t) ctx.pm.max_num_threads, lanes / group_min);
         // Each chunk owns its pair even if a different helper runs it.
         coefficients = vec_init (2 * stream_groups, E);
         for (size_t j = 0; j < stream_groups; ++j)
@@ -2427,12 +2549,24 @@ struct final_progression
     // Every index in the block then owns a different slot of the inverse ring.
     const bool fuse_kernel = count <= delay && count - warmup <= capacity;
     const size_t lag_start = emitted % delay;
-    auto compute_rows = [&] (eds_t *W, size_t lo, size_t hi) {
+    auto compute_rows = [&] (eds_t *W, size_t lo, size_t hi, size_t group) {
       if (following == 0)
         return;
-      Array coefficients (*W->mod->arithmetic, 2);
-      mpres_set (coefficients.v, A, W->mod);
-      mpres_set (coefficients.v + 1, B, W->mod);
+      std::optional<Array> local_coeff;
+      eds_ref c0 = NULL, c1 = NULL;
+      if (coefficients && group < stream_groups)
+        {
+          c0 = coefficients[2 * group];
+          c1 = coefficients[2 * group + 1];
+        }
+      else
+        {
+          local_coeff.emplace (*W->mod->arithmetic, 2);
+          mpres_set (local_coeff->v, A, W->mod);
+          mpres_set (local_coeff->v + 1, B, W->mod);
+          c0 = local_coeff->v;
+          c1 = local_coeff->v + 1;
+        }
       for (size_t lane = lo; lane < hi; ++lane)
         {
           eds_ref a = rows[lane + lanes], b = rows[lane + 2 * lanes];
@@ -2441,8 +2575,7 @@ struct final_progression
             {
               MUL (W, W->t0, c, a);
               SQR (W, W->t1, b);
-              DIFF_PROD (W, W->t2, W->t0, coefficients.v, W->t1,
-                         coefficients.v + 1, W->t1);
+              DIFF_PROD (W, W->t2, W->t0, c0, W->t1, c1, W->t1);
               MUL (W, next[i], W->t2, inverse[i]);
               a = b;
               b = c;
@@ -2457,7 +2590,7 @@ struct final_progression
           indices[size++] = row + lane;
       return size;
     };
-    auto advance = [&] (eds_t *W, size_t lo, size_t hi, size_t) {
+    auto advance = [&] (eds_t *W, size_t lo, size_t hi, size_t group) {
       std::array<size_t, 4 * max_lanes> index;
       std::array<eds_ref, 4 * max_lanes> src, dst;
       std::array<mpres_t, 4 * max_lanes> pre;
@@ -2472,7 +2605,7 @@ struct final_progression
       int r = batch_inv_p (W, dst.data (), src.data (), size, pre.data (),
                            "final interleaved progression");
       if (r == EDS_OK)
-        compute_rows (W, lo, hi);
+        compute_rows (W, lo, hi, group);
       return r;
     };
     int r = EDS_RETRY;
@@ -2517,7 +2650,7 @@ struct final_progression
                   }
                 mpres_set (inverse[index[0]], W->t0, W->mod);
               }
-            compute_rows (W, lo, hi);
+            compute_rows (W, lo, hi, group);
             if (fuse_kernel)
               for (size_t j = 0; j < size; ++j)
                 {
@@ -2942,12 +3075,14 @@ final_shift (eds_t *E, home_t *H, int64_t ms, int64_t me, spv_size_t l,
           else
             source.cache = 0;
         }
-      // Only consume disposable outputs on measured native Mersenne plans.
+      // Fuse final middle-product output unfft + accumulation across all native
+      // Mersenne AVX-512/FMA3 plans and thread counts to avoid writing unfft'd
+      // outputs to RAM and re-reading them during reduction.
       const auto &ctx = *E->mod->context;
       const bool fuse_output = !yout && Mb >= 1024 && E->mod->final_cache &&
                                ctx.o.exponent && !ctx.gw.ZERO_PADDED_FFT && !ctx.gw.GENERAL_MOD &&
-                               !ctx.gw.GENERAL_MMGW_MOD && ctx.stats.fft_length == 1024 &&
-                               (ctx.pm.cpu_flags & CPU_AVX512F) && ctx.pm.max_num_threads == 4;
+                               !ctx.gw.GENERAL_MMGW_MOD &&
+                               (ctx.pm.cpu_flags & (CPU_AVX512F | CPU_FMA3));
       middle_chunk (E, y, &source, n, ker, Mb, source.fixed_spectrum ? l : middle_length (L), fuse_output);
 #else
       if (Kv == NULL)

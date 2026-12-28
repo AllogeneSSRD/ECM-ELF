@@ -152,7 +152,7 @@ function workerBatch(visible){
 }
 function workerListButtons(inMenu=false){
   const visible=filtered(),allOpen=visible.length&&visible.every(w=>ui.expanded.has(w.id)&&
-    (!activeReading(w)||laneCount(w)<2||ui.expandedLanes.has(w.id)));
+    (!activeReading(w)||parallelCount(w)<2||ui.expandedLanes.has(w.id)));
   const anyOpen=visible.some(w=>ui.expanded.has(w.id));
   const expand=t('worker.expand_all'),fold=t('nav.collapse_all');
   const text=label=>`<span>${label}</span>`;

@@ -35,6 +35,7 @@ using ecm_gw_eds_run_plan_fn = int (*)(const ecm_gw_stage2_request_v6*, uint64_t
                                       ecm_gw_eds_stats*, char*, uint32_t);
 using ecm_gw_eds_run_progress_fn = int (*)(const ecm_gw_stage2_request_v6*, uint64_t, uint32_t*,
                                           ecm_gw_eds_stats*, ecm_gw_stage2_progress_fn, void*, char*, uint32_t);
+using ecm_gw_eds_clear_thread_cache_fn = void (*)() noexcept;
 
 namespace ecm_gwpoly {
 // The IF table covers psi[D] through psi[(phi-1)D]. Leave four rows
@@ -108,6 +109,7 @@ std::vector<ecm_gw_eds_tune_plan> eds_tune_candidates(mpz_srcptr n,uint64_t lowe
 ecm_eds_result eds_stage2(mpz_ptr factor, mpz_srcptr n, mpz_srcptr x, mpz_srcptr a24,
                          uint64_t lower, uint64_t upper, const Options&, ecm_gw_eds_stats&,
                          ecm_gw_eds_execution* = nullptr);
+void eds_clear_thread_cache() noexcept;
 unsigned stage2_abi();
 const ecm_gw_fft_api* fft_api();
 // x and a24 are residues modulo the actual N; they are never modified. True

@@ -69,7 +69,7 @@ def draw(old, new, columns, rows, matched):
     mode = "Matched Prime95 endpoints" if matched else "Exact endpoints"
     budgets = {r["memory_mib"] for r in rows}
     budget = f"{min(budgets):,} MiB" if len(budgets) == 1 else "Matched RSS budgets"
-    fig.text(.055, .942, f"CPU Stage 2    /    {mode}", weight="bold", fontsize=19, color="#152f44")
+    fig.text(.055, .942, f"CPU Stage 2    /    {mode}", fontsize=16, color="#152f44")
     fig.text(.055, .900, f'{new["cpu"]}    ·    {new["threads"]} threads    ·    {budget}    ·    '
              "Throughput change above, seconds per curve below (old → new)", fontsize=11, color="#3a5266")
     for ax, (engine, name) in zip(axes, ENGINES):
@@ -80,7 +80,7 @@ def draw(old, new, columns, rows, matched):
             x, y = widths.index(row["bits"]), bounds.index(row["requested_b2"])
             gain = gains[y, x] = row["speed_change_pct"]
             ink = "white" if abs(gain) >= 26 else "#13273b"
-            ax.text(x, y-.132, f"{gain:+.1f}%", ha="center", va="center", fontsize=10, weight="bold", color=ink)
+            ax.text(x, y-.132, f"{gain:+.1f}%", ha="center", va="center", fontsize=10, color=ink)
             ax.text(x, y+.205, f'{duration(row["old_seconds"])} → {duration(row["new_seconds"])}',
                     ha="center", va="center", fontsize=8.2, color=ink)
         ax.set_facecolor("#e9eef2")
@@ -95,7 +95,7 @@ def draw(old, new, columns, rows, matched):
         ax.spines[:].set_visible(False)
         wins = sum(r["speed_change_pct"] > 0 for r in selected)
         ax.set_title(f'{name}     {old["backend_versions"][field]}  →  {new["backend_versions"][field]}',
-                     loc="left", fontsize=13, weight="bold", color="#152f44", pad=10)
+                     loc="left", fontsize=12, color="#152f44", pad=10)
         ax.set_title(f"{wins} of {len(selected)} faster", loc="right", fontsize=11, color="#3a5266", pad=10)
     bar = fig.colorbar(image, cax=fig.add_axes([.32, .036, .4, .014]), orientation="horizontal",
                        ticks=[-40, -20, 0, 20, 40], format="%d%%", extend="both")

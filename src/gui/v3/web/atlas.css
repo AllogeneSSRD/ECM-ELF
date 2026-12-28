@@ -91,12 +91,9 @@
   .report-comparison .pair:last-child b{color:var(--on)}
  }
 }
-.sub-batches>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,355px),1fr));gap:2px;max-height:220px;overflow:auto}
 .cpu-work{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,118px),1fr));gap:8px;
  margin-top:8px;padding:7px 9px;background:var(--pale);border-left:2px solid var(--first)}
 .cpu-work .pair:nth-child(2) b{color:var(--on)}
-.cpu-batch{display:flex;gap:10px;align-items:center;padding:6px 8px;background:var(--panel);flex-wrap:wrap}
-.cpu-batch .meter{flex:1;min-width:70px}
 .phase-line{display:grid;grid-template-columns:minmax(0,1.6fr) .8fr minmax(0,1fr) auto;gap:5px;align-items:center;
  border-top:1px solid var(--line);padding:4px 8px;text-align:right;overflow-wrap:anywhere}
 .phase-line strong{text-align:left;font-weight:500}
