@@ -11,10 +11,12 @@ extern "C" {
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <map>
@@ -96,13 +98,16 @@ struct PolymultScope {
 };
 
 struct Context {
+    struct WorkerPool;
     gwhandle gw{};pmhandle pm{};bool ready=false,pmready=false;
+    bool is_worker=false;
     const Options &o;Stats &stats;mpz_srcptr n;mpz_ptr factor;
     std::vector<uint32_t> binary;
     double pack_seconds=0,unpack_seconds=0;
     GiantTimings giant_timing;
     using PlanKey=std::tuple<size_t,size_t,size_t,size_t,int,unsigned,bool,ecm_pm::Policy>;
     std::map<PlanKey,void *> plans;
+    std::unique_ptr<WorkerPool> pool;
     Context(const mpz_t modulus,mpz_t f,const Options &opt,Stats &s,size_t max_poly,
             bool preflight=false,size_t max_short_poly=0)
         :o(opt),stats(s),n(modulus),factor(f){
@@ -206,16 +211,10 @@ struct Context {
                           (flags & CPU_AVX) ? "AVX" : "SSE2";
         std::snprintf(stats.polymult_isa,sizeof(stats.polymult_isa),"%s",isa);
     }
-    ~Context(){
-        if(pmready)polymult_done(&pm);
-        for(auto &plan:plans)std::free(plan.second);
-        if(ready){
-            std::lock_guard<std::mutex> lock(ecm_gwnum_isa::gw_setup_mutex());
-            gwdone(&gw);
-        }
-    }
+    ~Context();
+    WorkerPool& ensure_pool();
     Context(Context &parent,mpz_t f,Stats &s)
-        :o(parent.o),stats(s),n(parent.n),factor(f),binary(parent.binary.size()){
+        :is_worker(true),o(parent.o),stats(s),n(parent.n),factor(f),binary(parent.binary.size()){
         {
             std::lock_guard<std::mutex> lock(ecm_gwnum_isa::gw_setup_mutex());
             if(gwclone(&gw,&parent.gw))throw std::runtime_error("Cannot clone GWNUM arithmetic context");
@@ -512,7 +511,7 @@ void descend_node(Context &c,const Tree &t,Array &values,const Array *roots,gwnu
         auto segment=retained_ftree(c,*roots,t.lo,t.hi,false,
                                     sibling_rows ? std::move(*sibling_rows) : std::vector<Array>{});
         rebuild_seconds+=seconds(start);
-        if(c.o.threads>1 && c.stats.fft_length>=65536)descend_retained(c,*segment,values);
+        if(c.o.threads>1 && !c.is_worker)descend_retained(c,*segment,values);
         else descend_node(c,*segment,values,roots,scratch,rebuild_seconds);
         if(sibling_rows)*sibling_rows=std::move(segment->rows);
         return;
@@ -526,7 +525,7 @@ void descend_node(Context &c,const Tree &t,Array &values,const Array *roots,gwnu
     descend_node(c,*t.right,values,roots,scratch,rebuild_seconds,reuse);
 }
 double descend(Context &c,const Tree &t,Array &values,const Array *roots=nullptr){
-    if(!roots && c.o.threads>1 && c.stats.fft_length>=65536){
+    if(!roots && c.o.threads>1 && !c.is_worker){
         descend_retained(c,t,values);
         return 0;
     }
@@ -680,60 +679,158 @@ struct Points {
         if(timing)timing->normalization+=seconds(start)-(timing->inverse-previous_inverse_time);
     }
 };
-size_t point_workers(const Context &c,size_t count,size_t min_chunk){
-    return std::min<size_t>(c.o.threads,std::max<size_t>(1,count/min_chunk));
-}
-template<class Function> void parallel_points(Context &parent,size_t count,Function function,size_t min_chunk=256){
+struct Context::WorkerPool {
     struct Worker {
         Integer factor;Stats stats{};Context context;std::exception_ptr error;
         explicit Worker(Context &p):context(p,factor.v,stats){}
     };
+    Context &parent;
+    size_t max_workers=1;
+    std::vector<std::unique_ptr<Worker>> workers;
+    std::vector<std::thread> threads;
+    std::mutex mutex;
+    std::condition_variable cv_work;
+    std::condition_variable cv_done;
+    std::function<void(Context&, size_t)> task;
+    size_t active_workers=0;
+    size_t remaining=0;
+    uint64_t generation=0;
+    bool stopping=false;
+
+    explicit WorkerPool(Context &p, size_t n):parent(p),max_workers(std::max<size_t>(1,n)){
+        workers.reserve(max_workers);
+        for(size_t i=0;i<max_workers;++i)workers.push_back(std::make_unique<Worker>(parent));
+        threads.reserve(max_workers-1);
+        try {
+            for(size_t i=1;i<max_workers;++i){
+                threads.emplace_back([this,i]{loop(i);});
+            }
+        } catch(...) {
+            shutdown();
+            throw;
+        }
+    }
+    void loop(size_t id){
+        uint64_t seen=0;
+        for(;;){
+            std::unique_lock<std::mutex> lock(mutex);
+            cv_work.wait(lock,[&]{return stopping || generation!=seen;});
+            if(stopping)return;
+            seen=generation;
+            const bool run=id<active_workers;
+            lock.unlock();
+            if(run){
+                try{task(workers[id]->context,id);}
+                catch(...){workers[id]->error=std::current_exception();}
+                lock.lock();
+                if(--remaining==0)cv_done.notify_one();
+            }
+        }
+    }
+    void shutdown(){
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            stopping=true;
+        }
+        cv_work.notify_all();
+        for(auto &t:threads)if(t.joinable())t.join();
+        threads.clear();
+        for(auto &w:workers){
+            if(w){
+                if(parent.gw.GENERAL_MMGW_MOD)
+                    parent.stats.max_roundoff=std::max(parent.stats.max_roundoff,gw_get_maxerr(&w->context.gw));
+                gwclone_merge_stats(&parent.gw,&w->context.gw);
+            }
+        }
+        workers.clear();
+    }
+    ~WorkerPool(){shutdown();}
+
+    template<class Fn> void dispatch(size_t count, Fn &&fn){
+        const size_t n=std::min(count,max_workers);
+        for(size_t i=0;i<n;++i){
+            workers[i]->error=nullptr;
+            workers[i]->stats.polymults=0;
+            workers[i]->context.giant_timing={};
+        }
+        if(n>1){
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                task=[&](Context &w, size_t idx){fn(w,idx);};
+                active_workers=n;
+                remaining=n-1;
+                ++generation;
+            }
+            cv_work.notify_all();
+        }
+        try{fn(workers[0]->context,0);}
+        catch(...){workers[0]->error=std::current_exception();}
+        if(n>1){
+            std::unique_lock<std::mutex> lock(mutex);
+            cv_done.wait(lock,[&]{return remaining==0;});
+            task=nullptr;
+        }
+        Worker *hit=nullptr;
+        std::exception_ptr saturated,failure;
+        for(size_t i=0;i<n;++i){
+            auto &worker=workers[i];
+            parent.stats.max_roundoff=std::max(parent.stats.max_roundoff,gw_get_maxerr(&worker->context.gw));
+            if(const auto err=gw_test_for_error(&worker->context.gw); err && !failure){
+                failure=std::make_exception_ptr(std::runtime_error(
+                    std::string("GWNUM arithmetic error in parallel worker; flags=")+std::to_string(err)));
+            }
+            parent.stats.polymults+=std::exchange(worker->stats.polymults,0);
+            parent.giant_timing.merge(std::exchange(worker->context.giant_timing,{}));
+            if(!worker->error)continue;
+            try{std::rethrow_exception(worker->error);}
+            catch(const Hit &){if(!hit)hit=worker.get();}
+            catch(const Saturated &){if(!saturated)saturated=worker->error;}
+            catch(...){if(!failure)failure=worker->error;}
+        }
+        if(failure)std::rethrow_exception(failure);
+        parent.check("parallel worker merge");
+        if(hit){mpz_set(parent.factor,hit->factor.v);throw Hit{};}
+        if(saturated)std::rethrow_exception(saturated);
+    }
+};
+
+Context::~Context(){
+    pool.reset();
+    if(pmready)polymult_done(&pm);
+    for(auto &plan:plans)std::free(plan.second);
+    if(ready){
+        std::lock_guard<std::mutex> lock(ecm_gwnum_isa::gw_setup_mutex());
+        gwdone(&gw);
+    }
+}
+Context::WorkerPool& Context::ensure_pool(){
+    if(!pool)pool=std::make_unique<WorkerPool>(*this,std::max<size_t>(1,o.threads));
+    return *pool;
+}
+
+size_t point_workers(const Context &c,size_t count,size_t min_chunk){
+    if(c.is_worker || c.o.threads<=1)return 1;
+    return std::min<size_t>(c.o.threads,std::max<size_t>(1,count/min_chunk));
+}
+template<class Function> void parallel_points(Context &parent,size_t count,Function function,size_t min_chunk=256){
     const size_t threads=point_workers(parent,count,min_chunk);
     if(threads==1){
         function(parent,0,count);
         parent.check("point worker");
         return;
     }
-    std::vector<std::unique_ptr<Worker>> workers;
-    for(size_t i=0;i<threads;++i)workers.push_back(std::make_unique<Worker>(parent));
-    auto execute=[&](size_t i){try{function(workers[i]->context,count*i/threads,count*(i+1)/threads);}
-        catch(...){workers[i]->error=std::current_exception();}};
-    std::vector<std::thread> jobs;
-    try{for(size_t i=1;i<threads;++i)jobs.emplace_back(execute,i);}
-    catch(...){for(auto &job:jobs)job.join();throw;}
-    execute(0);for(auto &job:jobs)job.join();
-    Worker *hit=nullptr;
-    std::exception_ptr saturated,failure;
-    for(auto &worker:workers){
-        // GWNUM 31.6 merges only the outer handle. In MMGW mode the maximum
-        // roundoff lives in the cyclic and negacyclic child handles.
-        if(parent.gw.GENERAL_MMGW_MOD)
-            parent.stats.max_roundoff=std::max(parent.stats.max_roundoff,gw_get_maxerr(&worker->context.gw));
-        gwclone_merge_stats(&parent.gw,&worker->context.gw);
-        parent.stats.polymults+=worker->stats.polymults;
-        parent.giant_timing.merge(worker->context.giant_timing);
-        if(!worker->error)continue;
-        try{std::rethrow_exception(worker->error);}
-        catch(const Hit &){if(!hit)hit=worker.get();}
-        catch(const Saturated &){if(!saturated)saturated=worker->error;}
-        catch(...){if(!failure)failure=worker->error;}
-    }
-    // A saturated lane may still have a proper divisor in a different lane.
-    if(failure)std::rethrow_exception(failure);
-    parent.check("parallel worker merge");
-    if(hit){mpz_set(parent.factor,hit->factor.v);throw Hit{};}
-    if(saturated)std::rethrow_exception(saturated);
+    parent.ensure_pool().dispatch(threads,[&](Context &worker,size_t i){
+        function(worker,count*i/threads,count*(i+1)/threads);
+    });
 }
 constexpr size_t batched_tree_jobs=128;
 constexpr size_t parallel_tree_min_fft=12288;
 template<class Function> void tree_jobs(Context &c,size_t count,Function function,bool line_parallel=false){
-    // Select the number of workers from the row's work. A thread limit above
-    // count/4 must not turn an otherwise parallel level into a serial level.
-    if(line_parallel)function(c,0,count);
-    else if(c.stats.fft_length>=parallel_tree_min_fft){
-        const size_t jobs_per_worker=c.stats.fft_length>=1048576?1:4;
-        parallel_points(c,count,function,count>=batched_tree_jobs?1:jobs_per_worker);
-    }else if(count>=batched_tree_jobs && c.o.threads>1)parallel_points(c,count,function,1);
+    // Select the number of workers from the row's work. With a persistent
+    // worker pool, cross-node parallelism beats threaded short polymults
+    // whenever there is at least one node per thread.
+    if(line_parallel || c.is_worker || c.o.threads<=1)function(c,0,count);
+    else if(count>=c.o.threads)parallel_points(c,count,function,1);
     else function(c,0,count);
 }
 bool gtree_parallel_lines(const Context &c,size_t jobs,size_t width){
@@ -808,12 +905,28 @@ View projective_gtree(Context &c,const Array &x,const Array &z){
 void descend_retained(Context &c,const Tree &t,Array &values){
     if(!t.left)return;
     std::vector<const Tree*> level{&t},next;
+    // Use threaded polymults on the very top sparse levels; as soon as we have
+    // enough disjoint subtrees to saturate every worker, hand whole subtrees to
+    // the persistent worker pool for cache-hot DFS with zero level barriers.
+    const bool pow2_threads=(c.o.threads & (c.o.threads-1))==0;
+    const size_t target_subtrees=c.o.threads<=1?1:(pow2_threads?c.o.threads:2*c.o.threads);
+    Array top_scratch(c.gw,1);
     while(!level.empty()){
-        const auto descend_level=[&](Context &worker,size_t begin,size_t end){
-            Array scratch(worker.gw,1);
-            for(size_t i=begin;i<end;++i)descend_split(worker,*level[i],values,scratch[0]);
-        };
-        tree_jobs(c,level.size(),descend_level);
+        if(!c.is_worker && c.o.threads>1 && level.size()>=target_subtrees){
+            std::atomic<size_t> cursor{0};
+            const size_t total=level.size();
+            c.ensure_pool().dispatch(std::min(total,static_cast<size_t>(c.o.threads)),[&](Context &worker,size_t){
+                Array scratch(worker.gw,1);
+                double dummy_rebuild=0;
+                for(;;){
+                    const size_t i=cursor.fetch_add(1,std::memory_order_relaxed);
+                    if(i>=total)break;
+                    descend_node(worker,*level[i],values,nullptr,scratch[0],dummy_rebuild);
+                }
+            });
+            return;
+        }
+        for(const auto *node:level)descend_split(c,*node,values,top_scratch[0]);
         next.clear();
         for(const auto *node:level){
             if(node->left->left)next.push_back(node->left.get());
@@ -888,18 +1001,28 @@ std::unique_ptr<Tree> product_tree(Context &c,const Array &roots,size_t lo,size_
     const bool serial_tiles=negative_roots && c.o.threads==1 && count<=max_tiled_roots;
     const bool cache_local_merges=serial_tiles && c.stats.fft_length<=4096 &&
         CPU_L2_CACHE_SIZE>=1024 && (c.gw.cpu_flags & CPU_AVX512F);
-    // Wide coefficients make the serial degree-4..32 merges expensive.
-    // Give each worker complete tiles when the small merges would otherwise
-    // run serially. Keep batched normalization for larger rows.
-    const bool parallel_tiles=negative_roots && c.o.threads>1 && c.stats.fft_length>=65536 &&
-        count/wide_tile_roots>=c.o.threads && (count+3)/4<batched_tree_jobs;
+    // Multi-threaded cache-local tiling: let each persistent worker finish an
+    // L2-resident tile of linear pairs and lower merges without level barriers.
+    const bool parallel_tiles=negative_roots && !c.is_worker && c.o.threads>1 &&
+        ((c.stats.fft_length>=65536 && count/wide_tile_roots>=c.o.threads && (count+3)/4<batched_tree_jobs) ||
+         (c.stats.fft_length<65536 && count>=4*c.o.threads));
     if(serial_tiles){
         const auto bytes_per_root=gwnum_size(&c.gw)+64;
         const size_t max_tile=cache_local_merges?64:32;
         const size_t cache_budget=cache_local_merges?512*1024:256*1024;
         while(tile<max_tile && 2*tile*bytes_per_root<=cache_budget)tile*=2;
     }
-    if(parallel_tiles)tile=wide_tile_roots;
+    if(parallel_tiles){
+        if(c.stats.fft_length>=65536){
+            tile=wide_tile_roots;
+        }else{
+            const auto bytes_per_root=gwnum_size(&c.gw)+64;
+            const size_t cache_budget=std::max<size_t>(256*1024,static_cast<size_t>(CPU_L2_CACHE_SIZE)*512);
+            const size_t max_tile=std::min<size_t>(64,count/c.o.threads);
+            while(tile*2<=max_tile && 2*(tile*2)*bytes_per_root<=cache_budget)tile*=2;
+            if(tile<4 && count>=4*c.o.threads)tile=4;
+        }
+    }
     if(negative_roots && c.o.check)
         std::printf("gwpoly-gtree: roots=%zu tile=%zu\n",count,tile);
     if(tile==2){
@@ -908,6 +1031,45 @@ std::unique_ptr<Tree> product_tree(Context &c,const Array &roots,size_t lo,size_
             pair_roots(worker,sum,2*begin,std::min(count,2*end));
             worker.check("linear factor pairs");
         });
+    }else if(parallel_tiles && c.stats.fft_length<65536){
+        // Build disjoint power-of-two subtrees bottom-up via cache-oblivious
+        // post-order recursion inside each persistent worker. This eliminates
+        // per-level barriers and keeps intermediate G rows hot in L2/L3 until
+        // only the top sparse levels (< threads) remain.
+        const size_t target_subtrees=2*c.o.threads;
+        const auto bytes_per_root=gwnum_size(&c.gw)+64;
+        const size_t block_budget=std::max<size_t>(4*1024*1024,static_cast<size_t>(CPU_L3_CACHE_SIZE)*256);
+        size_t block=tile;
+        while(block*2<count && (count+block*2-1)/(block*2)>=target_subtrees &&
+              (block*2)*bytes_per_root<=block_budget)block*=2;
+        const auto blocks=(count+block-1)/block;
+        auto build_block=[&](auto &&self,Context &worker,Array &sum,size_t first,size_t last)->void{
+            const size_t n=last-first;
+            if(n<=tile){
+                pair_roots(worker,sum,first,last);
+                for(size_t width=2;width<n;width*=2)
+                    for(size_t offset=first;offset+width<last;offset+=2*width)
+                        merge(worker,offset,width,last,false);
+                worker.check("G tree tile");
+                return;
+            }
+            size_t half=tile;
+            while(half*2<n)half*=2;
+            self(self,worker,sum,first,first+half);
+            self(self,worker,sum,first+half,last);
+            merge(worker,first,half,last,false);
+        };
+        std::atomic<size_t> cursor{0};
+        c.ensure_pool().dispatch(std::min(blocks,static_cast<size_t>(c.o.threads)),[&](Context &worker,size_t){
+            Array sum(worker.gw,1);
+            for(;;){
+                const size_t i=cursor.fetch_add(1,std::memory_order_relaxed);
+                if(i>=blocks)break;
+                const size_t first=i*block,last=std::min(count,first+block);
+                build_block(build_block,worker,sum,first,last);
+            }
+        });
+        tile=block;
     }else{
         const auto build_tiles=[&](Context &worker,size_t begin,size_t end){
             Array sum(worker.gw,1);
@@ -930,8 +1092,8 @@ std::unique_ptr<Tree> product_tree(Context &c,const Array &roots,size_t lo,size_
         const size_t stride=2*width,jobs=(count+stride-1)/stride;
         // A single worker can normalize each small product while its
         // coefficients are hot. Wide coefficient and multiworker levels
-        // still batch the transforms over a row.
-        const bool defer=jobs>=batched_tree_jobs && !cache_local_merges;
+        // still batch the transforms over a row when not already tiled.
+        const bool defer=jobs>=batched_tree_jobs && !cache_local_merges && !parallel_tiles;
         const bool line_parallel=negative_roots && gtree_parallel_lines(c,jobs,width);
         tree_jobs(c,jobs,[&](Context &worker,size_t begin,size_t end){
             for(size_t j=begin;j<end;++j)merge(worker,j*stride,width,count,defer,line_parallel);
@@ -955,18 +1117,62 @@ std::unique_ptr<Tree> retained_ftree(Context &c,const Array &roots,size_t lo,siz
     std::vector<size_t> offsets(rows.size());std::vector<std::vector<Tree *>> levels(rows.size());
     auto t=tree_skeleton(c,lo,hi,0,rows,offsets,levels);t->rows=std::move(rows);
     const size_t first_row=need_root?0:1;
-    for(size_t depth=levels.size();depth>first_row;){
-        --depth;
-        auto &nodes=levels[depth];
-        tree_jobs(c,nodes.size(),[&](Context &worker,size_t begin,size_t end){for(size_t i=begin;i<end;++i){
-            auto &node=*nodes[i];
-            if(node.left)worker.monic_coefficients(node.left->polynomial.v,node.left->hi-node.left->lo,
-                node.right->polynomial.v,node.right->hi-node.right->lo,node.polynomial.v,nodes.size()>=batched_tree_jobs);
-            else {gwcopy(&worker.gw,roots[node.lo],node.polynomial[0]);gwsmallmul(&worker.gw,-1,node.polynomial[0]);}
-        }});
-        if(nodes.size()>=batched_tree_jobs){
-            polymult_set_num_threads(&c.pm,c.pm.max_num_threads);
-            poly_unfft_fft_coefficients(&c.pm,t->rows[depth].v,t->rows[depth].size);c.check("F tree coefficient normalization");
+    // Build disjoint subtrees bottom-up inside each persistent worker to keep
+    // intermediate F rows cache-hot and avoid per-level synchronization.
+    size_t split_depth=levels.size();
+    if(!c.is_worker && c.o.threads>1 && levels.size()>first_row+1){
+        const bool pow2_threads=(c.o.threads & (c.o.threads-1))==0;
+        const size_t target_subtrees=pow2_threads?c.o.threads:2*c.o.threads;
+        for(size_t d=first_row+1;d<levels.size();++d){
+            if(levels[d].size()>=target_subtrees){split_depth=d;break;}
+        }
+    }
+    if(split_depth<levels.size()){
+        auto &subtrees=levels[split_depth];
+        auto build_sub=[&](auto &&self,Context &worker,Tree &node)->void{
+            if(node.left){
+                self(self,worker,*node.left);
+                self(self,worker,*node.right);
+                worker.monic_coefficients(node.left->polynomial.v,node.left->hi-node.left->lo,
+                    node.right->polynomial.v,node.right->hi-node.right->lo,node.polynomial.v,false);
+            }else{
+                gwcopy(&worker.gw,roots[node.lo],node.polynomial[0]);
+                gwsmallmul(&worker.gw,-1,node.polynomial[0]);
+            }
+        };
+        std::atomic<size_t> cursor{0};
+        const size_t total=subtrees.size();
+        c.ensure_pool().dispatch(std::min(total,static_cast<size_t>(c.o.threads)),[&](Context &worker,size_t){
+            for(;;){
+                const size_t i=cursor.fetch_add(1,std::memory_order_relaxed);
+                if(i>=total)break;
+                build_sub(build_sub,worker,*subtrees[i]);
+            }
+        });
+        for(size_t depth=split_depth;depth>first_row;){
+            --depth;
+            auto &nodes=levels[depth];
+            tree_jobs(c,nodes.size(),[&](Context &worker,size_t begin,size_t end){for(size_t i=begin;i<end;++i){
+                auto &node=*nodes[i];
+                if(node.left)worker.monic_coefficients(node.left->polynomial.v,node.left->hi-node.left->lo,
+                    node.right->polynomial.v,node.right->hi-node.right->lo,node.polynomial.v,false);
+                else {gwcopy(&worker.gw,roots[node.lo],node.polynomial[0]);gwsmallmul(&worker.gw,-1,node.polynomial[0]);}
+            }});
+        }
+    }else{
+        for(size_t depth=levels.size();depth>first_row;){
+            --depth;
+            auto &nodes=levels[depth];
+            tree_jobs(c,nodes.size(),[&](Context &worker,size_t begin,size_t end){for(size_t i=begin;i<end;++i){
+                auto &node=*nodes[i];
+                if(node.left)worker.monic_coefficients(node.left->polynomial.v,node.left->hi-node.left->lo,
+                    node.right->polynomial.v,node.right->hi-node.right->lo,node.polynomial.v,nodes.size()>=batched_tree_jobs);
+                else {gwcopy(&worker.gw,roots[node.lo],node.polynomial[0]);gwsmallmul(&worker.gw,-1,node.polynomial[0]);}
+            }});
+            if(nodes.size()>=batched_tree_jobs){
+                polymult_set_num_threads(&c.pm,c.pm.max_num_threads);
+                poly_unfft_fft_coefficients(&c.pm,t->rows[depth].v,t->rows[depth].size);c.check("F tree coefficient normalization");
+            }
         }
     }
     if(need_root)u64togw(&c.gw,1,t->polynomial[hi-lo]);
@@ -1064,7 +1270,7 @@ void descend_compact(Context& c,const PackedFTree& packed,size_t node,size_t lo,
         auto segment=retained_ftree(c,roots,0,hi-lo,false,
                                     sibling_rows ? std::move(*sibling_rows) : std::vector<Array>{});
         rebuild_seconds+=seconds(start);
-        if(c.o.threads>1 && c.stats.fft_length>=65536)descend_retained(c,*segment,part);
+        if(c.o.threads>1 && !c.is_worker)descend_retained(c,*segment,part);
         else descend_node(c,*segment,part,nullptr,scratch,rebuild_seconds);
         if(sibling_rows)*sibling_rows=std::move(segment->rows);
         return;
