@@ -120,6 +120,17 @@ def validate(output):
         checksums[name] = sha256(content).hexdigest()
     validate_editor(output)
     validate_languages(output)
+    script = (output / 'gui.js').read_text(encoding='utf-8')
+    version = (ROOT / 'include/ecm/platform/program_version.h').read_text(encoding='utf-8')
+    current = re.search(r'\bversion\[\]\s*=\s*"([^"]+)"', version)[1]
+    if f'const programVersion="{current}";' not in script:
+        raise ValueError('About version differs from the program')
+    links = json.loads(re.search(r'^const projectLinks=(.+);$', script, re.M)[1])
+    allowed = re.findall(r'^\s*L"(https://[^"]+)",$', header, re.M)
+    if sorted(links.values()) != sorted(allowed) or any(
+            not re.fullmatch(r'https://github\.com/AllogeneSSRD/ECM-ELF(?:/(?:releases|issues|blob/main/(?:LICENSE|docs/usage/GUI_V3\.md)))?', url)
+            for url in allowed):
+        raise ValueError('About links must match the native project allowlist')
     index = Index()
     index.feed((output / 'index.html').read_text(encoding='utf-8'))
     if sorted(index.refs) != ['gui.css', 'gui.js']:

@@ -1,0 +1,50 @@
+/* One navigation rail across workbenches. The mobile strip remains in reach
+   while the application menu and document controls stay at the top. */
+:root[data-nav-style=hidden] #primary{display:none}
+#primary button[data-zone]{touch-action:pinch-zoom;user-select:none;-webkit-touch-callout:none}
+#primary button>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+@media(min-width:880px){
+ :root[data-nav-style] #primary{width:48px;padding:5px 4px;gap:4px;overflow-y:auto;overscroll-behavior:contain}
+ :root[data-nav-style=labels] #primary{width:clamp(138px,calc(20vw - 118px),170px);padding-inline:6px}
+ :root[data-nav-style] #primary button{height:39px;min-height:39px;flex:none;flex-direction:row;gap:10px;
+   font:500 13px/1.3 var(--ui-text);justify-content:center;text-align:start;padding:0;clip-path:none}
+ :root[data-nav-style=labels] #primary button{padding-inline:10px;justify-content:flex-start}
+ :root[data-nav-style] #primary button[aria-current]{font-weight:650}
+ :root[data-nav=right] #primary button[aria-current]:before{left:auto;right:-4px}
+ :root[data-nav=right][data-appearance=classic] #primary button[aria-current]:before{right:0}
+ :root[data-nav=right][data-appearance=classic][data-nav-style=icons] #primary button[aria-current]{box-shadow:none}
+ :root[data-nav-style] #primary .nav-toggle{height:32px;min-height:32px;margin-bottom:6px}
+ #primary .nav-toggle:after{content:'';position:absolute;height:1px;bottom:-6px;left:3px;right:3px;background:var(--rule)}
+ #primary .nav-toggle .icon{width:17px;height:17px}
+ #primary .nav-art{flex:none;max-height:110px}
+}
+@media(min-width:880px) and (max-height:420px){
+ #primary button[data-zone]{touch-action:pan-y pinch-zoom}
+ :root[data-nav-style] #primary button{height:34px;min-height:34px}
+ #primary .nav-art{display:none}
+}
+@media(max-width:879px){
+ #primary .nav-toggle{display:none}
+ :root[data-nav] #primary{gap:2px}
+ :root[data-nav] #primary button[data-zone]{flex:1 1 0;min-width:0;gap:3px;font-size:11px;clip-path:none}
+ #primary button>span{max-width:100%}
+ :root[data-nav] #primary button[aria-current]:before{left:10%;right:10%;top:0;width:auto;height:2px}
+ :root[data-nav] #primary button[data-notice]:after{left:calc(50% + 9px);top:4px}
+}
+@media(max-width:499px){
+ :root[data-nav] #primary button>span{display:none}
+ :root[data-nav] #primary .icon{width:21px;height:21px}
+}
+[data-nav-drag] body,[data-nav-drag] button{user-select:none;cursor:grabbing}
+.nav-drag-ghost,.nav-drag-marker,.nav-drop-edge{position:fixed;pointer-events:none;z-index:1000}
+.nav-drag-ghost{z-index:1001;display:flex;align-items:center;gap:8px;padding:8px 12px;max-width:70vw;
+ color:var(--ink);background:var(--panel);border:1px solid var(--on);border-radius:6px;
+ box-shadow:0 5px 18px #0003;font:600 13px/1.3 var(--ui-text)}
+.nav-drag-ghost span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nav-drag-marker{background:var(--on);box-shadow:0 0 0 1px var(--panel)}
+.nav-drop-edge{display:grid;place-items:center;width:48px;border:1px dashed var(--on);color:var(--on);
+ background:color-mix(in srgb,var(--panel) 85%,transparent)}
+.nav-drop-edge[data-side=left]{left:0}
+.nav-drop-edge[data-side=right]{right:0}
+.nav-drop-edge .icon{width:24px;height:24px}
+.nav-drop-edge.over{background:var(--on);color:var(--panel)}

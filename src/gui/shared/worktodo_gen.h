@@ -94,6 +94,7 @@ struct B2Override {
 };
 
 struct GenOptions {
+    bool convert_to_pm1 = false;        // emit Pminus1= lines while preserving known factors
     std::string save_pattern = "{curve}_{target}_{b1}.save";
     std::string curve_type = "m0";      // e, m0, m2, m3; the Stage1 save identity
     bool normalize_curve_prefix = true; // match Stage1's filename prefix override

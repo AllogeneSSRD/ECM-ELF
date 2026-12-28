@@ -69,6 +69,12 @@ int main(int argc, char** argv) {
             out("===== queue done, 1 task(s) processed =====\n");return 0;
         }
         if(arg_value("--scenario")=="v2-watch-stage2-log"){
+            // A receiver can see pending rows but return without acquiring one.
+            const auto marker=arg_value("--marker");
+            if(!marker.empty()&&!std::filesystem::exists(std::filesystem::u8path(marker))){
+                out_raw("stage2_complete: curves_this_run=0 invalid_tasks=0\n");
+                return 0;
+            }
             out_raw("START: ECMSTAGE2=1,2,16879,-1,\"ed_m16879.save\",0,0,1\n");
             out_raw("stage2_plan: save=ed_m16879.save requested=1 available=1 completed=0 B2=1000 D=210\n");
             out_raw("task_done: requested=1 available=1 completed=1\n");

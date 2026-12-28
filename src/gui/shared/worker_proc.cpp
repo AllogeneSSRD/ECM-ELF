@@ -531,6 +531,13 @@ void WorkerProc::remember_diagnostic(const ParsedLine& line) {
     if (text.compare(0, 9, "expected ") == 0) input_block_ = false;
 }
 
+void WorkerProc::reject_launch(const std::string& reason) {
+    if(running_)return;
+    want_running_=false;
+    state_=WorkerRunState::Error;
+    state_text_=reason;
+}
+
 void WorkerProc::poll(unsigned long long now_ms) {
 #ifdef _WIN32
     if (running_) {
@@ -603,8 +610,7 @@ void WorkerProc::poll(unsigned long long now_ms) {
         }
     }
 
-    if (want_running_ && !running_ && !breaker_tripped_ &&
-        state_ == WorkerRunState::Restarting && now_ms >= restart_at_ms_) {
+    if (restart_due(now_ms)) {
         ++restarts_;
         std::string err;
         if (!spawn_locked(err)) {

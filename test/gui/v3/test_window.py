@@ -1,4 +1,4 @@
-"""Interactive Win32 test. Uses a disposable workflow and the real mouse for edge drags."""
+"""Win32 geometry and caption checks. Real mouse and keyboard tests are opt-in."""
 import argparse
 import ctypes as ct
 from ctypes import wintypes as wt
@@ -55,12 +55,117 @@ def hit_test(hwnd, side):
     return user.SendMessageW(target, 0x84, 0, (x & 65535) | (y & 65535) << 16)
 
 
+def caption_point(hwnd):
+    """Wait for a drag report from the loaded UI, independent of menu widths."""
+    target = user.FindWindowExW(hwnd, None, 'ECMELFv3Resize', None)
+    if not target or not user.IsWindowVisible(target):
+        return None
+    left, top, right, _ = rect(target)
+    scale = user.GetDpiForWindow(hwnd) / 96
+    width, y, pad = right - left, round(17 * scale), round(9 * scale)
+    region = gdi.CreateRectRgn(0, 0, 0, 0)
+    try:
+        if not user.GetWindowRgn(target, region):
+            return None
+        # The resize border must not masquerade as a draggable caption, and
+        # the rightmost window button must still receive WebView clicks.
+        if gdi.PtInRegion(region, width - round(18 * scale), y):
+            return None
+        # Prefer the empty strip to the right of the menu. A correct logo hit
+        # alone cannot prove the central drag region is working.
+        for x in range(width - pad, max(pad, round(130 * scale)), -3):
+            if all(gdi.PtInRegion(region, x + offset, y) for offset in (0, -3, 3)):
+                point = left+x, top+y
+                packed = (point[0] & 65535) | (point[1] & 65535) << 16
+                assert user.SendMessageW(target, 0x84, 0, packed) == 2  # HTCAPTION
+                return point
+    finally:
+        gdi.DeleteObject(region)
+    return None
+
+
+def toggle_caption(hwnd, maximized):
+    target = user.FindWindowExW(hwnd, None, 'ECMELFv3Resize', None)
+    x, y = until(lambda: caption_point(hwnd))
+    packed = (x & 65535) | (y & 65535) << 16
+    # Exercise the native caption procedure without taking over the mouse.
+    user.SendMessageW(target, 0xA3, 2, packed)  # WM_NCLBUTTONDBLCLK / HTCAPTION
+    until(lambda: bool(user.IsZoomed(hwnd)) == maximized)
+
+
+def popout_for(pid):
+    handle = None
+    while True:
+        handle = user.FindWindowExW(None, handle, 'ECMELFv3Popout', None)
+        if not handle:
+            return None
+        owner = wt.DWORD()
+        user.GetWindowThreadProcessId(handle, ct.byref(owner))
+        if owner.value == pid:
+            return handle
+
+
+def launch_popout(hwnd, pid):
+    user.SetForegroundWindow(hwnd)
+    until(lambda: user.GetForegroundWindow() == hwnd)
+    class GuiThreadInfo(ct.Structure):
+        _fields_ = [('cbSize', wt.DWORD), ('flags', wt.DWORD), ('hwndActive', wt.HWND),
+                    ('hwndFocus', wt.HWND), ('other', wt.HWND * 4), ('caret', wt.RECT)]
+    def focused():
+        info = GuiThreadInfo()
+        info.cbSize = ct.sizeof(info)
+        if not user.GetGUIThreadInfo(0, ct.byref(info)) or info.hwndActive != hwnd:
+            return False
+        return info.hwndFocus != hwnd and user.GetAncestor(info.hwndFocus, 2) == hwnd
+    until(focused)
+    assert not any(user.GetAsyncKeyState(k) & 0x8000 for k in (1, 2, 16, 17, 18, 80, 91, 92)), 'Input in use'
+    pressed = []
+    try:
+        for key in (17, 16, 80):  # Ctrl+Shift+P
+            assert user.GetForegroundWindow() == hwnd and focused(), 'Test WebView lost focus'
+            user.keybd_event(key, 0, 0, 0)
+            pressed.append(key)
+            time.sleep(.035)
+    finally:
+        for key in reversed(pressed):
+            user.keybd_event(key, 0, 2, 0)
+    popup = until(lambda: popout_for(pid))
+    until(lambda: caption_point(popup))
+    assert not user.GetWindow(popup, 4)  # GW_OWNER
+    return popup
+
+
+def check_popout(hwnd, pid):
+    before = rect(hwnd)
+    popup = launch_popout(hwnd, pid)
+    assert user.SetWindowPos(popup, None, 48, 40, 760, 550, 0)
+    assert rect(popup) == [48, 40, 808, 590] and rect(hwnd) == before
+    user.ShowWindow(hwnd, 6)
+    until(lambda: user.IsIconic(hwnd))
+    assert user.IsWindowVisible(popup) and not user.IsIconic(popup)
+    user.ShowWindow(hwnd, 9)
+    until(lambda: not user.IsIconic(hwnd))
+    assert user.PostMessageW(popup, 0x10, 0, 0)
+    until(lambda: not popout_for(pid))
+    assert window(pid) == hwnd and rect(hwnd) == before
+    # Leave another view open to exercise coordinated process shutdown.
+    launch_popout(hwnd, pid)
+
+
 def drag(hwnd, side):
     before = rect(hwnd)
-    x, y = edge_point(hwnd, side)
-    dx = -36 if 'w' in side else 36 if 'e' in side else 0
-    dy = -36 if 'n' in side else 36 if 's' in side else 0
+    if side == 'caption':
+        x, y = until(lambda: caption_point(hwnd))
+        dx, dy = 36, 24
+        expected = [dx, dy, dx, dy]
+    else:
+        x, y = edge_point(hwnd, side)
+        dx = -36 if 'w' in side else 36 if 'e' in side else 0
+        dy = -36 if 'n' in side else 36 if 's' in side else 0
+        expected = [dx if 'w' in side else 0, dy if 'n' in side else 0,
+                    dx if 'e' in side else 0, dy if 's' in side else 0]
     assert not user.GetAsyncKeyState(1) & 0x8000, 'Left mouse button in use'
+    assert user.GetForegroundWindow() == hwnd, 'Test window lost focus'
     assert user.GetAncestor(user.WindowFromPoint(wt.POINT(x, y)), 2) == hwnd, 'Test window obstructed'
     assert user.SetCursorPos(x, y), ct.WinError(ct.get_last_error())
     time.sleep(.08)
@@ -68,18 +173,20 @@ def drag(hwnd, side):
     assert user.GetAncestor(target, 2) == hwnd, 'Test window obstructed'
     name = ct.create_unicode_buffer(128)
     user.GetClassNameW(target, name, len(name))
+    assert name.value == 'ECMELFv3Resize' and user.GetForegroundWindow() == hwnd, ('Unexpected input target', name.value)
+    pointer = wt.POINT()
+    assert user.GetCursorPos(ct.byref(pointer)) and (pointer.x, pointer.y) == (x, y), 'Pointer moved'
     try:
         user.mouse_event(2, 0, 0, 0, 0)
         time.sleep(.08)
         for step in range(1, 5):
+            assert user.GetForegroundWindow() == hwnd, 'Test window lost focus'
             assert user.SetCursorPos(x+dx*step//4, y+dy*step//4), ct.WinError(ct.get_last_error())
             time.sleep(.035)
     finally:
         user.mouse_event(4, 0, 0, 0, 0)
     time.sleep(.09)
     actual = [end-start for start, end in zip(before, rect(hwnd))]
-    expected = [dx if 'w' in side else 0, dy if 'n' in side else 0,
-                dx if 'e' in side else 0, dy if 's' in side else 0]
     print(side, 'target', name.value, 'delta', actual, flush=True)
     return actual == expected
 
@@ -111,34 +218,45 @@ autostart=false
         until(lambda: user.IsWindowVisible(hwnd))
         until(lambda: user.FindWindowExW(hwnd, None, 'ECMELFv3Resize', None))
         # The controller is created before the web document is loaded.
-        time.sleep(1)
+        until(lambda: caption_point(hwnd))
         report = {'start': rect(hwnd), 'maximized': bool(user.IsZoomed(hwnd))}
         print(report, flush=True)
         user.ShowWindow(hwnd, 9)
         until(lambda: not user.IsZoomed(hwnd))
         report['restored'] = rect(hwnd)
         time.sleep(.3)
+        report['caption'] = until(lambda: caption_point(hwnd))
         report['hits'] = {side: hit_test(hwnd, side) for side in HITS}
         print('WM_NCHITTEST', report['hits'], flush=True)
         assert report['hits'] == HITS, report
         if args.drag:
+            user.SetForegroundWindow(hwnd)
+            until(lambda: user.GetForegroundWindow() == hwnd)
             cursor = wt.POINT()
             until(lambda: user.GetCursorPos(ct.byref(cursor)))
             try:
                 report['edges'] = {}
-                for side in HITS:
+                for side in (*HITS, 'caption'):
                     assert user.SetWindowPos(hwnd, None, 100, 90, 900, 640, 0)
                     time.sleep(.1)
                     report['edges'][side] = drag(hwnd, side)
             finally:
-                if not user.GetAsyncKeyState(1) & 0x8000:
+                if user.GetForegroundWindow() == hwnd and not user.GetAsyncKeyState(1) & 0x8000:
                     user.SetCursorPos(cursor.x, cursor.y)
         before = rect(hwnd)
         user.ShowWindow(hwnd, 3)
         until(lambda: user.IsZoomed(hwnd))
+        report['maximized_caption'] = until(lambda: caption_point(hwnd))
         user.ShowWindow(hwnd, 9)
         until(lambda: not user.IsZoomed(hwnd))
         report['roundtrip'] = rect(hwnd) == before
+        toggle_caption(hwnd, True)
+        toggle_caption(hwnd, False)
+        report['double_click'] = rect(hwnd) == before
+        assert report['double_click'], report
+        if args.popout:
+            check_popout(hwnd, proc.pid)
+            report['popout'] = True
         (root/'report.json').write_text(json.dumps(report, indent=2), encoding='utf8')
         if args.drag:
             assert all(report['edges'].values()), report
@@ -162,6 +280,7 @@ if __name__ == '__main__':
     parser.add_argument('--exe', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--drag', action='store_true', help='Also perform physical mouse drags')
+    parser.add_argument('--popout', action='store_true', help='Use the real Ctrl+Shift+P shortcut to test independent views')
     args = parser.parse_args()
     gdi = ct.WinDLL('gdi32')
     gdi.CreateRectRgn.restype = wt.HANDLE
@@ -170,6 +289,9 @@ if __name__ == '__main__':
     user.GetWindowRgn.argtypes = [wt.HWND, wt.HANDLE]
     user.GetWindow.argtypes = [wt.HWND, wt.UINT]
     user.GetWindow.restype = wt.HWND
+    user.GetDpiForWindow.argtypes = [wt.HWND]
+    user.GetForegroundWindow.restype = wt.HWND
+    user.SetForegroundWindow.argtypes = user.IsIconic.argtypes = [wt.HWND]
     user.SetThreadDpiAwarenessContext(ct.c_void_p(-4))
     user.WindowFromPoint.argtypes = [wt.POINT]
     user.WindowFromPoint.restype = user.GetAncestor.restype = wt.HWND

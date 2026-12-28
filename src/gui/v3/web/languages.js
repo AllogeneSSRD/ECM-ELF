@@ -45,13 +45,15 @@ function parseLanguage(file,xml){
   const base=(code?/^zh\b/i.test(code):/chinese/i.test(name+' '+file))?'zh':'en';
   return {file,name,code,base,values};
 }
-{
+function loadImports(){
+  imports.clear();
   const files=read('languageImports',[]);
   if(Array.isArray(files))for(const entry of files){
     try{imports.set('local:'+entry.file,{...parseLanguage(entry.file,entry.xml),xml:entry.xml})}
     catch{languageNotice=t('language.some_stored_languages_are_invalid')}
   }
 }
+loadImports();
 function activateLanguage(key){
   if(!imports.has(key)&&!sharedLanguages.has(key))key=sharedLanguages.has('en')?'en':sharedLanguages.has('zh')?'zh':key;
   activeLanguage=imports.get(key)||sharedLanguages.get(key)||null;
@@ -82,7 +84,6 @@ function languageControls(){
   const remove=t('language.remove_this_import');
   return `<div class="language-tools">
     <select id="languageChoice" aria-label="${t('menu.language')}">${pick}</select>
-    <input hidden id="languageFile" type="file" accept=".xml">
     ${button('locale:import',t('language.import_or_update_a_local_xml_file'),'',t('language.import_xml'))}
     ${button('locale:export',t('language.export_current_language_template'),'',t('language.export_template'))}
     ${location.protocol==='file:'?'':button('locale:reload',refresh,'refresh')}
@@ -174,6 +175,7 @@ async function importLanguage(file){
     updateImports('local:'+file.name,{...pack,xml});
   }catch{
     languageNotice=t('language.invalid_xml')+' · '+esc(file.name);
+    if(!settingsOpen())toast(t('language.invalid_xml'));
     if(settingsOpen())openPopup('settings');
   }
 }

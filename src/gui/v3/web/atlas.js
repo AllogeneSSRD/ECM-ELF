@@ -755,6 +755,7 @@ function detailsBody(w,full){
        ${pair(t('worker.last_update'),finite(w.sample_age_ms)?duration(w.sample_age_ms/1000):dash)}
       </div>
       ${full?reportComparison(w):''}
+      ${w.settings_pending?`<p class="constraint">${t('workflow.pending_launch')}</p>`:''}
       ${w.breaker?`<p class="constraint">${t('worker.repeated_restarts_failed_stopped')}</p>`:''}
       ${w.duplicate_device?`<p class="constraint">${t('worker.device_shared_by_multiple_workers')}</p>`:''}
       ${w.old_driver?`<p class="constraint">${t('worker.unsupported_queue')}</p>`:''}

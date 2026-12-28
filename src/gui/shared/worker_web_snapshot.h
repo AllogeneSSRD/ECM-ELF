@@ -4,6 +4,7 @@
 #include "worker_controller.h"
 #include "stage2_progress.h"
 #include "io/json.h"
+#include <algorithm>
 #include <cmath>
 #include <deque>
 #include <map>
@@ -28,7 +29,8 @@ class RecentAlerts {
     struct State {
         long long hits=0;
         bool failed=false, empty_notified=false;
-        long long completed=0, progress_lines=0;
+        long long completed=0;
+        unsigned long long last_sample_ms=0;
     };
     std::map<int,State> previous_;
     std::deque<Value> entries_;
@@ -36,7 +38,7 @@ class RecentAlerts {
     std::map<unsigned long long,std::string> local_errors_;
 public:
     void observe(int id, long long hits, bool failed, bool empty, long long time_ms, const std::string& reason = {},
-                 bool watching=false, long long completed=0, long long progress_lines=0) {
+                 bool watching=false, long long completed=0, unsigned long long last_sample_ms=0) {
         const auto add=[&](const char* kind,long long count) {
             Value row;
             row.type='o';
@@ -56,12 +58,13 @@ public:
         auto& last=it->second;
         if(!first&&hits>last.hits)add("hit",hits-last.hits);
         if(failed&&!last.failed)add("error",1);
-        // A watch probe may briefly run and return empty without claiming work.
-        // Rearm on real work, even if a short job finished between two snapshots.
-        const bool same_queue=last.empty_notified && completed==last.completed &&
-            progress_lines==last.progress_lines && hits==last.hits;
+        // Empty Stage2 probes emit a queue summary counted in progress_lines.
+        // Only a valid task sample, completion or hit rearms an empty alert.
+        // A fresh probe resets the sample clock to zero; keep its high-water mark.
+        const bool activity=completed>last.completed || last_sample_ms>last.last_sample_ms || hits>last.hits;
+        const bool same_queue=last.empty_notified && !activity;
         if(empty&&!same_queue)add("empty",1);
-        last={hits,failed,empty||(watching&&same_queue),completed,progress_lines};
+        last={hits,failed,empty||(watching&&same_queue),completed,std::max(last_sample_ms,last.last_sample_ms)};
     }
     // Native desktop only. Never include diagnostics in the HTTP snapshot.
     Value local_errors() const {
@@ -307,6 +310,7 @@ inline void describe(Value& row, const ecmgui::WorkerView& worker, const ecmgui:
     }
     row.set("restarts",number(worker.restarts()));
     row.set("breaker",flag(worker.breaker_tripped()));
+    if(worker.settings_pending())row.set("settings_pending",flag(true));
     row.set("duplicate_device",flag(worker.duplicate_device));
     row.set("old_driver",flag(worker.old_driver));
     row.set("scheduled_pause",flag(scheduled_pause));

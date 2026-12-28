@@ -68,6 +68,69 @@ void validate(const Field& field,const std::string& value){
 }
 } // namespace
 
+void Station::sync_launch_settings(DraftConflict drafts){
+    ecm_config::TomlFile disk;
+    ecmgui::FileStamp stamp;
+    if(!read_changed_workflow(disk,stamp))return;
+    const auto source=disk.workflow_source();
+    if(source==workflow_source_){
+        // Only the PrimeNet synchronization timestamp or the file stamp changed.
+        config.replay_edits(disk);
+        config=std::move(disk);
+        config_stamp=stamp;
+        return;
+    }
+    if(config.dirty())throw std::runtime_error("Save or reload workflow changes before starting workers.");
+    if(drafts){
+        const auto conflict=drafts(nullptr);
+        if(!conflict.empty())throw std::runtime_error(conflict);
+    }
+    const auto launch=worker_settings(disk,config_path);
+    // This callback can run inside the controller's iteration. Never resize its
+    // Worker collection or replace a queue lease during a retry or handoff.
+    if(launch.num_workers!=workflow_worker_count)
+        throw std::runtime_error("Worker count changed. Reload the workflow before starting workers.");
+    const bool in_use=owns_worker_queues()||controller.busy();
+    bool paths_changed=false;
+    for(const auto& field:editor_fields){
+        const auto id=std::string(field.table)+"."+field.key;
+        if(std::find(std::begin(locked_while_busy),std::end(locked_while_busy),id)==std::end(locked_while_busy))
+            continue;
+        for(int n=0;n<=workflow_worker_count;++n){
+            const auto table=section(field,n);
+            if(config.has(table,field.key)==disk.has(table,field.key) &&
+               config.get(table,field.key)==disk.get(table,field.key))continue;
+            if(in_use)throw std::runtime_error("Stop workers before changing this option: "+id);
+            paths_changed=true;
+        }
+    }
+    if(config.get("gui","pause_schedule","[]")!=disk.get("gui","pause_schedule","[]"))
+        throw std::runtime_error("Pause schedule changed. Reload the workflow before starting workers.");
+    ecmgui::ResultStore updated_results;
+    if(paths_changed)updated_results.set_paths(ecmgui::result_paths(disk.lines(),config_path,workflow_worker_count));
+    std::set<int> scopes;
+    for(int n=1;n<=workflow_worker_count;++n){
+        const auto table="workers."+std::to_string(n);
+        if(config.get(table,"autostart")!=disk.get(table,"autostart"))primenet_resumable_.erase(n);
+        if(ecm_config::preview_entries(config.lines(),n)!=ecm_config::preview_entries(disk.lines(),n) ||
+           ecm_config::section_entries(config.lines(),table)!=ecm_config::section_entries(disk.lines(),table))
+            scopes.insert(n);
+    }
+    for(const auto* key:{"exe","stage2_exe","priority"})
+        if(config.get("gui",key)!=disk.get("gui",key))scopes.insert(0);
+    controller.stage_launch_settings(launch,scopes);
+    if(paths_changed){
+        results=std::move(updated_results);
+        archive_.clear();
+        next_results_=0;
+    }
+    config=std::move(disk);
+    workflow_source_=source;
+    config_stamp=stamp;
+    ++external_revision_;
+    next_snapshot_=0;
+}
+
 Value Station::settings(int worker) const{
     Value out;out.type='o';
     Value fields;fields.type='o';
@@ -91,6 +154,7 @@ Value Station::settings(int worker) const{
     out.set("lockedWhileBusy",std::move(locked));
     out.set("worker",ecmgui::web_snapshot::number(worker));
     out.set("epoch",Value::string(snapshots_.epoch));
+    out.set("external_revision",ecmgui::web_snapshot::number(external_revision_));
     out.set("version",ecmgui::web_snapshot::number(config.config_version()));
     return out;
 }
@@ -120,6 +184,8 @@ void Station::create_workflow(const ecm_config::TomlFile& file,const std::string
 }
 
 void Station::save_settings(const Value& draft,const std::string& destination){
+    if(draft.get("external_revision").text("0")!=std::to_string(external_revision_))
+        throw std::runtime_error("Workflow changed externally. Reload before saving.");
     const auto& edits=draft.get("edits");
     if(edits.type!='a'||(edits.items.empty()&&destination.empty())||edits.items.size()>512)
         throw std::runtime_error("Invalid edit list.");

@@ -125,7 +125,7 @@ web_snapshot::Value WorkerSnapshots::build(const Workflow& workflow,WorkerDispla
         alerts.observe(worker.index,worker.hits,
             run_state==ecmgui::WorkerRunState::Error,
             run_state==ecmgui::WorkerRunState::QueueEmpty&&!worker.stop_requested,sample_ms,worker.state_text(),
-            workflow.task_watch_enabled(),worker.tasks_done,worker.progress_lines);
+            workflow.task_watch_enabled(),worker.tasks_done,worker.last_sample_ms);
         const auto task=ecmgui::task_display(worker.task);
         const bool iteration=!worker.stage2 && (task.iterations() || worker.progress.pm1 || worker.progress.prp ||
             !worker.iteration_lanes.empty());

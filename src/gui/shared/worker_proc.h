@@ -60,6 +60,11 @@ public:
     // UI-thread tick: drains captured output and applies the restart/breaker rules.
     // `now_ms` is a monotonic millisecond clock supplied by the caller.
     void poll(unsigned long long now_ms);
+    bool restart_due(unsigned long long now) const {
+        return want_running_ && !running_ && !breaker_tripped_ &&
+               state_==WorkerRunState::Restarting && now>=restart_at_ms_;
+    }
+    void reject_launch(const std::string& reason);
 
     WorkerRunState state() const { return state_; }
     const std::string &state_text() const { return state_text_; }

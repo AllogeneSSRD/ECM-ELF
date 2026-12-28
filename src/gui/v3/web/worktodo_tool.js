@@ -4,7 +4,7 @@ function resetGen(){
   genState={
     mode:'generate',workers:[],loaded:false,busy:false,error:'',
     input:'',split:false,worker:1,targets:new Set(),
-    curve:'e',useRec:true,blocksPerSm:2,curvesFixed:-1,
+    curve:'e',ecmToPm1:false,useRec:true,blocksPerSm:2,curvesFixed:-1,
     b1:'',b2Mode:0,b2Abs:'',b2Ratio:'',savePattern:'{curve}_{target}_{b1}.save',aidMode:0,
     dedup:true,sortBy:'n',sortDesc:false,sortFactors:false,skipCurves:0,
     minN:'',maxN:'',minCurves:'',maxCurves:'',
@@ -41,7 +41,7 @@ function genHasCpu(){
 
 function genSignature(){
   const g=genState;
-  return JSON.stringify([g.input,genSelectedTargets(),g.curve,g.useRec,g.blocksPerSm,g.curvesFixed,
+  return JSON.stringify([g.input,genSelectedTargets(),g.curve,g.ecmToPm1,g.useRec,g.blocksPerSm,g.curvesFixed,
     g.b1,g.b2Mode,g.b2Abs,g.b2Ratio,g.savePattern,g.aidMode,g.dedup,g.sortBy,g.sortDesc,
     g.sortFactors,g.skipCurves,g.minN,g.maxN,g.minCurves,g.maxCurves,g.pm1Convert,g.pm1DropDepth,g.pm1B1,g.pm1Aid]);
 }
@@ -83,16 +83,18 @@ function genBody(){
       t('queue.inspect_hint'));
   const info=genInspectInput(g.input);
   const ecm=info.family==='ecm'||info.family==='empty',pm1=info.family==='pm1',prp=info.family==='prp',mixed=info.family==='mixed';
+  const ecmPm1=ecm&&g.ecmToPm1;
   const cpu=genHasCpu();
   if(cpu&&g.useRec)g.useRec=false;
   const current=g.preview&&g.previewSig===genSignature();
   const s1=g.workers.filter(w=>w.accepts_stage1);
   const sel=genSelectedTargets();
+  const nonGpuSel=g.workers.some(w=>sel.includes(w.id)&&w.stage1_target&&w.stage1_target!=='gpu');
   const curves=[['e','Edwards Z2 × Z8 (Prime95)',false],['m0','Montgomery param 0 (Suyama)',false],
     ['m2','Montgomery param 2',true],['m3','Montgomery param 3',true]];
   const b2Modes=[[0,t('queue.keep')],[1,t('queue.absolute')],[2,t('queue.ratio')],[3,t('queue.zero')]];
   const aidModes=[[0,t('queue.keep')],[1,t('t_level.remove_history')],[2,t('queue.replace_n_a')]];
-  const famBadge={empty:t('queue.ready'),ecm:'ECM',prp:'PRP',pm1:info.pfactor?'P-1 / Pfactor':'P-1',mixed:t('queue.mixed')}[info.family];
+  const famBadge={empty:t('queue.ready'),ecm:ecmPm1?'ECM → P-1':'ECM',prp:'PRP',pm1:info.pfactor?'P-1 / Pfactor':'P-1',mixed:t('queue.mixed')}[info.family];
   const needsB1=pm1&&info.pfactor&&g.pm1Convert&&!g.pm1B1.trim();
 
   return `<section class="tool-panel gen-panel" data-key="gen-view">
@@ -127,7 +129,11 @@ function genBody(){
           </div>`:`<div class="tool-field"><label for="genWorker">${t('queue.target_worker')}</label>
             <select id="genWorker">${g.workers.map(w=>`<option value="${w.id}" ${g.worker===w.id?'selected':''} ${w.accepts_stage1?'':'disabled'}>${esc(genWorkerTag(w))}${w.accepts_stage1?'':' ('+t('queue.stage_2_only')+')'}</option>`).join('')}</select></div>`}
 
-          ${ecm?`<div class="tool-subhead">${t('queue.curve_construction')}</div>
+          ${ecm?`<div class="tool-checks">
+            <label class="tool-check" title="${esc(t('generator.ecm_to_pm1_hint'))}"><input type="checkbox" id="genEcmToPm1" ${g.ecmToPm1?'checked':''}>${t('generator.ecm_to_pm1')}</label>
+          </div>`:''}
+
+          ${ecm&&!ecmPm1?`<div class="tool-subhead">${t('queue.curve_construction')}</div>
           <div class="curve-row">${curves.map(([k,lbl,gpuOnly])=>button('gen:curve:'+k,lbl,'',esc(lbl),'chip',g.curve===k,cpu&&gpuOnly)).join('')}</div>
           <div class="tool-form-2">
             <div class="tool-field">
@@ -153,8 +159,10 @@ function genBody(){
           <div class="tool-inline-row"><span>B2 ${t('queue.mode')}</span>${group('gen:b2Mode',b2Modes,g.b2Mode)}</div>
           <div class="tool-inline-row"><span>AID</span>${group('gen:aid',aidModes,pm1?g.pm1Aid:g.aidMode)}</div>`:''}
 
-          ${ecm?`<div class="tool-field"><label for="genPattern">${t('queue.save_filename_pattern')}</label>
+          ${ecm&&!ecmPm1?`<div class="tool-field"><label for="genPattern">${t('queue.save_filename_pattern')}</label>
             <input type="text" id="genPattern" value="${esc(g.savePattern)}"></div>`:''}
+
+          ${ecmPm1&&nonGpuSel?`<p class="tool-warn">${t('generator.pm1_gpu')}</p>`:''}
 
           ${pm1?`<div class="tool-checks">
             ${info.pfactor?`<label class="tool-check"><input type="checkbox" id="genPm1Convert" ${g.pm1Convert?'checked':''}>${t('generator.convert')}</label>`:''}
@@ -169,7 +177,7 @@ function genBody(){
             </div>
             <div class="tool-form-3">
               <div class="tool-field"><label>${t('sort_keys')}</label><input type="text" id="genSortBy" value="${esc(g.sortBy)}" placeholder="n,k,b,c"></div>
-              <div class="tool-field"><label>${t('skip_curves')}</label><input type="number" id="genSkip" min="0" value="${g.skipCurves}"></div>
+              ${!ecmPm1?`<div class="tool-field"><label>${t('skip_curves')}</label><input type="number" id="genSkip" min="0" value="${g.skipCurves}"></div>`:''}
               <div class="tool-field"><label>${t('queue.min_n')}</label><input type="text" id="genMinN" value="${esc(g.minN)}" placeholder="—"></div>
               <div class="tool-field"><label>${t('queue.max_n')}</label><input type="text" id="genMaxN" value="${esc(g.maxN)}" placeholder="—"></div>
               <div class="tool-field"><label>${t('queue.min_curves')}</label><input type="text" id="genMinC" value="${esc(g.minCurves)}" placeholder="—"></div>
@@ -242,7 +250,7 @@ async function genAction(action,extra){
     const sig=genSignature();
     try{
       const body={
-        input:g.input,targets:genSelectedTargets(),curve_type:g.curve,use_recommended:g.useRec,
+        input:g.input,targets:genSelectedTargets(),curve_type:g.curve,ecm_to_pm1:g.ecmToPm1,use_recommended:g.useRec,
         blocks_per_sm:g.blocksPerSm,curves_fixed:g.curvesFixed,b1:g.b1,b2_mode:g.b2Mode,
         b2_absolute:g.b2Abs,b2_ratio:g.b2Ratio,save_pattern:g.savePattern,aid_mode:g.aidMode,
         dedup:g.dedup,sort_by:g.sortBy,sort_desc:g.sortDesc,sort_factors:g.sortFactors,
@@ -290,6 +298,7 @@ document.addEventListener('change',e=>{
   const g=genState,el=e.target;
   if(el.id==='genSplit'){g.split=el.checked;draw()}
   else if(el.id==='genWorker'){g.worker=Number(el.value);draw()}
+  else if(el.id==='genEcmToPm1'){g.ecmToPm1=el.checked;draw()}
   else if(el.id==='genUseRec'){g.useRec=el.checked;if(g.useRec)g.curvesFixed=-1;draw()}
   else if(el.id==='genDedup'){g.dedup=el.checked;draw()}
   else if(el.id==='genSortDesc'){g.sortDesc=el.checked;draw()}

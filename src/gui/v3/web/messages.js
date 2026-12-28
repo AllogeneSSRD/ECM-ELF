@@ -4,6 +4,7 @@ const noticeTypes=()=>({hit:t('notice.factor_found'),error:t('notice.restart_fai
 const eventTypes=()=>({...noticeTypes(),error:t('notice.fault'),empty:t('notice.queue'),hit:t('notice.hit'),
   task:t('notice.task'),progress:t('notice.progress'),state:t('worker.state'),link:t('notice.link')});
 let eventId=0, lastTasks=[], memoryOnly=false, lastAlert=0,lastClock='';
+const emptyQueues=new Map();
 function resetMessages(){
   ui.events=[];ui.logFrozen=null;lastTasks=[];lastAlert=0;
   readMail();
@@ -12,11 +13,20 @@ function resetMessages(){
 function readMail(){
   const box=read('mail',{});
   ui.mail=box.profile===ui.profile&&Array.isArray(box.items)?box.items.filter(n=>n&&(n.kind==='clock'?n.wid===null:['hit','error','empty'].includes(n.kind)&&Number.isInteger(n.wid))&&Number.isInteger(n.key)).slice(0,80):[];
+  emptyQueues.clear();
+  if(box.profile===ui.profile&&Array.isArray(box.emptyQueues)){
+    for(const row of box.emptyQueues.slice(0,64)){
+      if(Array.isArray(row)&&row.length===4&&Number.isInteger(row[0])&&row[0]>=1&&row[0]<=64&&
+          row.every(n=>n===null||Number.isSafeInteger(n)&&n>=0))
+        emptyQueues.set(row[0],row.slice(1));
+    }
+  }
   if(box.profile===ui.profile&&typeof box.lastClock==='string')lastClock=box.lastClock;
   if(box.profile===ui.profile&&Number.isSafeInteger(box.lastAlert))lastAlert=box.lastAlert;
 }
 function saveMail(){
-  memoryOnly=!save('mail',{profile:ui.profile,items:ui.mail,lastAlert,lastClock});
+  memoryOnly=!save('mail',{profile:ui.profile,items:ui.mail,lastAlert,lastClock,
+    emptyQueues:Array.from(emptyQueues,([id,counts])=>[id,...counts])});
 }
 window.addEventListener('storage',event=>{
   if(event.key!=='ecm.v3.mail'||!ui.ready||read('mail',{}).profile!==ui.profile)return;
@@ -96,6 +106,26 @@ function receiveAlerts(data,changed){
   if(ui.ready&&accepted)toast(accepted===1?'W'+pad(ui.mail[0].wid)+'　'+(ui.mail[0].kind==='error'?titles.error:ui.mail[0].text):
     t('notice.count_new_notifications').replace('{count}',accepted));
 }
+// Only snapshots without a replay stream need local queue detection. A watch
+// probe can enter starting/running and return empty without claiming any work.
+function newEmptyQueue(w,prev,watching){
+  const last=emptyQueues.get(w.id);
+  // Some older hosts include a zero-work Stage2 summary in the line count.
+  // Only a sampled progress line can distinguish real work from that probe.
+  const sampled=Number.isFinite(w.sample_age_ms)&&w.sample_age_ms>=0;
+  const advanced=sampled&&Number.isSafeInteger(w.progress_lines)&&last?.[1]!=null&&w.progress_lines>last[1];
+  if(w.state_code!=='empty'||w.state_mark==='error'){
+    if(!watching||advanced)emptyQueues.delete(w.id);
+    return false;
+  }
+  // A missing counter is not a reset. A reported zero is a new baseline,
+  // so the next real increment still counts after a Worker restart.
+  const counts=[w.done,w.progress_lines,w.hits].map((n,i)=>
+    Number.isSafeInteger(n)&&n>=0?n:last?.[i]??null);
+  emptyQueues.set(w.id,counts);
+  if(!last)return !!prev||!ui.mail.some(n=>n.wid===w.id&&n.kind==='empty');
+  return advanced||[0,2].some(i=>last[i]!==null&&counts[i]>last[i]);
+}
 function observe(data,changed,stale){
   const replay=Array.isArray(data.alerts);
   if(!changed&&ui.offline)record('link',null,t('notice.connection_restored'));
@@ -119,17 +149,21 @@ function observe(data,changed,stale){
     const stateChanged=prev?.state_code!==w.state_code||prev?.state_mark!==w.state_mark;
     const caption=w.details.number||w.name||workerNo(w);
     if(!replay&&prev&&w.hits>prev.hits)record('hit',w,caption+'　'+t('notice.factor_found')+'　+'+(w.hits-prev.hits),true);
-    if(stateChanged||!prev||prev.breaker!==w.breaker){
+    const emptied=!replay&&newEmptyQueue(w,prev,data.task_watch);
+    if(stateChanged||!prev||prev.breaker!==w.breaker||emptied){
       const isError=w.state_mark==='error', empty=w.state_code==='empty';
       const kind=isError?'error':empty?'empty':'state';
-      const notify=(isError||empty)&&(!!prev||!ui.mail.some(n=>n.wid===w.id&&n.kind===kind));
+      const notify=emptied||isError&&(!!prev||!ui.mail.some(n=>n.wid===w.id&&n.kind===kind));
       if((!replay||kind==='state')&&(prev||!running(w)||!data.events?.length))
         record(kind,w,caption+'　'+(noticeTypes()[kind]||stateName(w))+
           (data.local?.worker_errors?.[w.id]?'\n'+data.local.worker_errors[w.id]:''),notify);
     }else if(prev.done!==w.done)record('task',w,caption+'　'+t('notice.completed_label')+' '+w.done);
     else if(prev.progress!==w.progress&&running(w))record('progress',w,caption+'　'+w.progress+'　 ETA '+(w.eta||dash));
   }
-  for(const w of old.values())record('state',w,t('notice.removed'));
+  for(const w of old.values()){
+    emptyQueues.delete(w.id);
+    record('state',w,t('notice.removed'));
+  }
   if(replay)receiveAlerts(data,changed);
 }
 function journalRows(scope=false,limit=120,detail=false){

@@ -73,10 +73,10 @@ function archiveCounters(){
 function archiveActions(){
   const temp=archiveState.source==='imports';
   const controls=onDesktop()?`<div class="utilities">
-    ${button('archive:source:workflow',t('archive.workflow'),'queue',t('workflow'),'',!temp)}
+    ${button('archive:source:workflow',t('archive.workflow'),'queue',t('archive.current'),'',!temp)}
     ${button('archive:source:imports',t('archive.temporary_imports'),'open',t('archive.imports'),'',temp)}
     ${temp?button('archive:clear',t('archive.clear_imports'),'close','', '',null,!archiveState.files):''}
-    ${button('archive:import',t('archive.import_results'),'open',t('archive.import'),'ink-button')}</div>`:'';
+    ${button('archive:import',t('archive.import_results'),'open',t('archive.import_results'),'ink-button')}</div>`:'';
   const history=ui.preview||canUseTools()?button('archive:history',t('archive.search_all_valid_records'),'search',t('archive.full_history')):'';
   return controls+history+button('archive:refresh',t('archive.refresh'),'refresh',t('archive.refresh'));
 }
@@ -85,6 +85,16 @@ function archiveTabs(){
   return `<div class="tabs">${tabs.map(([k,label,glyph],i)=>button('archive:view:'+k,label,glyph,
     `<small>03.${i+1}</small>${label}`,'view-tab',archiveState.view===k)).join('')}</div>
     <div class="spacer"></div>${archiveActions()}`;
+}
+function archiveSelection(){
+  const a=archiveState,desktop=onDesktop(),disabled=!a.selected.size||a.waiting||!!a.error;
+  const count=integer(a.selected.size),badge=`<b class="archive-count">${count}</b>`;
+  const copy=t('archive.copy_selected'),exportLabel=t('archive.export_selected_records');
+  return `<div class="archive-selection">
+    ${button('archive:copy',copy+' · '+count,'copy',t('archive.copy_table')+(desktop?'':badge),'',null,disabled)}
+    ${desktop?button('archive:original',t('copy_original_json_checksum'),'copy',t('archive.copy_json'),'',null,disabled)+
+      button('archive:export',exportLabel+' · '+count,'download',exportLabel+badge,'',null,disabled):''}
+    ${button('archive:deselect',t('archive.deselect_all'),'close','','',null,!a.selected.size)}</div>`;
 }
 function archiveTools(){
   const a=archiveState;
@@ -105,9 +115,7 @@ function archiveTools(){
   const opts=[['all',t('archive.all')],['F',t('archive.found')],['NF',t('archive.no_factor')],['PRP','PRP'],['1',t('common.stage1')],['2',t('common.stage2')]];
   return `${search('archiveQuery',a.query,t('archive.target_factor_model'))}
      <select id="archiveFilter" aria-label="${t('archive.filter')}">${opts.map(([v,label])=>`<option value="${v}" ${v===a.filter?'selected':''}>${label}</option>`).join('')}</select>
-     ${note}${a.onlyTarget?button('archive:release',t('archive.clear_target'),'close',esc(a.onlyTarget),'chip',true):''}<div class="spacer"></div>${digits}${button('archive:copy',t('archive.copy_selected'),'copy',t('copy_preview')+' · '+a.selected.size,'',null,!a.selected.size)}
-     ${onDesktop()?button('archive:original',t('copy_original_json_checksum'),'copy','JSON','',null,!a.selected.size)+
-       button('archive:export',t('archive.export_selected_records'),'down',t('archive.export'),'',null,!a.selected.size):''}`;
+     ${note}${a.onlyTarget?button('archive:release',t('archive.clear_target'),'close',esc(a.onlyTarget),'chip',true):''}<div class="spacer"></div>${digits}${archiveSelection()}`;
 }
 const archiveColumns=[['status',()=>t('status')],['target',()=>t('pn.target')],['stage',()=>t('stage')],
   ['B1',()=>'B1'],['B2',()=>'B2'],['curves',()=>t('common.curves')],['model',()=>t('model')],
@@ -169,7 +177,6 @@ function archiveBody(){
       ${button('archive:select:'+r.id,t('select'),a.selected.has(r.id)?'check':'','','record-check',a.selected.has(r.id))}
       <button class="record-data" data-action="archive:row:${r.id}">${archiveColumns.map(([k])=>`<span title="${esc(r[k])}" class="col-${k}">${archiveValue(r,k)}</span>`).join('')}</button></div>`).join('')}
     </div><div class="page-controls"><span>${t('archive.matched')}${integer(rows.length)}</span><span>${t('archive.targets')}　${integer(new Set(rows.map(r=>r.target)).size)}</span><span>${t('worker.hits')}　${integer(rows.filter(r=>r.status==='F').length)}</span><div class="spacer"></div>
-    ${a.selected.size?button('archive:deselect',t('archive.deselect_all'),'close',t('archive.deselect')):''}
     ${button('archive:prev',t('archive.previous'),'prev','','',null,!a.page)}
     <b>${a.page+1} / ${pages}</b>${button('archive:next',t('archive.next'),'next','','',null,a.page+1>=pages)}</div>`;
 }
@@ -311,7 +318,7 @@ async function archiveAction(value,extra){
   const record=a.rows.find(r=>r.id===Number(extra));
   if(value==='history'){openHistory(a.onlyTarget||(a.view==='factors'&&a.open?a.target:''),true);return}
   if(value==='lookup'){openHistory(extra);return}
-  if(value==='import'){fileDialog('import');return}
+  if(value==='import'){if(onDesktop())fileDialog('import');return}
   if(value==='source'){if(extra!==a.source)useArchive(extra);return}
   if(value==='clear'){
     if(extra!=='yes'){
@@ -320,7 +327,10 @@ async function archiveAction(value,extra){
     await localCall('clear-imports','POST');closePopup();useArchive('workflow');return;
   }
   if(value==='original'||value==='export'){
+    if(!onDesktop()||a.waiting||a.error)return;
+    if(extra!=null&&!record)return;
     const ids=record?[record.id]:[...a.selected].sort((x,y)=>x-y);
+    if(!ids.length)return;
     const raw=await localCall('original','POST',{revision:a.revision,source:a.source,ids});
     if(value==='original')await copyLines(raw);
     else downloadText('ecm-results.jsonl',raw);
@@ -373,7 +383,8 @@ async function archiveAction(value,extra){
         ${record.factors.split(',').map((f,i)=>`<div><code>${esc(f)}</code>${button('archive:one:'+record.id+'-'+i,t('archive.copy_exact_number'),'copy',f.length+t('probability.result_digits'))}</div>`).join('')}</div>`:''}
       <small>${t('source')} #${record.source}　/　${t('archive.line')} ${record.line}　${esc(a.sources[record.source-1]?.path||'')}</small>
       <div class="record-actions">${canUseTools()&&record.status==='F'?button('archive:order:'+record.id,t('archive.analyze_factor_group_order'),'grid',t('archive.group_order')):''}
-      ${onDesktop()?button('archive:original:'+record.id,t('copy_original_json_checksum'),'copy','JSON'):''}
+      ${onDesktop()?button('archive:original:'+record.id,t('copy_original_json_checksum'),'copy',t('archive.copy_json'))+
+        button('archive:export:'+record.id,t('archive.export_record'),'download',t('archive.export_record')):''}
       ${button('archive:copy:'+record.id,t('archive.copy_row'),'copy',t('archive.copy_row'),'ink-button')}</div></section>`);
     return;
   }
@@ -410,7 +421,7 @@ function openHistory(target='',fromArchive=false){
   document.body.append(panel);
   const inBook=fromArchive&&a.view==='factors';
   const select=(name,label,options)=>`<select name="${name}" aria-label="${label}">${options.map(([k,v])=>`<option value="${k}">${esc(v)}</option>`).join('')}</select>`;
-  panel.innerHTML=`<div class="popup-top"><h2 id="historyTitle">${t('archive.full_history')}　/　${source==='workflow'?t('workflow'):t('archive.imports')}</h2>
+  panel.innerHTML=`<div class="popup-top"><h2 id="historyTitle">${t('archive.full_history')}　/　${source==='workflow'?t('archive.current'):t('archive.imports')}</h2>
     ${button('dismiss',t('window.close'),'close')}</div>
     <form class="history-fields">
       <input name="target" aria-label="${t('archive.exact_target')}" placeholder="${t('archive.exact_target_m18131')}" maxlength="256">

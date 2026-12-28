@@ -467,6 +467,8 @@
       <Item id="generator.cpu" name="勾选的 Worker 中有 CPU，无法使用 GPU 推荐。" />
       <Item id="generator.mixed" name="请将 ECM、PRP 和 P−1 分批导入。" />
       <Item id="generator.convert" name="Pfactor 转为 Pminus1" />
+      <Item id="generator.ecm_to_pm1" name="ECM 转为 Pminus1（保留已知因子）" />
+      <Item id="generator.ecm_to_pm1_hint" name="将输入的 ECM/ECM2 分配改写为 Pminus1=，保留已知因子、AID 与 FFT 提示，支持 B1/B2 覆盖与去重合并因子。" />
       <Item id="generator.required" name="Pfactor 必填" />
       <Item id="generator.keep" name="保留原值" />
       <Item id="generator.absolute" name="数值" />
@@ -488,7 +490,7 @@
       <Item id="generator.copy_only" name="本批包含未转换的 Pfactor，仅可预览和复制，不能写入本机队列。" />
       <Item id="generator.unsupported" name="本批超出本机 P−1 支持范围，仅可预览和复制。" />
       <Item id="generator.pm1_gpu" name="本机 P−1 执行需要 GPU 后端，请核对所选的 Worker。" />
-      <Item id="generator.converted" name="已转换 %d 条 Pfactor" />
+      <Item id="generator.converted" name="已转换 %d 条" />
       <Item id="generator.prp_import" name="保留 AID 和已知因子。" />
       <Item id="generator.text_zoom" name="Ctrl+滚轮同步调整输入和输出字号  ·  Ctrl+0 恢复默认" />
       <Item id="generator.input_tasks" name="输入任务数：%d" />

@@ -96,7 +96,7 @@ function showExitProgress(rows){
 }
 const replies=new Map();
 native?.addEventListener('message',({data})=>{
-  if(Number.isInteger(data?.windowState)){setWindowState(data.windowState,data.dragRegions,data.windowHidden===true);return}
+  if(Number.isInteger(data?.windowState)){windowTopmost=data.windowTopmost===true;setWindowState(data.windowState,data.dragRegions,data.windowHidden===true);return}
   if(Array.isArray(data?.closingWorkers)){showExitProgress(data.closingWorkers);return}
   if(data?.exitCancelled===true){
     exitPanel?.close();exitPanel=null;
@@ -112,7 +112,8 @@ function localRequest(path,method='GET',body={}){
   return new Promise((resolve,reject)=>{
     if(!native){reject(Error(t('error.desktop_only')));return}
     const id=++bridgeID;
-    const message=JSON.stringify({id,path,method,body:{...body,epoch:ui.profile}});
+    const message=JSON.stringify({id,path,method,body:{...body,epoch:ui.profile,
+      external_revision:editor.externalRevision??ui.snapshot.external_revision??0}});
     if(message.length>4194304){reject(Error(t('connection.payload_exceeds_4_mib_limit')));return}
     const timeout=['/local/open','/local/pick','/local/group-order/pick'].includes(path)?600000:
       ['/local/generator/preview','/local/probability/calculate'].includes(path)?30000:10000;
@@ -261,6 +262,10 @@ function receive(data,performanceData){
   validate(data);
   const profile=ui.preview?'review':ui.monitor?'host':String(data.epoch||'legacy');
   const changed=profile!==ui.profile;
+  // Saving the same TOML while idle can renew the snapshot epoch. Keep a
+  // detached monitor on its page, but never carry a selection into another file.
+  const retained=changed&&ui.ready&&onDesktop()&&popout&&!editor.saving&&
+    data.local?.path&&data.local.path===ui.snapshot.local?.path?viewSpec('current'):null;
   if(changed){
     clearTimeout(hitTimer);hitWorker=null;
     ui.profile=profile;ui.controlNote=null;
@@ -270,7 +275,7 @@ function receive(data,performanceData){
     ui.noSensors=false;ui.device='all';ui.clocks=false;ui.logical=null;ui.logMax=false;ui.savedWorker=null;ui.logScope=false;
     ui.logQuery='';ui.logFilter='all';clearCursor();
     if(ui.ready){
-      closePopup();
+      closeBar();closePopup();
       ui.view='overview';clearWorkerFilter();closeWorkerMenu();
       toast(t('connection.selection_cleared'));
     }
@@ -292,7 +297,17 @@ function receive(data,performanceData){
   }
   const stale=performance.now()-ui.revisedAt>4500&&!ui.paused;
   observe(data,changed,stale);
+  const synced=!changed && data.external_revision!=null &&
+    data.external_revision!==(ui.snapshot.external_revision??0);
   ui.snapshot=data;ui.stale=stale;ui.offline=false;
+  if(synced){
+    if(!editor.changes.size){
+      editor.scopes.clear();
+      editor.externalRevision=data.external_revision;
+      if(ui.zone==='workflow'){loadScope(0);if(editor.scope)loadScope(editor.scope)}
+    }
+    toast(t('workflow.external_synced'));
+  }
   const note=ui.controlNote;
   if(note?.phase==='queued'&&(!data.revision||data.revision!==note.revision))ui.controlNote=null;
   if(onDesktop()){
@@ -316,6 +331,7 @@ function receive(data,performanceData){
     ui.drawer=false;
     if(!ui.selection)ui.view='overview';
   }
+  if(retained)restoreView(retained);
   if(performanceData!==undefined){
     if(!ui.preview||changed)receiveDevices(performanceData);
     else if(sensorRate()&&performanceData.sample_ms!==ui.lastMetric){
@@ -402,13 +418,15 @@ async function poll(){
   let ok=false;
   const started=performance.now();
   try{
+    const count=[1,16,32,64].includes(popout?.count)?popout.count:16;
     if(review)receive(...review.read());
-    else if(location.protocol==='file:')setReview(16);
+    else if(location.protocol==='file:')setReview(count);
     else{
       const data=await json('/api/workers');
+      ui.browserAvailable=data.browser_available===true;
       if(data.preview===true){
         if(ui.ready)location.reload();
-        else setReview(16);
+        else setReview(count);
       }else{
         const old=ui.profile;
         ui.monitor=data.monitor===true;
@@ -417,8 +435,8 @@ async function poll(){
         const profile=ui.profile;
         if(!native&&old!==profile&&!ui.monitor)request('/api/session').then(response=>{
           if(profile===ui.profile&&!ui.busy&&!ui.authorized){
-            ui.authorized=response.ok;drawCommand();
-            if(response.ok&&ui.zone==='primenet')loadPrimeNetState();
+            if(response.ok)activateSession();
+            draw();
           }
         }).catch(()=>{});
       }
@@ -437,7 +455,7 @@ async function poll(){
   if(ok||ui.ready){
     const first=!ui.ready;
     ui.ready=true;
-    if(first){setVisible('startup',false);setVisible('desktop',true)}
+    if(first){setVisible('startup',false);setVisible('desktop',true);restoreView()}
     draw();
     if(first){native?.postMessage('ready');native?.postMessage('window:refresh:'+pref.background)}
     if(ui.zone==='archive')fetchArchive();
@@ -488,6 +506,13 @@ async function send(action,target){
     ui.busy=false;draw()
   }
 }
+function activateSession(){
+  ui.authorized=true;
+  if(ui.zone==='archive')fetchArchive(true);
+  if(ui.zone==='primenet')loadPrimeNetState();
+  if(ui.zone==='tools')enterKit();
+  if(ui.clocks)kitRead('list');
+}
 async function login(event){
   event.preventDefault();
   if(ui.busy||ui.dialog!=='login'||review)return;
@@ -503,11 +528,7 @@ async function login(event){
       id('authError').textContent=response.status===429?t('connection.try_again_later'):t('connection.invalid_token');
       input.focus();return;
     }
-    ui.authorized=true;
-    if(ui.zone==='archive')fetchArchive(true);
-    if(ui.zone==='primenet')loadPrimeNetState();
-    if(ui.zone==='tools')enterKit();
-    if(ui.clocks)kitRead('list');
+    activateSession();
     replay=!!pending&&pending.epoch===ui.profile;
     closePopup();
   }catch{if(form===id('login')&&id('authError'))id('authError').textContent=t('connection.connection_failed')}

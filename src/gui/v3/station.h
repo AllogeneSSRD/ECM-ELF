@@ -27,6 +27,7 @@ struct Options {
 };
 
 ecmgui::WorkerWeb::Asset asset(std::string_view path);
+bool is_project_link(std::wstring_view uri);
 
 struct WindowSettings {
     int x = CW_USEDEFAULT, y = CW_USEDEFAULT;
@@ -36,7 +37,8 @@ struct WindowSettings {
 
 class Station final : public ecmgui::Workflow {
 public:
-    explicit Station(Options options);
+    using DraftConflict = std::string (*)(HWND);
+    explicit Station(Options options, DraftConflict drafts = nullptr);
     ~Station() override;
     std::wstring caption(const std::string& key) const;
     std::wstring result_filter(bool executable = false) const;
@@ -46,7 +48,7 @@ public:
     void begin_exit();
     void cancel_exit();
     // Called exclusively by the trusted embedded document, on the Win32 thread.
-    std::string message(HWND owner, const std::string& input);
+    std::string message(HWND owner, const std::string& input, DraftConflict conflict = nullptr);
     const Options& options() const { return options_; }
     const std::string& url() const { return url_; }
     std::optional<WindowSettings> take_window_settings() {
@@ -60,9 +62,12 @@ private:
         int code;
         std::string body = "null";
     };
-    Reply request(HWND owner, const std::string& method, const std::string& path, const Value& payload);
+    Reply request(HWND owner, const std::string& method, const std::string& path, const Value& payload,
+                  DraftConflict conflict);
     Reply web_tool_request(const std::string& method, const std::string& path, const Value& payload);
     void workflow_event(Event event, int index) override;
+    void sync_launch_settings(DraftConflict drafts);
+    unsigned long long external_revision_ = 0;
     void load(const std::string& path, bool start, bool apply_window = true);
     static WindowSettings window_settings(const ecm_config::TomlFile& file);
     std::optional<WindowSettings> pending_window_;
@@ -113,6 +118,7 @@ private:
     unsigned long long result_revision_ = 0, import_revision_ = 0;
 
     Options options_;
+    Value recent_;
     std::string last_path_, close_mode_ = "busy", url_, web_error_, load_error_, notice_;
     unsigned long long next_snapshot_ = 0, next_results_ = 0, notice_id_ = 0;
     ecmgui::WorkerDisplay display_;

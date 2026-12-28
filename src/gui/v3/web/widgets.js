@@ -111,7 +111,7 @@ function save(key,value){
 }
 // Light/dark is independent of the visual treatment. "day" and "stellar"
 // remain the palette identifiers used by older profiles.
-const defaults={appearance:'native',followSystem:false,material:'glass',lighting:65,glowIntensity:65,glowRadius:200,ornament:'crystal',
+const defaults={statusBar:true,appearance:'native',followSystem:false,material:'glass',lighting:65,glowIntensity:65,glowRadius:200,ornament:'crystal',
   nativeMotion:'duty',prismMotion:'immersive',navStyle:'auto',referenceWidth:420,showReference:true,workbench:'B',titleFont:'auto',infoFont:'system',workerStyle:'track',dayPaper:'default',stellarPaper:'default',theme:'day',lang:navigator.language.startsWith('zh')?'zh':'en',nav:'left',density:'compact',
   motion:'immersive',rail:'auto',railBeforeHide:'auto',layout:'compact',pin:false,railWidth:352,detailWidth:444,
   dock:true,dockHeight:clamp(Math.round(innerHeight*.18),146,260),window:60,samples:90,autoscale:true,autoSensors:false,foreground:1,background:5,
@@ -119,17 +119,20 @@ const defaults={appearance:'native',followSystem:false,material:'glass',lighting
 const ranges={lighting:[0,100],glowIntensity:[0,100],glowRadius:[60,400],referenceWidth:[255,660],railWidth:[283,600],detailWidth:[328,740],dockHeight:[115,540]};
 const motionLevels=['off','duty','immersive','rich'];
 const choices={appearance:['native','prism','classic'],material:['solid','frost','glass'],ornament:['none','crystal','orbit'],
-  nativeMotion:motionLevels,prismMotion:motionLevels,navStyle:['auto','icons','labels'],workbench:['original','A','B','C'],titleFont:['auto','saira','system'],infoFont:['system','consolas','cascadia'],workerStyle:['classic','badge','track','console'],dayPaper:['default','mist','sand'],stellarPaper:['default','gray','pine','ink'],theme:['day','stellar'],lang:['zh','en'],nav:['left','top','right'],
+  nativeMotion:motionLevels,prismMotion:motionLevels,navStyle:['auto','icons','labels','hidden'],workbench:['original','A','B','C'],titleFont:['auto','saira','system'],infoFont:['system','consolas','cascadia'],workerStyle:['classic','badge','track','console'],dayPaper:['default','mist','sand'],stellarPaper:['default','gray','pine','ink'],theme:['day','stellar'],lang:['zh','en'],nav:['left','right'],
   density:['tight','compact','standard'],motion:motionLevels,rail:['auto','hidden','mini','wide'],railBeforeHide:['auto','wide','mini'],
   layout:['compact','float','cover'],window:[30,60,180],foreground:[1,2,5],background:[0,1,2,5,10,30],samples:[30,90,180]};
 const pref={...defaults};
 const saved=read('settings',null)??{};
 if(!Object.hasOwn(saved,'appearance')&&choices.theme.includes(saved.theme))pref.appearance='classic';
-for(const [k,v] of Object.entries(defaults)){
-  const x=k==='workbench'?saved.workbench??saved.workerHeader:saved[k];
-  if(choices[k]?.includes(x)||typeof v==='boolean'&&typeof x==='boolean')pref[k]=x;
-  if(ranges[k]&&finite(x))pref[k]=clamp(x,...ranges[k]);
+function restorePreferences(saved){
+  for(const [k,v] of Object.entries(defaults)){
+    const x=k==='workbench'?saved.workbench??saved.workerHeader:saved[k];
+    if(choices[k]?.includes(x)||typeof v==='boolean'&&typeof x==='boolean')pref[k]=x;
+    if(ranges[k]&&finite(x))pref[k]=clamp(x,...ranges[k]);
+  }
 }
+restorePreferences(saved);
 // Older profiles used the material light level as the pointer glow strength.
 if(!finite(saved.glowIntensity)&&typeof saved.reflection==='boolean')
   pref.glowIntensity=saved.reflection?pref.lighting:0;

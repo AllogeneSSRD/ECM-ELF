@@ -485,8 +485,10 @@ Station::Reply Station::generator_request(const std::string& method, const std::
             ecmgui::GenOptions opt;
             opt.valid = true;
             opt.targets = target_ids;
+            opt.convert_to_pm1 = parse_bool(payload.get("ecm_to_pm1"), false);
             opt.curve_type = payload.get("curve_type").text("e");
-            if (opt.curve_type != "e" && opt.curve_type != "m0" && opt.curve_type != "m2" && opt.curve_type != "m3")
+            if (!opt.convert_to_pm1 &&
+                opt.curve_type != "e" && opt.curve_type != "m0" && opt.curve_type != "m2" && opt.curve_type != "m3")
                 throw std::runtime_error("Unsupported curve type.");
             opt.use_recommended = parse_bool(payload.get("use_recommended"), true);
             opt.blocks_per_sm = parse_int(payload.get("blocks_per_sm").text(), 1, 1024, 2, false);
@@ -510,27 +512,29 @@ Station::Reply Station::generator_request(const std::string& method, const std::
 
             std::map<int, ecmgui::GpuProfile> profiles;
             std::map<std::pair<std::string, int>, int> devices;
-            for (const auto& [index, worker] : targets) {
-                if (worker->stage1_target == "cpu" &&
-                    (opt.use_recommended || opt.curve_type == "m2" || opt.curve_type == "m3")) {
-                    throw std::runtime_error("CPU workers support Edwards and Montgomery m0 without GPU recommendations.");
-                }
-                if (!opt.use_recommended) continue;
-                const auto device = worker->stage1_device;
-                const auto entry = devices.emplace(std::make_pair(worker->gpu_backend, device), index);
-                if (!entry.second) {
-                    profiles.emplace(index, profiles.at(entry.first->second));
-                    continue;
-                }
-                std::string cmd = '"' + controller.resolve_stage1_exe() + "\" --config \"" + config_path +
-                                  "\" --worker " + std::to_string(index) + " --gpu-info -d " + std::to_string(device) +
-                                  " --curve " + (opt.curve_type == "e" ? "ed" : "mont");
-                if (opt.curve_type != "e") cmd += " --gpu-param " + opt.curve_type.substr(1);
-                std::string output, error;
-                int code = -1;
-                if (!ecmgui::run_capture(cmd, output, code, 20000) || code ||
-                    !ecmgui::parse_gpu_info(output, profiles[index], error)) {
-                    throw std::runtime_error("GPU profile unavailable: " + worker_label(*worker) + " " + error);
+            if (!opt.convert_to_pm1) {
+                for (const auto& [index, worker] : targets) {
+                    if (worker->stage1_target == "cpu" &&
+                        (opt.use_recommended || opt.curve_type == "m2" || opt.curve_type == "m3")) {
+                        throw std::runtime_error("CPU workers support Edwards and Montgomery m0 without GPU recommendations.");
+                    }
+                    if (!opt.use_recommended) continue;
+                    const auto device = worker->stage1_device;
+                    const auto entry = devices.emplace(std::make_pair(worker->gpu_backend, device), index);
+                    if (!entry.second) {
+                        profiles.emplace(index, profiles.at(entry.first->second));
+                        continue;
+                    }
+                    std::string cmd = '"' + controller.resolve_stage1_exe() + "\" --config \"" + config_path +
+                                      "\" --worker " + std::to_string(index) + " --gpu-info -d " + std::to_string(device) +
+                                      " --curve " + (opt.curve_type == "e" ? "ed" : "mont");
+                    if (opt.curve_type != "e") cmd += " --gpu-param " + opt.curve_type.substr(1);
+                    std::string output, error;
+                    int code = -1;
+                    if (!ecmgui::run_capture(cmd, output, code, 20000) || code ||
+                        !ecmgui::parse_gpu_info(output, profiles[index], error)) {
+                        throw std::runtime_error("GPU profile unavailable: " + worker_label(*worker) + " " + error);
+                    }
                 }
             }
             gen_preview_ = ecmgui::generate(input, {}, opt, profiles);

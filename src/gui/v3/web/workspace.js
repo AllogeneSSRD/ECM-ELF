@@ -38,6 +38,7 @@ function visibleFields(){
   }).sort((a,b)=>generalKeys.indexOf(fieldID(a))-generalKeys.indexOf(fieldID(b)));
 }
 function resetWorkspace(){
+  editor.externalRevision=null;
   Object.assign(editor,{changedOnly:false,group:'general',scope:0,focus:'',query:'',error:'',version:null,saving:false,
     locked:null,jump:false,restoreTop:null});
   editor.changes.clear();editor.scopes.clear();editor.pending.clear();
@@ -52,6 +53,8 @@ async function loadScope(n){
     if(onDesktop()&&flowReady()){
       const data=await localCall('settings','GET',{worker:n});
       if(profile!==ui.profile||data.epoch!==profile)return;
+      if((data.external_revision??0)!==(ui.snapshot.external_revision??0))return;
+      if(!editor.changes.size)editor.externalRevision=data.external_revision??0;
       editor.version=data.version;
       editor.locked=Array.isArray(data.lockedWhileBusy)?new Set(data.lockedWhileBusy):null;
       values=data.values;
@@ -82,6 +85,7 @@ function setField(f,v){
   else editor.changes.set(key,{worker:editor.scope,id:fieldID(f),value:v});
   editor.error='';
   editor.focus=fieldID(f);
+  updateDraftState();
 }
 function welcomePage(){
   const choose=t('workflow.choose_workflow');
@@ -112,15 +116,7 @@ function workspaceTabs(){
   if(ui.zone==='archive')return archiveTabs();
   const line=flowGroups().map(([key,label,glyph],i)=>button('edit:group:'+key,label,glyph,
     `<small>04.${i+1}</small>${label}`,'view-tab',editor.group===key&&!editor.query&&!editor.changedOnly)).join('');
-  return `<div class="tabs">${line}</div><div class="spacer"></div>${workflowFiles()}`;
-}
-function workflowFiles(){
-  const open=t('open_workflow'),reload=t('workflow.reload');
-  return onDesktop()?`<div class="utilities file-actions">
-      ${button('work:new',t('workflow.new_workflow'),'queue',`<span>${t('workflow.new')}</span>`,'',null,busyFlow()||editor.saving)}
-      ${button('work:duplicate',t('workflow.save_workflow_as'),'copy',`<span>${t('workflow.save_as')}</span>`,'',null,!flowReady()||busyFlow()||editor.saving)}
-      ${button('work:reload',reload,'refresh',`<span>${reload}</span>`,'',null,!flowReady()||busyFlow()||editor.saving)}
-      ${button('work:open',open,'open',`<span>${open}</span>`,'',null,busyFlow()||editor.saving)}</div>`:'';
+  return `<div class="tabs">${line}</div>`;
 }
 function canSave(){
   return editor.changes.size&&!editor.saving&&!exitPanel&&!blockedDraft();
@@ -154,7 +150,7 @@ function workspaceTools(){
   const modified=desktopOnly()?'':button('edit:modified',t('workflow.modified_settings_in_this_scope'),'edit',t('workflow.modified'),'',!!editor.changedOnly);
   const docs=button('reference',t('workflow.documentation'),'panel',t('workflow.docs'),'',pref.showReference);
   const space='<div class="spacer"></div>';
-  if(compact)return (desktopOnly()?'':saveButton+discard+workflowFiles()+scope)+note+space+find+modified+docs;
+  if(compact)return (desktopOnly()?'':scope)+note+space+find+modified+docs+(desktopOnly()?'':discard+saveButton);
   return (desktopOnly()?'':scope)+find+modified+space+note+(desktopOnly()?'':discard+saveButton)+docs;
 }
 
@@ -369,6 +365,7 @@ async function saveEdits(){
     const top=editor.changedOnly?null:id('flowControls')?.scrollTop;
     const restart=busyFlow()&&edits.some(({id})=>!id.startsWith('gui.')||['gui.exe','gui.stage2_exe','gui.priority'].includes(id));
     await localCall('save','POST',{edits});
+    save('configSaved',Date.now());
     editor.changes.clear();editor.scopes.clear();
     // Native messages return in order. Always await the post-save snapshot,
     // including when a periodic read is already in flight.
@@ -494,12 +491,13 @@ async function workspaceAction(name,value,extra){
         if(value==='web'){chooseScope(0);jumpToGroup('web')}
         return;
       }
-      if(editor.changes.size&&!extra&&value!=='duplicate'){
+      if(!extra&&(pnState.draft?.dirty.size||editor.changes.size&&value!=='duplicate')){
         confirmWork(t('workflow.discard_pending_changes'),t('workflow.discard_draft_warning'),'work:'+value+':yes');return;
       }
       closePopup();
       if(value==='new'||value==='duplicate'){fileDialog(value);return}
-      const state=await localCall(value,'POST');
+      const recent=/^recent([0-7])$/.exec(value);
+      const state=recent?await localCall('open','POST',{recent:recent[1]}):await localCall(value,'POST');
       if(state){receive(await json('/api/workers'));draw();toast(t('workflow.workflow_loaded'))}
       return;
     }
@@ -511,6 +509,8 @@ async function workspaceAction(name,value,extra){
       if(value==='discard'){
         if(!extra){confirmWork(t('workflow.discard_changes_label'),t('workflow.discard_all_unsaved_edits'),'edit:discard:yes');return}
         closePopup();editor.changes.clear();editor.error='';
+        editor.externalRevision=ui.snapshot.external_revision??0;
+        editor.scopes.clear();loadScope(0);if(editor.scope)loadScope(editor.scope);
         id('sheet').replaceChildren();markupCache.delete(id('sheet'));
       }
       if(value==='focus')highlightField(extra);

@@ -309,6 +309,12 @@ void WorkerController::force_close(){
     stop_all_quietly();for(auto &w:workers_)w.stop_requested=false;
     exit_phase_=ExitPhase::Idle;quit_requested_=true;
 }
+void WorkerController::prepare_launch(int index) {
+    if(!launch_sync_)return;
+    launch_sync_();
+    for(auto& w:workers_)if(w.index==index && w.launch_settings_pending)
+        refresh_worker_for_queue(w);
+}
 bool WorkerController::start(int index,bool detailed_trace,WorkerStart origin) {
     for(auto &w:workers_)if(w.index==index) {
         if(origin==WorkerStart::Automatic && w.breaker_tripped())return false;
@@ -513,7 +519,22 @@ void WorkerController::tick() {
         // Read the state BEFORE the autostart attempt, so the transition to Running
         // is observed below and reaches the trace/UI like any other transition.
         const WorkerRunState before = w.proc->state();
-        if (before==WorkerRunState::Restarting && w.launch_settings_pending) refresh_worker_for_queue(w);
+        const auto sync_launch=[&](bool retry){
+            if(!launch_sync_)return true;
+            try {
+                // Keep the exiting stage intact until after the dispatch decision.
+                if(retry)prepare_launch(w.index);
+                else launch_sync_();
+                return true;
+            } catch(const std::exception& error) {
+                w.proc->reject_launch(error.what());
+                notify({WorkerNotice::Kind::Error,w.index,error.what(),now});
+                return false;
+            }
+        };
+        if (w.proc->restart_due(now) && !sync_launch(true))continue;
+        if (before==WorkerRunState::Restarting && w.launch_settings_pending && !launch_sync_)
+            refresh_worker_for_queue(w);
         const bool was_running=w.proc->running();
         const int restarts_before = w.proc->restarts();
         if (exit_phase_ == ExitPhase::Idle && !quit_requested_ && w.proc->autostart() && !w.proc->running() && before == WorkerRunState::Stopped &&
@@ -716,7 +737,8 @@ void WorkerController::tick() {
                   std::to_string(w.proc->restarts()));
         }
         if(before!=WorkerRunState::QueueEmpty && w.proc->state()==WorkerRunState::QueueEmpty &&
-           !w.stop_requested && exit_phase_==ExitPhase::Idle) {
+           !w.stop_requested && exit_phase_==ExitPhase::Idle && !quit_requested_) {
+            if(!sync_launch(false))continue;
             const auto cfg=ecmgui::preview_stage1(ecm_config::preview_entries(ini_.lines(),w.index,true));
             const auto next=queue_task(w.worktodo,w.index,cfg.worktodo_priority,cfg.worktodo_skip);
             const bool pull=next.empty() && !w.stage2 &&

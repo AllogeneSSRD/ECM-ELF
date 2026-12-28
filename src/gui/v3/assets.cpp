@@ -8,6 +8,12 @@
 
 namespace ecmgui_v3 {
 using ecmgui::WorkerWeb;
+bool is_project_link(std::wstring_view uri) {
+    for (const auto* allowed : project_links)
+        if (uri == allowed) return true;
+    return false;
+}
+
 template<size_t N> WorkerWeb::Asset resource(const char* type,const unsigned char (&bytes)[N]){
     return {type,{reinterpret_cast<const char*>(bytes),N-1}};
 }

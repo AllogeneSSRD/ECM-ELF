@@ -38,6 +38,55 @@ if(process.argv[2]==='--clock-inbox'){
   assert.equal(ui.mail.length,2);
   assert.equal(ui.events.length,1);
   console.log('GPU clock inbox tests passed');
+
+  // Older snapshots and local previews have no replay stream.
+  Object.assign(ctx,{workers:()=>ui.rows,running:w=>w.state_code==='running',
+    stateName:w=>w.state_code,workerNo:w=>'W'+w.id,pad:String});
+  ctx.pref.empty=true;
+  ui.stale=false;
+  const loadProfile=profile=>{ui.profile=profile;ui.rows=null;ctx.resetMessages()};
+  const worker=(id,state='empty',done=0,progress_lines=0,hits=0)=>
+    ({id,state_code:state,state_mark:'idle',done,progress_lines,hits,details:{}});
+  const probe=(rows,watch=true,alerts)=>{
+    ctx.observe({workers:rows,task_watch:watch,alerts},!ui.rows,false);
+    ui.rows=rows;
+  };
+  const emptyCount=id=>ui.mail.filter(n=>n.wid===id&&n.kind==='empty').length;
+  loadProfile('watch-probe');
+  probe([worker(1),worker(2)]);
+  assert.equal(emptyCount(1),1);
+  assert.equal(emptyCount(2),1);
+  ui.mail.forEach(n=>n.read=true);ctx.saveMail();
+  for(let n=0;n<3;n++){
+    for(const state of ['starting','running','empty'])probe([worker(1,state,0,n+1),worker(2)]);
+  }
+  assert.equal(ui.mail.length,2,'empty watch probes must not add notifications');
+  assert(ui.mail.every(n=>n.read));
+  loadProfile('watch-probe');
+  probe([worker(1,'starting'),worker(2)]);probe([worker(1),worker(2)]);
+  assert.equal(ui.mail.length,2,'reloading during a watch probe');
+  probe([worker(1,'empty',1),worker(2)]);
+  assert.equal(emptyCount(1),2,'job finished between samples');
+  assert.equal(emptyCount(2),1,'other Worker still idle');
+  probe([worker(1),{...worker(2,'empty',0,1),sample_age_ms:0}]);
+  assert.equal(emptyCount(1),2,'counter reset is not work');
+  assert.equal(emptyCount(2),2,'new progress rearms just that Worker');
+  probe([worker(1,'empty',0,0,1),worker(2)]);
+  assert.equal(emptyCount(1),3,'hit after restart');
+  probe([worker(1),worker(2)]);
+  assert.equal(emptyCount(1),3,'resetting hits does not rearm the queue');
+  assert.equal(emptyCount(2),2,'resetting progress does not rearm the queue');
+  probe([worker(1,'starting')],false);probe([worker(1)],false);
+  assert.equal(emptyCount(1),4,'manual restart can report an empty queue');
+  loadProfile('watch-other');
+  probe([worker(1)]);
+  assert.equal(ui.mail.length,1,'new workflow starts with a separate inbox');
+  assert.equal(emptyCount(1),1);
+  loadProfile('watch-replay');
+  const events=[1,2].map(id=>({id,time_ms:1234,kind:'empty',worker:1,count:1}));
+  for(let n=0;n<3;n++)probe([worker(1)],true,events);
+  assert.equal(emptyCount(1),2,'two retained events after suspension, each delivered once');
+  console.log('Worker queue inbox tests passed');
   process.exit(0);
 }
 const {chromium}=require('playwright');
@@ -102,7 +151,15 @@ async function openPage(browser,url,setup,options={}){
   return page;
 }
 const button=(p,k)=>p.locator('[data-action="'+k+'"]:visible').first();
-const click=(p,k)=>button(p,k).click();
+const click=async(p,k)=>{
+  if(k==='settings'&&!await button(p,k).isVisible()){
+    const main=p.locator('[data-menu="main"]');
+    if(await main.isVisible()){await main.click();await p.locator('[data-submenu="settings"]').click()}
+    else await p.locator('[data-menu="settings"]').click();
+  }
+  if(k==='help')await p.locator('[data-menu="help"]').click();
+  await button(p,k).click();
+};
 async function shot(p,name){
   await p.evaluate(()=>document.fonts.ready.then(()=>true));
   await p.waitForTimeout(320);
@@ -112,6 +169,69 @@ async function smoke(){
   const host=spawnLocal(app,['--smoke','--no-web'],{WEBVIEW2_USER_DATA_FOLDER:file('Smoke')});
   const [code]=await once(host,'exit');
   assert.equal(code,0,'WebView2 could not load its embedded front end');
+}
+// Exercise the actual v3 notification path. Changing the temporary queue wakes the
+// watcher immediately, without waiting for the periodic five-minute rescan.
+async function checkWatchInbox(browser){
+  const port=await reserve(),url='http://127.0.0.1:'+port+'/';
+  const fake=path.join(path.resolve(argument),'ecm_gui_v2_fake_worker.exe').replaceAll('\\','/');
+  const marker=file('watch-claim').replaceAll('\\','/');
+  const token=randomBytes(16).toString('hex');
+  const queue=file('watch-queue.txt');
+  fs.writeFileSync(queue,'[Worker #1]\n');
+  fs.writeFileSync(file('watch.toml'),`config_version=4
+[shared]
+worktodo_file='watch-queue.txt'
+[gui]
+stage2_exe='${fake}'
+web_autostart=true
+web_bind='127.0.0.1'
+web_port=${port}
+web_token='${token}'
+[worker.1]
+autostart=false
+extra_args='--scenario v2-watch-stage2-log --marker "${marker}"'
+`);
+  const child=spawnLocal(app,['--config',file('watch.toml'),'--no-sensors']);
+  const status=async()=>fetch(url+'api/workers',{signal:AbortSignal.timeout(1500)}).then(r=>r.json()).catch(()=>null);
+  const trace=[];
+  try{
+    await until(async()=>(await status())?.workers?.length===1,'isolated watcher',16000);
+    const p=await openPage(browser,url);
+    await click(p,'control:watch:on');
+    await p.locator('#token').fill(token);
+    await p.locator('#authorize').click();
+    await until(async()=>(await status())?.task_watch,'watch on');
+    const contents='[Worker #1]\nECMSTAGE2=1,2,16879,-1,"ed_m16879.save",0,0,1\n';
+    for(const [index,expected] of [1,1,1,2].entries()){
+      const before=(await status()).workers[0].progress_lines;
+      if(index===3)fs.writeFileSync(marker,'ready');
+      fs.writeFileSync(queue,contents+'\n'.repeat(index));
+      const snap=await until(async()=>{
+        const s=await status(),w=s?.workers?.[0];
+        return w?.state_code==='empty'&&w.progress_lines>before&&s;
+      },'empty probe '+index,12000);
+      const count=snap.alerts.filter(e=>e.kind==='empty').length;
+      await click(p,'refresh');await click(p,'inbox');
+      const rows=p.locator('.mail-item');
+      await until(async()=>await rows.count()>=expected,'inbox '+index,4500);
+      const rec={round:index+1,lines:snap.workers[0].progress_lines,completed:snap.workers[0].done,alerts:count,inbox:await rows.count(),unread:await p.locator('.mail-item:not(.seen)').count()};
+      trace.push(rec);console.log(rec);
+      assert.equal(rec.completed,index===3?1:0);
+      assert.equal(count,expected);
+      assert.equal(rec.inbox,expected);
+      assert.equal(rec.unread,index===0||index===3?1:0);
+      if(!index)await click(p,'readAll');
+      if(index===3)await shot(p,'watch-inbox');
+      await p.keyboard.press('Escape');
+      if(index===1){await p.reload();await button(p,'control:watch:off').waitFor()}
+    }
+    await p.close();
+    console.log('Watch + native alerts + browser inbox OK');
+  }finally{
+    fs.writeFileSync(file('watch-inbox.json'),JSON.stringify(trace,null,2));
+    await stop(child);
+  }
 }
 async function service(browser,port,url){
   const dir=path.resolve(argument);
@@ -217,12 +337,17 @@ extra_args='--scenario v2-stage2-paired'
     await p.locator('[data-worker="1"] .state[data-life="stopped"]').waitFor();
     assert(await button(p,'control:start:1').isEnabled());
     await click(p,'inspect:2');
+    const toml=file('ecm.toml');
+    fs.writeFileSync(toml,fs.readFileSync(toml,'utf8').replace('[worker.2]','[worker.2]\nqueue_order=["stage2"]'));
+    const queue=file('worktodo.txt');
+    fs.writeFileSync(queue,fs.readFileSync(queue,'utf8').replace('[Worker #2]','[Worker #2]\nECM2=placeholder'));
     await click(p,'control:start:2');
     const pair=await until(async()=>{
       const w=await read(1);
       return w?.batches?.length===2&&w.batches[0].details?.phase_eta_s===12&&w;
     },'paired worker slots');
     assert.equal(pair.stage,'stage2');
+    assert.equal((await fetch(url+'api/workers').then(r=>r.json())).external_revision,1);
     assert.deepEqual(pair.batches.map(b=>b.details.sigma),['17','18']);
     assert.deepEqual(pair.batches.map(b=>b.details.P),['24','40']);
     assert.deepEqual(pair.batches.map(b=>b.details.D),['210','330']);
@@ -254,6 +379,7 @@ extra_args='--scenario v2-stage2-paired'
     assert.equal((await fetch(url+'local/settings')).status,404);
     await click(p,'zone:archive');
     await p.locator('.record-data').first().waitFor();
+    assert.equal(await p.locator('[data-action="archive:import"],[data-action^="archive:export"]').count(),0);
     await click(p,'archive:view:factors');
     await p.locator('.book-cover').click();
     await p.locator('.book-entry').first().waitFor();
@@ -297,7 +423,7 @@ extra_args='--scenario v2-stage2-paired'
     assert.equal(archive.rows.length,2001);
     assert(!JSON.stringify(archive).includes('remote-review.jsonl'));
     await click(p,'logout');
-    await p.locator('#command [data-action="login"]').waitFor();
+    await p.locator('#foot [data-action="login"]').waitFor();
     assert.equal(await p.locator('.book-entry').count(),0);
     await p.close();
     console.log('Native service + WebView2 + browser + fake worker OK');
@@ -378,11 +504,73 @@ async function checkExitPanel(p){
   await until(()=>button(p,'control:start:1').isEnabled({timeout:500}).catch(()=>false),'safe stop after cancelling exit',15000);
   assert(await button(p,'control:watch:on').isEnabled());
 }
-async function workflowPage(p,url){
+// Worker 1 is holding a checkpoint stop handle. Change Worker 2's route and
+// launch arguments without reloading the profile or interrupting Worker 1.
+async function checkExternalStarts(p,act){
+  const config=file('ecm.toml'),queue=file('worktodo.txt');
+  const original=fs.readFileSync(config,'utf8'),tasks=fs.readFileSync(queue,'utf8');
+  const write=(order,scenario)=>fs.writeFileSync(config,original
+    .replace('[shared]','[shared]\nqueue_order='+order)
+    .replace('[worker.2]',`[worker.2]\nextra_args='--scenario ${scenario}'`));
+  const state=(n,code)=>p.locator(`[data-worker="${n}"] .state[data-life="${code}"]`).waitFor();
+  const inspect=async(n,mode,token)=>{
+    await act('console:0:tasks');
+    await p.locator('#outputWorker').selectOption(String(n));
+    await act('logs:mode:'+mode);
+    await p.waitForFunction(s=>document.getElementById('rawOutput')?.textContent.includes(s),token);
+    const text=await p.locator('#rawOutput').innerText();
+    await p.keyboard.press('Escape');
+    return text;
+  };
+  const stop=async()=>{await act('control:stop:2');await state(2,'stopped')};
+  fs.appendFileSync(queue,'\n[Worker #2]\nECM2=placeholder\nECMSTAGE2PART=placeholder\n');
+  write('"bad_priority"','v2-exit-wait --stop-delay 10');
+  await act('control:start:2');
+  await p.waitForFunction(()=>document.querySelector('#toast')?.textContent.includes('queue_order'));
+  assert.match(fs.readFileSync(config,'utf8'),/bad_priority/);
+  await state(2,'stopped');
+  await act('zone:workflow');
+  await act('edit:scope:2');
+  await p.locator('[data-option="workers.1.name"]').fill('Unsaved test name');
+  await act('zone:workers');
+  write('"stage2_first"','v2-exit-wait --stop-delay 10');
+  await act('control:start:2');
+  await p.waitForFunction(()=>/未保存|unsaved/i.test(document.querySelector('#toast')?.textContent));
+  await state(2,'stopped');
+  assert(!fs.readFileSync(config,'utf8').includes('Unsaved test name'));
+  await act('zone:workflow');
+  await act('edit:scope:2');
+  assert.equal(await p.locator('[data-option="workers.1.name"]').inputValue(),'Unsaved test name');
+  await act('edit:undo:workers.1.name');
+  await act('edit:scope:0');
+  await act('zone:workers');
+  await act('control:start:2');
+  await state(2,'running');
+  assert.match(await inspect(2,'info','next task = ECMSTAGE2'),/priority = 2/);
+  await inspect(2,'raw','START: ECMSTAGE2=');
+  await stop();
+  write('"file_order"','crash');
+  await act('control:start:2');
+  await state(2,'restarting');
+  write('["stage2"]','v2-exit-wait --stop-delay 10');
+  await state(2,'running');
+  assert.match(await inspect(2,'info','next task = ECMSTAGE2'),/priority = \["stage2"\]/);
+  const log=await inspect(2,'raw','START: ECMSTAGE2=');
+  assert(log.lastIndexOf('START: ECMSTAGE2=')>log.lastIndexOf('FATAL:'));
+  await stop();
+  await state(1,'running');
+  const active=await inspect(1,'raw','checkpoint stop');
+  assert.equal((active.match(/queue_owner: acquired worker=1/g)||[]).length,1,'peer must keep its original process');
+  assert.doesNotMatch(await inspect(1,'info','next task = ECMSTAGE1'),/priority = 2/);
+  fs.writeFileSync(queue,tasks);
+  // Leave the accepted TOML in place for the subsequent in-app save.
+}
+async function workflowPage(p,url,webview){
   // Use native keyboard activation for the hidden WebView. Waiting for
   // two compositor frames per mouse click can outlast the fixture's 30 s
   // watchdog and unintentionally exercise crash recovery instead of Save.
   const act=async k=>{
+    if(['work:new','work:duplicate','work:reload','work:open'].includes(k))await p.locator('[data-menu="file"]').press('Enter');
     const target=button(p,k);
     await target.waitFor();
     await until(()=>target.isEnabled(),'enable '+k);
@@ -394,6 +582,10 @@ async function workflowPage(p,url){
   await p.setViewportSize({width:1680,height:1020});
   try{
     assert.equal(await available(),false,'Desktop must run without a listener');
+    await p.locator('[data-menu="connect"]').press('Enter');
+    assert(await p.locator('#appMenus [data-action="service:show"]').isVisible());
+    assert.equal(await p.locator('#appMenus [data-action="browser"]').count(),0);
+    await p.keyboard.press('Escape');
     assert.equal(await p.locator('.worker-row').count(),2);
     assert.equal(path.resolve(persisted().last),file('ecm.toml'));
     assert(!contents().includes('naf_memory_mb'));
@@ -520,6 +712,12 @@ async function workflowPage(p,url){
     await act('zone:archive');
     await p.locator('.record-data').first().waitFor();
     assert.match(await p.locator('.record-data').first().innerText(),/233/);
+    await p.locator('[data-menu="file"]').press('Enter');
+    assert.equal(await p.locator('#appMenus [data-action*="import"],#appMenus [data-action*="export"]').count(),0);
+    assert.match(await p.locator('#appMenus [data-action="work:duplicate"]').innerText(),/TOML/);
+    await p.keyboard.press('Escape');
+    assert(await button(p,'archive:import').isVisible());
+    assert(await button(p,'archive:export').isDisabled());
     await shot(p,'archive-table');
     const saveFile=async(action,name)=>{
       await act(action);
@@ -538,10 +736,32 @@ async function workflowPage(p,url){
     await shot(p,'import-history');
     await p.keyboard.press('Escape');
     await act('archive:all');
+    assert(await button(p,'archive:export').isEnabled());
     await p.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.copied=text}}}));
     await act('archive:original');
     await p.waitForFunction(()=>!!window.copied);
     assert.equal(await p.evaluate(()=>window.copied),fs.readFileSync(file('外部.jsonl'),'utf8'));
+    // Capture the actual export bytes without writing to the OS Downloads folder.
+    await p.evaluate(()=>{
+      const create=URL.createObjectURL,click=HTMLAnchorElement.prototype.click;
+      window.exportsSeen=[];
+      URL.createObjectURL=blob=>{window.resultBlob=blob;return create(blob)};
+      HTMLAnchorElement.prototype.click=function(){
+        if(this.download!=='ecm-results.jsonl')return click.call(this);
+        window.resultBlob.text().then(text=>window.exportsSeen.push(text));
+      };
+      window.restoreDownloads=()=>{URL.createObjectURL=create;HTMLAnchorElement.prototype.click=click};
+    });
+    await act('archive:export');
+    await p.waitForFunction(()=>window.exportsSeen.length===1);
+    await act('archive:deselect');
+    assert(await button(p,'archive:export').isDisabled());
+    await p.locator('.record-data').first().press('Enter');
+    await p.locator('.record-actions [data-action^="archive:export:"]').press('Enter');
+    await p.waitForFunction(()=>window.exportsSeen.length===2);
+    assert(await p.evaluate(()=>window.exportsSeen.every(text=>text===window.copied)));
+    await p.evaluate(()=>window.restoreDownloads());
+    await p.keyboard.press('Escape');
     await act('archive:source:workflow');
     await p.waitForFunction(()=>document.querySelector('#archiveSource')?.textContent.includes('review.jsonl'));
     await act('archive:source:imports');
@@ -573,6 +793,7 @@ async function workflowPage(p,url){
     await p.waitForFunction(()=>document.getElementById('rawOutput')?.textContent.includes('QUEUE '));
     await shot(p,'worker-inspection');
     await p.keyboard.press('Escape');
+    await checkExternalStarts(p,act);
     await act('zone:workflow');
     await button(p,'edit:scope:0').waitFor();
     assert(await button(p,'edit:scope:0').isEnabled());
@@ -627,6 +848,15 @@ async function workflowPage(p,url){
     assert.equal(contents(),before);
     await act('zone:workers');
     await p.waitForFunction(()=>document.querySelectorAll('.worker-row').length===3);
+    assert.deepEqual(persisted().recent.slice(0,3).map(s=>path.basename(s)),['副本.toml','blank.toml','ecm.toml']);
+    await p.locator('[data-menu="file"]').press('Enter');
+    await p.locator('[data-submenu="recent"]').press('Enter');
+    assert(await button(p,'work:recent0').isDisabled());
+    await act('work:recent1');
+    await until(()=>path.resolve(persisted().last)===file('blank.toml'),'open recent configuration');
+    assert.equal(fs.readFileSync(file('blank.toml'),'utf8'),blank);
+    await p.waitForFunction(()=>document.querySelectorAll('.worker-row').length===1);
+    await checkConfigWindows(webview,p);
     assert.deepEqual(errors,[]);
     console.log('Native workflow, settings, pause rules, web switch, archive, start/stop, log and conflict checks OK');
   }catch(e){
@@ -637,6 +867,56 @@ async function workflowPage(p,url){
 }
 // Connect exclusively to the temporary WebView2 profile started here. No flag
 // is added to the installed desktop host or to a running browser.
+async function openDesktopView(webview,main){
+  const old=new Set(webview.contexts().flatMap(c=>c.pages()));
+  await main.keyboard.press('Control+Shift+p');
+  const child=await until(()=>webview.contexts().flatMap(c=>c.pages()).find(p=>
+    !old.has(p)&&p.url().startsWith('https://ecm-elf.invalid/#popout=')),'native pop-out WebView',12000);
+  watchPage(child);
+  child.setDefaultTimeout(8000);
+  await child.locator('#desktop').waitFor();
+  return child;
+}
+async function checkConfigWindows(browser,main){
+  const count='[data-option="shared.workflow_worker_count"]';
+  await button(main,'zone:workflow').press('Enter');
+  await main.locator(count).waitFor();
+  const child=await openDesktopView(browser,main);
+  await child.locator(count).fill('2');
+  await main.locator('[data-menu="file"]').press('Enter');
+  await button(main,'work:reload').press('Enter');
+  await main.locator('.editor .work-error').waitFor();
+  assert.match(await main.locator('.editor .work-error').innerText(),/其他窗口|another window/i);
+  assert.equal(await child.locator(count).inputValue(),'2');
+  await button(child,'edit:undo:shared.workflow_worker_count').press('Enter');
+  await main.locator(count).fill('3');
+  await main.keyboard.press('Control+s');
+  await child.waitForFunction(sel=>document.querySelector(sel)?.value==='3',count);
+  await button(child,'caption:close').evaluate(el=>el.click());
+  await until(()=>child.isClosed(),'close configuration pop-out');
+}
+async function checkDesktopPopout(webview,main){
+  const child=await openDesktopView(webview,main);
+  assert.equal(await child.locator('html').getAttribute('data-view'),'devices');
+  assert.equal(await child.locator('.device-panel').count(),5);
+  const act=async(p,key)=>button(p,key).evaluate(el=>el.click());
+  await act(child,'bar:top');
+  await child.locator('.window-pin[aria-pressed=true]').waitFor();
+  await act(child,'bar:top');
+  await child.locator('.window-pin[aria-pressed=false]').waitFor();
+  await act(child,'device:cpu');
+  assert.equal(await child.locator('.device-panel').count(),1);
+  assert.equal(await main.locator('.device-panel').count(),5);
+  await act(main,'caption:minimize');
+  await main.locator('html[data-silent=true]').waitFor({state:'attached'});
+  await child.locator('html[data-silent=false]').waitFor({state:'attached'});
+  await child.locator('[data-menu="view"]').evaluate(el=>el.click());
+  await act(child,'caption:main');
+  await main.locator('html[data-silent=false]').waitFor({state:'attached'});
+  await act(child,'caption:close');
+  await until(()=>child.isClosed(),'close independent window');
+  assert.equal(await main.locator('.device-panel').count(),5);
+}
 async function desktop(port,url){
   // The test window is hidden. Exercise foreground rendering, like the
   // headless Edge instance, even on a host with every logical CPU busy.
@@ -674,11 +954,13 @@ async function desktop(port,url){
     p.setDefaultTimeout(8500);
     watchPage(p);
     await p.locator('#desktop').waitFor();
-    if(mode==='--workflow')return await workflowPage(p,url);
+    if(mode==='--workflow')return await workflowPage(p,url,webview);
     if(mode==='--languages')return await languagePacks(p,url);
     await p.setViewportSize({width:2560,height:1440});
     assert.equal(await p.locator('.worker-row').count(),16);
+    await p.locator('[data-menu="connect"]').click();
     assert.equal(await button(p,'browser').isVisible(),true);
+    await p.keyboard.press('Escape');
     assert.equal(await p.evaluate(()=>typeof window.chrome?.webview?.postMessage),'function');
     if(mode==='--desktop-soak'){
       await soak(p,url);
@@ -687,7 +969,8 @@ async function desktop(port,url){
     await p.locator('html[data-frame]:not([data-frame=loading])').waitFor();
     assert.equal(await p.locator('.caption-actions button').count(),3);
     assert.equal(await p.locator('#command .mode-badge,#command .file-badge').count(),0);
-    assert.equal(await p.locator('#command .config-link').count(),1);
+    assert.equal(await p.locator('#command .config-link,#command .page-links').count(),0);
+    assert(await p.locator('[data-menu="file"]').isVisible());
     await shot(p,'webview-light');
     assert.equal(await p.locator('html').getAttribute('data-appearance'),'native');
     await click(p,'settings');await click(p,'appearance:prism');await click(p,'material:frost');
@@ -703,7 +986,7 @@ async function desktop(port,url){
     await p.keyboard.press('Escape');
     await click(p,'zone:devices');
     assert.equal(await p.locator('.device-panel').count(),5);
-    assert.equal(await p.locator('#command .page-links b').count(),5);
+    assert.equal(await p.locator('#tools .page-links b').count(),5);
     await click(p,'settings');await click(p,'settingsTab:layout');await click(p,'workbench:original');await p.keyboard.press('Escape');
     const layouts=await p.evaluate(()=>{
       const counters=[...document.querySelectorAll('#banner .counter')];
@@ -721,6 +1004,7 @@ async function desktop(port,url){
     assert.deepEqual(layouts[1],layouts[2]);
     await click(p,'settings');await click(p,'settingsTab:layout');await click(p,'workbench:B');await p.keyboard.press('Escape');
     await shot(p,'webview-devices');
+    await checkDesktopPopout(webview,p);
     await p.keyboard.press('Escape');
     assert(await p.locator('#inspector').isVisible());
     await click(p,'zone:workers');
@@ -870,7 +1154,10 @@ async function run(){
   const browser=await chromium.launch({channel:'msedge',headless:true});
   let host;
   try{
-    if(mode==='--service')await service(browser,port,url);
+    if(mode==='--service'){
+      await service(browser,port,url);
+      await checkWatchInbox(browser);
+    }
     else if(mode==='--offline'){
       const assets=path.resolve(argument);
       await preview(browser,pathToFileURL(path.join(assets,'index.html')).href);
@@ -994,6 +1281,153 @@ async function checkWorkerHeaders(p,setting){
   await setting('workbench:original');
   await p.reload();await p.waitForSelector('.worker-row');
 }
+async function checkMenuBar(browser,url){
+  const p=await openPage(browser,url,null,{viewport:{width:1707,height:960},deviceScaleFactor:1.5});
+  const tabs=p.locator('[role=menubar] [data-menu]:visible');
+  assert.deepEqual(await tabs.allTextContents(),['文件','视图','运行','连接','设置','语言','帮助']);
+  const menu=async key=>{
+    if(await p.locator('[data-menu="main"]').isVisible()){
+      await p.locator('[data-menu="main"]').click();
+      await p.locator('[data-submenu="'+key+'"]').click();
+    }else await p.locator('[data-menu="'+key+'"]').click();
+  };
+  const expand=key=>p.locator('[data-submenu="'+key+'"]').click();
+  const choose=action=>p.locator('#appMenus [data-action="'+action+'"]').click();
+  const esc=()=>p.keyboard.press('Escape');
+  assert.equal(await p.locator('#command [data-action^="zone:"],#command .page-links').count(),0);
+  assert.equal(await p.locator('#command').evaluate(el=>el.offsetHeight),34);
+  assert(await p.locator('.menu-drag').evaluate(el=>el.offsetWidth>400));
+  await p.keyboard.press('Alt+f');
+  await p.locator('[data-level="file"]').waitFor();
+  assert.equal(await p.locator('#appMenus [data-action*="import"],#appMenus [data-action*="export"]').count(),0);
+  await p.keyboard.press('ArrowRight');
+  await p.locator('[data-level="view"]').waitFor();
+  assert.equal(await p.locator('#appMenus [data-submenu]:not([data-submenu="pop"])').count(),0);
+  await p.keyboard.press('ArrowDown');await p.keyboard.press('ArrowRight');
+  await p.locator('[data-level="pop"]').waitFor();
+  await esc();assert(await p.locator('[data-level="view"]').isVisible());
+  await esc();assert(!await p.locator('#appMenus').isVisible());
+  await menu('run');await p.locator('[data-menu="settings"]').hover();
+  await p.locator('[data-menu="settings"]').click();
+  assert(await p.locator('[data-level="settings"]').isVisible());
+  assert.equal(await p.locator('#appMenus [data-action^="settingsTab:"],#appMenus [data-action="work:edit"]').count(),0);
+  await expand('pins');
+  await choose('bar:pin:settings');
+  assert(await p.locator('#command .appearance-link').isVisible());
+  await p.locator('#command .top-tools').click({button:'right'});
+  await choose('bar:pin:settings');
+  assert.equal(await p.locator('#command .appearance-link').count(),0);
+  await menu('settings');await choose('settings');await click(p,'settingsTab:layout');
+  assert.equal(await p.locator('#pref-layout').getAttribute('aria-selected'),'true');await esc();
+  await menu('help');
+  assert.deepEqual(await p.locator('#appMenus [data-action]').evaluateAll(rows=>rows.map(r=>r.dataset.action)),['help','bar:about']);
+  await choose('bar:about');
+  const about=p.locator('#popup[data-page="about"]');
+  assert.match(await about.innerText(),/v\d+\.\d+\.\d+/);
+  const repo='https://github.com/AllogeneSSRD/ECM-ELF';
+  const links=await about.locator('a[target="_blank"][rel~="noopener"][rel~="noreferrer"]').evaluateAll(rows=>rows.map(r=>r.href));
+  assert.deepEqual(links.sort(),['','/blob/main/LICENSE','/blob/main/docs/usage/GUI_V3.md','/issues','/releases'].map(s=>repo+s).sort());
+  await p.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.versionCopy=text}}}));
+  await click(p,'bar:copy');
+  assert.equal(await p.evaluate(()=>window.versionCopy),'ECM-ELF '+await about.locator('.about-version').innerText()+' · GUI v3 · Browser\n'+repo);
+  await shot(p,'about');await esc();
+  await menu('language');await choose('bar:languages');
+  assert(await p.locator('#languageChoice').isVisible());await esc();
+  await menu('language');await p.locator('#appMenus button').filter({hasText:'English'}).first().click();
+  assert.equal(await tabs.first().textContent(),'File');
+  await menu('language');await p.locator('#appMenus button').filter({hasText:'简体中文'}).first().click();
+  await menu('view');await choose('bar:status');assert(!await p.locator('#foot').isVisible());
+  await menu('view');await choose('bar:status');assert(await p.locator('#foot').isVisible());
+  await click(p,'inspect:2');
+  const spawn=async dest=>{
+    await menu('view');
+    if(dest!=='current')await expand('pop');
+    if(dest==='devices')await shot(p,'menu-views');
+    const pending=p.context().waitForEvent('page',{timeout:6000});
+    await choose('bar:pop:'+dest);
+    const child=await pending;
+    watchPage(child);child.setDefaultTimeout(6000);
+    await child.locator('#desktop').waitFor();
+    assert.equal(await child.evaluate(()=>!!window.opener),false);
+    return child;
+  };
+  const child=await spawn('current');
+  assert.equal(await child.locator('html').getAttribute('data-view'),'detail');
+  assert.equal(await child.locator('#workerPick:visible').inputValue(),'2');
+  await child.close();
+  const meters=await spawn('devices');
+  await meters.locator('.device-panel').first().waitFor();
+  await click(p,'theme');
+  await meters.locator('html[data-theme="stellar"]').waitFor();
+  assert(await p.locator('#inspector').isVisible());
+  await click(meters,'device:cpu');
+  assert.equal(await meters.locator('.device-panel').count(),1);
+  await shot(meters,'popout-cpu');
+  await meters.close();
+  assert.equal(await p.locator('html').getAttribute('data-view'),'overview');
+  await p.setViewportSize({width:390,height:720});
+  await menu('view');await expand('pop');
+  assert(await p.locator('[data-level="pop"]').evaluate(el=>el.getBoundingClientRect().right<=innerWidth&&el.getBoundingClientRect().bottom<=innerHeight));
+  await esc();await choose('navToggle');
+  assert(!await p.locator('#primary').isVisible());
+  await menu('view');await choose('navToggle');
+  assert(await p.locator('#primary').isVisible());
+  await menu('settings');await choose('settings');await click(p,'settingsTab:layout');
+  await click(p,'nav:right');await esc();
+  assert.equal(await p.locator('html').getAttribute('data-nav'),'right');
+  await menu('help');await choose('help');await esc();
+  await menu('help');await choose('bar:about');
+  assert(await about.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  await shot(p,'about-narrow');await esc();
+  await p.close();
+}
+async function checkNavigationRail(page){
+  const rail=page.locator('#primary');
+  const order=()=>rail.locator('[data-zone]').evaluateAll(items=>items.map(el=>el.dataset.zone));
+  const center=async key=>{
+    const r=await rail.locator('[data-zone="'+key+'"]').boundingBox();
+    return [r.x+r.width/2,r.y+r.height/2];
+  };
+  const hold=async key=>{
+    await page.mouse.move(...await center(key));
+    await page.mouse.down();
+    await page.waitForSelector('html[data-nav-drag="'+key+'"]');
+  };
+  const dock=async side=>{
+    await hold('tools');
+    await page.mouse.move(side==='left'?10:page.viewportSize().width-10,180,{steps:5});
+    await page.mouse.up();
+    assert.equal(await page.locator('html').getAttribute('data-nav'),side);
+    const r=await rail.boundingBox();
+    assert.equal(r.x,side==='left'?0:page.viewportSize().width-r.width);
+  };
+  const initial=['workers','devices','archive','workflow','tools','primenet'];
+  const moved=['workers','archive','workflow','devices','tools','primenet'];
+  const reload=async()=>{await page.reload();await page.waitForSelector('.worker-row')};
+  await page.waitForSelector('.worker-row');
+  const side=await page.locator('html').getAttribute('data-nav');
+  const opposite=side==='left'?'right':'left';
+  assert.deepEqual(await order(),initial);
+  await hold('devices');
+  await page.mouse.move(...await center('workflow'));
+  await page.keyboard.press('Escape');await page.mouse.up();
+  assert.deepEqual(await order(),initial,'Escape must cancel a drag');
+  await hold('devices');
+  await page.mouse.move(...await center('workflow'),{steps:4});await page.mouse.up();
+  assert.deepEqual(await order(),moved);
+  await dock(opposite);
+  assert.equal(await rail.locator('[aria-current]').getAttribute('data-zone'),'workers','drag activated a page');
+  await reload();
+  assert.deepEqual(await order(),moved,'navigation order lost on reload');
+  assert.equal(await page.locator('html').getAttribute('data-nav'),opposite);
+  await dock(side);
+  await click(page,'settings');await click(page,'settingsTab:layout');
+  await click(page,'navReset');await page.keyboard.press('Escape');
+  assert.deepEqual(await order(),initial);
+  await reload();
+  assert.deepEqual(await order(),initial,'reset not persisted');
+  assert.equal(await page.locator('html').getAttribute('data-nav'),side);
+}
 async function checkWorkbench(browser,url){
   // Opening an old profile must carry the existing header and data font into other pages.
   const p=await openPage(browser,url,p=>p.addInitScript(()=>{
@@ -1010,16 +1444,16 @@ async function checkWorkbench(browser,url){
   const check=async zone=>{
     await act('zone:'+zone);
     assert.equal(await p.locator('html').getAttribute('data-header'),'B');
-    assert.equal(await p.locator('#primary').evaluate(el=>el.offsetWidth),51);
+    assert.equal(await p.locator('#primary').evaluate(el=>el.offsetWidth),48);
     assert(await p.locator('#sheet').evaluate(el=>el.getBoundingClientRect().top<=84),zone+' top');
     assert(await p.locator('#tools').isVisible());
-    const nav=zone==='tools'?'#toolNav':'#command .page-links';
+    const nav=zone==='tools'?'#toolNav':'#tools .page-links';
     assert.equal(await p.locator(nav).isVisible(),true);
     assert.doesNotMatch(await font(nav+' button'),/Consolas/);
   };
   assert.equal(await p.locator('.caption-actions').count(),0);
   assert.equal(await p.locator('#command .file-badge,#command .mode-badge').count(),0);
-  await p.locator('#command .config-link').click();
+  await p.locator('[data-menu="file"]').click();await click(p,'work:edit');
   assert.equal(await p.locator('html').getAttribute('data-view'),'workflow');
   await check('devices');
   assert.equal(await p.locator('#command select#pagePicker').count(),0);
@@ -1046,7 +1480,7 @@ async function checkWorkbench(browser,url){
   assert.equal(await button(p,'background:0').getAttribute('aria-pressed'),'true');
   await act('foreground:1');await act('background:5');await p.keyboard.press('Escape');
   assert.match(await font('.metric b'),/Consolas/);
-  const meters=p.locator('#command .page-links b');
+  const meters=p.locator('#tools .page-links b');
   assert.equal(await meters.count(),5);
   assert(await meters.evaluateAll(nodes=>nodes.every(el=>{
     const width=el.offsetWidth,old=el.textContent;
@@ -1347,8 +1781,11 @@ async function checkAppearance(browser,url){
   console.log('Appearance profiles, live settings, keyboard, motion, palette and legacy migration OK');
 }
 async function preview(browser,url){
+  await checkMenuBar(browser,url);
   await checkAppearance(browser,url);
   await checkWorkbench(browser,url);
+  const railPage=await openPage(browser,url,null,{viewport:{width:1707,height:960}});
+  await checkNavigationRail(railPage);await railPage.close();
   const p=await openPage(browser,url,null,{viewport:{width:2560,height:1440}});
   const act=k=>click(p,k);
   const attr=(selector,key)=>p.locator(selector).getAttribute(key);
@@ -1698,7 +2135,7 @@ async function preview(browser,url){
     el.value='#0b1724';
     el.dispatchEvent(new Event('input',{bubbles:true}));
   });
-  const ink=()=>p.locator('#command .seg [aria-pressed="true"]').first().evaluate(el=>getComputedStyle(el).color);
+  const ink=()=>p.locator('#primary [aria-current="page"]').first().evaluate(el=>getComputedStyle(el).color);
   await until(async()=>await ink()==='rgb(255, 255, 255)','custom dark accent foreground');
   await act('resetColor');
   await until(async()=>await ink()==='rgb(35, 22, 50)','restored stellar foreground');
@@ -1713,7 +2150,7 @@ async function preview(browser,url){
   assert(await button(p,'control:start:1').isEnabled());
   await act('control:start:all');
   await setting('nav:right');await check('html','data-nav','right');
-  await setting('nav:top');await check('html','data-nav','top');
+  await setting('nav:left');await check('html','data-nav','left');
   await setting('motion:duty');
   assert.equal(await p.locator('.diagram').evaluate(el=>el.getAnimations({subtree:true}).length),0);
   await setting('density:tight');
@@ -1733,7 +2170,7 @@ async function preview(browser,url){
   assert(Math.abs(await top()-before)<5,'devices lost the table position');
   await p.reload();
   await p.waitForSelector('.worker-row');
-  await check('html','data-nav','top');
+  await check('html','data-nav','left');
   await check('html','data-motion','duty');
   await check('html','data-density','tight');
   await check('html','data-theme','stellar');
@@ -1751,6 +2188,20 @@ async function preview(browser,url){
   await p.setViewportSize({width:1707,height:960});
   await act('zone:archive');
   await p.locator('.record-data').first().waitFor();
+  for(const width of [390,790,1024,1707]){
+    await p.setViewportSize({width,height:960});
+    const aligned=await p.locator('.record-data').first().evaluate(row=>{
+      const headers=[...document.querySelectorAll('.archive-head button')].slice(1);
+      return row.offsetWidth>0&&row.children.length===headers.length&&[...row.children].every((el,i)=>{
+        const cell=el.getBoundingClientRect(),head=headers[i].getBoundingClientRect();
+        return Math.abs(cell.left-head.left)<1&&Math.abs(cell.right-head.right)<1;
+      });
+    });
+    assert(aligned,'archive headers and keyboard target at '+width);
+  }
+  await p.locator('.record-data').first().press('Enter');
+  await p.locator('#popup .record-info').waitFor();
+  await esc();
   await p.locator('#archiveQuery').fill('44M');
   assert.equal(await p.locator('.record-data').count(),28);
   assert.equal(await p.locator('.col-B1').first().innerText(),'44M');
@@ -1995,9 +2446,9 @@ async function layout(browser,url){
         assert((await row.boundingBox()).height<=60,'Two-line row beside the sensor panel');
         for(const field of ['.engine','.state','.row-meter','.task-label','.speed','.eta','.actions'])
           assert(await row.locator(field).isVisible(),'Missing compact field '+field);
-        await act('motion:duty');
+        await act('settings');await act('motion:duty');await act('closePopup');
         assert.equal(await banner.isVisible(),false);
-        await act('motion:immersive');
+        await act('settings');await act('motion:immersive');await act('closePopup');
         assert.equal(await banner.isVisible(),true);
       }
       if(width===390&&locale==='zh-CN')await shot(p,'11-mobile');
@@ -2463,6 +2914,17 @@ async function transport(browser,url,assets=null){
   notifications.push({id:4,time_ms:Date.now(),kind:'error',worker:1,count:1});
   await p.locator('.mail-item').filter({hasText:'example.toml:31'}).waitFor({timeout:10000});
   assert((await p.locator('.mail-item').first().textContent()).includes(reason));
+  await p.keyboard.press('Escape');
+  await p.locator('[data-menu="view"]').click();
+  await p.locator('[data-submenu="pop"]').click();
+  assert(await p.locator('#appMenus [data-action="bar:pop:archive"]').isDisabled());
+  await p.keyboard.press('Escape');await p.keyboard.press('Escape');
+  // An independent tools window restores the session after its first render.
+  auth=true;
+  await p.evaluate(()=>history.replaceState(null,'','#popout='+encodeURIComponent(JSON.stringify({zone:'tools',view:'queue'}))));
+  const initialized=p.waitForResponse(res=>res.url().endsWith('/api/tools/generator/info')&&res.ok());
+  await p.reload();await initialized;
+  await p.locator('#genInput').waitFor();
   await p.close();
   console.log('Live transport, auth, stalled sensors, escapes and recovery OK');
 }
@@ -2577,7 +3039,7 @@ async function soak(p,url){
         if(previous.view==='devices')await activate('zone:workers');
         else if(previous.view!=='overview'||previous.inspector)await activate('view:overview');
         const motion=view==='duty'?'duty':'immersive';
-        if(previous.motion!==motion)await activate('motion:'+motion);
+        if(previous.motion!==motion){await activate('settings');await activate('motion:'+motion);await activate('closePopup')}
         if(view==='devices')await activate('zone:devices');
         else if(view==='matrix'||view==='detail')await activate('view:'+view);
         else if(view==='drawer'){await activate('inspect:3');await activate('pin')}

@@ -75,6 +75,9 @@
       <Item id="archive.confirm_remove_sources" name="仅移除此窗口的临时引用，磁盘文件保留。" />
       <Item id="archive.copy_exact_factors" name="复制因子原值" />
       <Item id="archive.copy_exact_number" name="复制原值" />
+      <Item id="archive.current" name="当前结果" />
+      <Item id="archive.copy_table" name="复制表格" />
+      <Item id="archive.copy_json" name="复制 JSON" />
       <Item id="archive.copy_row" name="复制本行" />
       <Item id="archive.copy_selected" name="复制选中行" />
       <Item id="archive.deselect" name="取消选择" />
@@ -85,6 +88,7 @@
       <Item id="archive.exact_target" name="精确目标" />
       <Item id="archive.exact_target_m18131" name="精确目标 · M18131" />
       <Item id="archive.export" name="导出" />
+      <Item id="archive.export_record" name="导出本条结果" />
       <Item id="archive.export_selected_records" name="导出选中结果" />
       <Item id="archive.factor" name="因子" />
       <Item id="archive.factor_digits" name="因子片段" />
@@ -143,7 +147,7 @@
       <Item id="archive.toggle_full_and_compact_numbers" name="切换完整数值和简写" />
       <Item id="archive.unreadable" name="读取失败 " />
       <Item id="archive.view_record" name="查看命中详情" />
-      <Item id="archive.workflow" name="工作流结果" />
+      <Item id="archive.workflow" name="当前配置的结果" />
       <Item id="batch" name="批次" />
       <Item id="blocks_per_sm" name="每 SM 块数 (blocks_per_sm)" />
       <Item id="book.atlas" name="Atlas" />
@@ -189,7 +193,7 @@
       <Item id="caption.worker" name="WORKER" />
       <Item id="caption.worker_array" name="WORKER ARRAY" />
       <Item id="caption.workers" name="WORKERS" />
-      <Item id="caption.workflow" name="WORKFLOW" />
+      <Item id="caption.workflow" name="CONFIGURATION" />
       <Item id="caption.workspace" name="WORKSPACE" />
       <Item id="chart.auto_y" name="自动 Y" />
       <Item id="chart.avg" name="平均" />
@@ -229,19 +233,19 @@
       <Item id="connection.force_exit_warning" name="立即结束可能中断保存，丢失尚未写入的进度。" />
       <Item id="connection.force_stop_and_exit_anyway" name="仍要强制结束并退出" />
       <Item id="connection.invalid_token" name="令牌无效或会话已更换" />
-      <Item id="connection.no_workflow_host_connected" name="当前模式未连接工作流宿主" />
+      <Item id="connection.no_workflow_host_connected" name="当前模式未连接配置宿主" />
       <Item id="connection.offline_snapshot" name="连接中断，已保留最后快照" />
       <Item id="connection.payload_exceeds_4_mib_limit" name="内容超过 4 MiB 上限" />
       <Item id="connection.request_failed_http" name="操作失败 (HTTP " />
       <Item id="connection.retry" name="重试" />
-      <Item id="connection.selection_cleared" name="工作流已更新，已清除旧选择" />
+      <Item id="connection.selection_cleared" name="配置已更新，已清除旧选择" />
       <Item id="connection.signed_out" name="已退出授权" />
       <Item id="connection.stopping_workers_safely" name="正在安全停止 Worker" />
       <Item id="connection.try_again_later" name="尝试过多，请稍后重试" />
       <Item id="connection.unable_to_sign_out" name="退出失败，请重试" />
       <Item id="connection.waiting_for_stage_one" name="等待 Stage 1 保存并退出" />
       <Item id="connection.waiting_for_stage_two" name="等待 Stage 2 结束当前曲线" />
-      <Item id="connection.workflow_changed" name="工作流已变更，请重新读取。" />
+      <Item id="connection.workflow_changed" name="配置已变更，请重新读取。" />
       <Item id="copy_original_json_checksum" name="复制原始 JSON" />
       <Item id="copy_preview" name="复制" />
       <Item id="cumulative_target" name="按累计概率求解" />
@@ -323,7 +327,7 @@
       <Item id="field.gui.stage2_exe" name="Stage 2 程序路径" />
       <Item id="field.gui.stage2_timing_profile" name="计时配置文件" />
       <Item id="field.gui.stage2_timing_source" name="阶段计时来源" />
-      <Item id="field.gui.web_autostart" name="加载工作流时开启网页" />
+      <Item id="field.gui.web_autostart" name="加载配置时开启网页" />
       <Item id="field.gui.web_bind" name="监听地址" />
       <Item id="field.gui.window_width" name="窗口宽度（像素）" />
       <Item id="field.gui.window_height" name="窗口高度（像素）" />
@@ -533,6 +537,9 @@
       <Item id="generator" name="Worktodo 生成" />
       <Item id="generator.all" name="全选" />
       <Item id="generator.convert" name="将 Pfactor 转为 Pminus1" />
+      <Item id="generator.ecm_to_pm1" name="ECM 转为 Pminus1（保留已知因子）" />
+      <Item id="generator.ecm_to_pm1_hint" name="将输入的 ECM/ECM2 分配改写为 Pminus1=，保留已知因子、AID 与 FFT 提示，支持 B1/B2 覆盖与去重合并因子。" />
+      <Item id="generator.pm1_gpu" name="本机 P−1 执行需要 GPU 后端，请核对所选的 Worker。" />
       <Item id="go.auto_retry" name="切换 Auto 重试" />
       <Item id="go.backend" name="后端" />
       <Item id="go.browse" name="浏览" />
@@ -578,14 +585,14 @@
       <Item id="group.order_factorization_proof" name="分解结果与证明状态" />
       <Item id="group.order_help" name="计算找到的因子 p（或合数 n）在指定曲线与 σ 下的群阶 #E(Fp)、基点阶 ord(P) 及其素因子分解，辅助验证所需 B1 / B2。" />
       <Item id="group.path_optional" name="路径（可选）" />
-      <Item id="group.pick_result_hint" name="选择工作流或本地结果文件，点击记录即可自动填充因子、σ 与曲线构造。" />
+      <Item id="group.pick_result_hint" name="选择配置或本地结果文件，点击记录即可自动填充因子、σ 与曲线构造。" />
       <Item id="group.point_order" name="点阶 ord(P)" />
       <Item id="group.refresh" name="刷新列表" />
       <Item id="group.retry_auto" name="用 Auto 重试" />
       <Item id="group.running" name="分析运行中…" />
       <Item id="group.running_label" name="计算中…" />
-      <Item id="group.save_path_to_workflow" name="保存到工作流配置" />
-      <Item id="group.saved_gp_path_to_workflow" name="已保存 GP 路径到工作流" />
+      <Item id="group.save_path_to_workflow" name="保存到配置" />
+      <Item id="group.saved_gp_path_to_workflow" name="已保存 GP 路径到配置" />
       <Item id="group.size" name="位宽 " />
       <Item id="history.done_count" name="完成 × " />
       <Item id="history.start" name="开始" />
@@ -634,18 +641,18 @@
       <Item id="native.exit" name="退出" />
       <Item id="native.files" name="所有文件" />
       <Item id="native.import" name="导入结果文件" />
-      <Item id="native.open" name="打开 ECM-ELF 工作流" />
+      <Item id="native.open" name="打开 ECM-ELF 配置" />
       <Item id="native.pick_gp" name="选择 PARI/GP 可执行文件" />
       <Item id="native.pick_results" name="选择 ECM 结果文件" />
       <Item id="native.remaining" name="剩余 {count} 个" />
       <Item id="native.results" name="结果文件" />
       <Item id="native.running" name="运行中的 Worker" />
-      <Item id="native.save" name="选择新的工作流文件" />
+      <Item id="native.save" name="选择新的配置文件" />
       <Item id="native.show" name="显示主窗口" />
       <Item id="native.stop_exit" name="安全停止并退出" />
       <Item id="native.stopping" name="正在安全停止 Worker" />
       <Item id="native.timeout" name="最多" />
-      <Item id="native.workflow" name="ECM-ELF 工作流" />
+      <Item id="native.workflow" name="ECM-ELF 配置" />
       <Item id="nav.archive" name="结果档案" />
       <Item id="nav.authorize" name="控制授权" />
       <Item id="nav.authorized" name="控制已授权" />
@@ -695,14 +702,14 @@
       <Item id="nav.telemetry_unavailable" name="采样中断" />
       <Item id="nav.timing_matrix" name="耗时矩阵" />
       <Item id="nav.toggle_full_screen" name="切换全屏" />
-      <Item id="nav.toml" name="工作流与 Worker 配置（TOML）" />
+      <Item id="nav.toml" name="Worker 配置（TOML）" />
       <Item id="nav.toolkit_esc_to_return" name="工具工作区 · Esc 返回" />
       <Item id="nav.tools" name="工具" />
       <Item id="nav.unsaved_changes" name="有未保存的修改" />
       <Item id="nav.window" name="采样窗口" />
       <Item id="nav.worker_details" name="Worker 详情" />
       <Item id="nav.worker_error" name="Worker 异常" />
-      <Item id="nav.workflow" name="工作流配置" />
+      <Item id="nav.workflow" name="配置" />
       <Item id="nav.workspace" name="工作区" />
       <Item id="no_valid_samples" name="暂无有效数值" />
       <Item id="normal" name="正常" />
@@ -745,7 +752,7 @@
       <Item id="notice.stored_locally" name="本机留存" />
       <Item id="notice.task" name="任务" />
       <Item id="notice.tasks" name="任务" />
-      <Item id="open_workflow" name="切换工作流" />
+      <Item id="open_workflow" name="切换配置" />
       <Item id="paper.day.default" name="冰白" />
       <Item id="paper.day.mist" name="雾灰" />
       <Item id="paper.day.sand" name="暖纸" />
@@ -794,7 +801,7 @@
       <Item id="pnlog.net" name="网络通信" />
       <Item id="pnlog.no_ack" name="未收到确认" />
       <Item id="pnlog.no_work" name="暂无可分配任务" />
-      <Item id="pnlog.noentries" name="暂无通信记录。首次通信后，将在这里显示当前工作流的日志。" />
+      <Item id="pnlog.noentries" name="暂无通信记录。首次通信后，将在这里显示当前配置的日志。" />
       <Item id="pnlog.offline" name="选择 primenet.log 或 Prime95 的 prime.log，在当前设备解析。文件不会上传。" />
       <Item id="pnlog.open" name="导入日志" />
       <Item id="pnlog.progress" name="上报进度" />
@@ -1070,7 +1077,7 @@
       <Item id="probability.gain" name="增量深度" />
       <Item id="probability.goal" name="目标类型" />
       <Item id="probability.host_required" name="它需要连接到支持工具接口的桌面主机以调用 C++ 概率模型。" />
-      <Item id="probability.import_ecm_task_from_queue" name="从工作流队列导入 ECM 批次" />
+      <Item id="probability.import_ecm_task_from_queue" name="从配置队列导入 ECM 批次" />
       <Item id="probability.invalid_known_factors" name="已知因子需为逗号分隔的大于 1 整数" />
       <Item id="probability.known" name="已知深度" />
       <Item id="probability.known_factors" name="已知因子 (逗号分隔)" />
@@ -1164,17 +1171,17 @@
       <Item id="queue.mixed_families" name="检测到混合任务类型，请将 ECM、PRP、P-1 分批生成。" />
       <Item id="queue.mode" name="模式" />
       <Item id="queue.no_output_lines" name="（无输出行）" />
-      <Item id="queue.no_workflow_loaded" name="尚未加载工作流" />
+      <Item id="queue.no_workflow_loaded" name="尚未加载配置" />
       <Item id="queue.none" name="清空" />
       <Item id="queue.output" name="生成" />
       <Item id="queue.override" name="覆盖" />
       <Item id="queue.paste_assignments" name="粘贴任务分配" />
       <Item id="queue.preview_hint" name="粘贴任务分配并点击「生成预览」，系统将验证参数、检查保存名格式并在写回前校验文件时间戳。" />
-      <Item id="queue.preview_only" name="当前为模拟评测。生成和写入需连接工作流，可切换到「队列检查」读取本地文件。" />
+      <Item id="queue.preview_only" name="当前为模拟评测。生成和写入需连接配置，可切换到「队列检查」读取本地文件。" />
       <Item id="queue.queue_preview_distribution" name="队列预览与分派结果" />
       <Item id="queue.ratio" name="比例 B1×" />
       <Item id="queue.read" name="读取比例" />
-      <Item id="queue.read_saved_b2_ratio" name="从工作流读取 b2_ratio" />
+      <Item id="queue.read_saved_b2_ratio" name="从配置读取 b2_ratio" />
       <Item id="queue.ready" name="待粘贴" />
       <Item id="queue.replace_n_a" name="替换为 N/A" />
       <Item id="queue.required" name="必填（如 1000000）" />
@@ -1260,7 +1267,7 @@
       <Item id="settings.inspector_help" name="点击打开详情，再点同一行收回。" />
       <Item id="settings.keyboard_shortcuts" name="快捷键" />
       <Item id="settings.last_reading_help" name="灰色进度为上次读数，不能确认恢复位置。" />
-      <Item id="settings.layout_help" name="各页面共用布局，窄屏用下拉框切换页签。Worker 行样式单独设置，左侧启停与监听作用于全部 Worker。" />
+      <Item id="settings.layout_help" name="各页面共用布局。窄屏自动收紧工具栏或分行。Worker 行样式单独设置，左侧启停与监听作用于全部 Worker。" />
       <Item id="settings.left" name="左侧" />
       <Item id="settings.mini" name="窄型" />
       <Item id="settings.motion" name="动效" />
@@ -1277,7 +1284,7 @@
       <Item id="settings.retry_help" name="执行异常，请检查事件日志。" />
       <Item id="settings.right" name="右侧" />
       <Item id="settings.running_help" name="正在执行。操作列的「停止」请求安全退出。" />
-      <Item id="settings.save_help" name="在工作流配置页保存修改。" />
+      <Item id="settings.save_help" name="在配置页保存修改。" />
       <Item id="settings.search_help" name="聚焦当前工具栏的搜索框。" />
       <Item id="settings.simulate_a_hit" name="模拟选中 Worker 命中" />
       <Item id="settings.stage_help" name="阶段标签和进度条表示计算阶段。" />
@@ -1339,16 +1346,16 @@
       <Item id="task.find_tasks_or_events" name="搜索任务或事件" />
       <Item id="task.find_text" name="搜索行内容" />
       <Item id="task.history" name="任务历史" />
-      <Item id="task.import_hint" name="只读载入 JSON 行文件。临时来源只在此桌面显示，重新载入工作流后清空。" />
+      <Item id="task.import_hint" name="只读载入 JSON 行文件。临时来源只在此桌面显示，重新载入配置后清空。" />
       <Item id="task.line" name="文件行" />
       <Item id="task.listed" name="在列" />
       <Item id="task.loading" name="正在读取…" />
       <Item id="task.manage_workers" name="批量管理" />
-      <Item id="task.new_workflow_hint" name="创建包含 1 个 Worker 的空白工作流。自动启动和网页服务默认关闭。" />
+      <Item id="task.new_workflow_hint" name="创建包含 1 个 Worker 的空白配置。自动启动和网页服务默认关闭。" />
       <Item id="task.no_matches" name="没有匹配的记录" />
       <Item id="task.no_matching_lines" name="暂无匹配输出" />
       <Item id="task.no_records" name="当前没有记录" />
-      <Item id="task.originals_unchanged" name="不会更改工作流或原始记录。" />
+      <Item id="task.originals_unchanged" name="不会更改配置或原始记录。" />
       <Item id="task.pause_or_follow" name="暂停或继续跟随" />
       <Item id="task.queue" name="等待队列" />
       <Item id="task.reading_records" name="正在读取记录…" />
@@ -1365,8 +1372,8 @@
       <Item id="task.temporary_source_loaded" name="已读取临时来源" />
       <Item id="task.unconfirmed_changes" name="部分状态未知，请检查 Worker 列表" />
       <Item id="task.worker_logs_and_inspection" name="Worker 日志与检查" />
-      <Item id="task.workflow_copy_opened" name="已打开工作流副本" />
-      <Item id="task.workflow_created" name="已创建工作流" />
+      <Item id="task.workflow_copy_opened" name="已打开配置副本" />
+      <Item id="task.workflow_created" name="已创建配置" />
       <Item id="time" name="时间" />
       <Item id="tools.5s_deviation_recovery" name="偏差超 5 秒自动纠正" />
       <Item id="tools.all_types" name="全部分类" />
@@ -1383,7 +1390,7 @@
       <Item id="tools.choose_a_primenet_status_json_file" name="请选择 PrimeNet 的 status.json" />
       <Item id="tools.clear_view" name="清除当前视图" />
       <Item id="tools.clock_auth_hint" name="完成访问令牌授权后即可查询支持范围、应用锁定频率并管理自动策略。" />
-      <Item id="tools.clock_policy_hint" name="启用并保存至工作流后，GUI 会在首次加载、每个整点以及检测到核心频率偏离范围持续 5 秒以上时自动重新锁定频率。" />
+      <Item id="tools.clock_policy_hint" name="启用并保存至配置后，GUI 会在首次加载、每个整点以及检测到核心频率偏离范围持续 5 秒以上时自动重新锁定频率。" />
       <Item id="tools.collapse" name="收起工具目录" />
       <Item id="tools.columns" name="字段" />
       <Item id="tools.comment" name="注释" />
@@ -1415,7 +1422,7 @@
       <Item id="tools.first_page" name="首页" />
       <Item id="tools.flag" name="标记" />
       <Item id="tools.forward_rows" name="正序查看" />
-      <Item id="tools.from_workflow" name="从工作流读取" />
+      <Item id="tools.from_workflow" name="从配置读取" />
       <Item id="tools.generator" name="Worktodo 生成" />
       <Item id="tools.gpu_clocks" name="GPU 频率" />
       <Item id="tools.graphics_clock_limits_automation" name="图形时钟范围与自动策略" />
@@ -1429,7 +1436,7 @@
       <Item id="tools.inspect" name="队列检查" />
       <Item id="tools.inspect_file_hint" name="读取整个队列文件，按 Worker 分区标记重复行。可切换到「Worktodo 生成」生成并追加新任务。" />
       <Item id="tools.inspect_status_hint" name="读取 PrimeNet 本地 status.json 快照。" />
-      <Item id="tools.invalid_clock_ranges" name="工作流中现有的 gui.gpu_clock_ranges 格式无效，请修正后重新加载。" />
+      <Item id="tools.invalid_clock_ranges" name="配置中现有的 gui.gpu_clock_ranges 格式无效，请修正后重新加载。" />
       <Item id="tools.invalid_limits" name="频率范围无效" />
       <Item id="tools.invalid_utf8" name="请使用不含二进制内容的 UTF-8 文本文件。" />
       <Item id="tools.issues" name="异常" />
@@ -1492,13 +1499,13 @@
       <Item id="tools.reset_to_defaults_label" name="恢复驱动默认" />
       <Item id="tools.reset_to_driver_defaults" name="恢复驱动默认" />
       <Item id="tools.restore_clock_hint" name="恢复驱动默认设置（同时关闭自动策略）" />
-      <Item id="tools.return_to_workflow_primenet" name="返回工作流 PrimeNet" />
+      <Item id="tools.return_to_workflow_primenet" name="返回配置 PrimeNet" />
       <Item id="tools.reverse_rows" name="倒序查看" />
       <Item id="tools.runner" name="状态" />
-      <Item id="tools.save_clock_hint" name="「保存到工作流」会将当前范围与自动标记写入 ecm.toml 的 gui.gpu_clock_ranges（支持 Worker 运行中直接保存）。「应用范围」与「恢复默认」将直接调用 NVML 驱动接口。" />
-      <Item id="tools.save_to_workflow" name="保存到工作流" />
-      <Item id="tools.saved_in_toml" name="工作流已存策略" />
-      <Item id="tools.saved_to_workflow_toml" name="已保存到工作流配置" />
+      <Item id="tools.save_clock_hint" name="「保存到配置」会将当前范围与自动标记写入 ecm.toml 的 gui.gpu_clock_ranges（支持 Worker 运行中直接保存）。「应用范围」与「恢复默认」将直接调用 NVML 驱动接口。" />
+      <Item id="tools.save_to_workflow" name="保存到配置" />
+      <Item id="tools.saved_in_toml" name="配置已存策略" />
+      <Item id="tools.saved_to_workflow_toml" name="已保存到配置" />
       <Item id="tools.search_note" name="已分块索引 · 全文检索和导出全部匹配行" />
       <Item id="tools.searching" name="正在搜索全文" />
       <Item id="tools.see_performance_for_live_telemetry" name="设备实时数据可在性能监控中查看。" />
@@ -1531,7 +1538,7 @@
       <Item id="tools.vector_icons" name="矢量图标" />
       <Item id="tools.with_auto" name="含 :auto 标记" />
       <Item id="tools.with_auto_policy" name="（同时启用自动策略）" />
-      <Item id="tools.workflow" name="返回工作流" />
+      <Item id="tools.workflow" name="返回配置" />
       <Item id="tools.yes" name="是" />
       <Item id="type" name="类型" />
       <Item id="use_b2_b1_ratio" name="使用 B2/B1 比例" />
@@ -1687,7 +1694,7 @@
       <Item id="worker.parallel_tasks" name="并行任务" />
       <Item id="worker.partial_save" name="分段存档" />
       <Item id="worker.pause_details" name="查看暂停原因" />
-      <Item id="worker.pause_reason" name="暂停计划正在生效，当前不能手动启动。请在工作流配置中查看时段和恢复规则。" />
+      <Item id="worker.pause_reason" name="暂停计划正在生效，当前不能手动启动。请在配置中查看时段和恢复规则。" />
       <Item id="worker.paused" name="暂停" />
       <Item id="worker.phase" name="当前阶段" />
       <Item id="worker.phase_eta" name="阶段剩余 " />
@@ -1769,26 +1776,29 @@
       <Item id="worker.vram_curve" name="显存/曲线" />
       <Item id="worker.vram_per_curve" name="每条曲线的显存用量" />
       <Item id="worker.vram_setting" name="显存配置" />
-      <Item id="worker.waiting_for_a_workflow_snapshot" name="等待工作流发布状态。" />
+      <Item id="worker.waiting_for_a_workflow_snapshot" name="等待配置发布状态。" />
       <Item id="worker.waiting_for_automatic_restart" name="等待自动重启。" />
       <Item id="worker.warnings" name="配置提示" />
       <Item id="worker.warnings_label" name="配置警告" />
       <Item id="worker.width" name="位宽" />
       <Item id="worker.with_hits" name="有命中" />
-      <Item id="workflow" name="工作流" />
+      <Item id="workflow" name="配置" />
       <Item id="workflow.above_normal" name="高于正常" />
       <Item id="workflow.access" name="管理访问" />
       <Item id="workflow.apply_demo" name="应用到模拟页" />
-      <Item id="workflow.autostart_hint" name="已配置自动启动的 Worker 将随工作流启动。" />
+      <Item id="workflow.autostart_hint" name="已配置自动启动的 Worker 将随配置启动。" />
       <Item id="workflow.below_normal" name="低于正常" />
       <Item id="workflow.bind_address" name="监听地址" />
       <Item id="workflow.browser_access" name="浏览器访问" />
       <Item id="workflow.blocked_draft" name="草稿包含锁定项，请撤销这些修改或停止 Worker 后保存" />
       <Item id="workflow.busy_hint" name="运行参数保存后，重启对应 Worker 生效" />
       <Item id="workflow.saved_restart" name="已保存。重启对应 Worker 后使用新的运行参数" />
-      <Item id="workflow.stop_before_edit" name="此设置与运行中的工作流关联，请先安全停止所有 Worker。" />
+      <Item id="workflow.external_synced" name="已从工作流文件同步外部修改。运行中的 Worker 保持原配置。" />
+      <Item id="workflow.pending_launch" name="启动参数已更新，下次启动时生效。" />
+      <Item id="native.external_draft_conflict" name="工作流文件已在外部修改，且窗口中有未保存的编辑。请核对修改后重新加载工作流。" />
+      <Item id="workflow.stop_before_edit" name="此设置与运行中的配置关联，请先安全停止所有 Worker。" />
       <Item id="workflow.choose_file_hint" name="选择 ecm.toml，载入 Worker 列表、暂停计划与结果文件。" />
-      <Item id="workflow.choose_workflow" name="选择工作流" />
+      <Item id="workflow.choose_workflow" name="选择配置" />
       <Item id="workflow.configure" name="修改配置" />
       <Item id="workflow.copy_token" name="复制令牌" />
       <Item id="workflow.current" name="当前值" />
@@ -1801,7 +1811,7 @@
       <Item id="workflow.discard_all_unsaved_edits" name="放弃本次未保存的所有字段修改。" />
       <Item id="workflow.discard_changes" name="撤销全部更改" />
       <Item id="workflow.discard_changes_label" name="撤销更改" />
-      <Item id="workflow.discard_draft_warning" name="载入其他工作流会清除本页草稿。" />
+      <Item id="workflow.discard_draft_warning" name="载入其他配置会清除本页草稿。" />
       <Item id="workflow.discard_pending_changes" name="放弃未保存更改" />
       <Item id="workflow.docs" name="说明" />
       <Item id="workflow.documentation" name="参数说明" />
@@ -1810,7 +1820,7 @@
       <Item id="workflow.empty" name="留空" />
       <Item id="workflow.environment" name="环境" />
       <Item id="workflow.expected_a_finite_number" name="请填写有效数字。" />
-      <Item id="workflow.external_change" name="工作流已被其他程序修改。本次更改未写入，请先重新加载。" />
+      <Item id="workflow.external_change" name="配置已被其他程序修改。本次更改未写入，请先重新加载。" />
       <Item id="workflow.file_order" name="按文件" />
       <Item id="workflow.general" name="常用设置" />
       <Item id="workflow.global" name="全局" />
@@ -1827,7 +1837,7 @@
       <Item id="workflow.modified_label" name="已修改" />
       <Item id="workflow.modified_settings_in_this_scope" name="只看本作用域已修改的字段" />
       <Item id="workflow.new" name="新建" />
-      <Item id="workflow.new_workflow" name="新建工作流" />
+      <Item id="workflow.new_workflow" name="新建配置" />
       <Item id="workflow.no_matching_settings" name="没有匹配的选项" />
       <Item id="workflow.no_workflow" name="未加载" />
       <Item id="workflow.none" name="无" />
@@ -1835,7 +1845,7 @@
       <Item id="workflow.offline" name="服务未启动" />
       <Item id="workflow.on" name="开启" />
       <Item id="workflow.on_off" name="开启 / 关闭" />
-      <Item id="workflow.open_a_workflow" name="打开现有工作流" />
+      <Item id="workflow.open_a_workflow" name="打开现有配置" />
       <Item id="workflow.open_browser" name="在浏览器打开" />
       <Item id="workflow.original" name="原值" />
       <Item id="workflow.out_of_range" name="数值超出允许范围" />
@@ -1851,7 +1861,7 @@
       <Item id="workflow.rotate_token" name="更换令牌" />
       <Item id="workflow.save_as" name="另存为" />
       <Item id="workflow.save_changes" name="保存配置" />
-      <Item id="workflow.save_workflow_as" name="工作流另存为" />
+      <Item id="workflow.save_workflow_as" name="配置另存为" />
       <Item id="workflow.schedule" name="计划暂停" />
       <Item id="workflow.schedule_example" name="每行一条。示例中的 1 号 Worker 在周一到周五的指定时间内暂停。" />
       <Item id="workflow.scope" name="作用域" />
@@ -1867,11 +1877,66 @@
       <Item id="workflow.token_copied" name="令牌已复制" />
       <Item id="workflow.unset" name="未指定" />
       <Item id="workflow.web_access" name="浏览器访问" />
-      <Item id="workflow.web_access_hint" name="使用已保存的配置。可连接的设备能查看进度，操作和结果档案需要令牌。首次启用会在工作流中保存令牌。" />
+      <Item id="workflow.web_access_hint" name="使用已保存的配置。可连接的设备能查看进度，操作和结果档案需要令牌。首次启用会在配置中保存令牌。" />
       <Item id="workflow.web_bind_hint" name="仅本机访问可填写 127.0.0.1。监听所有网卡会允许可连接的设备查看进度。控制操作和结果档案需要令牌。" />
       <Item id="workflow.worker" name="Worker 设置" />
-      <Item id="workflow.workflow_loaded" name="已加载工作流" />
-      <Item id="workflow.workflow_saved" name="工作流已保存" />
+      <Item id="workflow.workflow_loaded" name="已加载配置" />
+      <Item id="workflow.workflow_saved" name="配置已保存" />
+      <Item id="bar.edit" name="编辑配置" />
+      <Item id="bar.saveAs" name="TOML 配置另存为" />
+      <Item id="bar.languages" name="管理语言包" />
+      <Item id="about.summary" name="面向 GIMPS 的多后端计算与任务监控工具" />
+      <Item id="about.runtime" name="运行环境" />
+      <Item id="about.copy" name="复制版本信息" />
+      <Item id="about.license" name="开源许可" />
+      <Item id="about.manual" name="使用文档" />
+      <Item id="about.releases" name="版本发布" />
+      <Item id="about.issues" name="反馈问题" />
+      <Item id="bar.about" name="关于 ECM-ELF" />
+      <Item id="bar.actions" name="顶栏快捷按钮" />
+      <Item id="bar.actionsHelp" name="右键自定义快捷按钮" />
+      <Item id="bar.batch" name="批量操作…" />
+      <Item id="bar.blocked" name="新窗口被拦截，请允许此站点弹出窗口。" />
+      <Item id="bar.bottom" name="状态栏" />
+      <Item id="bar.browserNote" name="配置文件由桌面端管理" />
+      <Item id="bar.choose" name="弹出指定页面" />
+      <Item id="bar.close" name="关闭此窗口" />
+      <Item id="bar.connect" name="连接" />
+      <Item id="bar.dragTip" name="按住标志或顶栏空白区域拖动窗口，双击最大化或还原。" />
+      <Item id="bar.exit" name="退出 ECM-ELF" />
+      <Item id="bar.file" name="文件" />
+      <Item id="bar.floatTip" name="在「视图」中打开独立窗口，可跨屏观察。桌面端支持窗口置顶。" />
+      <Item id="bar.help" name="帮助" />
+      <Item id="bar.home" name="显示主窗口" />
+      <Item id="bar.in" name="放大" />
+      <Item id="bar.language" name="语言" />
+      <Item id="bar.look" name="主题和外观" />
+      <Item id="bar.main" name="主菜单" />
+      <Item id="bar.new" name="新建配置…" />
+      <Item id="bar.open" name="打开配置…" />
+      <Item id="bar.out" name="缩小" />
+      <Item id="bar.popout" name="弹出当前视图" />
+      <Item id="bar.railTip" name="长按一级导航拖动排序。拖至窗口另一侧可移动导航栏。" />
+      <Item id="bar.reset" name="恢复默认顺序" />
+      <Item id="bar.resetZoom" name="实际大小" />
+      <Item id="bar.run" name="运行" />
+      <Item id="bar.settings" name="设置" />
+      <Item id="bar.side" name="侧边栏" />
+      <Item id="bar.single" name="当前 Worker" />
+      <Item id="bar.system" name="跟随系统" />
+      <Item id="bar.tip" name="用方向键选择菜单，Enter 执行，Esc 逐级返回。" />
+      <Item id="bar.toggle" name="切换导航栏" />
+      <Item id="bar.top" name="窗口置顶" />
+      <Item id="bar.view" name="视图" />
+      <Item id="bar.zoom" name="缩放" />
+      <Item id="native.discard_exit" name="有未保存的修改。要放弃这些修改并退出程序吗？" />
+      <Item id="native.discard_view" name="此窗口有未保存的修改。要放弃这些修改并关闭窗口吗？" />
+      <Item id="native.draft_conflict" name="其他窗口有未保存的修改，请先保存或放弃这些修改。" />
+      <Item id="navRail.collapse" name="收起导航栏" />
+      <Item id="navRail.expand" name="展开导航栏" />
+      <Item id="navRail.hold" name="长按拖动排序，拖到对侧换边 · Alt+Shift+↑/↓" />
+      <Item id="navRail.hold_bottom" name="长按拖动排序 · Alt+Shift+←/→" />
+      <Item id="bar.recent" name="最近打开" />
     </Panel>
   </Native-Langue>
 </EcmGui>

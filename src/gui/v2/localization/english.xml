@@ -467,6 +467,8 @@
       <Item id="generator.cpu" name="GPU recommendations require GPU workers only." />
       <Item id="generator.mixed" name="Import ECM, PRP and P−1 in separate batches." />
       <Item id="generator.convert" name="Convert Pfactor to Pminus1" />
+      <Item id="generator.ecm_to_pm1" name="Convert ECM to Pminus1 (keep known factors)" />
+      <Item id="generator.ecm_to_pm1_hint" name="Rewrite ECM/ECM2 assignments as Pminus1= lines while preserving known factors, AID and FFT hints; supports B1/B2 overrides and factor-merging deduplication." />
       <Item id="generator.required" name="Required for Pfactor" />
       <Item id="generator.keep" name="Keep" />
       <Item id="generator.absolute" name="Value" />
@@ -488,7 +490,7 @@
       <Item id="generator.copy_only" name="This batch contains unconverted Pfactor rows. Preview and copy only." />
       <Item id="generator.unsupported" name="Preview and copy only. This batch exceeds local P−1 support." />
       <Item id="generator.pm1_gpu" name="P−1 execution requires a supported GPU backend. Check the selected workers." />
-      <Item id="generator.converted" name="Converted %d Pfactor" />
+      <Item id="generator.converted" name="Converted %d" />
       <Item id="generator.prp_import" name="Keep assignment IDs and known factors." />
       <Item id="generator.text_zoom" name="Ctrl+wheel to zoom both boxes  ·  Ctrl+0 to reset" />
       <Item id="generator.input_tasks" name="Input tasks: %d" />

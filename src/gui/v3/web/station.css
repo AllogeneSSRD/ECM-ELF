@@ -144,7 +144,6 @@ main{grid-column:1;grid-row:1;container:work / inline-size;isolation:isolate}
 :root[data-frame] #command{padding-right:0}
 /* Keep a continuous client area while the pointer glow tracks the title.
    boot.js hands an actual drag to Windows after the pointer moves. */
-:root[data-frame]:not([data-frame=full]):not([data-pointer-glow]) #command{-webkit-app-region:drag;app-region:drag}
 :root[data-frame] #command :is(button,input,select,a,.caption-actions,.review-tools,.top-tools){
  -webkit-app-region:no-drag;app-region:no-drag
 }

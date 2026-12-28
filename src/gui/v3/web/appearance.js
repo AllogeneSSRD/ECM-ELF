@@ -6,11 +6,15 @@ const themeColors={
   native_day:['#225ac7','#2563c6','#8852b8'],native_stellar:['#98baff','#89b5ff','#c8a0f3'],
   prism_day:['#5b53b4','#087caa','#ba418d'],prism_stellar:['#c3b5ff','#83d2ff','#f8a9d8']
 };
-const palette={},storedColors=read('colors',null);
-for(const key of Object.keys(themeColors)){
-  const colors=storedColors?.[key];
-  if(Array.isArray(colors)&&colors.length===3&&colors.every(c=>typeof c==='string'&&/^#[\da-f]{6}$/i.test(c)))palette[key]=colors;
+const palette={};
+function restorePalette(storedColors){
+  for(const key of Object.keys(themeColors)){
+    const colors=storedColors?.[key];
+    if(Array.isArray(colors)&&colors.length===3&&colors.every(c=>typeof c==='string'&&/^#[\da-f]{6}$/i.test(c)))palette[key]=colors;
+    else delete palette[key];
+  }
 }
+restorePalette(read('colors',null));
 const paletteKey=()=>pref.appearance==='classic'?pref.theme:pref.appearance+'_'+pref.theme;
 const motionKey=()=>pref.appearance==='classic'?'motion':pref.appearance+'Motion';
 const motionMode=()=>['immersive','rich'].includes(pref[motionKey()])?'immersive':'duty';
@@ -123,7 +127,7 @@ function rangeFill(key){
 function appearanceSlider(key,id,label,unit){
   const [min,max]=ranges[key],value=pref[key],text=value+unit;
   return setting(label,`<label class="intensity">
-    <input type="range" min="${min}" max="${max}" step="1" id="${id}" value="${value}" style="--rail-fill:${rangeFill(key)}"
+    <input type="range" min="${min}" max="${max}" step="1" id="${id}" value="${value}"
       data-appearance-range="${key}" data-unit="${unit}" aria-label="${label}" aria-valuetext="${text}">
     <output for="${id}">${text}</output></label>`);
 }

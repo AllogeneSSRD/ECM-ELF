@@ -195,7 +195,7 @@ function pnBindSettings(){
       if(!section||current.group===section.dataset.pnGroup)return;
       current.group=section.dataset.pnGroup;
       if(!section.contains(document.activeElement))pnSettingsFocus(section.querySelector('[data-pn-field]').dataset.pnField);
-      put('tools',pnSettingsTools());
+      put('tools',pageToolbar());
     };
   }
   // The VDOM updates attributes, not the live value of dirty native inputs.
@@ -212,6 +212,7 @@ function pnChangeSetting(key,value){
   else d.idCleared=false;
   if(key==='user_id'?!!value:value!==d.initial[key])d.dirty.add(key);
   else d.dirty.delete(key);
+  updateDraftState();
   if(key==='transport')d.ack=false;
   d.focus=key;d.error='';draw();
 }
@@ -260,7 +261,7 @@ async function pnSettingsAction(action,extra){
     const section=form.querySelector('[data-pn-group="'+extra+'"]');
     d.group=extra;id('pnControls').scrollTop=section.offsetTop;
     pnSettingsFocus(section.querySelector('[data-pn-field]').dataset.pnField);
-    put('tools',pnSettingsTools());return;
+    put('tools',pageToolbar());return;
   }
   if(action==='focus'){pnSettingsFocus(extra);return}
   if(pnState.busy)return;

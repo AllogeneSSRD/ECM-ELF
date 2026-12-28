@@ -110,27 +110,33 @@ void Workflow::activate_workflow(Prepared prepared,bool autostart) {
     update_pause_schedule(local_time);
 }
 
-// Merge metadata only after comparing the unedited disk baseline. Reapplying local
-// edits before this comparison would hide external edits to the same field.
+bool Workflow::read_changed_workflow(ecm_config::TomlFile& disk,FileStamp& after) {
+    FileStamp before;
+    if(!stamp_file(config_path,before))throw std::runtime_error("Cannot read workflow TOML.");
+    if(config_stamp.exists && before.size==config_stamp.size && before.hash==config_stamp.hash){
+        config_stamp=before;
+        return false;
+    }
+    std::string error;
+    ecm_config::TomlUpgrade upgrade;
+    if(!disk.load(config_path,error,&upgrade))throw std::runtime_error(error);
+    if(!stamp_file(config_path,after)||!matches_load(before,after,upgrade))
+        throw std::runtime_error("Workflow changed while reading. Please retry.");
+    return true;
+}
+
+// Merge metadata only after comparing the unedited disk baseline.
 bool Workflow::refresh_workflow() {
-    FileStamp before, after;
-    const auto changed = [&] {
+    FileStamp after;
+    ecm_config::TomlFile disk;
+    try {
+        if(!read_changed_workflow(disk,after))return true;
+    } catch(const std::exception& e) { status=e.what();return false; }
+    if(disk.workflow_source()!=workflow_source_){
         status = "Workflow changed externally. Reload before saving.";
         workflow_event(Event::DiskChanged);
         return false;
-    };
-    if (!stamp_file(config_path, before)) return changed();
-    if (before.size == config_stamp.size && before.hash == config_stamp.hash) {
-        config_stamp = before;
-        return true;
     }
-    ecm_config::TomlFile disk;
-    std::string error;
-    ecm_config::TomlUpgrade upgrade;
-    if (!disk.load(config_path, error, &upgrade)) { status = error; return false; }
-    if (disk.workflow_source() != workflow_source_ ||
-        !stamp_file(config_path, after) || !matches_load(before, after, upgrade))
-        return changed();
     config.replay_edits(disk);
     config = std::move(disk);
     config_stamp = after;
@@ -174,6 +180,8 @@ bool Workflow::start(int index,WorkerStart origin) {
         for (const auto& worker : controller.workers()) if (worker.index == index) {
             if (worker.running()) return true;
             if (origin==WorkerStart::Automatic && worker.breaker_tripped()) return false;
+            // Refresh before acquiring the lease: an idle workflow can change its queue path.
+            controller.prepare_launch(index);
             // Worker binaries are assumed to implement ownership. Keep the real
             // GUI control lease and worker-lock collision check before dispatch.
             auto lease = std::make_unique<ecm_queue::OwnerLease>(worker.worktodo, index, ".gui-control.lock");

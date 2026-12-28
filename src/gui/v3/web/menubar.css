@@ -1,0 +1,101 @@
+/* The application strip never wraps. Reserve uninterrupted native drag space
+   between the last menu and the first interactive control on the right. */
+:root:root{--top:34px}
+:root:root body #command{
+ height:var(--top);min-height:var(--top);flex-wrap:nowrap;gap:0;padding:0;isolation:isolate
+}
+:root:root #command .brand{
+ flex:none;display:flex;gap:7px;padding:0 13px;margin-right:5px;background:none;clip-path:none;
+ color:var(--chrome-text);border-right:1px solid var(--chrome-rule)
+}
+:root:root #command .brand .mark{width:20px;height:21px}
+:root:root #command .brand span{font-size:15px;letter-spacing:-.02em}
+#command .app-tabs{display:flex;gap:1px;flex:none;align-items:center}
+:root:root #command .app-tabs button{
+ display:inline-flex;min-height:26px;height:26px;padding:0 10px;border:0;box-shadow:none;
+ color:var(--chrome-text);background:none;font:400 13px/1.25 var(--ui-text);border-radius:4px;transform:none
+}
+:root:root #command .app-tabs button:is(:hover,[aria-expanded=true]){
+ color:var(--chrome-text);background:color-mix(in srgb,currentColor 10%,transparent)
+}
+:root:root #command .app-tabs button[data-menu=main]{display:none}
+#command .menu-drag.spacer{
+ display:flex;align-items:center;justify-content:center;flex:1 1 110px;
+ min-width:44px;pointer-events:auto;overflow:hidden;height:100%;margin:0;padding:0
+}
+#command .menu-drag>*{pointer-events:none}
+#command .view-title{font:500 12px/1.35 var(--ui-text);opacity:.87;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#command .top-tools,#command .review-tools{flex:none;gap:2px;padding-inline:4px;margin:0}
+:root #command :is(.top-tools,.review-tools) button{
+ color:var(--chrome-text);height:27px;min-height:27px;min-width:29px;padding-inline:6px
+}
+#command .top-tools button[aria-pressed=true]{color:var(--on-signal);background:var(--signal)}
+#command #count{width:52px;min-height:24px;height:24px;padding-block:0}
+#command .top-tools .inbox-button b{top:-2px;right:-2px}
+#foot{gap:clamp(7px,1.2vw,20px);overflow:hidden}
+#foot :is(.flow-shortcut,.session){min-height:17px;padding:0 3px;gap:6px;font:inherit;color:inherit;max-width:19vw;overflow:hidden;justify-content:start}
+#foot :is(.flow-shortcut,.session):hover{background:var(--chrome-rule)}
+#foot .session{flex:none;max-width:none}
+#appMenus{position:fixed;inset:0;pointer-events:none;z-index:200;isolation:isolate}
+.app-menu{
+ position:absolute;pointer-events:auto;min-width:min(202px,calc(100vw - 8px));
+ max-width:min(364px,calc(100vw - 8px));width:max-content;max-height:calc(100dvh - var(--top) - 10px);
+ overflow:auto;overscroll-behavior:contain;padding:4px;background:var(--panel);
+ border:1px solid var(--rule);border-radius:7px;box-shadow:0 6px 24px #070c1f29,0 1px 4px #070c1f1c;
+ color:var(--ink);font:400 13px/1.38 var(--ui-text)
+}
+[data-appearance=classic] .app-menu{border-radius:0}
+[data-appearance=prism] .app-menu{background:color-mix(in srgb,var(--panel) 96%,var(--raised));border-color:color-mix(in srgb,var(--signal) 26%,var(--rule))}
+.app-menu hr{height:1px;margin:4px 6px;border:0;background:var(--line)}
+#appMenus .app-menu button{
+ display:grid;grid-template-columns:16px minmax(0,1fr) auto;align-items:center;gap:9px;text-align:left;
+ padding:5px 9px;min-height:29px;width:100%;font:inherit;letter-spacing:0;
+ color:inherit;border-radius:4px;transform:none;box-shadow:none;background:none;white-space:normal
+}
+#appMenus .app-menu button span{overflow-wrap:anywhere}
+#appMenus .app-menu button:disabled{opacity:.52}
+#appMenus .app-menu button:is(:hover,:focus-visible,[aria-expanded=true]):not(:disabled){
+ background:color-mix(in srgb,var(--signal) 12%,var(--raised));color:var(--ink);outline-offset:-2px
+}
+#appMenus .app-menu button[aria-checked=true]>.icon{color:var(--first);stroke-width:2.3}
+#appMenus .app-menu .icon{width:15px;height:15px}
+#appMenus .app-menu kbd{margin-inline-start:14px;color:var(--muted);font:400 12px var(--ui-text);white-space:nowrap}
+.about-app{padding:20px 22px 16px;display:grid;gap:14px;color:var(--muted);font:400 13px/1.5 var(--ui-text)}
+.about-app header,.about-app footer,.about-app dl>div{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.about-app .mark{width:36px;height:36px;color:var(--ink)}
+.about-app header>div{display:grid;line-height:1.2}
+.about-app strong{font:700 22px/1.1 var(--display);color:var(--ink)}
+.about-app .about-version{margin-inline-start:auto;padding:5px 9px;gap:6px;font-variant-numeric:tabular-nums;
+ color:var(--ink);border:1px solid var(--rule);border-radius:5px}
+.about-app p,.about-app dl,.about-app dd{margin:0}
+.about-app dl{padding-block:7px;border-block:1px solid var(--line)}
+.about-app dl>div{justify-content:space-between;min-height:33px;row-gap:2px}
+.about-app dd{color:var(--ink);min-width:0;overflow-wrap:anywhere}
+.about-app a{display:inline-flex;align-items:center;gap:5px;min-height:28px;color:var(--ink);text-decoration:none}
+.about-app a .icon{flex:none;width:14px;height:14px;color:var(--muted)}
+.about-app .about-repo{font-weight:600}
+.about-app a:is(:hover,:focus-visible){text-decoration:underline;text-underline-offset:4px}
+.about-app footer{justify-content:space-between;gap:6px 16px}
+@media(max-width:430px){.about-app{padding:14px;gap:10px}.about-app header{gap:7px}.about-app strong{font-size:18px}}
+@media(max-width:1030px){
+ :root:root #command .app-tabs button{padding-inline:7px}
+ :root:root #command .brand span{display:none}
+ :root:root #command .brand{padding-inline:10px}
+ #foot .desktop-note:not(.look-shortcut){display:none}
+}
+@media(max-width:859px){
+ :root:root #command .app-tabs button[data-menu=main]{display:inline-flex}
+ :root:root #command .app-tabs button:not([data-menu=main]){display:none}
+ #foot .desktop-note{display:none}
+}
+@media(max-width:520px){
+ :root:root #command .brand{display:none}
+ :root:root #command .app-tabs{margin-left:4px}
+ :root:root #command .top-tools button:not(.inbox-button,.window-pin,.theme-quick){display:none}
+ #foot .flow-shortcut{display:none}
+}
+@media(max-width:369px){
+ :root[data-frame] #command .top-tools .theme-quick{display:none}
+ #command .menu-drag.spacer{min-width:18px}
+}
+@media(pointer:coarse){#appMenus .app-menu button{min-height:38px}}

@@ -107,6 +107,10 @@ static void worker_web_contract(const fs::path& root,const fs::path& fixture){
         watch.observe(1,0,false,false,1600,{},true,1,1);
         watch.observe(1,0,false,true,1700,{},true,1,1);
         assert(watch.snapshot().items.size()==4);
+        watch.observe(1,0,false,false,1710,{},true,1,0);
+        watch.observe(1,0,false,true,1720,{},true,1,0);
+        watch.observe(1,0,false,true,1730,{},true,1,1);
+        assert(watch.snapshot().items.size()==4);
         watch.observe(1,0,false,false,1800);
         watch.observe(1,0,false,true,1900);
         assert(watch.snapshot().items.size()==5);
@@ -925,10 +929,10 @@ static void stage2_paired_views(const fs::path& root,const fs::path& fixture){
 }
 static void watched_stage2_log(const fs::path& root,const fs::path& fixture) {
     const auto dir=root/"watch-stage2-log";fs::create_directories(dir);
-    const auto cfg=dir/"ecm.toml",queue=dir/"worktodo.txt";
+    const auto cfg=dir/"ecm.toml",queue=dir/"worktodo.txt",marker=dir/"claim";
     write(queue,"[Worker #1]\n");
     write(cfg,"config_version=4\n[shared]\nworktodo_file='worktodo.txt'\n[gui]\nstage2_exe='"+fixture.generic_u8string()+
-        "'\n[worker.1]\nautostart=false\nextra_args='--scenario v2-watch-stage2-log'\n");
+        "'\n[worker.1]\nautostart=false\nextra_args='--scenario v2-watch-stage2-log --marker \""+marker.generic_u8string()+"\"'\n");
     ecmgui_v2::UiState state;
     ecmgui_v2::App app(state,stdout);app.initialize(cfg.u8string(),true);
     app.set_task_watch(true);
@@ -936,11 +940,33 @@ static void watched_stage2_log(const fs::path& root,const fs::path& fixture) {
     app.poll_task_watch(base);
     assert(!app.controller.busy());
     write(queue,"[Worker #1]\nECMSTAGE2=1,2,16879,-1,\"ed_m16879.save\",0,0,1\n");
-    app.poll_task_watch(base+2000);
-    assert(app.controller.busy());
-    const auto deadline=GetTickCount64()+5000;
-    while(app.controller.busy()&&GetTickCount64()<deadline){app.tick();Sleep(10);}
-    assert(!app.controller.busy());
+    ecmgui::WorkerSnapshots snapshots;
+    snapshots.reset();
+    ecmgui::WorkerDisplay display;
+    const auto sample=[&]{
+        const auto label=[](const auto&){return std::string{};};
+        return snapshots.build(app,display,GetTickCount64(),{ecmgui_v2::ui::text,false},label,label);
+    };
+    const auto probe=[&](unsigned round,size_t expected){
+        app.poll_task_watch(base+2000+round*300000ULL);
+        assert(app.controller.busy());
+        if(round%2) sample(); // Alternate visible restarts and probes completed entirely between samples.
+        const auto deadline=GetTickCount64()+5000;
+        while(app.controller.busy()&&GetTickCount64()<deadline){app.tick();Sleep(10);}
+        assert(!app.controller.busy());
+        const auto snapshot=sample();
+        const auto& alerts=snapshot.get("alerts").items;
+        std::cout<<"watch: probe "<<round<<", empty notifications "<<alerts.size()<<std::endl;
+        assert(alerts.size()==expected);
+        assert(alerts.back().get("worker").scalar=="1" && alerts.back().get("kind").text()=="empty");
+    };
+    probe(0,1);
+    probe(1,1);
+    probe(2,1);
+    assert(app.controller.task_log().empty());
+    assert(app.controller.workers().front().progress_lines==3); // Diagnostics include all three queue summaries.
+    write(marker,"ready");
+    probe(3,2);
     const auto& log=app.controller.task_log();
     assert(log.size()==2 && !log.front().completed && log.back().completed==1);
     for(const auto& entry:log) {

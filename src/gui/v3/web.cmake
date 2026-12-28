@@ -12,6 +12,7 @@ function(ecm_gui_v3_assets target)
             "${output}/localization/v3/english.xml" "${output}/localization/v3/chineseSimplified.xml"
         COMMAND "${Python3_EXECUTABLE}" -B "${embed}" "${root}/web" "${output}"
         DEPENDS "${embed}" "${root}/../../../config/ecm_options.json"
+                "${root}/../../../include/ecm/platform/program_version.h"
                 "${root}/../../../tools/gen/generate_ecm_config.py" ${inputs} VERBATIM)
     target_sources(${target} PRIVATE "${output}/gui_v3_web.h" "${output}/gui_v3_fields.h")
     set_property(SOURCE "${root}/workflow_editor.cpp" APPEND PROPERTY OBJECT_DEPENDS "${output}/gui_v3_fields.h")

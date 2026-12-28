@@ -111,7 +111,7 @@ std::string App::generator_signature() const {
     std::ostringstream s;
     s << gen_input.revision() << '\n' << gen_split << ' ' << gen_worker << ' ' << worker_list(gen_workers)
       << '\n' << gen_b1 << '\n' << static_cast<int>(b2.mode) << '\n' << b2.absolute << '\n' << b2.ratio << '\n' << gen_pattern << '\n'
-      << gen_options.curve_type << ' ' << gen_options.use_recommended << ' ' << gen_options.curves_fixed
+      << gen_options.curve_type << ' ' << gen_options.convert_to_pm1 << ' ' << gen_options.use_recommended << ' ' << gen_options.curves_fixed
       << ' ' << gen_options.blocks_per_sm << ' ' << gen_options.dedup << ' ' << gen_options.sort_by
       << ' ' << gen_options.sort_desc << ' ' << gen_options.sort_factors << ' ' << gen_options.skip_curves
       << ' ' << gen_options.min_n << ' ' << gen_options.max_n << ' ' << gen_options.min_curves
@@ -159,29 +159,31 @@ bool App::preview_generator() try {
         gen_options.save_pattern = gen_pattern;
         std::map<int, ecmgui::GpuProfile> profiles;
         std::map<std::pair<std::string,int>, int> devices;
-        for (const auto& [index, worker] : targets) {
-            if (worker->stage1_target == "cpu" && (gen_options.use_recommended ||
-                gen_options.curve_type == "m2" || gen_options.curve_type == "m3")) {
-                status = "CPU workers support Edwards and Montgomery m0 without GPU recommendations.";
-                return false;
-            }
-            if (!gen_options.use_recommended) continue;
-            const auto device = worker->stage1_device;
-            const auto entry = devices.emplace(std::make_pair(worker->gpu_backend, device), index);
-            if (!entry.second) {
-                profiles.emplace(index, profiles.at(entry.first->second));
-                continue;
-            }
-            std::string cmd = '"' + controller.resolve_stage1_exe() + "\" --config \"" + config_path +
-                              "\" --worker " + std::to_string(index) + " --gpu-info -d " + std::to_string(device) +
-                              " --curve " + (gen_options.curve_type == "e" ? "ed" : "mont");
-            if (gen_options.curve_type != "e") cmd += " --gpu-param " + gen_options.curve_type.substr(1);
-            std::string output, error;
-            int code = -1;
-            if (!ecmgui::run_capture(cmd, output, code, 20000) || code ||
-                !ecmgui::parse_gpu_info(output, profiles[index], error)) {
-                status = "GPU profile unavailable: " + worker_label(*worker) + " " + error;
-                return false;
+        if (!gen_options.convert_to_pm1) {
+            for (const auto& [index, worker] : targets) {
+                if (worker->stage1_target == "cpu" && (gen_options.use_recommended ||
+                    gen_options.curve_type == "m2" || gen_options.curve_type == "m3")) {
+                    status = "CPU workers support Edwards and Montgomery m0 without GPU recommendations.";
+                    return false;
+                }
+                if (!gen_options.use_recommended) continue;
+                const auto device = worker->stage1_device;
+                const auto entry = devices.emplace(std::make_pair(worker->gpu_backend, device), index);
+                if (!entry.second) {
+                    profiles.emplace(index, profiles.at(entry.first->second));
+                    continue;
+                }
+                std::string cmd = '"' + controller.resolve_stage1_exe() + "\" --config \"" + config_path +
+                                  "\" --worker " + std::to_string(index) + " --gpu-info -d " + std::to_string(device) +
+                                  " --curve " + (gen_options.curve_type == "e" ? "ed" : "mont");
+                if (gen_options.curve_type != "e") cmd += " --gpu-param " + gen_options.curve_type.substr(1);
+                std::string output, error;
+                int code = -1;
+                if (!ecmgui::run_capture(cmd, output, code, 20000) || code ||
+                    !ecmgui::parse_gpu_info(output, profiles[index], error)) {
+                    status = "GPU profile unavailable: " + worker_label(*worker) + " " + error;
+                    return false;
+                }
             }
         }
         gen_preview = ecmgui::generate(gen_input.text(), {}, gen_options, profiles);
@@ -408,7 +410,12 @@ void App::draw_generator(const ui::Fonts& fonts) {
         }
     };
     const auto number = [](long long& value) { ImGui::InputScalar("##value",ImGuiDataType_S64,&value); };
+    const bool ecm_pm1 = ecm && gen_options.convert_to_pm1;
     if (ecm) {
+        ui::checkbox(tr("generator.ecm_to_pm1"), &gen_options.convert_to_pm1);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("generator.ecm_to_pm1_hint"));
+    }
+    if (ecm && !ecm_pm1) {
         int curve = 0;
         for (const auto& preset : ui::curve_presets)
             if (preset.generator && gen_options.curve_type == preset.generator) curve = preset.id;
@@ -417,12 +424,12 @@ void App::draw_generator(const ui::Fonts& fonts) {
         if (has_cpu()) gen_options.use_recommended = false;
     } else generator_curve_controls.clear();
     {
-        ui::CompactForm form("generator-fields", generator_form, ecm);
+        ui::CompactForm form("generator-fields", generator_form, ecm && !ecm_pm1);
         form.field("worker", tr("target_worker"), choose_workers, tr("generator.split"), [&] {
             ui::checkbox(tr("generator.split"), &gen_split);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",tr("generator.split_hint"));
         });
-        if (ecm) {
+        if (ecm && !ecm_pm1) {
             form.field("curves", tr(gen_options.use_recommended ? "blocks_per_sm" : "fixed_curves"), [&] {
                 if (gen_options.use_recommended) ImGui::InputInt("##value",&gen_options.blocks_per_sm,0,0);
                 else {
@@ -443,7 +450,7 @@ void App::draw_generator(const ui::Fonts& fonts) {
     }
     auto& b2 = pm1 ? gen_pm1.b2 : gen_options.b2;
     if (ecm || pm1) draw_generator_bounds(pm1,zh,b2);
-    if (ecm) {
+    if (ecm && !ecm_pm1) {
         const auto label = tr("save_pattern");
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(label);
@@ -455,7 +462,7 @@ void App::draw_generator(const ui::Fonts& fonts) {
         auto& mode = pm1 ? gen_pm1.aid : gen_options.aid;
         const char* labels[]{tr("generator.aid_keep"), tr("generator.aid_remove"), tr("generator.aid_na")};
         const float width = ImGui::CalcTextSize("AID").x + style.ItemSpacing.x + choices_width(labels);
-        if (ecm) inline_if_fits(width);
+        if (ecm && !ecm_pm1) inline_if_fits(width);
         ImGui::PushID("generator-aid");
         ImGui::BeginGroup();
         ImGui::AlignTextToFramePadding();
@@ -485,6 +492,9 @@ void App::draw_generator(const ui::Fonts& fonts) {
                 return selected(w) && w.stage1_target != "gpu";
             })) ImGui::TextWrapped("%s", tr("generator.pm1_gpu"));
     }
+    if (ecm_pm1 && std::any_of(list.begin(),list.end(),[&](const auto& w) {
+            return selected(w) && w.stage1_target != "gpu";
+        })) ImGui::TextWrapped("%s", tr("generator.pm1_gpu"));
     if (ecm) {
         if (ImGui::CollapsingHeader(tr("filters_and_ordering"))) {
             ui::checkbox(tr("deduplicate"),&gen_options.dedup);
@@ -497,7 +507,7 @@ void App::draw_generator(const ui::Fonts& fonts) {
                 std::snprintf(value,sizeof(value),"%s",gen_options.sort_by.c_str());
                 if (ImGui::InputText("##value",value,sizeof(value))) gen_options.sort_by = value;
             });
-            form.field("skip",tr("skip_curves"),[&] { number(gen_options.skip_curves); });
+            if (!ecm_pm1) form.field("skip",tr("skip_curves"),[&] { number(gen_options.skip_curves); });
             form.field("n-min",tr("generator.min_exponent"),[&] { number(gen_options.min_n); });
             form.field("n-max",tr("max_exponent"),[&] { number(gen_options.max_n); });
             form.field("curves-min",tr("min_input_curves"),[&] { number(gen_options.min_curves); });

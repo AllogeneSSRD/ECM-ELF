@@ -152,7 +152,7 @@
  .cpu-map .cores{flex:1}
  .cpu-map .cores>button{align-content:center}
 }
-@container instrument (min-width:350px){
+@container instrument (min-width:328px){
  :is(.gpu,.npu) .metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}
  :is(.gpu,.npu) .metric-block:only-child{grid-column:1/-1}
  .device-grid:not(.solo) :is(.gpu,.npu) .metrics:has(.metric-block:nth-child(2)){column-gap:18px;position:relative}
@@ -210,6 +210,9 @@
  .gpu .metric .full-name{display:none}
  .gpu .metric .short-name{display:inline}
  :is(.gpu,.npu) .metrics .metric-block>small{font-size:10px;gap:2%}
+}
+@container instrument (min-width:328px) and (max-width:349px){
+ .device-grid:not(.solo) :is(.gpu,.npu) .metrics:has(.metric-block:nth-child(2)){column-gap:10px}
 }
 @container instrument (min-width:300px) and (max-width:405px){
  .gpu .metrics .sensor-info,.gpu .metrics .metric{gap:3px}

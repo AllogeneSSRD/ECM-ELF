@@ -25,6 +25,7 @@ function pnTabs(){
   return tabs;
 }
 function pnSwitch(tab){
+  restoringNet='';
   if(!pnTabs().some(([key])=>key==='pn:sub:'+tab))return;
   pnState.subtab=tab;
   draw();id('sheet').scrollTop=0;
@@ -202,6 +203,7 @@ async function loadPrimeNetState(){
     pnState.data=data;pnState.loaded=true;pnState.error='';pnState.checkedAt=Date.now();
     if(!pnState.histFrom)pnSetHistWindow('day');
     if(ui.zone==='primenet'){
+      restoreNetTab();
       draw();
       if(pnState.subtab==='log')pnLogRefresh();
     }

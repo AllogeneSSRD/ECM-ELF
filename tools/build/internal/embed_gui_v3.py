@@ -9,6 +9,10 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'gen'))
 import generate_ecm_config as config
 
+PROJECT = 'https://github.com/AllogeneSSRD/ECM-ELF'
+PROJECT_LINKS = dict(repo=PROJECT, releases=PROJECT + '/releases', issues=PROJECT + '/issues',
+                     manual=PROJECT + '/blob/main/docs/usage/GUI_V3.md', license=PROJECT + '/blob/main/LICENSE')
+
 # Desktop-only settings are never sent over the public worker-snapshot endpoint.
 GUI_KEYS = {'exe','stage2_exe','priority','graceful_stop_ms','pause_schedule','web_autostart',
             'web_bind','web_port','web_https','web_tls_cert','web_tls_key',
@@ -56,8 +60,8 @@ def editor_schema(output, docs):
             'const primeNetFields='+json.dumps(prime_fields,ensure_ascii=False,separators=(',',':'))+';\n')
 
 
-CSS = 'monitor station atlas live world workspace toolkit primenet_settings primenet_log appearance'.split()
-JS = 'widgets languages art stellar snapshot live messages plots pages atlas station workspace archive desk worktodo_tool probability_tool group_order_tool primenet_tool primenet_settings primenet_log reports toolkit appearance boot'.split()
+CSS = 'monitor station atlas live world workspace toolkit primenet_settings primenet_log appearance workbench navigation menubar'.split()
+JS = 'widgets languages art stellar snapshot live messages plots pages atlas station workspace archive desk worktodo_tool probability_tool group_order_tool primenet_tool primenet_settings primenet_log reports toolkit appearance navigation menubar boot'.split()
 
 
 def catalog(source, output, script, docs):
@@ -102,8 +106,17 @@ def build(source, output):
     docs = {}
     schema = editor_schema(output, docs)
     script = '\n'.join(read(name + '.js') for name in JS)
-    js = "(() => {\n'use strict';\n" + schema + catalog(source, output, script, docs) + script + '\n})();\n'
+    version_file = Path(__file__).resolve().parents[3] / 'include/ecm/platform/program_version.h'
+    version = re.search(r'\bversion\[\]\s*=\s*"(\d+\.\d+\.\d+)"', version_file.read_text(encoding='utf-8'))
+    if not version:
+        raise ValueError('Missing ECM-ELF version in ' + str(version_file))
+    about = f'const programVersion={json.dumps(version[1])};\nconst projectLinks={json.dumps(PROJECT_LINKS)};\n'
+    js = "(() => {\n'use strict';\n" + about + schema + catalog(source, output, script, docs) + script + '\n})();\n'
     header = ['#pragma once', 'namespace ecmgui_v3 {']
+    # The desktop handler accepts only the exact destinations compiled into this bundle.
+    header.append('inline constexpr const wchar_t* project_links[] = {')
+    header.extend(f'    L"{url}",' for url in PROJECT_LINKS.values())
+    header.append('};')
     for key, filename, content in [('page', 'index.html', read('index.html')),
                                    ('script', 'gui.js', js), ('style', 'gui.css', css),
                                    ('font', 'saira.ttf', (source / 'saira.ttf').read_bytes()),

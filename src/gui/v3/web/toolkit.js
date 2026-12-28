@@ -75,7 +75,6 @@ function toolAuthGate(title,sub){
   return empty(title,`<p>${esc(sub)}</p>`+button('login',t('nav.authorize'),'lock',t('tools.authorize'),'ink-button'));
 }
 function toolActions(){
-  if(ui.zone==='primenet')return pnToolbar();
   const table=kit[kitSection()];
   const back=button('kit:back',t('worker.back_label'),'back','','tool-return');
   const controls=kitToolbar();

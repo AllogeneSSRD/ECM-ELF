@@ -1,0 +1,191 @@
+/* The command bar is global. B/C keep local navigation and actions on one
+   surface. Size it from the available width beside either navigation rail. */
+[data-fused] #views {
+  container:bench / inline-size;
+  flex-wrap:wrap;
+  gap:4px;
+  min-height:38px;
+  padding:0 6px;
+}
+[data-fused] #views .tabs,
+[data-fused] #tools .page-links {
+  min-height:36px;
+  align-items:stretch;
+}
+[data-fused] :is(#views,#tools) .view-tab {
+  height:auto;
+  padding-inline:clamp(8px,.8vw,15px);
+  gap:6px;
+  font:500 13px var(--ui-text);
+}
+[data-fused] :is(#views,#tools) .view-tab[aria-pressed=true] {
+  color:var(--ink);
+  background:color-mix(in srgb,var(--signal) 11%,transparent);
+  font-weight:600;
+}
+[data-fused] :is(#views,#tools) .view-tab[aria-pressed=true]:after {
+  height:2px;
+  background:var(--on);
+}
+[data-fused] :is(#views,#tools) .view-tab[aria-pressed=true] .icon {color:var(--on)}
+[data-header=C] #views,
+[data-header=C] #views .tabs,
+[data-header=C] #tools .page-links {min-height:32px}
+[data-header=C] :is(#views,#tools) .view-tab {padding-inline:8px}
+
+/* Never shrink the action buttons or truncate the active Worker subview.
+   The overflow menu also exposes the utility and list commands. */
+[data-fused] #views .operations {gap:1px;margin:0;padding-inline:0 5px}
+[data-fused] #views .operations button {padding-inline:7px}
+[data-fused] #views .worker-brief {padding-left:6px;border-left:1px solid var(--rule)}
+[data-fused] #views .header-tools {margin-left:auto}
+[data-fused] #views .worker-context {
+  display:flex;align-items:center;flex-wrap:wrap;gap:4px;
+  min-width:0;max-width:100%;margin-left:auto;
+}
+[data-fused] #views .worker-context .filters {flex-wrap:wrap}
+[data-fused] #views .worker-context .search {width:clamp(110px,10vw,190px)}
+[data-fused] #views .worker-context .spacer {display:none}
+:root[data-fused][data-header] #views:has(.worker-context) .header-tools {
+  flex:none;min-width:0;container:none;margin-left:0;
+}
+[data-fused] #views:has(.worker-context) .worker-brief > :not(.tally) {display:none}
+[data-fused] #views:has(.worker-context) .header-tools :is(.utilities,.manage span) {display:none}
+@container actions (max-width:420px) {
+  .header-tools .header-menu span {display:none}
+}
+@container bench (max-width:1550px) {
+  [data-fused] #views:has(.worker-context) .worker-brief span {display:none}
+  [data-fused] #views .worker-context #boardScope {max-width:132px}
+  [data-fused] #views .worker-context .search {width:114px}
+}
+@container bench (max-width:1460px) {
+  [data-fused] #views .worker-brief button:not(.tally) span {display:none}
+  [data-fused] #views .tabs .view-tab {padding-inline:9px}
+  [data-fused] #views .worker-context :is(.chip,button) {padding-inline:6px}
+  [data-fused] #views .worker-context :is(.chip,#boardScope) {font-size:12px}
+  [data-fused] #views:has(.worker-context) .tabs .icon {display:none}
+}
+@container bench (max-width:1230px) {
+  [data-fused] #views .tabs .icon,
+  [data-fused] #views .worker-brief :is(.flag-empty,.flag-hits) {display:none}
+  [data-fused] #views .tabs .view-tab {padding-inline:7px}
+  [data-fused] #views .operations button {padding-inline:5px;gap:4px}
+  [data-fused] #views .header-menu span {max-width:55px}
+  [data-fused] #views .worker-context #workerPick {max-width:142px}
+  [data-fused] #views .worker-context #boardScope {max-width:110px}
+}
+@container bench (max-width:1050px) {
+  [data-fused] #views .worker-brief span,
+  [data-fused] #views .header-menu span,
+  [data-fused] #views .list-buttons {display:none}
+  [data-fused] #views .header-tools button {padding-inline:5px}
+  :root[data-fused][data-header=B] #views .header-tools {min-width:184px}
+}
+@container bench (max-width:1180px) {
+  [data-fused][data-view=tasks] #views .worker-context {
+    order:3;flex-basis:100%;border-top:1px solid var(--line);padding-block:3px;
+  }
+  [data-fused][data-view=tasks] #views .worker-context .spacer {display:block}
+  :root[data-fused][data-view=tasks] #views:has(.worker-context) .header-tools {margin-left:auto}
+}
+@container bench (max-width:1090px) {
+  [data-fused][data-view=detail] #views .worker-context {
+    order:3;flex-basis:100%;border-top:1px solid var(--line);padding-block:3px;
+  }
+  [data-fused][data-view=detail] #views .worker-context .spacer {display:block}
+  [data-fused] #views .worker-context #workerPick {max-width:none}
+  :root[data-fused][data-view=detail] #views:has(.worker-context) .header-tools {margin-left:auto}
+}
+@container bench (max-width:900px) {
+  [data-fused] #views .header-tools .utilities {display:none}
+  :root[data-fused][data-header=B] #views .header-tools {min-width:105px}
+  [data-fused] #views .tabs .view-tab span {display:inline}
+  [data-fused] #views .tabs .view-tab .icon {display:none}
+  [data-fused] #views .operations button {font-size:12px}
+  [data-fused] #views .tabs .view-tab {font-size:12px;padding-inline:5px}
+  [data-fused][data-view=matrix] #views .worker-context {
+    order:3;flex-basis:100%;border-top:1px solid var(--line);padding-block:3px;
+  }
+  :root[data-fused][data-view=matrix] #views:has(.worker-context) .header-tools {margin-left:auto}
+}
+@container bench (max-width:760px) {
+  [data-fused] #views .tabs {order:2;flex-basis:100%;min-height:30px;border-top:1px solid var(--line)}
+  [data-fused] #views .tabs .view-tab {flex:1;padding-inline:3px}
+  [data-fused] #views .operations {border:none;padding-right:0}
+  [data-fused] #views .worker-brief {border:none;padding-left:0}
+  [data-fused] #views .worker-context .search {flex:1}
+  [data-fused] #views .worker-context .filters {flex-basis:100%}
+  [data-fused] #views .worker-context .filters button {flex:auto}
+}
+@container bench (max-width:510px) {
+  [data-fused] #views .operations button span,
+  [data-fused] #views .worker-brief > :not(.tally) {display:none}
+  [data-fused] #views .worker-context .worker-switch {width:100%}
+  [data-fused] #views .worker-switch select {max-width:none}
+}
+@container bench (max-width:350px) {
+  [data-fused] #views .tabs .view-tab .icon {display:block}
+  [data-fused] #views .tabs .view-tab span {display:none}
+}
+
+/* Let a page strip take its measured width before the action group wraps.
+   Unlike a title-bar tab strip, it must never require horizontal scrolling. */
+[data-fused][data-view] #tools:has(.page-nav) {padding:3px 7px}
+[data-fused] #tools .page-nav {
+  container:none;flex:0 0 auto;max-width:100%;
+  margin-block:-3px;padding-right:6px;border-right:1px solid var(--rule);
+}
+[data-fused] #tools .page-links {flex-wrap:wrap;overflow:visible}
+[data-fused] #tools .page-links .view-tab {min-height:30px}
+[data-fused] #tools .page-links .view-tab:after {height:2px}
+[data-fused] #tools .page-links b {width:6ch}
+[data-fused] #tools .pn-title {display:none}
+[data-fused] #tools .pnset-nav button {padding-inline:9px}
+[data-fused][data-view=workflow] #tools .search {width:clamp(120px,11vw,200px)}
+[data-fused][data-view=workflow] #tools #scope.scope-strip {max-width:100%}
+[data-fused][data-view=archive] #tools .search {width:clamp(120px,10vw,185px)}
+#tools .tool-location {
+  max-width:100%;gap:7px;padding-inline:6px 10px;
+  font:600 13px var(--ui-text);border-right:1px solid var(--rule);
+}
+#tools .tool-location .icon:last-child {width:12px;height:12px}
+#tools .tool-location[aria-expanded=true] .icon:last-child {transform:rotate(180deg)}
+@container work (max-width:1510px) {
+  [data-fused] #tools .page-links .view-tab {padding-inline:8px;gap:4px}
+  [data-fused][data-view=archive] #tools .inline-stats {display:none}
+  [data-fused][data-view=devices] #tools .view-label:not(.warn) {display:none}
+}
+@container work (max-width:1320px) {
+  [data-fused] #tools .page-links .icon,
+  [data-fused] #tools .page-links b,
+  [data-fused] #tools .back-workers span,
+  [data-fused] #tools .pn-local-time {display:none}
+  [data-fused] #tools .page-links .view-tab {padding-inline:7px;font-size:12.5px}
+  [data-fused] #tools > button {padding-inline:6px}
+  [data-fused][data-view=archive] #tools .utilities button .icon:not(:only-child),
+  [data-fused][data-view=archive] #tools > button .icon {display:none}
+  [data-fused][data-view=archive] #tools .utilities button {padding-inline:6px}
+}
+@container work (max-width:1090px) {
+  [data-fused] #tools .page-links .view-tab {padding-inline:6px;font-size:12px}
+  [data-fused][data-view=workflow] #tools > button .icon,
+  [data-fused] #tools .pnset-actions button .icon {display:none}
+  [data-fused] #tools .pnset-nav button {padding-inline:5px}
+  [data-fused] #tools .sample-time {display:none}
+  [data-fused][data-view=archive] #tools .utilities button:not([data-action="archive:clear"]) .icon {display:none}
+  [data-fused][data-view=archive] #tools #archiveSource {max-width:104px}
+}
+@container work (max-width:920px) {
+  [data-fused] #tools .page-nav {
+    margin-block:0;flex-basis:100%;border:0;border-bottom:1px solid var(--line);padding-right:0;
+  }
+  [data-fused] #tools .page-links {flex:1;min-height:30px}
+  [data-fused] #tools .page-links .view-tab {flex:auto}
+}
+@container work (max-width:560px) {
+  [data-fused] #tools .page-links .view-tab {padding-inline:4px}
+  [data-fused] #tools .page-links:has(:nth-child(5)) .view-tab {flex-basis:30%}
+  [data-fused] #tools .pnset-actions {flex:auto}
+  [data-fused] #tools .pnset-actions button:first-child {margin-right:auto}
+}

@@ -18,66 +18,7 @@ function setWindowState(mode,drag,hidden){
   root.dataset.drag=String(drag);
   if(ui.ready)drawCommand();
 }
-function drawCommand(){
-  const lang=t('nav.open_in_browser');
-  const chooseTheme=pref.theme==='day'?t('appearance.dark'):t('light');
-  const modeAction=t('appearance.switch_mode')+' · '+chooseTheme+(pref.followSystem?' / '+t('appearance.system_help'):'');
-  const session=ui.authorized?t('nav.sign_out'):t('nav.authorize');
-  const unreadCount=unread();
-  const insideInbox=t('nav.inbox');
-  const layout=workbenchLayout(),single=layout==='C'&&ui.zone==='workers';
-  const inlineTabs=(layout==='B'||layout==='C')&&!separatePageTabs();
-  const pageArt=inlineTabs&&hasPageTabs();
-  const accent=commandAccent(layout);
-  put('command',`<div class="brand">${mark}<span>ECM-ELF</span><small>V3</small></div>
-    ${single?workerActions():''}
-    ${!ui.monitor?button('work:edit',t('nav.toml'),'gear','','config-link',ui.zone==='workflow'):''}
-    ${ui.zone==='tools'?toolLocation():''}
-    ${inlineTabs?pageNavigation(pageArt?accent:''):''}
-    ${single?workerTally():''}
-    <div class="modes">${motionChoices(true)}</div>
-    ${pageArt?'':`<div class="spacer">${accent}</div>`}
-    ${single?workerShortcuts():''}
-    ${ui.preview?`<div class="review-tools">
-      <select id="count" aria-label="${t('nav.review_size')}">${[1,16,32,64].map(n=>`<option value="${n}" ${n===ui.count?'selected':''}>${n}${innerWidth<650?'':' '+t('common.worker')}</option>`).join('')}</select>
-      ${button('pause',ui.paused?t('nav.resume'):t('nav.pause_demo'),ui.paused?'play':'pause','', '',ui.paused)}</div>`:''}
-    ${native&&!ui.snapshot.local?.no_web?button('browser',lang,'browser',`<span>${t('nav.browser')}</span>`,'external'):''}
-    ${!native&&!ui.preview&&!ui.monitor?button(ui.authorized?'logout':'login',session,ui.authorized?'exit':'lock',`<span>${session}</span>`,'session',null,ui.busy):''}
-    <div class="top-tools">
-    ${button('theme',modeAction,pref.theme==='day'?'moon':'sun',`<span>${chooseTheme}</span>`,'theme-quick')}
-    ${button('inbox',insideInbox,unreadCount?'letter':'inbox',unreadCount?`<b>${unreadCount}</b>`:'','inbox-button')}
-    ${button('settings',t('nav.settings')+'  Ctrl+,','appearance','','appearance-link')}
-    ${button('fullscreen',t('nav.toggle_full_screen'),document.fullscreenElement?'restore':'full','','fullscreen')}
-    </div>${captionButtons()}`);
-  const art=id('commandArt');
-  if(art&&!art.firstElementChild)art.innerHTML=commandRibbon();
-}
-function navigation(){
-  const entries=[['workers','stack','01',t('worker.title'),t('caption.workers')],
-    ['devices','monitor','02',t('device.performance'),t('caption.performance')],
-    ['archive','archive','03',t('nav.archive'),t('caption.archive')],
-    ['workflow','gear','04',t('nav.workflow'),t('caption.workflow')],
-    ['tools','toolkit','05',t('nav.tools'),t('caption.toolkit')],
-    ['primenet','globe','06','PrimeNet',t('caption.assignments')]];
-  const notices={
-    workers:workers().some(w=>lifecycle(w)==='error')?t('nav.worker_error'):'',
-    devices:ui.noSensors?t('nav.telemetry_unavailable'):'',
-    archive:ui.mail.some(n=>n.kind==='hit'&&!n.read)?t('nav.new_hit'):'',
-    workflow:editor.changes.size?t('nav.unsaved_changes'):'',
-    tools:kit.busy||orderState?.busy||orderState?.state?.busy?t('nav.busy'):'',
-    primenet:pnState.busy||ui.zone==='primenet'&&pnWorkflowView()&&pnState.data?.command_busy?t('nav.busy'):''
-  };
-  return `<small class="nav-label">${t('caption.workspace')}</small>${entries.map(([k,g,n,title,en])=>{
-    const disabled=ui.monitor&&k!=='devices'||k==='archive'&&!ui.preview&&!ui.snapshot.archive;
-    const notice=disabled?'':notices[k];
-    const desc=disabled?t('nav.reserved'):notice?title+' · '+notice:title;
-    return `<button data-action="zone:${k}" title="${desc}" aria-label="${desc}" ${notice?'data-notice="true"':''} ${disabled?'disabled':''} ${k===ui.zone?'aria-current="page"':''}>
-       ${icon(g)}<span>${title}<small>${en}</small></span><i>${n}</i></button>`;
-  }).join('')}<div class="spacer"></div>
-    <div class="nav-art">${navDrawing}</div>
-    ${button('settings',t('nav.settings'),'appearance',`<span>${t('nav.settings_label')}<small>${t('caption.settings')}</small></span>`,'nav-settings')}
-    ${button('help',t('nav.help'),'help',`<span>${t('nav.help')}<small>${t('caption.guide')}</small></span>`,'nav-help')}`;
-}
+function drawCommand(){drawMenuBar()}
 function summaryItem(key,value,tone=''){
   const text=String(value).replace(/<\/?small>/g,'');
   const size=/^[\d,]{6,}$/.test(text)?' long':'';
@@ -123,17 +64,15 @@ function banner(){
      <div>${array}</div>
     </div>`;
 }
-// Original keeps the chapter banner. A uses a separate tab strip, B/C share the command bar.
+// Original keeps the chapter banner. A has separate tabs. B/C combine tabs and tools in the workspace.
 function workbenchLayout(){
   return ui.zone==='workers'&&onDesktop()&&!ui.snapshot.workflow?'original':pref.workbench;
 }
-function hasPageTabs(){
-  return ['workflow','devices','archive','primenet'].includes(ui.zone);
+function fusedBench(){
+  const layout=workbenchLayout();
+  return layout==='B'||layout==='C';
 }
-function separatePageTabs(){
-  return innerWidth<=960&&hasPageTabs();
-}
-function pageNavigation(accent=''){
+function pageNavigation(){
   let items,active,title;
   switch(ui.zone){
     case 'devices':
@@ -153,19 +92,16 @@ function pageNavigation(accent=''){
       items=flowGroups().map(([key,label,glyph])=>['edit:group:'+key,label,glyph]);
       break;
     case 'primenet':
-      if(!hasPageTabs())return '';
       title='PrimeNet';
       items=pnTabs();
       active='pn:sub:'+pnState.subtab;
       break;
-    case 'tools':return '';
-    default:return workerTabs();
+    default:return '';
   }
   const links=items.map(([action,label,glyph,reading,hint])=>button(action,hint||label,glyph,
     `<span>${esc(label)}</span>${reading?`<b>${reading}</b>`:''}`,'view-tab',action===active)).join('');
   return `<nav class="page-nav" aria-label="${title}">
     <div class="page-links${ui.zone==='primenet'?' pn-subtabs':''}">${links}</div>
-    ${accent?`<div class="page-art">${accent}</div>`:''}
   </nav>`;
 }
 function workerTabs(){
@@ -210,46 +146,66 @@ function workerTally(){
   }
   return `<div class="worker-brief">${html}</div>`;
 }
+function workerBatch(visible){
+  return onDesktop()?button('batch',t('worker.manage_filtered_workers'),'grid',`<span>${t('worker.batch')}</span>`,'manage',null,
+    !visible.length||!!exitPanel||!available()||!ui.snapshot.control):'';
+}
 function workerListButtons(inMenu=false){
   const visible=filtered(),allOpen=visible.length&&visible.every(w=>ui.expanded.has(w.id)&&
     (!activeReading(w)||laneCount(w)<2||ui.expandedLanes.has(w.id)));
   const anyOpen=visible.some(w=>ui.expanded.has(w.id));
-  const batch=t('worker.batch'),expand=t('worker.expand_all'),fold=t('nav.collapse_all');
+  const expand=t('worker.expand_all'),fold=t('nav.collapse_all');
   const text=label=>`<span>${label}</span>`;
   return `<div class="list-buttons">
-    ${onDesktop()?button('batch',t('worker.manage_filtered_workers'),'grid',text(batch),'manage',null,!visible.length||!!exitPanel||!available()||!ui.snapshot.control):''}
+    ${workerBatch(visible)}
     ${inMenu||!allOpen?button('expand',expand,'expand',text(expand),'',null,!visible.length||allOpen):''}
     ${inMenu||anyOpen?button('fold',fold,'fold',text(fold),'',null,!anyOpen):''}
   </div>`;
 }
 function workerShortcuts(){
   const overview=ui.view==='overview'&&!ui.logMax;
+  const matrix=ui.view==='matrix'&&!ui.logMax;
   const a=workbenchLayout()==='A',c=workbenchLayout()==='C';
   let html='';
-  if(overview){
+  if(overview||matrix){
     if(!a)html+=headerMenu('search',t('nav.find_worker'),'search',ui.query?`<span>${esc(ui.query)}</span>`:`<em>${t('search')}</em><kbd>/</kbd>`,'worker-find');
     const active=ui.filter!=='all'||ui.stageFilter;
     const current=[ui.filter==='all'?'':workerStates()[ui.filter],ui.stageFilter?'S'+ui.stageFilter:''].filter(Boolean).join(' · ');
-    if(!c||active)html+=headerMenu('filter',t('worker.filters')+(current?' · '+current:''),'funnel',current?`<span>${current}</span>`:`<em>${t('tools.filter')}</em>`,'worker-filter');
+    if(!c||active||matrix)html+=headerMenu('filter',t('worker.filters')+(current?' · '+current:''),'funnel',current?`<span>${current}</span>`:`<em>${t('tools.filter')}</em>`,'worker-filter');
     if(workerFiltered())html+=button('resetFilter',t('worker.clear_filters'),'close','','clear-worker');
-    if(!c)html+=workerListButtons();
+    if(matrix)html+=workerBatch(filtered());
+    else if(!c)html+=workerListButtons();
   }
   if(!c&&!a)html+=workerUtilities();
   return `<div class="header-tools">${html}${headerMenu('more',t('nav.more_actions'),'dots')}</div>`;
 }
 function secondary(){
   if(ui.zone==='devices')return '';
-  const layout=workbenchLayout(),space='<div class="spacer"></div>';
-  if(layout==='B')return workerActions()+workerTally()+space+workerShortcuts();
-  if(layout==='C')return '';
-  return workerActions()+workerTabs()+space+workerUtilities();
+  const lead=workerActions()+workerTabs(),space='<div class="spacer"></div>';
+  if(!fusedBench())return lead+space+workerUtilities();
+  const tools=ui.logMax?'':ui.view==='tasks'?taskToolbar():ui.view==='matrix'?sampleOptions()+scaleButton():
+    ui.view==='detail'?workerTools():'';
+  const context=tools?`<div class="worker-context">${tools}</div>`:space;
+  return lead+workerTally()+context+workerShortcuts();
+}
+// Reuse the same assembly for a full draw, sensor refreshes and PrimeNet form edits.
+function pageToolbar(){
+  if(ui.zone==='workers')return ui.view==='tasks'?taskToolbar():workerTools();
+  if(ui.zone==='tools')return toolLocation()+toolActions();
+  const actions=ui.zone==='primenet'?pnToolbar():ui.zone==='devices'?deviceToolbar():workspaceTools();
+  return (fusedBench()?pageNavigation():'')+actions;
 }
 function footer(){
   const individual=ui.preview?t('nav.demo_data_local_controls_only'):
     ui.monitor?t('nav.local_sensors_read_only'):
     onDesktop()?t('nav.desktop_native'):ui.authorized?t('nav.authorized'):t('nav.read_access_authorize_to_control');
   const status=ui.offline?t('nav.offline_last_snapshot_label'):ui.stale?t('nav.snapshot_stalled'):individual;
+  const file=ui.snapshot.local?.path;
+  const title=file?esc(file.split(/[\\/]/).at(-1)):'';
+  const session=ui.authorized?t('nav.sign_out'):t('nav.authorize');
   return `<button class="connection ${ui.offline||ui.stale?'warn':''}" data-action="refresh" title="${t('nav.refresh_snapshot')}">${icon('network')}${ui.paused?t('nav.paused'):status}</button>
+    ${!native&&!ui.preview&&!ui.monitor?button(ui.authorized?'logout':'login',session,ui.authorized?'exit':'lock',session,'session',null,ui.busy):''}
+    ${file?button('work:edit',esc(file),'gear',title+(editor.changes.size?' *':''),'flow-shortcut'):''}
     <span class="desktop-note">${ui.zone==='primenet'?'PrimeNet · Esc '+t('worker.back'):ui.zone==='tools'?t('nav.toolkit_esc_to_return'):ui.zone==='workflow'?t('nav.select_a_field_for_help_ctrl_s_to_save'):ui.zone==='archive'?t('nav.click_a_record_for_details'):ui.zone==='workers'?t('nav.device_expands_row_opens_detail'):t('nav.hover_to_compare_click_to_lock')}</span>
     <div class="spacer"></div>${button('settings',t('appearance.open_look')+'  Ctrl+,','appearance',appearanceName()+' · '+appearanceMode(),'desktop-note look-shortcut')}
     <time>${icon('clock')}${ui.lastSeen?timeOf(ui.lastSeen):dash}</time>`;
@@ -287,9 +243,8 @@ function drawSensors(){
     const layout=workbenchLayout();
     put('primary',navigation());
     if(layout==='original')put('banner',banner());
-    else if(layout==='A'||separatePageTabs())put('views',pageNavigation());
-    else drawCommand();
-    put('tools',deviceToolbar());
+    else if(layout==='A')put('views',pageNavigation());
+    put('tools',pageToolbar());
     put('sheet',devicesPage());
   }else if(!id('rail').hidden)put('rail',performanceRail(effectiveRail()));
   if(cursor)refreshCursor();
@@ -302,7 +257,7 @@ function draw(){
   root.dataset.workerStyle=pref.workerStyle;
   root.dataset.density=pref.density;
   root.dataset.nav=pref.nav;
-  root.dataset.navStyle=pref.navStyle==='auto'?(pref.nav!=='top'&&['B','C'].includes(pref.workbench)?'icons':'labels'):pref.navStyle;
+  root.dataset.navStyle=navigationStyle();
   root.dataset.reference=String(pref.showReference);
   root.style.setProperty('--reference-width',pref.referenceWidth+'px');
   root.dataset.view=ui.zone==='workers'?ui.view:ui.zone;
@@ -311,6 +266,7 @@ function draw(){
   const header=workbenchLayout();
   if(header==='original')delete root.dataset.header;
   else root.dataset.header=header;
+  root.toggleAttribute('data-fused',fusedBench());
   drawCommand();
   put('primary',navigation());
   const toolsPage=ui.zone==='tools',kitSurface=toolsPage||ui.zone==='primenet';
@@ -326,7 +282,7 @@ function draw(){
   setVisible('toolNav',toolsPage&&windowToolsVisible());
   put('toolNav',toolsPage?kitTabs():'');
   const views=toolsPage?'':header==='original'?(ui.zone==='primenet'?pageNavigation():workspace?workspaceTabs():secondary()):
-    ui.zone==='workers'?secondary():(header==='A'||separatePageTabs())?pageNavigation():'';
+    ui.zone==='workers'?secondary():header==='A'?pageNavigation():'';
   put('views',views);
   setVisible('views',!!views);
   const w=selected(),logs=!welcome&&!workspace&&!performancePage&&(ui.logMax||!detail&&pref.dock);
@@ -334,14 +290,14 @@ function draw(){
   syncSensorPanel(performancePage||rail!=='hidden');
   const max=logs&&ui.logMax;
   charts.clear();
-  const toolbar=!max&&!welcome&&!(ui.zone==='workers'&&ui.view==='overview'&&['B','C'].includes(header));
+  const toolbar=!max&&!welcome&&!(ui.zone==='workers'&&fusedBench());
   setVisible('tools',toolbar);setVisible('sheet',!max);
   setVisible('journal',logs);
   setVisible('inspector',ui.drawer&&!performancePage&&!!w);
   setVisible('rail',rail!=='hidden');
   id('columns').classList.toggle('maxlog',max);
   if(!max){
-    put('tools',!toolbar?'':kitSurface?toolActions():workspace?workspaceTools():performancePage?deviceToolbar():ui.view==='tasks'?taskToolbar():workerTools());
+    put('tools',toolbar?pageToolbar():'');
     put('sheet',ui.zone==='primenet'?primeNetBody():toolsPage?kitBody():workspace?workspaceBody():welcome?welcomePage():performancePage?devicesPage():detail&&w?detailsBody(w,true):ui.view==='tasks'?taskBoard():workerList());
   }
   if(ui.zone==='archive'&&archiveState.view==='factors')mountAtlas();
@@ -350,6 +306,7 @@ function draw(){
   if(logs)put('journal',journal());
   put('inspector',id('inspector').hidden?'':inspector(w));
   if(rail!=='hidden'){put('rail',performanceRail(rail));syncInstrument()}
+  setVisible('foot',pref.statusBar);
   put('foot',footer());
   drawWorkerMenu();
   if(cursor)refreshCursor();

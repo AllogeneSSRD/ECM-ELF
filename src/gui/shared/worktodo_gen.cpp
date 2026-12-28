@@ -759,7 +759,8 @@ GenResult generate(const std::string &input, const GpuProfile &gpu, const GenOpt
         r.error = opt.error.empty() ? "the generator options are invalid" : opt.error;
         return r;
     }
-    if(opt.curve_type!="e" && opt.curve_type!="m0" && opt.curve_type!="m2" && opt.curve_type!="m3") {
+    if (!opt.convert_to_pm1 &&
+        opt.curve_type!="e" && opt.curve_type!="m0" && opt.curve_type!="m2" && opt.curve_type!="m3") {
         r.error="unsupported curve type: "+opt.curve_type;
         return r;
     }
@@ -871,7 +872,7 @@ GenResult generate(const std::string &input, const GpuProfile &gpu, const GenOpt
         if (!opt.set_b1.empty()) t.b1 = opt.set_b1;
         if (opt.b2.active()) {
             try {
-                const auto value = override_b2(opt.b2, t.b1, true);
+                const auto value = override_b2(opt.b2, t.b1, !opt.convert_to_pm1);
                 t.b2 = std::to_string(value);
                 r.record_b2(value);
             } catch (const std::exception& e) {
@@ -931,6 +932,43 @@ GenResult generate(const std::string &input, const GpuProfile &gpu, const GenOpt
     }
     bool warned_target_estimate=false;
     for (GenTask &t : tasks) {
+        if (opt.convert_to_pm1) {
+            try {
+                ecm_config::bounded_integer(t.b1, "Pminus1 B1", 2, 5000000000ULL);
+                ecm_config::unsigned_integer(t.b2, "Pminus1 B2");
+                ecm_pm1::Row row;
+                row.pfactor = false;
+                apply_aid(t.aid, opt.aid);
+                row.aid = t.aid;
+                row.fft = t.fft_hint;
+                row.k = t.k;
+                row.b = t.b;
+                row.n = to_string_ll(t.n);
+                row.c = t.c;
+                row.b1 = t.b1;
+                row.b2 = t.b2;
+                for (const std::string& raw_factor : t.factors) {
+                    const std::string f = trim(raw_factor);
+                    const auto first = f.find_first_not_of('0');
+                    if (f.empty() || f.find_first_not_of("0123456789") != f.npos ||
+                        first == f.npos || f.substr(first) == "1") {
+                        throw std::runtime_error("invalid Pminus1 known factor: " + f);
+                    }
+                    row.factors.push_back(f);
+                }
+                try { ecm_pm1::local_exponent(row); }
+                catch (const std::exception& e) {
+                    if (r.copy_only.empty())
+                        r.copy_only = "Line " + std::to_string(t.source_line) + ": " + e.what();
+                }
+                emitted.push_back(render_pm1(row));
+                ++r.converted;
+            } catch (const std::exception& e) {
+                r.error = "ECM line " + std::to_string(t.source_line) + ": " + e.what();
+                return r;
+            }
+            continue;
+        }
         std::string err;
         if (!effective_bits(t.k, t.b, t.n, t.c, t.factors, t.bits, err)) {
             r.error = "n=" + to_string_ll(t.n) + ": " + err;

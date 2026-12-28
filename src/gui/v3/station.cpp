@@ -3,6 +3,7 @@
 #include "io/worktodo_selection.h"
 #include <sstream>
 #include "primenet/registration.h"
+#include <algorithm>
 #include <charconv>
 #include <commdlg.h>
 #include <fstream>
@@ -87,7 +88,7 @@ std::wstring Station::result_filter(bool executable) const {
     return filter + L'\0' + caption("native.files") + L'\0' + L"*.*" + L'\0';
 }
 
-Station::Station(Options options) : options_(std::move(options)) {
+Station::Station(Options options,DraftConflict drafts) : options_(std::move(options)) {
     snapshots_.reset();
     if (!options_.preview && !options_.no_sensors) {
         if (gpu_.start(500)) {
@@ -106,14 +107,20 @@ Station::Station(Options options) : options_(std::move(options)) {
             url_ = "http://127.0.0.1:" + std::to_string(options_.port) + "/";
             web_.publish(snapshot_);
             if (options_.monitor) web_.attach_telemetry(telemetry_);
+            // The preview/monitor browser launcher only works with an explicit port.
+            auto local = ecm_results::json::parse(snapshot_);
+            local.set("browser_available", flag(true));
+            snapshot_ = local.dump();
         }
         return;
     }
 
+    controller.set_launch_sync([this,drafts]{sync_launch_settings(drafts);});
     controller.set_sinks([](const std::string&) {}, [this](const ecmgui::WorkerNotice& item) {
         if (!item.text.empty()) status = item.text;
         if (item.kind == ecmgui::WorkerNotice::Kind::Error) post_notice(item.text);
     });
+    recent_.type = 'a';
     const auto profile = options_.profile / "station.json";
     std::error_code ec;
     if (fs::file_size(profile, ec) < 65536 && !ec) {
@@ -124,6 +131,12 @@ Station::Station(Options options) : options_(std::move(options)) {
             const auto mode = prefs.get("close").text();
             if (valid_mode(mode)) close_mode_ = mode;
             last_path_ = prefs.get("last").text();
+            for (const auto& entry : prefs.get("recent").items) {
+                const auto path = entry.text();
+                if (path.empty() || path.size() > 2048 || path.find('\0') != std::string::npos) continue;
+                recent_.items.push_back(Value::string(path));
+                if (recent_.items.size() == 8) break;
+            }
         } catch (const std::exception&) { /* Corrupt preferences cannot invalidate ecm.toml. */ }
     }
     // Never silently start a different workflow after an explicit path failed.
@@ -158,6 +171,7 @@ void Station::remember() const {
     const auto temp = options_.profile / ("station-" + std::to_string(GetCurrentProcessId()) + ".tmp");
     Value prefs; prefs.type = 'o';
     prefs.set("last", Value::string(last_path_));
+    prefs.set("recent", recent_);
     prefs.set("close", Value::string(close_mode_));
     std::ofstream out(temp, std::ios::binary | std::ios::trunc);
     out << prefs.dump();
@@ -208,6 +222,14 @@ void Station::load(const std::string& path, bool start, bool apply_window) {
     activate_workflow(std::move(prepared), start && !options_.no_autostart);
     if (apply_window) pending_window_ = window;
     last_path_ = config_path;
+    if (config_path.size() <= 2048) {
+        auto& files = recent_.items;
+        files.erase(std::remove_if(files.begin(), files.end(), [&](const Value& entry) {
+            return entry.text() == config_path;
+        }), files.end());
+        files.insert(files.begin(), Value::string(config_path));
+        if (files.size() > 8) files.resize(8);
+    }
     notice_.clear(); load_error_.clear();
     try { remember(); } catch (const std::exception& e) { post_notice(e.what()); }
     reload_clock_profiles();
@@ -340,6 +362,7 @@ void Station::publish(unsigned long long now) {
         [](const auto& w) { return w.stop_requested ? "Stopping" : ecmgui::state_name(w.state()); },
         [](const auto& w) { return ecmgui::task_display(w.task).number; });
     data.set("workflow", flag(ready));
+    data.set("external_revision", number(external_revision_));
     data.set("busy", flag(controller.busy()));
     data.set("schedule_valid", flag(schedule_valid()));
     data.set("archive", flag(ready));
@@ -361,6 +384,7 @@ Value Station::local_state() const {
     item.set("worker_errors", std::move(failures));
     item.set("alert_errors", snapshots_.alerts.local_errors());
     item.set("path", Value::string(config_path));
+    item.set("recent", recent_);
     item.set("close", Value::string(close_mode_));
     item.set("load_error", Value::string(load_error_));
     item.set("web_error", Value::string(web_error_));
@@ -546,7 +570,8 @@ std::string Station::archive(const ecmgui::ResultStore& store, bool local) const
     return out.dump();
 }
 
-Station::Reply Station::request(HWND owner, const std::string& method, const std::string& path, const Value& payload) {
+Station::Reply Station::request(HWND owner, const std::string& method, const std::string& path, const Value& payload,
+                                DraftConflict conflict) {
     // Some read-only views carry structured filters in the POST body.
     if (closing_ && method != "GET" && path != "/local/task-board" && path != "/local/history" &&
         path != "/local/original" && path != "/local/language" &&
@@ -665,6 +690,11 @@ Station::Reply Station::request(HWND owner, const std::string& method, const std
     }
     if (method != "POST" || options_.preview || options_.monitor) return {405};
     if (payload.get("epoch").text() != snapshots_.epoch) return {409};
+    if (conflict && (path == "/local/open" || path == "/local/reload" || path == "/local/new" ||
+                     path == "/local/duplicate" || path == "/local/save")) {
+        const auto error = conflict(owner);
+        if (!error.empty()) return {409, Value::string(error).dump()};
+    }
     if (const auto command = WorkerWeb::command_for(path)) {
         if (!ready || command->worker > workflow_worker_count) return {400};
         if (!ecmgui::dispatch(*this, *command)) return {409, Value::string(status).dump()};
@@ -732,8 +762,24 @@ Station::Reply Station::request(HWND owner, const std::string& method, const std
         try { remember(); } catch (...) { close_mode_ = previous; throw; }
     } else if (path == "/local/open" || path == "/local/reload") {
         if (controller.busy()) throw std::runtime_error("Stop workers before switching workflows.");
-        const auto file = path == "/local/open" ? choose_file(*this, owner) : config_path;
+        // The native host owns the list. Never accept a new path from a menu URL.
+        std::string file = config_path;
+        if (path == "/local/open") {
+            const auto recent = payload.get("recent").text();
+            if (recent.empty()) file = choose_file(*this, owner);
+            else {
+                const auto index = integer(recent, 0, 7);
+                if (static_cast<size_t>(index) >= recent_.items.size()) return {409};
+                file = recent_.items[index].text();
+            }
+        }
         if (file.empty()) return {204};
+        // The picker pumps the UI thread. Recheck the active profile and edits.
+        if (payload.get("epoch").text() != snapshots_.epoch || controller.busy()) return {409};
+        if (conflict && path == "/local/open") {
+            const auto error = conflict(owner);
+            if (!error.empty()) return {409, Value::string(error).dump()};
+        }
         load(file, path == "/local/open");
     } else if (!ready) return {409};
     else if (path.rfind("/local/generator/", 0) == 0) return generator_request(method, path, payload);
@@ -749,7 +795,7 @@ Station::Reply Station::request(HWND owner, const std::string& method, const std
     return {200, local_state().dump()};
 }
 
-std::string Station::message(HWND owner, const std::string& input) {
+std::string Station::message(HWND owner, const std::string& input, DraftConflict conflict) {
     int id = 0;
     Reply response{400};
     try {
@@ -758,7 +804,7 @@ std::string Station::message(HWND owner, const std::string& input) {
         const auto method = call.get("method").text();
         const auto path = call.get("path").text();
         if (path.size() > 128) throw std::runtime_error("Unknown command.");
-        response = request(owner, method, path, call.get("body"));
+        response = request(owner, method, path, call.get("body"), conflict);
     } catch (const std::exception& e) {
         response = {400, Value::string(e.what()).dump()};
     }

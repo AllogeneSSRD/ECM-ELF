@@ -62,6 +62,9 @@ protected:
                        PauseError, PauseBlocked, PauseStarted, PauseEnded, DiskChanged };
     virtual void workflow_event(Event, int = 0) {}
     static WorkerSettings worker_settings(const ecm_config::TomlFile& file,const std::string& path);
+    // Returns false for an unchanged file. A failed or unstable read throws.
+    bool read_changed_workflow(ecm_config::TomlFile& disk, FileStamp& stamp);
+    bool owns_worker_queues() const { return !leases_.empty(); }
     void adopt_workflow(ecm_config::TomlFile disk);
     void install_pause_schedule(PauseSchedule schedule, PauseScheduleError error, const std::vector<std::string>& rows);
     void update_pause_schedule(const SYSTEMTIME& local_time);

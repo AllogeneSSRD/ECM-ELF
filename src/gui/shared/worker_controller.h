@@ -92,6 +92,7 @@ struct WorkerView {
     WorkerView(WorkerView &&) noexcept;
     WorkerView &operator=(WorkerView &&) noexcept;
     bool has_process() const;
+    bool settings_pending() const { return launch_settings_pending; }
     bool running() const;
     std::optional<unsigned long long> working_set_bytes() const;
     bool breaker_tripped() const;
@@ -131,6 +132,8 @@ public:
     void configure(const WorkerSettings &settings);
     // Scope 0 applies to all workers. Does not replace active processes or reset retry budgets.
     void stage_launch_settings(const WorkerSettings& settings,const std::set<int>& scopes);
+    void set_launch_sync(std::function<void()> sync) { launch_sync_=std::move(sync); }
+    void prepare_launch(int index);
     void refresh_names();
     bool busy() const;
     bool start(int index,bool detailed_trace=false,WorkerStart origin=WorkerStart::Manual);
@@ -170,5 +173,6 @@ private:
     ExitPhase exit_phase_=ExitPhase::Idle;
     std::function<void(const std::string &)> trace_;
     std::function<void(const WorkerNotice &)> notice_;
+    std::function<void()> launch_sync_;
 };
 }

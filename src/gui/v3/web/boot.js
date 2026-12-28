@@ -83,8 +83,9 @@ function layoutSettings(){
     ${option('infoFont',t('settings.data_font'),[['system',t('settings.system')],['consolas','Consolas'],['cascadia','Cascadia Mono']])}
     ${option('density',t('settings.density'),[['tight',t('settings.fine')],['compact',t('settings.compact')],['standard',t('settings.standard')]])}
     <h3>${t('appearance.layout_navigation')}</h3>
-    ${option('navStyle',t('settings.navigation_style'),[['auto',t('worker.auto')],['icons',t('tools.icons')],['labels',t('settings.icons_and_text')]])}
-    ${option('nav',t('settings.navigation'),[['left',t('settings.left'),'left'],['top',t('settings.top'),'top'],['right',t('settings.right'),'right']])}
+    ${option('navStyle',t('settings.navigation_style'),[['auto',t('worker.auto')],['icons',t('tools.icons')],['labels',t('settings.icons_and_text')],['hidden',t('settings.hide')]])}
+    ${option('nav',t('settings.navigation'),[['left',t('settings.left'),'left'],['right',t('settings.right'),'right']])}
+    ${setting(t('bar.side'),button('navReset',t('bar.reset'),'restore',t('bar.reset')))}
     ${option('rail',t('nav.sensors'),[['auto',t('worker.auto')],['wide',t('archive.full')],['mini',t('settings.mini')],['hidden',t('settings.hide')]])}
     ${setting(t('menu.inspector'),group('layout',[['compact',t('settings.compact_label'),'right'],['float',t('settings.float'),'float'],['cover',t('settings.cover'),'panel'],['pinned',t('settings.pin'),'pin']],pref.pin?'pinned':pref.layout))}`;
 }
@@ -104,8 +105,7 @@ function generalSettings(){
     <p class="look-hint">${t('settings.title_bar_help')}</p>
     ${setting(t('appearance.display'),'<span><kbd>Ctrl</kbd> + <kbd>,</kbd></span>')}
     ${onDesktop()?setting(t('settings.close_window'),group('closeMode',[
-      ['busy',t('settings.tray_when_busy')],['tray',t('settings.always_tray')],['exit',t('settings.stop_and_exit')]],ui.snapshot.local?.close)):''}
-    ${onDesktop()?setting(t('nav.workflow'),button('work:edit',t('nav.toml'),'gear',t('nav.workflow'))):''}`;
+      ['busy',t('settings.tray_when_busy')],['tray',t('settings.always_tray')],['exit',t('settings.stop_and_exit')]],ui.snapshot.local?.close)):''}`;
 }
 function settingSwitch(action,label,on,disabled=false){
   return `<button type="button" role="switch" aria-checked="${on}" aria-label="${label}" data-action="${action}" class="pref-switch" ${disabled?'disabled':''}><span></span></button>`;
@@ -118,8 +118,7 @@ const settingsTabs=()=>[
 ];
 function settingsNavigate(section){
   if(!settingsTabs().some(([key])=>key===section))return;
-  settingsSection=section;
-  openPopup('settings');
+  openPopup('settings',section);
   id('pref-'+section).focus({preventScroll:true});
 }
 function settingsKeys(e){
@@ -155,6 +154,11 @@ function settings(){
 function help(){
   const keys=[
     [['Esc'],t('settings.back_help')],
+    [['Alt','F / V / R / C / S / L / H'],t('bar.tip')],
+    [['F1'],t('worker.guide')],
+    [['Ctrl','B'],t('bar.toggle')],
+    ...(native?[[['Ctrl','Shift','P'],t('bar.popout')],[['F11'],t('nav.toggle_full_screen')]]:[]),
+    ...(onDesktop()?[[['Ctrl','N'],t('bar.new')],[['Ctrl','O'],t('bar.open')],[['Ctrl','Shift','S'],t('workflow.save_as')]]:[]),
     [['Ctrl',','],t('appearance.shortcuts')],
     [['/'],t('settings.search_help')],
     [['↑','↓'],t('settings.worker_navigation_help')],
@@ -163,6 +167,9 @@ function help(){
     [['Ctrl','S'],t('settings.save_help')]
   ];
   const mouse=[
+    ...(native?[[t('window.actions'),t('bar.dragTip')]]:[]),
+    [t('bar.view'),t('bar.floatTip')],
+    [t('bar.side'),t('bar.railTip')],
     [t('nav.settings'),t('settings.title_bar_help')],
     [t('appearance.display'),t('appearance.shortcut_help')],
     [t('settings.id_device'),t('settings.expand_help')],
@@ -207,17 +214,20 @@ function closePopup(){
   put(popup,'');
   focusBefore?.focus({preventScroll:true});focusBefore=null;
 }
-function openPopup(type){
+function openPopup(type,section){
+  closeBar();
   closeWorkerMenu();
   if(!popup.open)focusBefore=document.activeElement;
   if(type==='settings'&&!settingsOpen()){settingsSection='look';settingsFolded=false;refreshLanguages(false)}
+  if(type==='settings'&&section)settingsSection=section;
   clearCursor();ui.dialog=type;
-  const title={settings:t('nav.settings'),help:t('worker.guide'),
+  const title={about:t('bar.about'),settings:t('nav.settings'),help:t('worker.guide'),
     login:t('settings.authorize_control'),inbox:t('nav.inbox'),confirmStop:t('settings.stop_all_workers')}[type];
   const close=button('closePopup',t('window.close'),'close');
   let body='';
   if(type==='settings')body=settings();
   if(type==='help')body=help();
+  if(type==='about')body=aboutPanel();
   if(type==='inbox')body='<div id="inboxContent"></div>';
   if(type==='login')body=`<form id="login"><label>${t('settings.access_token')}
     <input required id="token" type="password" maxlength="128" autocomplete="off" autofocus></label>
@@ -233,7 +243,11 @@ function openPopup(type){
   if(type==='inbox')fillInbox();
   if(type==='login')id('login').onsubmit=login;
   if(!popup.open)popup.showModal();
-  if(type==='settings')positionSettings();
+  if(type==='settings'){
+    for(const control of popup.querySelectorAll('[data-appearance-range]'))
+      control.style.setProperty('--rail-fill',rangeFill(control.dataset.appearanceRange));
+    positionSettings();
+  }
   if(type==='login')id('token').focus();
 }
 function choosePref(k,v){
@@ -348,6 +362,7 @@ function dispatch(action,trigger){
   if(name==='closeWorkerMenu'){closeWorkerMenu(true);draw();return}
   if(name!=='stageFilter'&&name!=='stateFilter')closeWorkerMenu();
   switch(name){
+    case 'bar':barAction(value,extra);return;
     case 'caption':native?.postMessage('window:'+value);return;
     case 'locale':languageAction(value);return;
     case 'login':case 'inbox':case 'settings':case 'help':case 'confirmStop':openPopup(name);return;
@@ -380,6 +395,11 @@ function dispatch(action,trigger){
       }
       break;
     case 'reference':pref.showReference=!pref.showReference;remember();break;
+    case 'navToggle':{
+      const style=navigationStyle();
+      choosePref('navStyle',bottomNavigation.matches&&style!=='hidden'?'hidden':style==='icons'?'labels':'icons');break;
+    }
+    case 'navReset':resetNavigationOrder();put('primary',navigation());return;
     case 'navStyle':case 'workbench':case 'titleFont':case 'infoFont':case 'workerStyle':choosePref(name,value);break;
     case 'theme':{
       pref.followSystem=value==='system';
@@ -451,7 +471,7 @@ function dispatch(action,trigger){
       break;
     case 'journal':
       if(ui.view==='detail')ui.logMax=!ui.logMax;
-      else{pref.dock=!pref.dock;ui.logMax=false;remember()}
+      else{pref.dock=!(ui.logMax||pref.dock);ui.logMax=false;remember()}
       break;
     case 'logHold':toggleLogHold();return;
     case 'logScope':ui.logScope=!!Number(value);break;
@@ -481,7 +501,7 @@ function dispatch(action,trigger){
     case 'demoHit':closePopup();send('hit',String(ui.selection));return;
     case 'refresh':requestSensors();schedule(0);return;
     case 'refreshPolicy':
-      openPopup('settings');settingsNavigate('general');
+      settingsNavigate('general');
       id('refreshTitle').scrollIntoView({block:'start'});return;
     case 'foreground':case 'background':
       choosePref(name,Number(value));updateSensorPolicy();break;
@@ -489,7 +509,8 @@ function dispatch(action,trigger){
     case 'resetColor':restoreColors();saveAppearance(true);applyColors();openPopup('settings');break;
     case 'resetAppearance':resetAppearance();break;
     case 'resetLayout':
-      for(const k of ['workbench','navStyle','referenceWidth','showReference','workerStyle','titleFont','infoFont','nav','rail','railBeforeHide','pin','layout','railWidth','detailWidth','density','dock','dockHeight'])pref[k]=defaults[k];
+      resetNavigationOrder();
+      for(const k of ['workbench','statusBar','navStyle','referenceWidth','showReference','workerStyle','titleFont','infoFont','nav','rail','railBeforeHide','pin','layout','railWidth','detailWidth','density','dock','dockHeight'])pref[k]=defaults[k];
       remember();openPopup('settings');break;
   }
   draw();
@@ -569,7 +590,7 @@ document.addEventListener('keydown',e=>{
   if(e.key==='/'){
     const trigger=$('[data-action="workerMenu:search"]');
     if(trigger?.offsetWidth){e.preventDefault();toggleWorkerMenu('search',trigger);return}
-    const searchBox=$('#tools input[type=search]')||(ui.zone==='primenet'&&$('#sheet input[type=search]'));
+    const searchBox=$('#views input[type=search],#tools input[type=search]')||(ui.zone==='primenet'&&$('#sheet input[type=search]'));
     if(searchBox?.offsetWidth){e.preventDefault();searchBox.focus()}
   }
   if((ui.drawer||ui.view==='detail')&&ui.zone==='workers'&&['ArrowUp','ArrowDown'].includes(e.key)){
@@ -603,7 +624,7 @@ if(native){
   root.dataset.frame='loading';
   const title=e=>e.isTrusted&&root.dataset.frame!=='full'&&
     (root.dataset.drag==='false'||root.hasAttribute('data-pointer-glow'))&&
-    e.target.closest('#command')&&!e.target.closest('button,select,input,a,[role=button],.caption-actions,.review-tools,.top-tools');
+    e.target.closest('#command .brand,#command .menu-drag')&&!popup.open;
   let titleDown=null;
   const releaseTitle=()=>{titleDown=null};
   document.addEventListener('pointerdown',e=>{

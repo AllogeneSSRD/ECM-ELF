@@ -75,6 +75,9 @@
       <Item id="archive.confirm_remove_sources" name="Remove temporary sources. All files stay on disk." />
       <Item id="archive.copy_exact_factors" name="Copy exact factors" />
       <Item id="archive.copy_exact_number" name="Copy exact number" />
+      <Item id="archive.current" name="Current results" />
+      <Item id="archive.copy_table" name="Copy table" />
+      <Item id="archive.copy_json" name="Copy JSON" />
       <Item id="archive.copy_row" name="Copy row" />
       <Item id="archive.copy_selected" name="Copy selected" />
       <Item id="archive.deselect" name="Deselect" />
@@ -85,6 +88,7 @@
       <Item id="archive.exact_target" name="Exact target" />
       <Item id="archive.exact_target_m18131" name="Exact target · M18131" />
       <Item id="archive.export" name="Export" />
+      <Item id="archive.export_record" name="Export this record" />
       <Item id="archive.export_selected_records" name="Export selected records" />
       <Item id="archive.factor" name="Factor" />
       <Item id="archive.factor_digits" name="Factor digits" />
@@ -143,7 +147,7 @@
       <Item id="archive.toggle_full_and_compact_numbers" name="Toggle full and compact numbers" />
       <Item id="archive.unreadable" name="Unreadable " />
       <Item id="archive.view_record" name="View record" />
-      <Item id="archive.workflow" name="Workflow" />
+      <Item id="archive.workflow" name="Configuration" />
       <Item id="batch" name="Batch" />
       <Item id="blocks_per_sm" name="Blocks per SM" />
       <Item id="book.atlas" name="Atlas" />
@@ -189,7 +193,7 @@
       <Item id="caption.worker" name="WORKER" />
       <Item id="caption.worker_array" name="WORKER ARRAY" />
       <Item id="caption.workers" name="WORKERS" />
-      <Item id="caption.workflow" name="WORKFLOW" />
+      <Item id="caption.workflow" name="CONFIGURATION" />
       <Item id="caption.workspace" name="WORKSPACE" />
       <Item id="chart.auto_y" name="Auto Y" />
       <Item id="chart.avg" name="AVG" />
@@ -229,19 +233,19 @@
       <Item id="connection.force_exit_warning" name="Forcing exit can interrupt a save and lose unsaved progress." />
       <Item id="connection.force_stop_and_exit_anyway" name="Force stop and exit anyway" />
       <Item id="connection.invalid_token" name="Invalid token or session changed" />
-      <Item id="connection.no_workflow_host_connected" name="No workflow host connected" />
+      <Item id="connection.no_workflow_host_connected" name="No configuration host connected" />
       <Item id="connection.offline_snapshot" name="Offline. Showing the last snapshot." />
       <Item id="connection.payload_exceeds_4_mib_limit" name="Payload exceeds 4 MiB limit" />
       <Item id="connection.request_failed_http" name="Request failed (HTTP " />
       <Item id="connection.retry" name="Retry" />
-      <Item id="connection.selection_cleared" name="Workflow changed. Selection cleared." />
+      <Item id="connection.selection_cleared" name="Configuration changed. Selection cleared." />
       <Item id="connection.signed_out" name="Signed out" />
       <Item id="connection.stopping_workers_safely" name="Stopping workers safely" />
       <Item id="connection.try_again_later" name="Try again later" />
       <Item id="connection.unable_to_sign_out" name="Unable to sign out" />
       <Item id="connection.waiting_for_stage_one" name="Waiting for Stage 1 to save and exit" />
       <Item id="connection.waiting_for_stage_two" name="Waiting for current Stage 2 curve" />
-      <Item id="connection.workflow_changed" name="Workflow changed. Reload to continue." />
+      <Item id="connection.workflow_changed" name="Configuration changed. Reload to continue." />
       <Item id="copy_original_json_checksum" name="Copy original JSON" />
       <Item id="copy_preview" name="Copy" />
       <Item id="cumulative_target" name="Cumulative target" />
@@ -533,6 +537,9 @@
       <Item id="generator" name="Worktodo Generator" />
       <Item id="generator.all" name="Select all" />
       <Item id="generator.convert" name="Convert Pfactor to Pminus1" />
+      <Item id="generator.ecm_to_pm1" name="Convert ECM to Pminus1 (keep known factors)" />
+      <Item id="generator.ecm_to_pm1_hint" name="Rewrite ECM/ECM2 assignments as Pminus1= lines while preserving known factors, AID and FFT hints; supports B1/B2 overrides and factor-merging deduplication." />
+      <Item id="generator.pm1_gpu" name="P−1 execution requires a supported GPU backend. Check the selected workers." />
       <Item id="go.auto_retry" name="Retry with Auto" />
       <Item id="go.backend" name="Backend" />
       <Item id="go.browse" name="Browse" />
@@ -584,8 +591,8 @@
       <Item id="group.retry_auto" name="Retry Auto" />
       <Item id="group.running" name="Running…" />
       <Item id="group.running_label" name="Running…" />
-      <Item id="group.save_path_to_workflow" name="Save path to workflow" />
-      <Item id="group.saved_gp_path_to_workflow" name="Saved GP path to workflow" />
+      <Item id="group.save_path_to_workflow" name="Save path to configuration" />
+      <Item id="group.saved_gp_path_to_workflow" name="Saved GP path to configuration" />
       <Item id="group.size" name="Size " />
       <Item id="history.done_count" name="DONE × " />
       <Item id="history.start" name="START" />
@@ -634,18 +641,18 @@
       <Item id="native.exit" name="Exit" />
       <Item id="native.files" name="All files" />
       <Item id="native.import" name="Import results" />
-      <Item id="native.open" name="Open ECM-ELF workflow" />
+      <Item id="native.open" name="Open ECM-ELF configuration" />
       <Item id="native.pick_gp" name="Select PARI/GP executable" />
       <Item id="native.pick_results" name="Select ECM results" />
       <Item id="native.remaining" name="Remaining {count}" />
       <Item id="native.results" name="Result files" />
       <Item id="native.running" name="Running workers" />
-      <Item id="native.save" name="Choose a new workflow file" />
+      <Item id="native.save" name="Choose a new configuration file" />
       <Item id="native.show" name="Show main window" />
       <Item id="native.stop_exit" name="Stop safely and exit" />
       <Item id="native.stopping" name="Stopping workers safely" />
       <Item id="native.timeout" name="Up to" />
-      <Item id="native.workflow" name="ECM-ELF workflow" />
+      <Item id="native.workflow" name="ECM-ELF configuration" />
       <Item id="nav.archive" name="Archive" />
       <Item id="nav.authorize" name="Authorize" />
       <Item id="nav.authorized" name="Authorized" />
@@ -695,14 +702,14 @@
       <Item id="nav.telemetry_unavailable" name="Telemetry unavailable" />
       <Item id="nav.timing_matrix" name="Timing matrix" />
       <Item id="nav.toggle_full_screen" name="Toggle full screen" />
-      <Item id="nav.toml" name="Workflow and Worker settings (TOML)" />
+      <Item id="nav.toml" name="Configuration and Worker settings (TOML)" />
       <Item id="nav.toolkit_esc_to_return" name="Toolkit · Esc to return" />
       <Item id="nav.tools" name="Tools" />
       <Item id="nav.unsaved_changes" name="Unsaved changes" />
       <Item id="nav.window" name="Window" />
       <Item id="nav.worker_details" name="Worker details" />
       <Item id="nav.worker_error" name="Worker error" />
-      <Item id="nav.workflow" name="Workflow" />
+      <Item id="nav.workflow" name="Configuration" />
       <Item id="nav.workspace" name="Workspace" />
       <Item id="no_valid_samples" name="No valid samples" />
       <Item id="normal" name="Normal" />
@@ -745,7 +752,7 @@
       <Item id="notice.stored_locally" name="Stored locally" />
       <Item id="notice.task" name="Task" />
       <Item id="notice.tasks" name="Tasks" />
-      <Item id="open_workflow" name="Open workflow" />
+      <Item id="open_workflow" name="Open configuration" />
       <Item id="paper.day.default" name="Ice" />
       <Item id="paper.day.mist" name="Mist" />
       <Item id="paper.day.sand" name="Paper" />
@@ -794,7 +801,7 @@
       <Item id="pnlog.net" name="Network" />
       <Item id="pnlog.no_ack" name="No acknowledgement" />
       <Item id="pnlog.no_work" name="No work available" />
-      <Item id="pnlog.noentries" name="No events yet. Communication events for this workflow will appear here." />
+      <Item id="pnlog.noentries" name="No events yet. Communication events for this configuration will appear here." />
       <Item id="pnlog.offline" name="Choose primenet.log or a Prime95 prime.log file. Parsing stays on this device." />
       <Item id="pnlog.open" name="Open log" />
       <Item id="pnlog.progress" name="Report progress" />
@@ -1164,13 +1171,13 @@
       <Item id="queue.mixed_families" name="Mixed task families detected. Generate ECM, PRP, and P-1 separately." />
       <Item id="queue.mode" name="Mode" />
       <Item id="queue.no_output_lines" name="(no output lines)" />
-      <Item id="queue.no_workflow_loaded" name="No workflow loaded" />
+      <Item id="queue.no_workflow_loaded" name="No configuration loaded" />
       <Item id="queue.none" name="None" />
       <Item id="queue.output" name="Output" />
       <Item id="queue.override" name="override" />
       <Item id="queue.paste_assignments" name="Paste Assignments" />
       <Item id="queue.preview_hint" name="Paste assignments and click Generate Preview. Queue files are validated before atomic append." />
-      <Item id="queue.preview_only" name="Review mode · generation and queue writes require a connected workflow. Open Queue inspection to read local files." />
+      <Item id="queue.preview_only" name="Review mode · generation and queue writes require a connected configuration. Open Queue inspection to read local files." />
       <Item id="queue.queue_preview_distribution" name="Queue Preview &amp; Distribution" />
       <Item id="queue.ratio" name="Ratio" />
       <Item id="queue.read" name="Read" />
@@ -1260,7 +1267,7 @@
       <Item id="settings.inspector_help" name="Click to inspect. Click the same row again to close." />
       <Item id="settings.keyboard_shortcuts" name="Keyboard shortcuts" />
       <Item id="settings.last_reading_help" name="Previous reading only. The resume point may differ." />
-      <Item id="settings.layout_help" name="All pages share this layout. Use the selector on narrow screens. Worker row styles are independent. Left controls affect all workers." />
+      <Item id="settings.layout_help" name="Pages share a layout. Narrow toolbars compact or wrap. Worker row styles are independent. Left controls affect all workers." />
       <Item id="settings.left" name="Left" />
       <Item id="settings.mini" name="Mini" />
       <Item id="settings.motion" name="Motion" />
@@ -1277,7 +1284,7 @@
       <Item id="settings.retry_help" name="Check the event log before retrying." />
       <Item id="settings.right" name="Right" />
       <Item id="settings.running_help" name="Executing. Stop requests a safe exit." />
-      <Item id="settings.save_help" name="Save workflow changes in the configuration view." />
+      <Item id="settings.save_help" name="Save configuration changes in the configuration view." />
       <Item id="settings.search_help" name="Focus the current toolbar search field." />
       <Item id="settings.simulate_a_hit" name="Simulate a hit" />
       <Item id="settings.stage_help" name="Phase labels and progress colours show the compute stage." />
@@ -1339,7 +1346,7 @@
       <Item id="task.find_tasks_or_events" name="Find tasks or events" />
       <Item id="task.find_text" name="Find text" />
       <Item id="task.history" name="History" />
-      <Item id="task.import_hint" name="Read-only JSON lines. Temporary sources are local and cleared on workflow reload." />
+      <Item id="task.import_hint" name="Read-only JSON lines. Temporary sources are local and cleared on configuration reload." />
       <Item id="task.line" name="Line" />
       <Item id="task.listed" name="Listed" />
       <Item id="task.loading" name="Loading…" />
@@ -1348,7 +1355,7 @@
       <Item id="task.no_matches" name="No matches" />
       <Item id="task.no_matching_lines" name="No matching lines" />
       <Item id="task.no_records" name="No records" />
-      <Item id="task.originals_unchanged" name="The workflow and original records are unchanged." />
+      <Item id="task.originals_unchanged" name="The configuration and original records are unchanged." />
       <Item id="task.pause_or_follow" name="Pause or follow" />
       <Item id="task.queue" name="Queue" />
       <Item id="task.reading_records" name="Reading records…" />
@@ -1365,8 +1372,8 @@
       <Item id="task.temporary_source_loaded" name="Temporary source loaded" />
       <Item id="task.unconfirmed_changes" name="Check the worker list for unconfirmed changes" />
       <Item id="task.worker_logs_and_inspection" name="Worker logs and inspection" />
-      <Item id="task.workflow_copy_opened" name="Workflow copy opened" />
-      <Item id="task.workflow_created" name="Workflow created" />
+      <Item id="task.workflow_copy_opened" name="Configuration copy opened" />
+      <Item id="task.workflow_created" name="Configuration created" />
       <Item id="time" name="Time" />
       <Item id="tools.5s_deviation_recovery" name="5s deviation recovery" />
       <Item id="tools.all_types" name="All types" />
@@ -1415,7 +1422,7 @@
       <Item id="tools.first_page" name="First page" />
       <Item id="tools.flag" name="Flag" />
       <Item id="tools.forward_rows" name="Original file order" />
-      <Item id="tools.from_workflow" name="From workflow" />
+      <Item id="tools.from_workflow" name="From configuration" />
       <Item id="tools.generator" name="Generator" />
       <Item id="tools.gpu_clocks" name="GPU Clocks" />
       <Item id="tools.graphics_clock_limits_automation" name="Graphics Clock Limits &amp; Automation" />
@@ -1492,13 +1499,13 @@
       <Item id="tools.reset_to_defaults_label" name="Reset to defaults" />
       <Item id="tools.reset_to_driver_defaults" name="Reset to driver defaults" />
       <Item id="tools.restore_clock_hint" name="Restore driver defaults (disables Auto policy)" />
-      <Item id="tools.return_to_workflow_primenet" name="Return to workflow PrimeNet" />
+      <Item id="tools.return_to_workflow_primenet" name="Return to configuration PrimeNet" />
       <Item id="tools.reverse_rows" name="Reverse file order" />
       <Item id="tools.runner" name="Runner" />
-      <Item id="tools.save_clock_hint" name="Save to Workflow writes gui.gpu_clock_ranges to ecm.toml (safe while workers run). Apply &amp; Reset invoke NVML directly." />
-      <Item id="tools.save_to_workflow" name="Save to workflow" />
+      <Item id="tools.save_clock_hint" name="Save to Configuration writes gui.gpu_clock_ranges to ecm.toml (safe while workers run). Apply &amp; Reset invoke NVML directly." />
+      <Item id="tools.save_to_workflow" name="Save to configuration" />
       <Item id="tools.saved_in_toml" name="Saved in TOML" />
-      <Item id="tools.saved_to_workflow_toml" name="Saved to workflow TOML" />
+      <Item id="tools.saved_to_workflow_toml" name="Saved to configuration TOML" />
       <Item id="tools.search_note" name="Indexed · Search the full file and export all matches" />
       <Item id="tools.searching" name="Searching the entire file" />
       <Item id="tools.see_performance_for_live_telemetry" name="See Performance for live telemetry." />
@@ -1531,7 +1538,7 @@
       <Item id="tools.vector_icons" name="Vector icons" />
       <Item id="tools.with_auto" name="With :auto" />
       <Item id="tools.with_auto_policy" name=" (with Auto policy)" />
-      <Item id="tools.workflow" name="Workflow" />
+      <Item id="tools.workflow" name="Configuration" />
       <Item id="tools.yes" name="Yes" />
       <Item id="type" name="Type" />
       <Item id="use_b2_b1_ratio" name="Use B2/B1 ratio" />
@@ -1687,7 +1694,7 @@
       <Item id="worker.parallel_tasks" name="Parallel tasks" />
       <Item id="worker.partial_save" name="Partial save" />
       <Item id="worker.pause_details" name="Pause details" />
-      <Item id="worker.pause_reason" name="A pause schedule is in effect. See Workflow for hours and resume rules." />
+      <Item id="worker.pause_reason" name="A pause schedule is in effect. See Configuration for hours and resume rules." />
       <Item id="worker.paused" name="Paused" />
       <Item id="worker.phase" name="Phase" />
       <Item id="worker.phase_eta" name="Phase ETA " />
@@ -1769,13 +1776,13 @@
       <Item id="worker.vram_curve" name="VRAM/curve" />
       <Item id="worker.vram_per_curve" name="VRAM per curve" />
       <Item id="worker.vram_setting" name="VRAM setting" />
-      <Item id="worker.waiting_for_a_workflow_snapshot" name="Waiting for a workflow snapshot." />
+      <Item id="worker.waiting_for_a_workflow_snapshot" name="Waiting for a configuration snapshot." />
       <Item id="worker.waiting_for_automatic_restart" name="Waiting for automatic restart." />
       <Item id="worker.warnings" name="Warnings" />
       <Item id="worker.warnings_label" name="Warnings" />
       <Item id="worker.width" name="Width" />
       <Item id="worker.with_hits" name="With hits" />
-      <Item id="workflow" name="Workflow" />
+      <Item id="workflow" name="Configuration" />
       <Item id="workflow.above_normal" name="Above normal" />
       <Item id="workflow.access" name="Access" />
       <Item id="workflow.apply_demo" name="Apply demo" />
@@ -1786,9 +1793,12 @@
       <Item id="workflow.blocked_draft" name="Revert locked edits or stop all Workers before saving" />
       <Item id="workflow.busy_hint" name="Restart affected Workers to apply saved run settings" />
       <Item id="workflow.saved_restart" name="Saved. Restart affected Workers to apply new run settings" />
+      <Item id="workflow.external_synced" name="External changes loaded. Running Workers keep their current settings." />
+      <Item id="workflow.pending_launch" name="Updated settings will apply at the next start." />
+      <Item id="native.external_draft_conflict" name="The workflow changed on disk and a window has unsaved edits. Review your changes before reloading the workflow." />
       <Item id="workflow.stop_before_edit" name="This setting is in use. Safely stop all Workers before editing it." />
       <Item id="workflow.choose_file_hint" name="Choose ecm.toml to load workers, schedules and results." />
-      <Item id="workflow.choose_workflow" name="Choose workflow" />
+      <Item id="workflow.choose_workflow" name="Choose configuration" />
       <Item id="workflow.configure" name="Configure" />
       <Item id="workflow.copy_token" name="Copy token" />
       <Item id="workflow.current" name="Current" />
@@ -1801,7 +1811,7 @@
       <Item id="workflow.discard_all_unsaved_edits" name="Discard all unsaved edits." />
       <Item id="workflow.discard_changes" name="Discard changes" />
       <Item id="workflow.discard_changes_label" name="Discard changes" />
-      <Item id="workflow.discard_draft_warning" name="Loading a workflow clears the editor draft." />
+      <Item id="workflow.discard_draft_warning" name="Loading a configuration clears the editor draft." />
       <Item id="workflow.discard_pending_changes" name="Discard pending changes" />
       <Item id="workflow.docs" name="Docs" />
       <Item id="workflow.documentation" name="Documentation" />
@@ -1810,7 +1820,7 @@
       <Item id="workflow.empty" name="Empty" />
       <Item id="workflow.environment" name="Environment" />
       <Item id="workflow.expected_a_finite_number" name="Expected a finite number." />
-      <Item id="workflow.external_change" name="Workflow changed externally. Reload before saving." />
+      <Item id="workflow.external_change" name="Configuration changed externally. Reload before saving." />
       <Item id="workflow.file_order" name="File order" />
       <Item id="workflow.general" name="General" />
       <Item id="workflow.global" name="Global" />
@@ -1827,15 +1837,15 @@
       <Item id="workflow.modified_label" name="Modified" />
       <Item id="workflow.modified_settings_in_this_scope" name="Modified settings in this scope" />
       <Item id="workflow.new" name="New" />
-      <Item id="workflow.new_workflow" name="New workflow" />
+      <Item id="workflow.new_workflow" name="New configuration" />
       <Item id="workflow.no_matching_settings" name="No matching settings" />
-      <Item id="workflow.no_workflow" name="No workflow" />
+      <Item id="workflow.no_workflow" name="No configuration" />
       <Item id="workflow.none" name="None" />
       <Item id="workflow.off" name="Off" />
       <Item id="workflow.offline" name="Offline" />
       <Item id="workflow.on" name="On" />
       <Item id="workflow.on_off" name="On / Off" />
-      <Item id="workflow.open_a_workflow" name="Open a workflow" />
+      <Item id="workflow.open_a_workflow" name="Open a configuration" />
       <Item id="workflow.open_browser" name="Open browser" />
       <Item id="workflow.original" name="Original" />
       <Item id="workflow.out_of_range" name="Out of range" />
@@ -1851,7 +1861,7 @@
       <Item id="workflow.rotate_token" name="Rotate token" />
       <Item id="workflow.save_as" name="Save as" />
       <Item id="workflow.save_changes" name="Save changes" />
-      <Item id="workflow.save_workflow_as" name="Save workflow as" />
+      <Item id="workflow.save_workflow_as" name="Save configuration as" />
       <Item id="workflow.schedule" name="Schedule" />
       <Item id="workflow.schedule_example" name="One rule per line. This example pauses Worker 1 on weekdays." />
       <Item id="workflow.scope" name="Scope" />
@@ -1870,8 +1880,63 @@
       <Item id="workflow.web_access_hint" name="Uses saved settings. Reachable devices can view progress. Control and archives require a token, saved on first activation." />
       <Item id="workflow.web_bind_hint" name="For local access use 127.0.0.1. Reachable clients can read progress. Controls and archives require a token." />
       <Item id="workflow.worker" name="Worker" />
-      <Item id="workflow.workflow_loaded" name="Workflow loaded" />
-      <Item id="workflow.workflow_saved" name="Workflow saved" />
+      <Item id="workflow.workflow_loaded" name="Configuration loaded" />
+      <Item id="workflow.workflow_saved" name="Configuration saved" />
+      <Item id="bar.edit" name="Edit configuration" />
+      <Item id="bar.saveAs" name="Save TOML configuration as" />
+      <Item id="bar.languages" name="Manage language packs" />
+      <Item id="about.summary" name="Multi-backend computing and task monitoring for GIMPS" />
+      <Item id="about.runtime" name="Runtime" />
+      <Item id="about.copy" name="Copy version info" />
+      <Item id="about.license" name="License" />
+      <Item id="about.manual" name="User guide" />
+      <Item id="about.releases" name="Releases" />
+      <Item id="about.issues" name="Report an issue" />
+      <Item id="bar.about" name="About ECM-ELF" />
+      <Item id="bar.actions" name="Title bar buttons" />
+      <Item id="bar.actionsHelp" name="Right-click to customize buttons" />
+      <Item id="bar.batch" name="Batch actions…" />
+      <Item id="bar.blocked" name="Allow pop-ups for this site and try again." />
+      <Item id="bar.bottom" name="Status bar" />
+      <Item id="bar.browserNote" name="Configuration files are managed on the desktop" />
+      <Item id="bar.choose" name="Open another view in new window" />
+      <Item id="bar.close" name="Close window" />
+      <Item id="bar.connect" name="Connection" />
+      <Item id="bar.dragTip" name="Drag the logo or empty title area to move the window. Double-click to maximize or restore." />
+      <Item id="bar.exit" name="Exit ECM-ELF" />
+      <Item id="bar.file" name="File" />
+      <Item id="bar.floatTip" name="Open a separate window from View to monitor another screen. The desktop app supports Always on top." />
+      <Item id="bar.help" name="Help" />
+      <Item id="bar.home" name="Show main window" />
+      <Item id="bar.in" name="Zoom in" />
+      <Item id="bar.language" name="Language" />
+      <Item id="bar.look" name="Theme and appearance" />
+      <Item id="bar.main" name="Main menu" />
+      <Item id="bar.new" name="New configuration…" />
+      <Item id="bar.open" name="Open configuration…" />
+      <Item id="bar.out" name="Zoom out" />
+      <Item id="bar.popout" name="Open current view in new window" />
+      <Item id="bar.railTip" name="Hold and drag a page to reorder it. Drop it at the opposite edge to move the sidebar." />
+      <Item id="bar.reset" name="Reset navigation order" />
+      <Item id="bar.resetZoom" name="Actual size" />
+      <Item id="bar.run" name="Run" />
+      <Item id="bar.settings" name="Settings" />
+      <Item id="bar.side" name="Sidebar" />
+      <Item id="bar.single" name="Selected Worker" />
+      <Item id="bar.system" name="System" />
+      <Item id="bar.tip" name="Use arrow keys to navigate, Enter to select and Esc to go back." />
+      <Item id="bar.toggle" name="Toggle navigation" />
+      <Item id="bar.top" name="Always on top" />
+      <Item id="bar.view" name="View" />
+      <Item id="bar.zoom" name="Zoom" />
+      <Item id="native.discard_exit" name="Discard unsaved changes and exit the application?" />
+      <Item id="native.discard_view" name="Discard unsaved changes and close this window?" />
+      <Item id="native.draft_conflict" name="Another window has unsaved changes. Save or discard them first." />
+      <Item id="navRail.collapse" name="Collapse navigation" />
+      <Item id="navRail.expand" name="Expand navigation" />
+      <Item id="navRail.hold" name="Hold to reorder or drag to the other side · Alt+Shift+↑/↓" />
+      <Item id="navRail.hold_bottom" name="Hold to reorder · Alt+Shift+←/→" />
+      <Item id="bar.recent" name="Open recent" />
     </Panel>
   </Native-Langue>
 </EcmGui>
