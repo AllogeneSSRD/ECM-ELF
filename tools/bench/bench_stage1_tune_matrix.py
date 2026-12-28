@@ -71,7 +71,7 @@ def measure(args, folder, database, p, b1, sigma, row):
     convolution = {"crt13": "linear", "crt20": "weighted"}.get(ntt_type, ntt_type)
     lines = ["config_version = 4", "[shared]", 'log_file = ""', f'tune_file = "{database.as_posix()}"',
              "[stage1]", 'param = "e"', 'target = "gpu"', 'gpu_algorithm = "ntt"',
-             f"stage1_gpu_device = {args.device}", f"ntt_memory_mib = {args.memory_mib}",
+             f"stage1_gpu_device = {args.device}", f"stage1_gpu_memory_mib = {args.memory_mib}",
              f"edwards_naf_window_bits = {row['naf_window']}", f"ntt_length = {row['length']}",
              f'ntt_convolution = "{mode}"', f"ntt_window_bits = {row['graph_bits']}",
              'exponent_cache_dir = "off"',

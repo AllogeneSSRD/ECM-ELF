@@ -6,6 +6,17 @@
 
 namespace ecmgui {
 namespace {
+// Accept a changed stamp only for the exact bytes read and atomically
+// published by this load. A concurrent edit still requires a fresh open.
+bool matches_load(const FileStamp& before, const FileStamp& after, const ecm_config::TomlUpgrade& upgrade) {
+    const auto matches = [](const FileStamp& stamp, const std::string& bytes) {
+        return stamp.size == static_cast<long long>(bytes.size()) &&
+               stamp.hash == stamp_hash_bytes(14695981039346656037ull, bytes.data(), bytes.size());
+    };
+    return matches(before, upgrade.original) &&
+           matches(after, upgrade.updated.empty() ? upgrade.original : upgrade.updated);
+}
+
 std::string executable_path(const std::string& input, const std::string& base) {
     if (input.empty()) return {};
     auto path = std::filesystem::u8path(input);
@@ -31,9 +42,11 @@ Workflow::Prepared Workflow::prepare_workflow(const std::string& input) const {
     auto& file=out.file;
     FileStamp after;
     if(!stamp_file(path,out.stamp))throw std::runtime_error("Cannot open workflow TOML.");
-    if(!file.load(path,error))throw std::runtime_error(error);
-    if(!stamp_file(path,after)||after.hash!=out.stamp.hash||after.size!=out.stamp.size)
+    ecm_config::TomlUpgrade upgrade;
+    if(!file.load(path,error,&upgrade))throw std::runtime_error(error);
+    if(!stamp_file(path,after)||!matches_load(out.stamp,after,upgrade))
         throw std::runtime_error("Workflow changed while opening. Please retry.");
+    out.stamp=after;
     const int worker_count=ecm_config::configured_workflow_worker_count(file.lines(),path);
     out.pause_rows=ecm_config::toml_string_array(file.get("gui","pause_schedule","[]"));
     out.schedule.parse(out.pause_rows,out.schedule_error);
@@ -109,9 +122,10 @@ bool Workflow::refresh_workflow() {
     }
     ecm_config::TomlFile disk;
     std::string error;
-    if (!disk.load(config_path, error)) { status = error; return false; }
+    ecm_config::TomlUpgrade upgrade;
+    if (!disk.load(config_path, error, &upgrade)) { status = error; return false; }
     if (disk.workflow_source() != workflow_source_ ||
-        !stamp_file(config_path, after) || before.hash != after.hash || before.size != after.size)
+        !stamp_file(config_path, after) || !matches_load(before, after, upgrade))
         return changed();
     config.replay_edits(disk);
     config = std::move(disk);

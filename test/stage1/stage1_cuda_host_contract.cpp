@@ -209,8 +209,10 @@ void edwards_runtime_contract() {
     done=0;
     EdwardsOptions options{1,6,5,17};
     options.allow_memory_downgrade=true;
+    options.memory_limit_mib=17;
     unsigned notices=0;
     options.memory_selection=[&](unsigned requested,unsigned selected,size_t bytes,size_t budget) {
+        require(budget==17*ecm_edwards_memory::mib, "Stage1 GPU budget must use exact MiB");
         require(requested==6 && selected==5 && bytes<=budget,
             "Edwards allocation retry reported the wrong memory plan");
         ++notices;

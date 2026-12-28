@@ -16,7 +16,7 @@ struct EdwardsOptions {
     bool allow_memory_downgrade=false;
     bool allow_binary_fallback=false;
     std::function<void(unsigned, unsigned, size_t, size_t)> memory_selection;
-    unsigned memory_limit_mb=0;
+    uint64_t memory_limit_mib=0;
     bool pipeline=false;
     unsigned cuda_slice_depth=0;
     bool cuda_low_cpu=false;

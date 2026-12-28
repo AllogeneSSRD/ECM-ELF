@@ -425,11 +425,9 @@ edwards_doubling = 1  # int: [0|1] | default=1
 stage1_cpu_memory_mib = 512  # u64: [0|1..1048576] | default=512
 # Total host RAM budget per CPU Stage1 worker in MiB (default 512). 0 removes the static cap and
 # relies solely on runtime free host memory detection; positive values are additionally capped by
-# usable free host memory at runtime. Cannot be set together with legacy naf_memory_mb in the same
-# table. Override with --stage1-cpu-memory-mib.
+# usable free host memory at runtime. Override with --stage1-cpu-memory-mib.
 # 单个 CPU Stage1 worker 的总主机内存预算（MiB），默认 512。设为 0 表示不设静态上限，仅按运行时检测
-# 到的剩余可用内存约束；正值同时受运行时剩余空闲内存封顶。不可与旧键 naf_memory_mb 在同一表内同时设
-# 置。命令行 --stage1-cpu-memory-mib 可覆盖。
+# 到的剩余可用内存约束；正值同时受运行时剩余空闲内存封顶。命令行 --stage1-cpu-memory-mib 可覆盖。
 
 stage1_cpu_curve_memory_mib = 0  # double: [0|(0..1048576]] | default=0
 # Per-active-curve host RAM budget for CPU Stage1 in MiB (supports decimals). Multi-lane SIMD
@@ -439,13 +437,6 @@ stage1_cpu_curve_memory_mib = 0  # double: [0|(0..1048576]] | default=0
 # CPU Stage1 每条活动曲线的主机内存上限（MiB，支持小数）。多通道 SIMD 后端自动乘以通道数（如 AVX-512
 # 为 8、AVX2 为 4）。0 使用后端默认自动策略（simd_ibdwt 为 8 MiB/曲线）。超出上限时在允许范围内自动
 # 降级 NAF 窗口并告警。命令行 --stage1-cpu-curve-memory-mib 可覆盖。
-
-naf_memory_mb = 0  # int: [0|1..1048576] | default=0
-# Legacy Edwards Stage1 memory cap in MB (1 MB = 1,000,000 bytes). Superseded by
-# stage1_cpu_memory_mib (CPU RAM) and stage1_gpu_memory_mib (GPU VRAM). Cannot be combined with
-# either canonical key in the same table.
-# 旧版 Edwards Stage1 内存上限（1 MB = 1,000,000 字节）。已由 stage1_cpu_memory_mib（CPU 内存）与
-# stage1_gpu_memory_mib（GPU 显存）取代，不可与二者在同一表内同时设置。
 
 ntt_naf_gpu_min_bits = "auto"  # int|string: [auto|0..5242881] | default="auto"
 # Minimum Mersenne exponent for GPU Edwards NAF dictionary construction in CUDA NTT production and
@@ -611,11 +602,10 @@ ntt_batch_target_percent = 95  # int: [1,100] | default=95
 stage1_gpu_memory_mib = 0  # int: [0,1048576] | default=0
 # Total GPU Stage1 VRAM budget per worker in MiB, applying to CUDA NTT, CUDA CGBN and OpenCL.
 # Default 0 imposes no static cap and uses runtime free VRAM detection (80% of free VRAM on CUDA or
-# half of reported global memory on OpenCL). Positive values further cap the runtime budget. Cannot
-# be set together with ntt_memory_mib or naf_memory_mb in the same table.
+# half of reported global memory on OpenCL). Positive values further cap the runtime budget.
 # 单个 GPU Stage1 worker 的总显存预算（MiB），适用于 CUDA NTT、CUDA CGBN 与 OpenCL。默认 0 不设静态
 # 上限，按运行时剩余空闲显存自动规划（CUDA 取空闲显存 80%，OpenCL 取报告全局显存的一半）；正值在此基
-# 础上进一步封顶。不可与旧键 ntt_memory_mib 或 naf_memory_mb 在同一表内同时设置。
+# 础上进一步封顶。
 
 ntt_length = 0  # int: 0, 2^k in [2,1048576], 192 or 384 (types 20 and 21), 3*2^k in [768,786432] (weighted), 5*2^k in [2560,655360] (weighted), or PRPLL lengths from 131072 to 8388608 (PRPLL) | default=0
 # Transform length. Zero derives safe lengths or uses the exported PRPLL shape. Goldilocks lengths
@@ -732,11 +722,6 @@ debug_log_file = ""  # string: <path> | default=""
 # filename. Default names gain a worker suffix; explicit paths are used unchanged.
 # 指定 Stage2 独立调试日志文件，仅在 debug_log 开启时写入。留空恢复默认文件名；默认名称按 worker 加
 # 后缀，显式指定时按原路径使用。
-
-checkpoint_legacy_file = ""  # string: <path> | default=""
-# Legacy progress path. When checkpoint_dir is empty, its parent directory is searched for existing
-# direct-save .dat checkpoints.
-# 旧进度文件路径。checkpoint_dir 为空时，在该路径的父目录查找旧版直接读档 .dat 断点。
 
 checkpoint_dir = ""  # string: <dir> | default=""
 # Search directory for existing direct-save .dat checkpoints. Empty uses the legacy progress
@@ -1565,26 +1550,6 @@ localization_dir = ""  # string: <dir> | default=""
 # 指定 GUI 语言 XML 文件目录。留空使用 GUI 可执行文件旁的 localization 目录；从开发构建目录运行时还
 # 会尝试源码中的语言资源目录。
 
-font = ""  # string: <ttf|ttc> | default=""
-# GUI .ttf or .ttc font file. Empty selects a system font for the interface language. A Chinese
-# interface requires a font with Chinese glyphs.
-# 指定 GUI 使用的 .ttf 或 .ttc 字体文件。留空由程序按界面语言选择系统字体；需要中文界面时应使用包含
-# 中文字形的字体。
-
-font_size = 0  # float|string: [auto|<x:R,6..96>] | default="auto"
-# GUI font size in pixels; fractional values are accepted. auto or empty selects 15*DPI scale.
-# Values below 6 or nonfinite values restore auto; values above 96 clamp to 96. Manual sizes bypass
-# automatic sizing.
-# 设置 GUI 字号，单位为像素，可使用小数。auto 或空值按 15*DPI 比例自动选择；小于 6 或非有限数恢复自
-# 动，大于 96 按 96 处理。手动字号不会再按自动规则选择大小。
-
-font_snap = true  # bool: [false|true|0|1] | default=true
-# Snap glyphs to the pixel grid: 1 enables, 0 disables. Compare clarity at fractional sizes or
-# different DPI scales. off, false, and no also disable; other values enable. String matching is
-# case-sensitive.
-# 控制字体是否对齐像素网格。1 开启，0 关闭；小数字号或不同 DPI 下可比较显示清晰度。兼容 off、false、
-# no 关闭，其他值按开启处理，字符串区分大小写。
-
 refresh_hz = 10  # int: <x:Z,1..60> | default=10
 # Idle GUI frame and worker-status refresh target in Hz. Input messages wake the GUI promptly;
 # higher values smooth charts and status updates at additional UI cost. GPU metrics are sampled
@@ -1605,31 +1570,6 @@ process_priority = "below_normal"  # string: [idle|below_normal|normal|above_nor
 # 设置 GUI 启动的 worker 进程优先级。below_normal 为默认，较低优先级便于同时使用电脑；此键不是 GPU
 # 独占或显卡占用率设置。
 
-window = [120, 80, 1500, 900]  # rect: <x:Z>,<y:Z>,<w:Z>,<h:Z> | default=[120, 80, 1500, 900]
-# Saved main-window geometry: x,y,width,height. Updated on normal GUI exit; manual editing is
-# usually unnecessary. Width and height should be positive.
-# 保存 GUI 主窗口的位置和大小，依次为 x,y,宽,高。GUI 正常退出时会更新；通常无需手动编辑，宽和高应为
-# 正数。
-
-dock_layout = ""  # string: <escaped_blob> | default=""
-# Escaped GUI docking-layout data. Empty uses the default layout; the GUI writes it automatically.
-# Incomplete manual edits may prevent layout restoration.
-# 保存 GUI 面板停靠布局的转义数据。留空使用默认布局；由 GUI 自动写回，手动修改不完整数据可能使布局无
-# 法恢复。
-
-dock_layout_ver = 0  # int: <x:Z,x>=0> | default=0
-# Version of the saved docking layout, managed by the GUI. Older layouts are rebuilt using the
-# current default. This does not select a GUI feature version.
-# 保存已写入布局的版本编号，由 GUI 管理。版本早于当前默认布局时会重建布局；此键不是用户选择 GUI 功能
-# 版本的开关。
-
-start_tab = "workers"  # string: [workers|detail|gen|prob] | default="workers"
-# Panel initially shown by the GUI: workers opens the worker list, detail the details panel, gen the
-# task generator, and prob the ECM probability calculator. The probability panel can also be opened
-# from View. Does not change worker autostart behavior.
-# 选择 GUI 启动时优先显示的面板。workers 为 worker 列表，detail 为详情，gen 为任务生成器，prob 为ECM
-# 概率计算器；概率面板也可从查看菜单打开。不改变是否自动启动 worker。
-
 exit_confirm = "ask"  # string: [ask|stop|kill] | default="ask"
 # Behavior when closing the GUI with active workers: ask prompts, stop requests a safe stop, kill
 # terminates immediately. Stage1 saves a checkpoint; Stage2 finishes its current curve and records
@@ -1645,13 +1585,6 @@ graceful_stop_ms = 300000  # i64: <x:Z,1000..3600000> | default=300000
 # saves.
 # 请求安全停止后等待的最长时间，单位毫秒。进程退出结束等待；到期仍运行的worker强制终止。应为Stage1检
 # 查点写入或当前Stage2整条曲线留足时间；Stage2曲线计数不是中间算术存档。
-
-group_order_gp = ""  # string: <path-to-gp.exe|empty> | default=""
-# External PARI/GP fallback executable for the Group Order Factor GUI. Auto tries the local PARI DLL
-# first; empty searches gp in PATH only when GP is needed. GUI-only path setting; compute workers
-# use the same diagnostic service with independent GP paths.
-# 群阶分解界面使用的外部 PARI/GP 备选程序路径。Auto 默认先使用本地 PARI DLL；空值在需要 GP 时从 PATH
-# 查找。此路径仅供 GUI 使用，计算 worker 使用相同诊断层，但 GP 路径独立设置。
 
 theme = "dark"  # string: [dark|light] | default="dark"
 # Appearance mode, independent of legacy GUI settings.
@@ -1906,10 +1839,3 @@ stage2_extra_args = ""  # string: <argv> | default=""
 # Additional Stage2 command-line arguments appended after the common extra_args. Separate arguments
 # with spaces and quote paths containing spaces.
 # Stage2 专用命令行参数，追加在共用 extra_args 之后。参数以空格分隔，含空格的路径使用双引号。
-
-gpucurves = 0  # int: <x:Z,x>=0> | default=0
-# Legacy GUI curve-count display field, inheriting the global value if present. Stage1 queue curve
-# counts come from task lines; this field does not override them. The single-run -gpucurves CLI
-# option is independent.
-# 保留旧 GUI 配置的曲线数显示字段，可继承全局同名值。Stage1 队列执行的曲线数由各任务行决定，此键不会
-# 覆盖任务；直接单次运行的 -gpucurves 是独立命令行参数。

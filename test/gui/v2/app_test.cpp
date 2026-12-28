@@ -406,7 +406,7 @@ static void generator_split(const fs::path& root) {
     write(cfg, u8"config_version=4\n[shared]\nworker_count=4\nworktodo_file='shared.txt'\n"
                "[stage1]\ntarget='gpu'\n[worker.2]\nqueue_skip='stage1'\n"
                "[worker.4]\nworktodo_file='单独.txt'\n");
-    write(one, "# shared\n[Worker #1]\nold1\n\n[Worker #3]\nold3\n\n");
+    write(one, "# shared\n[Worker #1]\n\nold1\n[Worker #3]\n \n\nold3\n\n");
     ecmgui_v2::UiState state;
     auto app = std::make_unique<ecmgui_v2::App>(state,stdout);
     app->initialize(cfg.u8string(),true);

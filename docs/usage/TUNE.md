@@ -269,7 +269,7 @@ type20 在已选批量上联合比较加点、倍点和提交方式。`stage1_nt
 
 两张表的 `vs Base` 各有基准。联合扫描表对比 `stage1_ntt_use_scan` 的初始吞吐。Graph 表对比最快的直接提交方案，标题 `stage1_ntt_crt_graph` 标明其名称和吞吐。`3spec+parts+async` 表示三频谱、分段重放和异步双流。
 
-若四频谱各行均显示 `skipped` 并提示批量超出内存预算，三频谱候选仍可正常竞争。要单独比较两种布局，可降低测试批量，或在资源允许时检查并调整 `naf_memory_mb` 与 `ntt_memory_mib`。双流按曲线分组，整批字典仍需同时驻留。
+若四频谱各行均显示 `skipped` 并提示批量超出内存预算，三频谱候选仍可正常竞争。要单独比较两种布局，可降低测试批量，或在资源允许时检查并调整 `stage1_gpu_memory_mib`。双流按曲线分组，整批字典仍需同时驻留。
 
 查看 `--ntt-diagnostics` 的 `uses` 确认实际组合。旧 type20 行未写 `EDWARDS_MIXED_3` 时沿用四频谱。要为大批量重新选型，可用 `-tune ntt,type=20,exp=19937,naf=6,batch=256,time=1,repeat=2:3 1024`，并在配置中固定 `ntt_length=1024`。 [调优项](../performance/tune_NTt_uses.md#crt_dual_stream) · [实测](../performance/STAGE1_MERSENNE_NTT.md#type20-大批量主循环)
 
@@ -480,7 +480,7 @@ CUDA 生产表按 GPU 型号写成格式 30，旧档和本机历史库继续支�
 
 Stage1 行按 `max_exp`、`length` 和其余决策条件排序。条件包括 GPU、批量、卷积与执行形状、曲线、NAF 窗口和数据流。`iter_per_s` 记录吞吐。完全相同的决策条件下，显存用量完整的记录优先保留最新数字版本的测量，旧版本的显存和采样覆盖随旧记录一起失效。同版本的测量仍按吞吐、NTT 总显存和 NAF 显存比较。更快但需要更多显存的记录可以与较省显存的记录共存。吞吐与两项用量均相等时沿用先前的测量。
 
-`ntt_memory_bytes` 是该次 NTT 自有设备缓冲总字节数，`naf_memory_bytes` 是其中字典频谱与建表设备工作区的字节数。普通 NTT 复用时分别对照当前 NTT 有效预算和显式配置的 NAF 预算。CRT 的预算准入按当前任务重算容量。`ntt_memory_mib` 每单位为 1,048,576 字节，`naf_memory_mb` 每单位为 1,000,000 字节。选型仍按当前指数检查形状和容量，实际分配超出预算时可缩小批量重试。旧表的总量取自 `owned_bytes`。旧行缺失的字典用量保持未知，与已知用量的行分别保留。生产与调优统一以 `reference_bits` 记录实测算术位宽，已发布的 Edwards 配方要求 `min_exp ≤ p ≤ max_exp`，其余后端分别检查上限和形状。`benchmark_kind` 标识测量方法，不参与决策键或排序。B1、版本和计时也随胜出的测量更新。显式续测仍检查采样协议、已测组数和目标时间。
+`ntt_memory_bytes` 是该次 NTT 自有设备缓冲总字节数，`naf_memory_bytes` 是其中字典频谱与建表设备工作区的字节数。普通 NTT 复用时检查总显存预算。CRT 的预算准入按当前任务重算容量。`stage1_gpu_memory_mib` 每单位为 1,048,576 字节。选型仍按当前指数检查形状和容量，实际分配超出预算时可缩小批量重试。旧表的总量取自 `owned_bytes`。旧行缺失的字典用量保持未知，与已知用量的行分别保留。生产与调优统一以 `reference_bits` 记录实测算术位宽，已发布的 Edwards 配方要求 `min_exp ≤ p ≤ max_exp`，其余后端分别检查上限和形状。`benchmark_kind` 标识测量方法，不参与决策键或排序。B1、版本和计时也随胜出的测量更新。显式续测仍检查采样协议、已测组数和目标时间。
 
 CUDA Stage1 生产观测（`stage1_runtime`）单独合并。所有 NTT 类型均按各自的配方和容量比较吞吐与显存，允许跨实测指数比较。旧观测的 `bpw` 在读取时清除，实际位宽由当前任务和配置决定。Goldilocks 加权观测按算术区间比较。`reference_bits` 和 `curves_per_s` 随获选观测保留，Auto B2 用它们核对估时样本的适用范围。 [合并与读入](../../src/common/stage2/planning/tune_portable.h) · [Auto B2 估时](../../src/common/stage2/planning/auto_b2.h)
 
@@ -490,7 +490,7 @@ Stage1 设置 `ntt_memory_mib = 8000` 时，旧表里的 `batch_mb = 64` 是 Sta
 
 | 在哪里看 | 含义 |
 |---|---|
-| `stage1_ntt_memory` | `ntt_memory_mib` 是配置上限，0 表示自动。`available_budget_mib` 是本次可用预算，最多约为空闲显存的 80%。`naf_memory_mb` 是独立的字典预算 |
+| `stage1_ntt_memory` | `ntt_memory_mib` 是配置上限，0 表示自动。`available_budget_mib` 是本次可用预算，最多约为空闲显存的 80%。日志中的 `naf_memory_mb` 为兼容字段，字典由总显存预算统一管理 |
 | `stage2_ntt_tune` | `s4_batch_mib` 是 S4 分块设置。`requested` 和 `reused` 分别表示独立卷积请求数和复用数 |
 | `tune.toml` 和历史库 | 单文件读写上限各为 64 MiB，与设备显存无关 |
 

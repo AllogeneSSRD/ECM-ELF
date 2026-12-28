@@ -278,18 +278,10 @@ static ecm_stage1::Stage1Options normalize_options(const EcmQueueConfig& cfg,
     opt.execution.naf_w = cfg.naf_w;
     if (cfg.config_keys.count("edwards_doubling"))
         opt.execution.edwards_doubling = cfg.edwards_doubling;
-    opt.execution.naf_memory_mb = unsigned(cfg.naf_memory_mb);
     opt.execution.cpu_memory_mib = cfg.stage1_cpu_memory_mib;
     opt.execution.has_explicit_cpu_memory_mib = cfg.config_keys.count("stage1_cpu_memory_mib") != 0;
     opt.execution.cpu_curve_memory_mib = cfg.stage1_cpu_curve_memory_mib;
     opt.execution.gpu_memory_mib = uint64_t(cfg.ntt_memory_mib);
-    if (cfg.selection.target != ecm_stage1::ExecutionTarget::Cpu &&
-        cfg.selection.gpu_algorithm != ecm_stage1::GpuAlgorithm::Ntt &&
-        opt.execution.gpu_memory_mib > 0 && opt.execution.naf_memory_mb == 0) {
-        const uint64_t bytes = opt.execution.gpu_memory_mib * (1024ull * 1024ull);
-        opt.execution.naf_memory_mb = static_cast<unsigned>(
-            (std::min)(uint64_t{1048576}, (bytes + 999999ull) / 1000000ull));
-    }
     if (cfg.config_keys.count("cuda_montgomery_chain"))
         opt.execution.cuda_montgomery_chain = cfg.cuda_montgomery_chain;
     opt.execution.cuda_prac_search = unsigned(cfg.cuda_prac_search);
@@ -579,11 +571,6 @@ bool normalize_settings(const ParsedConfig& parsed, const ParsedCli& input, cons
         }
         if (!input.show_gpu_info && !input.show_kernels && !input.tune_gpu) {
             if (s.target == ecm_stage1::ExecutionTarget::Cpu) {
-                if (cfg.config_keys.count("stage1_cpu_memory_mib") &&
-                    cfg.config_keys.count("naf_memory_mb") && cfg.naf_memory_mb > 0 &&
-                    !input.has("--stage1-cpu-memory-mib"))
-                    throw std::runtime_error(
-                        "conflicting CPU Stage1 memory keys: stage1_cpu_memory_mib cannot be set together with nonzero naf_memory_mb");
                 if (input.has("--gpu-algorithm"))
                     throw std::runtime_error("--gpu-algorithm requires --target gpu");
                 if (input.has("--gpu-backend") && input.gpu_backend != "auto")

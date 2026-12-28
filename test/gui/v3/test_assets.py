@@ -50,6 +50,8 @@ def validate_editor(output):
     if not {'shared.workflow_worker_count', 'gui.web_port', 'gui.pause_schedule',
             'workers.1.autostart', 'workers.1.name'} <= keys:
         raise ValueError('Daily workflow controls are missing')
+    if 'stage1.naf_memory_mb' in keys:
+        raise ValueError('Retired memory budget still editable')
     if 'gui.web_token' in keys or any(k.startswith('primenet.') for k in keys):
         raise ValueError('Service credentials must stay outside the generic editor')
     for field in fields:

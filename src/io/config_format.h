@@ -9,6 +9,7 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -590,19 +591,28 @@ struct TomlKeyRenameEdit {
     size_t line_index = 0;
     size_t line_number = 0;
     std::string canonical_name;
+    std::string original;
+    std::string replacement;
+};
+
+struct TomlUpgrade {
+    std::string original, updated;
 };
 
 inline bool upgrade_renamed_keys_in_place(const std::string& path,
                                           const std::vector<TomlKeyRenameEdit>& edits,
-                                          std::vector<TomlLine>& lines) {
+                                          std::vector<TomlLine>& lines,
+                                          TomlUpgrade* upgrade = nullptr) {
     if (path.empty() || edits.empty())
         return false;
     std::map<size_t, std::pair<size_t, std::string>> by_line;
+    std::map<size_t, const TomlKeyRenameEdit*> replacements;
     for (const auto& e : edits) {
-        if (e.line_number > 0 && !e.canonical_name.empty())
+        if (!e.original.empty()) replacements.emplace(e.line_number, &e);
+        else if (e.line_number > 0 && !e.canonical_name.empty())
             by_line.emplace(e.line_number, std::make_pair(e.line_index, e.canonical_name));
     }
-    if (by_line.empty())
+    if (by_line.empty() && replacements.empty())
         return false;
     const auto dst_path = std::filesystem::u8path(path);
     std::string content;
@@ -614,6 +624,7 @@ inline bool upgrade_renamed_keys_in_place(const std::string& path,
         if (in.bad())
             return false;
     }
+    if (upgrade && content != upgrade->original) return false;
     std::string updated;
     updated.reserve(content.size() + edits.size() * 16);
     bool changed = false;
@@ -629,7 +640,15 @@ inline bool upgrade_renamed_keys_in_place(const std::string& path,
         std::string line_text = content.substr(pos, text_end - pos);
         const std::string newline = content.substr(text_end, next_pos - text_end);
 
-        if (const auto it = by_line.find(cur_line); it != by_line.end()) {
+        if (const auto replacement = replacements.find(cur_line); replacement != replacements.end()) {
+            const auto& edit = *replacement->second;
+            if (line_text != edit.original) return false;
+            line_text = edit.replacement;
+            if (const auto split = line_text.find('\n'); split != line_text.npos && has_cr)
+                line_text.insert(split, 1, '\r');
+            replacements.erase(replacement);
+            changed = true;
+        } else if (const auto it = by_line.find(cur_line); it != by_line.end()) {
             size_t key_start = 0;
             if (cur_line == 1 && line_text.compare(0, 3, "\xef\xbb\xbf") == 0)
                 key_start = 3;
@@ -665,7 +684,7 @@ inline bool upgrade_renamed_keys_in_place(const std::string& path,
         updated += newline;
         pos = next_pos;
     }
-    if (!changed)
+    if (!changed || !replacements.empty())
         return false;
     static std::atomic<uint64_t> upgrade_seq{0};
     const auto seq = upgrade_seq.fetch_add(1, std::memory_order_relaxed);
@@ -692,7 +711,70 @@ inline bool upgrade_renamed_keys_in_place(const std::string& path,
         std::filesystem::remove(tmp_path, rm_ec);
         return false;
     }
+    if (upgrade) upgrade->updated = std::move(updated);
     return true;
+}
+
+// Expand only after seeing the entire table, so explicit budgets (including
+// zero) win regardless of line order. Keep source line numbers for diagnostics.
+inline void migrate_stage1_memory(std::vector<TomlLine>& lines, const std::set<std::string>& keys,
+                                  const std::string& path, std::vector<TomlKeyRenameEdit>* edits) {
+    if (std::none_of(lines.begin(), lines.end(), [](const auto& l) { return l.key == "naf_memory_mb"; }))
+        return;
+    std::vector<TomlLine> result;
+    result.reserve(lines.size());
+    std::vector<size_t> indices;
+    for (auto& old : lines) {
+        indices.push_back(result.size());
+        if (old.kind != TomlLine::Kind::KeyValue || old.key != "naf_memory_mb") {
+            result.push_back(std::move(old));
+            continue;
+        }
+        uint64_t mb = 0;
+        const auto end = old.value.data() + old.value.size();
+        const auto begin = old.value.data() + (!old.value.empty() && old.value.front() == '+' ? 1 : 0);
+        const auto parsed = std::from_chars(begin, end, mb);
+        const auto source = trim(old.source_value);
+        if (source.empty() || source.front() == '"' || source.front() == '\'' ||
+            parsed.ec != std::errc{} || parsed.ptr != end || mb > 1048576) {
+            if (old.deferred) {
+                result.push_back(std::move(old));
+                continue;
+            }
+            throw std::runtime_error(config_diagnostic(path, old.line_number, old.worker_scope,
+                old.source_key, old.source_value, "invalid legacy memory budget", "integer MB in [0,1048576]"));
+        }
+        const auto scope = old.source_section + ".";
+        const auto indent = old.raw.substr(0, old.raw.find_first_not_of(" \t"));
+        const auto hash = toml_comment_offset(old.raw);
+        const auto comment = hash == old.raw.npos ? std::string{} : old.raw.substr(hash);
+        const auto mib = std::to_string((std::max)(uint64_t{1}, mb * 1000000 / 1048576));
+        std::string replacement;
+        for (const std::string key : {"stage1_cpu_memory_mib", "stage1_gpu_memory_mib"}) {
+            if (!mb || keys.count(scope + key) ||
+                (key == "stage1_gpu_memory_mib" && keys.count(scope + "ntt_memory_mib"))) continue;
+            auto line = old;
+            line.key = toml_address(old.source_section, key).key;
+            line.source_key = key;
+            line.value = line.source_value = mib;
+            line.raw = indent + key + " = " + mib;
+            if (replacement.empty() && !comment.empty()) line.raw += "  " + comment;
+            if (!replacement.empty()) replacement += '\n';
+            replacement += line.raw;
+            result.push_back(std::move(line));
+        }
+        if (replacement.empty()) {
+            TomlLine line;
+            line.kind = comment.empty() ? TomlLine::Kind::Blank : TomlLine::Kind::Comment;
+            line.line_number = old.line_number;
+            line.raw = replacement = indent + comment;
+            result.push_back(std::move(line));
+        }
+        if (edits) edits->push_back({0, old.line_number, {}, old.raw, replacement});
+    }
+    if (edits) for (auto& edit : *edits)
+        if (edit.original.empty()) edit.line_index = indices.at(edit.line_index);
+    lines.swap(result);
 }
 
 inline bool read_toml(std::istream& in, const std::string& path, std::vector<TomlLine>& lines,
@@ -920,6 +1002,7 @@ inline bool read_toml(std::istream& in, const std::string& path, std::vector<Tom
             pending_upgrades->push_back({entry.index, line.line_number, entry.canonical_name});
         }
     }
+    migrate_stage1_memory(lines, keys, path, pending_upgrades);
     if (config_version) *config_version = version;
     return !in.bad();
 }

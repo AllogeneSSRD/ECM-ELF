@@ -895,22 +895,42 @@ bool ecm_worktodo_advance(const std::string& path, const std::string& first_line
 }
 
 static void append_to_worker(std::vector<std::string>& lines, int worker, const std::string& line) {
-    // The unlabelled leading segment belongs to worker 1.
+    // The unlabelled prefix belongs to worker 1. Insert before the separator
+    // of the last matching section, including an empty section.
     int section = 1;
-    bool found_section = worker == 1;
-    size_t insertion = 0;
-    for (size_t i = 0; i < lines.size(); ++i) {
-        classify_line(lines[i], &section, nullptr);
-        if (section == worker) {
-            found_section = true;
-            insertion = i + 1;
+    size_t insertion = worker == 1 ? 0 : std::string::npos;
+    bool labelled = false, after_header = false;
+    std::vector<std::string> ordered;
+    ordered.reserve(lines.size() + 3);
+    const bool bom = !lines.empty() && lines.front().compare(0, 3, "\xef\xbb\xbf") == 0;
+    if (bom) lines.front().erase(0, 3);
+    for (auto& raw : lines) {
+        const bool blank = raw.find_first_not_of(" \t\r") == std::string::npos;
+        if (after_header && blank) continue;
+        const auto kind = classify_line(raw, &section, nullptr);
+        after_header = kind == LineKind::Header;
+        if (after_header && labelled) {
+            while (!ordered.empty() && ordered.back().find_first_not_of(" \t\r") == std::string::npos)
+                ordered.pop_back();
+            ordered.emplace_back();
         }
+        labelled |= after_header || kind == LineKind::Task;
+        ordered.push_back(std::move(raw));
+        if (section == worker && !blank) insertion = ordered.size();
     }
-    if (!found_section) {
-        lines.push_back("[Worker #" + std::to_string(worker) + "]");
-        insertion = lines.size();
+    if (insertion == std::string::npos) {
+        while (!ordered.empty() && ordered.back().find_first_not_of(" \t\r") == std::string::npos)
+            ordered.pop_back();
+        if (!ordered.empty()) ordered.emplace_back();
+        ordered.push_back("[Worker #" + std::to_string(worker) + "]");
+        insertion = ordered.size();
     }
-    lines.insert(lines.begin() + static_cast<std::vector<std::string>::difference_type>(insertion), line);
+    if (insertion < ordered.size() &&
+        classify_line(ordered[insertion], nullptr, nullptr) == LineKind::Header)
+        ordered.insert(ordered.begin() + insertion, "");
+    ordered.insert(ordered.begin() + insertion, line);
+    if (bom) ordered.front().insert(0, "\xef\xbb\xbf");
+    lines.swap(ordered);
 }
 
 bool ecm_worktodo_move_stage2_locked(const std::string& path, const std::string& snapshot,
@@ -1026,8 +1046,9 @@ static bool advance_locked(const std::string& path, int worker, const std::strin
     }
 
     std::string after;
+    const auto eol = before.find("\r\n") == before.npos ? "\n" : "\r\n";
     for (const auto& ln : lines)
-        after += ln + "\n";
+        after += ln + eol;
     if (action == WorktodoAction::AppendToWorker && receipt.empty() && after == before)
         return true;
     try {
@@ -1144,6 +1165,7 @@ bool ecm_worktodo_append_unique(const std::string& path, const std::string& fini
         return false;
     }
 
+    bool crlf = false;
     auto read_lines = [&](const std::filesystem::path& name, std::vector<std::string>& lines) -> bool {
         ec.clear();
         const bool exists = std::filesystem::exists(name, ec);
@@ -1155,8 +1177,13 @@ bool ecm_worktodo_append_unique(const std::string& path, const std::string& fini
         if (!in)
             return false;
         std::string raw;
-        while (std::getline(in, raw))
+        while (std::getline(in, raw)) {
+            if (!raw.empty() && raw.back() == '\r') {
+                if (name == file && lines.empty()) crlf = true;
+                raw.pop_back();
+            }
             lines.push_back(raw);
+        }
         return !in.bad();
     };
     std::vector<std::string> lines, done;
@@ -1226,7 +1253,7 @@ bool ecm_worktodo_append_unique(const std::string& path, const std::string& fini
     append_to_worker(lines, worker, line);
     std::string bytes;
     for (const auto& raw : lines)
-        bytes += raw + '\n';
+        bytes += raw + (crlf ? "\r\n" : "\n");
     try {
         ecm_io::write_atomic(file, bytes, ".transfer.tmp");
     } catch (const std::exception& failure) {

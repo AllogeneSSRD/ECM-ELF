@@ -492,7 +492,7 @@ naf_memory_mb = 0
 
 Type `int` · Range `[0|1..1048576]` · Worker override `[worker.N] naf_memory_mb` · Level `legacy`.
 
-Legacy Edwards Stage1 memory cap in MB (1 MB = 1,000,000 bytes). Superseded by stage1_cpu_memory_mib (CPU RAM) and stage1_gpu_memory_mib (GPU VRAM). Cannot be combined with either canonical key in the same table.
+Legacy decimal MB cap. Positive values fill missing Stage1 CPU and GPU budgets in the same table, rounded down to whole MiB (minimum 1). Zero leaves defaults unchanged.
 
 ### ntt_allow_known_factors
 
@@ -1004,7 +1004,7 @@ stage1_cpu_memory_mib = 512
 
 Type `u64` · Range `[0|1..1048576]` · Worker override `[worker.N] stage1_cpu_memory_mib` · Level `core`.
 
-Total host RAM budget per CPU Stage1 worker in MiB (default 512). 0 removes the static cap and relies solely on runtime free host memory detection; positive values are additionally capped by usable free host memory at runtime. Cannot be set together with legacy naf_memory_mb in the same table. Override with --stage1-cpu-memory-mib.
+Total host RAM budget per CPU Stage1 worker in MiB (default 512). 0 removes the static cap and relies solely on runtime free host memory detection; positive values are additionally capped by usable free host memory at runtime. Override with --stage1-cpu-memory-mib.
 
 <a id="stage1_cpu_compute_threads"></a>
 
@@ -1052,7 +1052,7 @@ stage1_gpu_memory_mib = 0
 
 Type `int` · Range `[0,1048576]` · Worker override `[worker.N] stage1_gpu_memory_mib` · Level `core`.
 
-Total GPU Stage1 VRAM budget per worker in MiB, applying to CUDA NTT, CUDA CGBN and OpenCL. Default 0 imposes no static cap and uses runtime free VRAM detection (80% of free VRAM on CUDA or half of reported global memory on OpenCL). Positive values further cap the runtime budget. Cannot be set together with ntt_memory_mib or naf_memory_mb in the same table.
+Total GPU Stage1 VRAM budget per worker in MiB, applying to CUDA NTT, CUDA CGBN and OpenCL. Default 0 imposes no static cap and uses runtime free VRAM detection (80% of free VRAM on CUDA or half of reported global memory on OpenCL). Positive values further cap the runtime budget.
 
 ### stage1_results_file
 

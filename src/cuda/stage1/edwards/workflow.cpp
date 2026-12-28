@@ -410,7 +410,7 @@ ecm_cuda_stage1::run_edwards_stage1(const ecm_stage1::Stage1Request& request,
                                "window=%u doubling=%d\n",
                                opt.execution.device_index, curves, n_bits,
                                mpz_sizeinbase(scalar.v, 2), batch.window, batch.doubling);
-            }, opt.execution.naf_memory_mb, true, opt.execution.cuda_slice_depth, opt.execution.cuda_low_cpu};
+            }, opt.execution.gpu_memory_mib, true, opt.execution.cuda_slice_depth, opt.execution.cuda_low_cpu};
         EcmEdwardsNafMetrics metrics;
         Progress p{checkpoint, batch,
                    n,

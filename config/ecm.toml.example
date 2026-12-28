@@ -63,7 +63,6 @@ hardware = "gpu"  # string: [cpu|gpu|npu] | default="gpu"
 # edwards_doubling = 1  # int: [0|1] | default=1
 # stage1_cpu_memory_mib = 512  # u64: [0|1..1048576] | default=512
 # stage1_cpu_curve_memory_mib = 0  # double: [0|(0..1048576]] | default=0
-# naf_memory_mb = 0  # int: [0|1..1048576] | default=0
 # ntt_naf_gpu_min_bits = "auto"  # int|string: [auto|0..5242881] | default="auto"
 # montgomery_lcm_multiplier = "1"  # string: [1|12] | default="1"
 # sigma = 0  # u64: <x:Z,0..2^64-1> | default=0
@@ -108,7 +107,6 @@ hardware = "gpu"  # string: [cpu|gpu|npu] | default="gpu"
 # stage2_submission_file = "results.json.txt"  # string: <path> | default="results.json.txt"
 # stage2_results_file = ""  # string: <path> | default=""
 # debug_log_file = ""  # string: <path> | default=""
-# checkpoint_legacy_file = ""  # string: <path> | default=""
 # checkpoint_dir = ""  # string: <dir> | default=""
 # stage2_save_dir = ""  # string: <dir> | default=""
 # debug_log = false  # bool: [false|true|0|1] | default=false
@@ -232,19 +230,11 @@ enabled = false  # bool: [false|true|0|1] | default=false
 # stage2_exe = ""  # string: <exe> | default=""
 # language = "english"  # string: <xml-stem> | default="english"
 # localization_dir = ""  # string: <dir> | default=""
-# font = ""  # string: <ttf|ttc> | default=""
-# font_size = "auto"  # float|string: [auto|<x:R,6..96>] | default="auto"
-# font_snap = true  # bool: [false|true|0|1] | default=true
 # refresh_hz = 10  # int: <x:Z,1..60> | default=10
 # gpu_poll_ms = 500  # int: <x:Z,100..2^31-1> | default=500
 # process_priority = "below_normal"  # string: [idle|below_normal|normal|above_normal|high] | default="below_normal"
-# window = [120, 80, 1500, 900]  # rect: <x:Z>,<y:Z>,<w:Z>,<h:Z> | default=[120, 80, 1500, 900]
-# dock_layout = ""  # string: <escaped_blob> | default=""
-# dock_layout_ver = 0  # int: <x:Z,x>=0> | default=0
-# start_tab = "workers"  # string: [workers|detail|gen|prob] | default="workers"
 # exit_confirm = "ask"  # string: [ask|stop|kill] | default="ask"
 # graceful_stop_ms = 300000  # i64: <x:Z,1000..3600000> | default=300000
-# group_order_gp = ""  # string: <path-to-gp.exe|empty> | default=""
 # theme = "dark"  # string: [dark|light] | default="dark"
 # display_language = "en"  # string: [en|zh] | default="en"
 # language_file = ""  # string: <string, up to 255 bytes> | default=""
@@ -302,4 +292,3 @@ autostart = false  # bool: [false|true] | default=false
 # extra_args = ""  # string: <argv> | default=""
 # stage1_extra_args = ""  # string: <argv> | default=""
 # stage2_extra_args = ""  # string: <argv> | default=""
-# gpucurves = 0  # int: <x:Z,x>=0> | default=0

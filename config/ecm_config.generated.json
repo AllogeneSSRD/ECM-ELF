@@ -10,11 +10,11 @@
     "config/ecm.gpu.default": "1045ac66b00a952249112c009717853e49c8e97ca210fc1402b4c961bc9f51d4",
     "config/ecm.cpu.toml": "6b699e7d9ed0ae5eab96648e539d02d545cc241cbb5a9f9b221dbac2fd244a5c",
     "config/ecm.gpu.toml": "35eaf9642214197b66c9b59bbf36f94bba24799fc1fc90f4d33ee2ab5594afe9",
-    "config/ecm.readme.toml": "647e6255c1a4bc419e9ee0746f2408ba993579fd6a677e5ed470ea4cb8968a1f",
-    "config/ecm.toml.example": "c954b0add31d8f8eceb3f0a6b5a135d0a5d42560b973f3584f82a95749c060f9",
-    "docs/ECM_TOML_REFERENCE.en.md": "ecc26c961fc3a8d16b124a506012698ce373150cb5d99d546e8a51964321ad70",
-    "docs/ECM_TOML_REFERENCE.zh-CN.md": "f82b0fd3af0e9efcc1cd0cad1e8c423ebe7a0cc0021363d429a0936c63fd12fb",
-    "config/ecm_options.json": "09ad12049e2f510221adf2a2e14d07fecc7fd86b48651fec4edc1abba6071a21",
-    "tools/gen/generate_ecm_config.py": "90054bbc109062e19b9a33d41a410e9773969fcbf5248c2457b116af24f70b08"
+    "config/ecm.readme.toml": "f7eb61d812824cc49888385f4b3af2df9f553cf46b513fbee231c899971871f0",
+    "config/ecm.toml.example": "553ec81f9de30db7b7c5603a0f8fb68a558a80e3412ef9366695f0bd2ed12453",
+    "docs/ECM_TOML_REFERENCE.en.md": "6bbbe0a0557147b8eea551f54b9074be1d55db747467638cf28ede36b72a771b",
+    "docs/ECM_TOML_REFERENCE.zh-CN.md": "976725c7b842adb9c998e9afcee94ff4240eee29dbe74b98eb3759b57ef7f91e",
+    "config/ecm_options.json": "17660e23b2d0b862a03f02872a3821ffcfbe987c501b73485b426e4adb6446e2",
+    "tools/gen/generate_ecm_config.py": "59ca7305e5c99d87379669514e2b6e21c64f3ecc9eb7d63fe0619b7a1eb26c0b"
   }
 }

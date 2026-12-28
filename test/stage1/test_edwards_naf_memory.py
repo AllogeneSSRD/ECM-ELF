@@ -166,7 +166,9 @@ def main():
 
     log, limited = run_queue(exe, out / 'limited', limit_mb=16)
     assert 'WARNING: CPU Edwards memory:' in log, log
-    assert re.findall(r'CPU Edwards memory:.*\bbudget=(\d+) bytes', log) == ['16000000'] * 2, log
+    # The legacy 16 MB cap becomes 15 whole MiB on first read.
+    assert re.findall(r'CPU Edwards memory:.*\bbudget=(\d+) bytes', log) == [str(15 * 1048576)] * 2, log
+    assert 'stage1_cpu_memory_mib = 15' in (out / 'limited' / 'ecm.toml').read_text(encoding='utf-8')
     assert re.findall(r'CPU Edwards NAF:.*\bcache=(\w+)', log) == ['miss', 'hit'], log
     assert limited == baseline
     print('PASS limited IFMA keeps every requested curve and the same endpoints', flush=True)

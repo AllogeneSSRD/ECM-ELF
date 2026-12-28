@@ -330,7 +330,7 @@ def main():
         assert launch["ntt_type"] == "weighted" and int(launch["ntt_batch"]) > expected[0], launch
         assert int(launch["ntt_batch"]) == int(selection["batch"]), (selection, launch)
         assert int(launch["ntt_memory_per_curve_bytes"]) == 41867520, launch
-        assert int(launch["ntt_memory_config_mib"]) == memory and int(launch["ntt_naf_memory_mb"]) == 4096, launch
+        assert int(launch["ntt_memory_config_mib"]) == memory and int(launch["ntt_naf_memory_mb"]) == 0, launch
         assert int(launch["ntt_memory_device_bytes"]) >= int(launch["ntt_batch"]) * 41867520, launch
         assert int(launch["max_curves_in_memory"]) == expected[1], launch
         assert_schedule(batch_launches(log), 95, expect_pad=False, require_split=expected[1] < 95)

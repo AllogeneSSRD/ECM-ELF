@@ -25,18 +25,22 @@ class ReferenceMetadata(unittest.TestCase):
         for option in gen.public_options(gen.load_schema()):
             address = gen.toml_table(option), gen.global_toml_key(option)
             with self.subTest(address=address):
+                if option.get("template_level") == "legacy":
+                    self.assertNotIn(address, blocks)
+                    continue
                 english, chinese = option["description"]
                 # Wrapping may replace a space or split between Chinese characters.
                 self.assertEqual("".join(blocks[address].split()), "".join((english + chinese).split()))
 
-    def test_reference_covers_every_public_key(self):
+    def test_reference_covers_current_keys_only(self):
         schema = gen.load_schema()
         reference = tomllib.loads((ROOT / "config/ecm.readme.toml").read_text(encoding="utf-8"))
         self.assertEqual(reference.pop("config_version"), schema["config_version"])
         self.assertEqual(set(reference["worker"]), {"1"})
         reference["worker.1"] = reference.pop("worker")["1"]
         actual = {(table, key) for table, options in reference.items() for key in options}
-        expected = {(gen.toml_table(o), gen.global_toml_key(o)) for o in gen.public_options(schema)}
+        expected = {(gen.toml_table(o), gen.global_toml_key(o)) for o in gen.public_options(schema)
+                    if o.get("template_level") != "legacy"}
         self.assertEqual(actual, expected)
 
 

@@ -79,7 +79,7 @@ OpenCL Stage1 早期环境入口也已迁至命令行。当前入口见 [Stage1 
 | `ECM_EDWARDS_STAGE1_ALGO` | 省略按 NAF、资源和恢复状态决定。可设 `naf`、`binary` | 固定新批次的 Edwards 算法。`binary` 与显式 `--naf-w` 不可同时指定。 |
 | `ECM_EDWARDS_DBL_ALGO` | `5` 为 2XY（默认），`4` 为 HWCD | Edwards NAF 倍点，省略 `edwards_doubling` 时读取。恢复沿用检查点的公式。 |
 | `ECM_EDWARDS_HOST_MEMORY_MIB` | 未设置，上限按可用主机内存估算 | Edwards CGBN 主机暂存测试，设无符号 MiB 整数以进一步压低预算。 |
-| `ECM_EDWARDS_GPU_MEMORY_MIB` | 未设置，上限按可用显存与 `naf_memory_mb` 估算 | Edwards CGBN 设备内存测试，设无符号 MiB 整数以进一步压低预算。适用时会缩小窗口或回退 binary，仍不足会报错。 |
+| `ECM_EDWARDS_GPU_MEMORY_MIB` | 未设置，上限按可用显存与 `stage1_gpu_memory_mib` 估算 | Edwards CGBN 设备内存测试，设无符号 MiB 整数以进一步压低预算。适用时会缩小窗口或回退 binary，仍不足会报错。 |
 
 主机和设备的测试上限都支持 `0`，无效数值沿用正常预算。相关实现见 [Montgomery 策略](../../src/cuda/stage1/montgomery/host_policy.cpp)、[切片提交](../../src/cuda/stage1/cuda_slices.h)、[Edwards 策略](../../src/cuda/stage1/edwards/workflow.cpp)和[设备内存准入](../../src/cuda/stage1/edwards/runtime.cpp)。
 

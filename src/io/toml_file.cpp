@@ -74,7 +74,8 @@ void replace_string_array(TomlFile::Line& line, const std::string& encoded) {
 
 } // namespace
 
-bool TomlFile::load(const std::string &path, std::string &err) {
+bool TomlFile::load(const std::string &path, std::string &err, TomlUpgrade* upgrade) {
+    if (upgrade) *upgrade = {};
     path_=path;lines_.clear();loaded_=false;dirty_=false;
     loaded_from_disk_=false;edits_.clear();
     config_version_ = ecm_config::business_config_version;
@@ -82,7 +83,13 @@ bool TomlFile::load(const std::string &path, std::string &err) {
         std::vector<ecm_config::TomlKeyRenameEdit> pending_upgrades;
         {
             std::ifstream input(std::filesystem::u8path(path),std::ios::binary);
-            if(!ecm_config::read_toml(input,path,lines_,ecm_config::TomlReadMode::Gui,nullptr,&config_version_,0,&pending_upgrades)){
+            std::istringstream snapshot;
+            if (upgrade && input) {
+                upgrade->original.assign(std::istreambuf_iterator<char>(input), {});
+                if (input.bad()) throw std::runtime_error("Cannot read workflow TOML.");
+                snapshot.str(upgrade->original);
+            }
+            if(!ecm_config::read_toml(upgrade && input ? static_cast<std::istream&>(snapshot) : input,path,lines_,ecm_config::TomlReadMode::Gui,nullptr,&config_version_,0,&pending_upgrades)){
                 err="cannot open "+path;
                 return false;
             }
@@ -105,7 +112,7 @@ bool TomlFile::load(const std::string &path, std::string &err) {
         }
         ecm_config::configured_workflow_worker_count(lines_, path);
         if (!pending_upgrades.empty())
-            ecm_config::upgrade_renamed_keys_in_place(path, pending_upgrades, lines_);
+            ecm_config::upgrade_renamed_keys_in_place(path, pending_upgrades, lines_, upgrade);
     } catch(const std::exception &e) {err=e.what();return false;}
     loaded_=loaded_from_disk_=true;return true;
 }

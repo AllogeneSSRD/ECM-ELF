@@ -1638,8 +1638,8 @@
       "template_level": "core",
       "unit": "MiB",
       "description": [
-        "Total host RAM budget per CPU Stage1 worker in MiB (default 512). 0 removes the static cap and relies solely on runtime free host memory detection; positive values are additionally capped by usable free host memory at runtime. Cannot be set together with legacy naf_memory_mb in the same table. Override with --stage1-cpu-memory-mib.",
-        "单个 CPU Stage1 worker 的总主机内存预算（MiB），默认 512。设为 0 表示不设静态上限，仅按运行时检测到的剩余可用内存约束；正值同时受运行时剩余空闲内存封顶。不可与旧键 naf_memory_mb 在同一表内同时设置。命令行 --stage1-cpu-memory-mib 可覆盖。"
+        "Total host RAM budget per CPU Stage1 worker in MiB (default 512). 0 removes the static cap and relies solely on runtime free host memory detection; positive values are additionally capped by usable free host memory at runtime. Override with --stage1-cpu-memory-mib.",
+        "单个 CPU Stage1 worker 的总主机内存预算（MiB），默认 512。设为 0 表示不设静态上限，仅按运行时检测到的剩余可用内存约束；正值同时受运行时剩余空闲内存封顶。命令行 --stage1-cpu-memory-mib 可覆盖。"
       ]
     },
     {
@@ -1673,8 +1673,8 @@
       "minimum": 0,
       "maximum": 1048576,
       "description": [
-        "Legacy Edwards Stage1 memory cap in MB (1 MB = 1,000,000 bytes). Superseded by stage1_cpu_memory_mib (CPU RAM) and stage1_gpu_memory_mib (GPU VRAM). Cannot be combined with either canonical key in the same table.",
-        "旧版 Edwards Stage1 内存上限（1 MB = 1,000,000 字节）。已由 stage1_cpu_memory_mib（CPU 内存）与 stage1_gpu_memory_mib（GPU 显存）取代，不可与二者在同一表内同时设置。"
+        "Legacy decimal MB cap. Positive values fill missing Stage1 CPU and GPU budgets in the same table, rounded down to whole MiB (minimum 1). Zero leaves defaults unchanged.",
+        "旧版内存上限（十进制 MB）。正值只补齐同表缺少的 Stage1 CPU 和 GPU 总预算，向下取整到 MiB，最小为 1。零值沿用默认设置。"
       ]
     },
     {
@@ -2088,8 +2088,8 @@
       "maximum": 1048576,
       "unit": "MiB",
       "description": [
-        "Total GPU Stage1 VRAM budget per worker in MiB, applying to CUDA NTT, CUDA CGBN and OpenCL. Default 0 imposes no static cap and uses runtime free VRAM detection (80% of free VRAM on CUDA or half of reported global memory on OpenCL). Positive values further cap the runtime budget. Cannot be set together with ntt_memory_mib or naf_memory_mb in the same table.",
-        "单个 GPU Stage1 worker 的总显存预算（MiB），适用于 CUDA NTT、CUDA CGBN 与 OpenCL。默认 0 不设静态上限，按运行时剩余空闲显存自动规划（CUDA 取空闲显存 80%，OpenCL 取报告全局显存的一半）；正值在此基础上进一步封顶。不可与旧键 ntt_memory_mib 或 naf_memory_mb 在同一表内同时设置。"
+        "Total GPU Stage1 VRAM budget per worker in MiB, applying to CUDA NTT, CUDA CGBN and OpenCL. Default 0 imposes no static cap and uses runtime free VRAM detection (80% of free VRAM on CUDA or half of reported global memory on OpenCL). Positive values further cap the runtime budget.",
+        "单个 GPU Stage1 worker 的总显存预算（MiB），适用于 CUDA NTT、CUDA CGBN 与 OpenCL。默认 0 不设静态上限，按运行时剩余空闲显存自动规划（CUDA 取空闲显存 80%，OpenCL 取报告全局显存的一半）；正值在此基础上进一步封顶。"
       ]
     },
     {

@@ -88,7 +88,7 @@ ecm_cuda_stage1::RunResult ecm_cuda_stage1::execute_edwards_batch(mpz_srcptr n,m
         for (;;) {
             const auto free = ecm_edwards_cuda_detail::prepare_device(options.device);
             using namespace ecm_edwards_memory;
-            const auto budget = size_t(cap_budget(configured_budget(edwards_device_budget(free), options.memory_limit_mb),
+            const auto budget = size_t(cap_budget(configured_budget_mib(edwards_device_budget(free), options.memory_limit_mib),
                                                   "ECM_EDWARDS_GPU_MEMORY_MIB"));
             auto selected = edwards_device_window(tier->bits, count, scalar_bits, window, can_lower, budget);
             if (!selected && window && can_use_binary)

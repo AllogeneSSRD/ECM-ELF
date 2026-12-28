@@ -108,7 +108,7 @@ Edwards 在 [共享主机流程](../../src/common/stage1/edwards/thread_workflow
 - [point.clh](../../src/opencl/resources/edwards/point.clh) 定义扩展 Edwards 的 2XY／HWCD 倍点和带缓存 `dT` 的加点。普通 NAF 列只更新 XYZ，有加点或切片收尾时才计算 T。
 - [stage1.cl](../../src/opencl/resources/edwards/stage1.cl) 通过每工作项一条曲线构建并消费奇数倍点字典。字典和状态按 limb 交错布局，使相邻工作项访问相邻元素。一批曲线共用两份 NAF 位平面。字典保留投影坐标，因此设备建表无需求逆。
 
-设 $L$ 为 32 位 limb 数、$C$ 为曲线数量，则字典占 $16LC\,2^{w-2}$ 字节。OpenCL 以设备全局内存的一半、单对象容量和 `naf_memory_mb` 做准入。新任务可降窗。切片按 kernel event 时间朝 50 ms 调整，只有检查点、停止和收尾才读回状态。CPU 核对点方程，再用 $\gcd(Z-Y,N)$ 提取因子，或归一化 $(Z+Y)/(Z-Y)$ 写统一 Edwards save。OpenCL Edwards 使用自己的 NAF 游标和 XYZT 检查点载荷。
+设 $L$ 为 32 位 limb 数、$C$ 为曲线数量，则字典占 $16LC\,2^{w-2}$ 字节。OpenCL 以设备全局内存的一半、单对象容量和 `stage1_gpu_memory_mib` 做准入。新任务可降窗。切片按 kernel event 时间朝 50 ms 调整，只有检查点、停止和收尾才读回状态。CPU 核对点方程，再用 $\gcd(Z-Y,N)$ 提取因子，或归一化 $(Z+Y)/(Z-Y)$ 写统一 Edwards save。OpenCL Edwards 使用自己的 NAF 游标和 XYZT 检查点载荷。
 
 默认平方复用通用乘法。常规倍点列有 7 次模域乘积，其中 3 次是平方。非零列多一次倍点 T 和 8 次加点乘法，切片收尾另计。以 NAF 非零密度约 $1/(w+1)$ 估算，主循环每列约 $7+9/(w+1)$ 次模域乘积。两张 NVIDIA 卡的 [配对跑分](../performance/STAGE1.md#opencl-小位宽对照) 分别报告设备主循环和完整批次墙钟。
 
@@ -122,7 +122,7 @@ FIPS 按列累加 $ab+qN$。设基数 $W=2^{32}$，当前列低字为 $c_i$，�
 
 CUDA 同样为每条曲线分配一个线程，保留按 limb 交错的曲线状态、只读 NAF 位平面和投影字典。CUDA 的 [内核包装](../../kernels/cuda/stage1_edwards_thread_variant.cuh) 将上述三层算术编译为原生 `__global__` kernel。七个容器分在三个翻译单元，编译时分别实例化 2XY 和 HWCD。128–512 bit 容器使用 PTX FIPS 及其对称平方，768／1024 bit 容器使用 CIOS。
 
-[CUDA 设备层](../../src/cuda/stage1/edwards/thread_workflow.cpp) 为整批复用一个非阻塞 stream 及一对计时 event。上传、计算和回读都在该 stream 排序，主机通过阻塞 event 等待设备完成。显存准入根据当前可用量预留余量，再结合 `naf_memory_mb` 校验整批缓冲。主机流程按设备时间调节片长，由两端共用。CUDA 检查点以 `CUDA_ED_THREAD_V1` 标识，保存游标、窗口、倍点公式和 Montgomery 域的 XYZT。恢复时在重新上传前验证曲线身份、游标、规范残基和点方程。两端最终仍写统一文本 save。 [用法](../usage/STAGE1.md#cuda-edwards-一线程一曲线) · [4060 Laptop 对照](../performance/STAGE1.md#cuda-与-opencl-一线程一曲线)
+[CUDA 设备层](../../src/cuda/stage1/edwards/thread_workflow.cpp) 为整批复用一个非阻塞 stream 及一对计时 event。上传、计算和回读都在该 stream 排序，主机通过阻塞 event 等待设备完成。显存准入根据当前可用量预留余量，再结合 `stage1_gpu_memory_mib` 校验整批缓冲。主机流程按设备时间调节片长，由两端共用。CUDA 检查点以 `CUDA_ED_THREAD_V1` 标识，保存游标、窗口、倍点公式和 Montgomery 域的 XYZT。恢复时在重新上传前验证曲线身份、游标、规范残基和点方程。两端最终仍写统一文本 save。 [用法](../usage/STAGE1.md#cuda-edwards-一线程一曲线) · [4060 Laptop 对照](../performance/STAGE1.md#cuda-与-opencl-一线程一曲线)
 
 ## 原生 Stage2 NTT 与算子层
 

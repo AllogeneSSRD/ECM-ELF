@@ -492,7 +492,7 @@ naf_memory_mb = 0
 
 类型 `int` · 范围 `[0|1..1048576]` · Worker 覆盖 `[worker.N] naf_memory_mb` · 级别 `旧版`。
 
-旧版 Edwards Stage1 内存上限（1 MB = 1,000,000 字节）。已由 stage1_cpu_memory_mib（CPU 内存）与 stage1_gpu_memory_mib（GPU 显存）取代，不可与二者在同一表内同时设置。
+旧版内存上限（十进制 MB）。正值只补齐同表缺少的 Stage1 CPU 和 GPU 总预算，向下取整到 MiB，最小为 1。零值沿用默认设置。
 
 ### ntt_allow_known_factors
 
@@ -1004,7 +1004,7 @@ stage1_cpu_memory_mib = 512
 
 类型 `u64` · 范围 `[0|1..1048576]` · Worker 覆盖 `[worker.N] stage1_cpu_memory_mib` · 级别 `常用`。
 
-单个 CPU Stage1 worker 的总主机内存预算（MiB），默认 512。设为 0 表示不设静态上限，仅按运行时检测到的剩余可用内存约束；正值同时受运行时剩余空闲内存封顶。不可与旧键 naf_memory_mb 在同一表内同时设置。命令行 --stage1-cpu-memory-mib 可覆盖。
+单个 CPU Stage1 worker 的总主机内存预算（MiB），默认 512。设为 0 表示不设静态上限，仅按运行时检测到的剩余可用内存约束；正值同时受运行时剩余空闲内存封顶。命令行 --stage1-cpu-memory-mib 可覆盖。
 
 <a id="stage1_cpu_compute_threads"></a>
 
@@ -1052,7 +1052,7 @@ stage1_gpu_memory_mib = 0
 
 类型 `int` · 范围 `[0,1048576]` · Worker 覆盖 `[worker.N] stage1_gpu_memory_mib` · 级别 `常用`。
 
-单个 GPU Stage1 worker 的总显存预算（MiB），适用于 CUDA NTT、CUDA CGBN 与 OpenCL。默认 0 不设静态上限，按运行时剩余空闲显存自动规划（CUDA 取空闲显存 80%，OpenCL 取报告全局显存的一半）；正值在此基础上进一步封顶。不可与旧键 ntt_memory_mib 或 naf_memory_mb 在同一表内同时设置。
+单个 GPU Stage1 worker 的总显存预算（MiB），适用于 CUDA NTT、CUDA CGBN 与 OpenCL。默认 0 不设静态上限，按运行时剩余空闲显存自动规划（CUDA 取空闲显存 80%，OpenCL 取报告全局显存的一半）；正值在此基础上进一步封顶。
 
 ### stage1_results_file
 

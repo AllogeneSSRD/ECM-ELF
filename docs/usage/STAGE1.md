@@ -202,7 +202,7 @@ opencl_kernel_sqr = "fips_ptx"
 '(2^521-1)' | .\ecm.exe --hardware gpu --param e --gpu-backend opencl -d 1 --naf-w 6 -sigma 20260922 -gpucurves 256 -savea ed.save 1000 0
 ```
 
-`edwards_naf_window_bits` 接受 0（auto）或 2～12，OpenCL 自动从 6 开始；CPU Edwards 自动窗口和显式窗口均统一在内存允许范围内择优或降级（最低降至 `w=3`）并输出警告。`edwards_doubling = 1` 用 2XY，`0` 用 HWCD。`stage1_cpu_memory_mib`（默认 `512` MiB，`0` 表示仅看运行时剩余空闲内存）和 `stage1_cpu_curve_memory_mib`（默认 `0` 自动，SIMD 多通道自动乘以 `lanes`）分别控制 CPU Stage1 单 worker 总内存与单曲线预算；`stage1_gpu_memory_mib`（默认 `0` 不限，运行时检测空闲显存，兼容旧名 `ntt_memory_mib`）控制 GPU Stage1 总显存预算；CUDA NTT 中 `naf_memory_mb` 仍可作为 Edwards NAF 字典的独立子预算与 `stage1_gpu_memory_mib` 正交使用（CPU Stage1 不可与 `stage1_cpu_memory_mib` 同时非零指定）。`opencl_workgroup_size` 为 0 时交由运行时决定。Edwards 每工作项处理一条曲线，`opencl_threads_per_integer` 作用于 OpenCL PARAM3。最终 Edwards 文本 save 可交给现有 Stage2。断点续跑沿用检查点中的窗口和倍点公式。 [设备算术与内存](../architecture/OPENCL.md#stage1-曲线执行) · [内存与显存预算](../architecture/CONFIGURATION.md#内存与显存预算)
+`edwards_naf_window_bits` 接受 0（auto）或 2～12，OpenCL 自动从 6 开始；CPU Edwards 自动窗口和显式窗口均统一在内存允许范围内择优或降级（最低降至 `w=3`）并输出警告。`edwards_doubling = 1` 用 2XY，`0` 用 HWCD。`stage1_cpu_memory_mib`（默认 `512` MiB，`0` 表示仅看运行时剩余空闲内存）和 `stage1_cpu_curve_memory_mib`（默认 `0` 自动，SIMD 多通道自动乘以 `lanes`）分别控制 CPU Stage1 单 worker 总内存与单曲线预算；`stage1_gpu_memory_mib`（默认 `0` 不限，运行时检测空闲显存，兼容旧名 `ntt_memory_mib`）控制 GPU Stage1 总显存预算，包括字典和建表工作区。`opencl_workgroup_size` 为 0 时交由运行时决定。Edwards 每工作项处理一条曲线，`opencl_threads_per_integer` 作用于 OpenCL PARAM3。最终 Edwards 文本 save 可交给现有 Stage2。断点续跑沿用检查点中的窗口和倍点公式。 [设备算术与内存](../architecture/OPENCL.md#stage1-曲线执行) · [内存与显存预算](../architecture/CONFIGURATION.md#内存与显存预算)
 
 OpenCL 和 CUDA 的一线程一曲线路径共用 `[stage1] gpu_init_threads`。设为 0 时，从 1024 条曲线起用最多 4 个主机线程构造曲线和打包初始坐标，更小的批次用 1 个。设为 1 可固定单线程，日志中的 `construction_threads` 显示实际值。
 
@@ -303,7 +303,7 @@ ntt_profile = 0
 
 `worktodo.txt` 中的曲线数是请求量。NTT 按 `[stage1] ntt_max_batch` 和可用内存分批，上限默认 512，可设为 1–512。CUDA 直接运行且使用默认门槛策略时，`-gpucurves` 指定的曲线数在上限和单批预算内时一次执行，超出时自动拆批。OpenCL 和启用了新策略或延迟上限的 CUDA 多曲线任务会按配置自动选批。省略 `-gpucurves` 时 NTT 运行 1 条。
 
-CUDA Edwards 的总显存预算由 `stage1_gpu_memory_mib`（MiB，默认 `0` 不设静态上限，按运行时空闲显存检测；兼容旧名 `ntt_memory_mib`，同表共存报错）控制，`naf_memory_mb`（十进制 MB）可额外作为 Edwards NAF 字典的子预算。诊断日志 `stage1_ntt_naf_init` 中的 `dictionary_spectra_bytes` 是整批驻留频谱，`dictionary_workspace_bytes` 是额外建表显存。后者为零时，GPU 可能已借用目标表，实际建表后端看 `backend`。加权 Goldilocks 可自动选三频谱，CRT 保留四频谱。[适用条件与预算](../architecture/NTT.md#字典与建表工作区复用)
+CUDA Edwards 的总显存预算由 `stage1_gpu_memory_mib`（MiB，默认 `0` 不设静态上限，按运行时空闲显存检测；兼容旧名 `ntt_memory_mib`，同表共存报错）控制，其中包括 Edwards NAF 字典。诊断日志 `stage1_ntt_naf_init` 中的 `dictionary_spectra_bytes` 是整批驻留频谱，`dictionary_workspace_bytes` 是额外建表显存。后者为零时，GPU 可能已借用目标表，实际建表后端看 `backend`。加权 Goldilocks 可自动选三频谱，CRT 保留四频谱。[适用条件与预算](../architecture/NTT.md#字典与建表工作区复用)
 
 linear 和 weighted 按各自 NTT 长度估算每条曲线的工作区和 NAF 字典，分别受显存、字典预算和主机内存限制。自动选批可在任一候选能容纳的范围内选取批量，之后只用能容纳该批量的计划查表或补测。`stage1_ntt_batch_selection` 的 `linear_capacity`、`weighted_capacity` 是各卷积模式估算可容纳的最大曲线数，`capacity` 还受剩余任务量限制。`Stage1 execution:` 记录实际选中计划的每曲线估算、配置和设备额度、NAF 字典预算，以及 `max_curves_in_memory`。
 
@@ -356,6 +356,8 @@ stage1_ntt_plan: … bpw_avg=25.594141 bpw_max=26 U=13695445919225353215 q=18446
 平均 bpw 是实际模数位宽除以参与打包的 digit 数，加权计划的 digit 数等于变换长度。最大位宽是单个 digit 的位宽上限，本例为 26 位。`U` 和 `q` 以十进制整数输出，必须满足 $U<q$ 才能从一个域余数恢复整数系数。 [系数界推导](../architecture/NTT.md#stage1-加权卷积的无符号系数界)
 
 ## 共用 TOML 与 worker
+
+自动追加或轮转任务时，Worker 标题下直接放该分区内容，相邻 Worker 分区之间留一个空行。空分区保留标题。向同一 Worker 追加时，新任务放在分隔空行之前。已有注释和任务的相对顺序保持不变。
 
 Stage1 与 Stage2 共用 `ecm.toml` 和 `worktodo.txt`。新版 TOML 在首个表头前声明 `config_version = 4`。`--worker N` 选择 TOML 中的 `[worker.N]` 覆盖及 worktodo 中的 `[Worker #N]` 队列分区。覆盖项沿用原键名，例如 `stage1_gpu_device`。见 [配置参考](../ECM_TOML_REFERENCE.zh-CN.md) 和 [版本说明](../architecture/CONFIGURATION.md#配置版本)。
 

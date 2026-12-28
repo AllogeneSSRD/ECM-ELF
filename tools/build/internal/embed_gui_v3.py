@@ -22,6 +22,8 @@ def editor_schema(output, docs):
               'inline constexpr Field editor_fields[]={']
     for option in config.public_options(config.load_schema()):
         table, key = config.config_table(option), option['key']
+        if option.get('template_level') == 'legacy':
+            continue
         if table == 'primenet' or (table == 'gui' and key not in GUI_KEYS):
             continue
         kind, domain = config.toml_description_type(option)

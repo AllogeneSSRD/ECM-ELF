@@ -275,6 +275,9 @@ worker_count=2
 worktodo_file='worktodo.txt'
 [stage1]
 target='cpu'
+stage1_cpu_memory_mib=1024
+stage1_gpu_memory_mib=8000
+naf_memory_mb=7500
 stage1_submission_file='review.jsonl'
 [gui]
 stage1_exe='${fake}'
@@ -310,6 +313,8 @@ async function workflowPage(p,url){
     assert.equal(await available(),false,'Desktop must run without a listener');
     assert.equal(await p.locator('.worker-row').count(),2);
     assert.equal(path.resolve(persisted().last),file('ecm.toml'));
+    assert(!contents().includes('naf_memory_mb'));
+    assert(contents().includes('stage1_cpu_memory_mib=1024')&&contents().includes('stage1_gpu_memory_mib=8000'));
     assert.equal(persisted().close,'busy');
     await act('zone:tools');
     await button(p,'kit:refresh').first().click();

@@ -115,7 +115,7 @@ $$
 F(m)=a\,m+\frac{bL}{\log_2 m+3}.
 $$
 
-普通 Edwards 用 $(a,b)=(27,14)$，twisted Edwards 用 $(29,16)$。程序先寻找模型下的较优项数，再按 `DictionaryMemory` 默认 256 MiB 限制到 $\lfloor\mathrm{bytes}/(3\,\mathrm{gwnum\_size})\rfloor$。`DictionarySize` 可覆盖所选项数，源码最后夹到至少 7 项。已进入该指数块的存档沿用原字典项数。ECM-ELF 的 `naf_memory_mb` 用十进制 MB，覆盖该后端的计算缓冲预算。两者的设置单位和计量范围不同。见 [成本函数](../../.refactor/p95v3106b01.source/ecm.cpp#L4887)、[内存配置](../../.refactor/p95v3106b01.source/ecm.cpp#L7225) 和 [字典选择](../../.refactor/p95v3106b01.source/ecm.cpp#L7558)。
+普通 Edwards 用 $(a,b)=(27,14)$，twisted Edwards 用 $(29,16)$。程序先寻找模型下的较优项数，再按 `DictionaryMemory` 默认 256 MiB 限制到 $\lfloor\mathrm{bytes}/(3\,\mathrm{gwnum\_size})\rfloor$。`DictionarySize` 可覆盖所选项数，源码最后夹到至少 7 项。已进入该指数块的存档沿用原字典项数。ECM-ELF 的 Stage1 总预算以 MiB 计量。两者的设置单位和计量范围不同。见 [成本函数](../../.refactor/p95v3106b01.source/ecm.cpp#L4887)、[内存配置](../../.refactor/p95v3106b01.source/ecm.cpp#L7225) 和 [字典选择](../../.refactor/p95v3106b01.source/ecm.cpp#L7558)。
 
 ## 内存、复用与配置
 
@@ -158,19 +158,19 @@ $$
 
 **内存不够时**，GWNUM 自动扩大窗口会优先保住请求的并发数，必要时逐级降至 w6。新任务若连一个 worker 都放不下，继续缩窗。实际结果见日志 `workers=` 和 `window=`。
 
-[CPU 窗口选择](../../src/cpu/stage1/edwards/workflow.cpp) · [内存设置](../ECM_TOML_REFERENCE.zh-CN.md#naf_memory_mb) · [测试结果](../performance/STAGE1.md#cpu-gwnum-edwards-单核吞吐)
+[CPU 窗口选择](../../src/cpu/stage1/edwards/workflow.cpp) · [内存设置](../ECM_TOML_REFERENCE.zh-CN.md#stage1_cpu_memory_mib) · [测试结果](../performance/STAGE1.md#cpu-gwnum-edwards-单核吞吐)
 
 ### 其他路径和内存预算
 
 - CPU GMP 定长和 IFMA 自动从 w12 开始。GMP 定长上限为 10240 位，显式宽位标量使用 GMP `mpz` 二进制点乘。
 - CUDA CGBN 自动从 w6 开始，显式窗口为 w2～w12。固定曲线数后从请求窗口往下选择能装下的最大窗口，自动算法必要时可改用 binary。
-- `naf_memory_mb` 最小正值为 1 MB，0 使用空闲预算。CPU 预留 `max(20%, 64 MiB)` 主内存，CUDA 预留 `max(20%, 16 MiB)` 设备空闲显存，再与配置上限取较小值。CPU 标量构造和 CUDA 主机准备另查可用内存。
+- `stage1_cpu_memory_mib` 和 `stage1_gpu_memory_mib` 分别限制主机与设备预算，0 使用空闲预算。CPU 预留 `max(20%, 64 MiB)` 主内存，CUDA 预留 `max(20%, 16 MiB)` 设备空闲显存，再与配置上限取较小值。CPU 标量构造和 CUDA 主机准备另查可用内存。
 
 CPU GWNUM 的中等位宽 Edwards 按[实际 FFT 计划](GWNUM.md#字典和线程预算)估算每线程内存。先扣除共享标量和编码，再检查并发数与窗口。切换较长计划重算时也要满足原预算。
 
 ### CUDA NTT 缓冲区
 
-CUDA NTT 原生 2XY NAF 使用显式窗口 2–12。主机缓存打包编码，并为提交 CUDA 工作展开一份 `int16_t` 的数字序列。批内所有曲线共享这两份序列。它们占 $8(\lfloor L/32\rfloor+2)+2L_w$ 字节。每条曲线单独存储字典。CUDA Goldilocks 加权 NTT 可用[三频谱加点和建表空间复用](NTT.md#edwards-三频谱混合加点)。`naf_memory_mb` 同时约束字典频谱和构建工作区，完整 NTT 分配另走可用显存准入。自动模式可在临时缓冲超限时改用主机建表。批量超限时可拆批，连单曲线驻留频谱也无法容纳时显式窗口报错。见 [字典、乘积树和两卡实测](../performance/STAGE1_MERSENNE_NTT.md#奇数倍点字典与显存)。
+CUDA NTT 原生 2XY NAF 使用显式窗口 2–12。主机缓存打包编码，并为提交 CUDA 工作展开一份 `int16_t` 的数字序列。批内所有曲线共享这两份序列。它们占 $8(\lfloor L/32\rfloor+2)+2L_w$ 字节。每条曲线单独存储字典。CUDA Goldilocks 加权 NTT 可用[三频谱加点和建表空间复用](NTT.md#edwards-三频谱混合加点)。字典频谱和设备建表工作区均计入 `stage1_gpu_memory_mib` 限定的总显存预算。自动模式可在临时缓冲超限时改用主机建表。批量超限时可拆批，连单曲线驻留频谱也无法容纳时显式窗口报错。见 [字典、乘积树和两卡实测](../performance/STAGE1_MERSENNE_NTT.md#奇数倍点字典与显存)。
 
 CUDA NTT 的 `stage1_ntt_naf_init_parts` 将初始化墙钟分成共享编码、曲线准备、主机构点、设备字典和其余准备五段。可按 $(B_1,w)$ 估计共享编码，再按模数位宽、NTT 长度、每曲线字典项数和建表曲线数比较两种字典路径。GPU 同时推进整批曲线，选型应使用整批耗时与实际发射数。GMP 根逆包含在设备字典时间中。见 [分阶段计时与原始数据](../performance/STAGE1_MERSENNE_NTT.md#原生-edwards-ntt-窗口矩阵)。
 

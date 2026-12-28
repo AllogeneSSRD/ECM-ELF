@@ -168,20 +168,41 @@ static void unified_memory_and_conflicts(const fs::path& path) {
     expect(ecm_config::read_toml(path.string(), lines), "standalone legacy memory aliases rejected");
     expect(ecm_config::read_stage1(ecm_config::cli_entries(lines, 1)).ntt_memory_mib == 1536,
            "legacy ntt_memory_mib lost");
-    expect(ecm_config::read_stage1(ecm_config::cli_entries(lines, 2)).naf_memory_mb == 256,
-           "legacy naf_memory_mb lost");
+    const auto converted = ecm_config::read_stage1(ecm_config::cli_entries(lines, 2));
+    expect(converted.stage1_cpu_memory_mib == 244 && converted.ntt_memory_mib == 244 &&
+           converted.naf_memory_mb == 0, "legacy worker budget not converted from decimal MB");
     const auto s2_legacy_g = ecm_config::read_stage2(ecm_config::cli_entries(lines, 1));
     const auto s2_legacy_w = ecm_config::read_stage2(ecm_config::cli_entries(lines, 2));
     expect(s2_legacy_g.cpu_memory_mib == 3072 && s2_legacy_g.arena == 2560 && s2_legacy_g.parallel == 1,
            "legacy Stage2 aliases lost");
     expect(s2_legacy_w.arena == 1280, "legacy worker arena_mib lost");
 
-    // Orthogonal dictionary sub-budget (naf_memory_mb) can coexist with stage1_gpu_memory_mib (CUDA NTT).
+    // An explicit total wins even when the legacy budget follows it.
     write(path, "config_version=4\n[stage1]\nstage1_gpu_memory_mib=1024\nnaf_memory_mb=64\n");
-    expect(ecm_config::read_toml(path.string(), lines), "orthogonal naf_memory_mb + stage1_gpu_memory_mib rejected");
+    expect(ecm_config::read_toml(path.string(), lines), "mixed Stage1 budgets rejected");
     {
         const auto s1_ntt = ecm_config::read_stage1(ecm_config::cli_entries(lines, 1));
-        expect(s1_ntt.ntt_memory_mib == 1024 && s1_ntt.naf_memory_mb == 64, "orthogonal NTT memory keys lost");
+        expect(s1_ntt.ntt_memory_mib == 1024 && s1_ntt.stage1_cpu_memory_mib == 61 && s1_ntt.naf_memory_mb == 0, "explicit GPU budget lost");
+    }
+
+    {
+        const std::string prefix = "config_version=4\r\n[stage1]\r\n";
+        const std::string budgets = "stage1_cpu_memory_mib=1024\r\nstage1_gpu_memory_mib=8000\r\n";
+        write(path, prefix + "naf_memory_mb=7500 # keep\r\n" + budgets +
+                    "[worker.3]\r\nnaf_memory_mb=1\r\nntt_memory_mib=0\r\n[worker.4]\r\nnaf_memory_mb=0\r\n");
+        const auto expected = prefix + "# keep\r\n" + budgets +
+            "[worker.3]\r\nstage1_cpu_memory_mib = 1\r\nstage1_gpu_memory_mib=0\r\n[worker.4]\r\n\r\n";
+        for (int pass=0;pass<2;++pass) {
+            expect(ecm_config::read_toml(path.string(), lines), "legacy memory upgrade failed");
+            const auto a = ecm_config::read_stage1(ecm_config::cli_entries(lines, 3));
+            const auto b = ecm_config::read_stage1(ecm_config::cli_entries(lines, 4));
+            expect(a.stage1_cpu_memory_mib == 1 && a.ntt_memory_mib == 0 &&
+                   b.stage1_cpu_memory_mib == 1024 && b.ntt_memory_mib == 8000, "worker budget precedence");
+            std::ifstream in(path, std::ios::binary);
+            expect(std::string(std::istreambuf_iterator<char>(in), {}) == expected, "memory upgrade round trip");
+        }
+        rejected(path, prefix + "naf_memory_mb=1048577\n");
+        rejected(path, prefix + "naf_memory_mb=-1\n");
     }
 
     // Coexistence of new and legacy renamed keys in the same table must be rejected with an error.

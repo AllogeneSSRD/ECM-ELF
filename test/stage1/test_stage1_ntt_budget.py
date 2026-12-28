@@ -28,7 +28,7 @@ def main():
         cfg = work / "ecm.toml"
         cfg.write_text(f'config_version = 4\n[shared]\ntune_file = "{database.as_posix()}"\nlog_file = ""\n'
                        f'[stage1]\ntarget = "gpu"\nparam = "e"\ngpu_algorithm = "ntt"\nstage1_gpu_device = {args.device}\n'
-                       f'edwards_naf_window_bits = 6\nnaf_memory_mb = {limit}\nntt_memory_mib = 256\n'
+                       f'edwards_naf_window_bits = 6\nstage1_gpu_memory_mib = {limit}\n'
                        'handoff_mode = "off"\nexponent_cache_dir = "off"\n' + extra, encoding="utf-8")
         result = subprocess.run([str(exe), "--config", str(cfg), *flags], input=expression, cwd=work,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8",

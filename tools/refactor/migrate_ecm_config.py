@@ -178,6 +178,18 @@ def migrate(source, schema, path, *, gui_state=None):
                     rhs += "\n" + continuation[1]
                 else:
                     break
+        if targets and targets[0][1] == "naf_memory_mb" and not commented:
+            mb = tomllib.loads("value = " + rhs)["value"]
+            if type(mb) is not int or not 0 <= mb <= 1048576:
+                raise ValueError(f"{path}:{number}: expected integer MB in [0,1048576]")
+            _, marker, comment = rhs.partition("#")
+            if not mb:
+                if marker:
+                    pending.append(marker + comment)
+                continue
+            rhs = str(max(1, mb * 1000000 // 1048576)) + ("  #" + comment if marker else "")
+            targets = [(targets[0][0], name, False)
+                       for name in ("stage1_cpu_memory_mib", "stage1_gpu_memory_mib")]
         for table, new_key, preferred in targets:
             target = (table, new_key)
             if not commented:

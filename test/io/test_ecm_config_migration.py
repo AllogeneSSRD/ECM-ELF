@@ -113,6 +113,14 @@ class Migration(unittest.TestCase):
             self.assertIn(comment, output)
         self.assertEqual(self.migrate(output), output)
 
+    def test_stage1_memory(self):
+        source = "config_version=3\n[stage1]\nnaf_memory_mb=7500\nntt.memory_mib=8000\n[worker.3]\nstage1.naf_memory_mb=1\n"
+        result = tomllib.loads(migration.migrate(source, SCHEMA, "memory.toml"))
+        self.assertEqual(result["stage1"], {"stage1_cpu_memory_mib":7152, "stage1_gpu_memory_mib":8000})
+        self.assertEqual(result["worker"]["3"], {"stage1_cpu_memory_mib":1, "stage1_gpu_memory_mib":1})
+        with self.assertRaisesRegex(ValueError, "integer MB"):
+            migration.migrate(source.replace("7500", "-1"), SCHEMA, "memory.toml")
+
     def test_legacy_folds_follow_specific_values(self):
         source = """config_version=3
 [stage1]

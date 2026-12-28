@@ -57,7 +57,7 @@ def prepare(args):
     call([root/'bin/ecm.exe','--version'], root,'version.txt')
     if args.workload=='type20':
         settings = dict(p=args.p,length=args.length,b1=args.b1,batches=sorted(set(args.batch or [512])),
-                        graph=args.graph,naf=args.naf,sigma=args.sigma,memory_mib=args.memory_mib,naf_memory_mb=args.naf_memory_mb)
+                        graph=args.graph,naf=args.naf,sigma=args.sigma,memory_mib=args.memory_mib)
         cases, extra = prepare_type20(root,settings,devices,call)
     else:
         settings = dict(p=args.p,plans=list(dict.fromkeys(args.plan or [(71,0),(74,0),(74,786432)])),
@@ -304,8 +304,8 @@ def main():
             p.add_argument('--graph',type=int,choices=range(1,65),default=16,metavar='STEPS')
             p.add_argument('--naf',type=int,choices=range(2,13),default=6)
             p.add_argument('--sigma',type=int,default=20260922)
-            p.add_argument('--memory-mib',type=int,default=6000)
-            p.add_argument('--naf-memory-mb',type=int,default=4800)
+            p.add_argument('--memory-mib',type=int,help='Total Stage1 GPU budget in MiB (default 6000)')
+            p.add_argument('--naf-memory-mb',type=int,default=0,help=argparse.SUPPRESS)
         else:
             p.add_argument('--plan',type=plan_option,action='append',metavar='TYPE[:LENGTH]')
             p.add_argument('--steps',type=int,default=8192,help='multiple of 16, per task')
@@ -340,8 +340,13 @@ def main():
                 raise ValueError('Capture and preparation currently require Windows')
             if args.command=='prepare-pm1' and (args.p<2 or args.steps<=0 or args.steps%16 or args.validation_b1<2):
                 raise ValueError('P−1 needs a supported exponent, B1 >= 2 and a positive multiple of 16 steps')
-            if args.command=='prepare-type20' and (args.p<2 or args.b1<2 or args.sigma<1 or min(args.memory_mib,args.naf_memory_mb)<0):
-                raise ValueError('Invalid Type 20 exponent, B1, sigma or memory budget')
+            if args.command=='prepare-type20':
+                if args.p<2 or args.b1<2 or args.sigma<1 or not 0<=args.naf_memory_mb<=1048576:
+                    raise ValueError('Invalid Type 20 exponent, B1, sigma or memory budget')
+                if args.memory_mib is None:
+                    args.memory_mib=max(1,args.naf_memory_mb*1000000//1048576) if args.naf_memory_mb else 6000
+                if not 0<=args.memory_mib<=1048576:
+                    raise ValueError('--memory-mib must be in [0,1048576]')
             if args.command=='run' and args.timeout<=0:
                 raise ValueError('--timeout must be positive')
             args.entry(args)

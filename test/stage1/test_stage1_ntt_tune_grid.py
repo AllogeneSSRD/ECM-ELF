@@ -211,7 +211,7 @@ def main():
         assert winner["b1"] == 32 and winner["program_version"] == "0.71.6"
         assert winner["iter_per_s"] == baseline["iter_per_s"] and winner["updated_at"] == baseline["updated_at"]
 
-    # Same dispatch, independent NTT/dictionary requirements. Use controlled
+    # The dictionary footprint is part of the total GPU budget. Use controlled
     # measurements so the winners do not depend on the GPU's clock frequency.
     mib = 1024**2
     timed = dict(zip(modern, best))
@@ -248,7 +248,7 @@ def main():
         assert list(stored[0]).index("benchmark_kind") > list(stored[0]).index("naf_memory_bytes")
         assert {r["benchmark_kind"] for r in stored if r["iter_per_s"] == 300} == {
             timed["benchmark_kind"], "stage1_runtime"}
-    for ntt, naf, expected in ((3, 3, 8), (4, 3, 6), (4, 2, 8), (8, 2, 6)):
+    for ntt, naf, expected in ((3, 3, 8), (4, 3, 6), (4, 2, 6), (8, 2, 6)):
         log = run(f"frontier_select_{ntt}_{naf}", ["--param", "e", "-gpucurves", "1", "-sigma", "26", "32", "32"],
                   stdin="2^127-1\n", settings=f"ntt_profile = 1\nntt_memory_mib = {64*ntt}\nnaf_memory_mb = {naf}")
         assert f"p=127 naf={expected} source=tune" in log, log

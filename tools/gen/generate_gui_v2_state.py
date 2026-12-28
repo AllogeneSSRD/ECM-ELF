@@ -54,7 +54,7 @@ def products():
           'struct BusinessOption { const char *table,*key,*domain,*description_key,*type; bool has_min,has_max; double minimum,maximum; };',
           'inline constexpr BusinessOption business_options[]={']
     for option in full_schema['options']:
-        if option['owner']=='gui': continue
+        if option['owner']=='gui' or option.get('template_level')=='legacy': continue
         table='workers.1' if option['owner']=='worker' else 'shared' if option.get('shared_with') else option['owner']
         kind = 'int|string' if option['parser']=='auto_integer' else option['type']
         strings=[table,option['key'],option.get('domain',''),'option_'+table+'_'+option['key'],kind]
@@ -67,7 +67,7 @@ def products():
         root=ET.Element('EcmGui');native=ET.SubElement(root,'Native-Langue',name=language)
         panel=ET.SubElement(native,'Panel',id='ui')
         for option in full_schema['options']:
-            if option['owner']=='gui':continue
+            if option['owner']=='gui' or option.get('template_level')=='legacy':continue
             table='workers.1' if option['owner']=='worker' else 'shared' if option.get('shared_with') else option['owner']
             ET.SubElement(panel,'Item',id='option_'+table+'_'+option['key'],name=option['description'][index])
         ET.indent(root,space='  ')

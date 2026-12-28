@@ -16,7 +16,7 @@ public:
     using Line = ecm_config::TomlLine;
 
     // Reads `path`. Returns false with an error for missing or invalid TOML.
-    bool load(const std::string &path, std::string &err);
+    bool load(const std::string &path, std::string &err, TomlUpgrade* upgrade = nullptr);
     // Starts a new versioned file at `path` (used before the first save).
     void reset(const std::string &path);
 

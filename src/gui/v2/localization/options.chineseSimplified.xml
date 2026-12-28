@@ -69,8 +69,6 @@
       <Item id="option_stage1_sync_mode" name="控制 Stage1 任务完成后的存档同步。incremental 仅同步本次任务期间更新的文件；full 同步全部符合条件的存档。程序启动时仍执行一次完整同步。" />
       <Item id="option_stage1_p95_sync_dir" name="Prime95 存档目录。Montgomery 交接需与 prime95_worktodo_file 同时设置，已有存档只追加完整记录。Pminus1 将原生 m 文件写入此目录；若仅配置接收队列，则写入队列所在目录。" />
       <Item id="option_stage1_p95_worktodo_path" name="Montgomery 和 Pminus1 交接使用的 Prime95 接收队列路径。Montgomery 还需配置 prime95_save_dir。Pminus1 先发布原生存档，再通过接收队列对应的 .add 文件交接。Edwards 与 GPU PARAM2 保留本地存档。" />
-      <Item id="option_stage1_edwards_stage2_transfer" name="启用后，将已完成的 Edwards Stage1 任务作为 ECMSTAGE2 投递到共用 worktodo_file 的接收 worker 分区。存档使用绝对路径；投递失败时保留待投递记录。两项同时设置时以 auto_stage2 为准。" />
-      <Item id="option_stage1_edwards_stage2_worker" name="edwards_stage2_transfer=1 时的接收 worker。0 沿用 Stage1 worker 编号；正数指定共用 worktodo_file 中的接收分区。" />
       <Item id="option_stage1_p95_add_workers" name="选择接收交接任务的 Prime95 worker，可指定单个编号、编号列表或区间；程序在候选 worker 中选择队列较短者。auto 从同目录 prime.txt 读取 NumWorkers；留空追加时不写 worker 段头，按 Prime95 的默认 worker 处理。" />
       <Item id="option_stage1_p95_keep_aid" name="控制交接任务是否保留 PrimeNet assignment ID。1 保留未被判定失效的 AID，0 一律去掉；已在 Prime95 日志中确认失效的 AID 会去掉，以免任务再次被丢弃。" />
       <Item id="option_stage1_p95_recover_lost" name="控制是否补投被 Prime95 因失效 AID 删除的交接任务。1 根据交接记录和 Prime95 日志检查并去掉 AID 补投，0 关闭自动补投；只对程序能够确认的已交接任务生效。" />
@@ -89,22 +87,18 @@
       <Item id="option_stage1_reduction" name="CPU SIMD 模约减：auto 按输入数选择；mersenne-fold 要求 N=2^p-1；montgomery 使用通用约减。显式归约要求 impl=simd，避免 auto 选中标量时悄悄忽略设置。" />
       <Item id="option_stage1_cpu_mont_chain" name="Montgomery CPU 点乘。prac 要求 hardware=cpu、curve=mont、impl=simd 和 B1 在 2..4294967295 之间。它与 ladder 使用相同的标量约定及最终 save 格式，各自使用不同的运行中检查点状态。" />
       <Item id="option_stage1_cpu_prac_search" name="CPU IFMA PRAC 对每个素数尝试的种子数量。恢复 PRAC 检查点时应保持相同搜索宽度。" />
-      <Item id="option_stage1_stage1_threads" name="同一配置层中 stage2_cpu_threads 与 gpu_init_threads 的旧回退值。worker 层优先于全局层，同一层内显式新键优先。" />
       <Item id="option_stage1_stage1_cpu_compute_threads" name="CPU Stage1 算术与准备线程数。0 由后端自动选择。命令行 --cpu-threads 可覆盖。" />
       <Item id="option_stage1_stage1_gpu_init_threads" name="Edwards CUDA CGBN、CUDA NTT 和 CUDA/OpenCL 一线程一曲线 Stage1 的主机构造线程数。0 由后端自动选择。实际线程受可用 CPU、曲线数和适用的内存预算限制。命令行 --gpu-init-threads 可覆盖。" />
       <Item id="option_stage1_curve_prefetch" name="Edwards 曲线的 sigma 确定后即可在后台构造，适用于任意位宽和批次大小。" />
-      <Item id="option_stage1_affinity" name="旧版 CPU Stage1 逐线程绑核。未设置 shared.cpu_affinity 时生效。Stage1 命令行 --affinity 仍在本次运行中使用旧绑核方式。" />
       <Item id="option_stage1_save_name_pattern" name="统一设置 CPU/GPU Stage1 自动 save 文件名。{curve}=e|m0|m2|m3；{target}=梅森任务的 m&lt;指数&gt;，否则为 bit&lt;实际位数&gt;；{n}=原任务指数，无任务元数据时为实际位数；{b1}=紧凑 B1。缺少曲线前缀时自动补充。ECMSTAGE1 队列中，类型前缀覆盖 TOML 曲线/param，末尾文件名字段给出 B1；无类型前缀时沿用 TOML。完成/交接行使用实际带前缀的 save；CLI 显式 save 路径保持原样。留空恢复默认。" />
       <Item id="option_stage1_exp_cache" name="指定 Stage1 指数及 PRAC 计划缓存目录。留空使用仓库根目录的 cache/，独立部署使用可执行文件同级的 cache/。off、none、0 或 - 关闭缓存。显式相对路径以进程当前工作目录为基准。较小的 B1 可能不写指数缓存。" />
       <Item id="option_stage1_naf_w" name="Edwards NAF 请求窗口。设为 0（自动）时，CPU 后端在允许的整 worker 与单曲线内存预算内自动选择最优窗口（GWNUM 与 simd_ibdwt 按 B1 从 6～10 起选并受预算约束，其余 CPU 后端从 12 起选）；CUDA CGBN 和 OpenCL 从 6 开始，CUDA NTT 选择兼容的实测窗口（Goldilocks 回退到 x-only，FFT3161 回退到 w6）。显式指定 2～12（CPU 为 3～12）请求固定窗口；新任务若超出内存预算，CPU、CGBN 与 OpenCL 会在允许范围内自动降级窗口并输出警告。" />
       <Item id="option_stage1_edwards_doubling" name="新 CUDA CGBN 与 OpenCL Edwards NAF 批次的倍点公式。0 选择 HWCD，1 选择 2XY（默认）。续跑沿用检查点中的公式。省略此键时，CUDA CGBN 还支持 ECM_EDWARDS_DBL_ALGO。" />
-      <Item id="option_stage1_stage1_cpu_memory_mib" name="单个 CPU Stage1 worker 的总主机内存预算（MiB），默认 512。设为 0 表示不设静态上限，仅按运行时检测到的剩余可用内存约束；正值同时受运行时剩余空闲内存封顶。不可与旧键 naf_memory_mb 在同一表内同时设置。命令行 --stage1-cpu-memory-mib 可覆盖。" />
+      <Item id="option_stage1_stage1_cpu_memory_mib" name="单个 CPU Stage1 worker 的总主机内存预算（MiB），默认 512。设为 0 表示不设静态上限，仅按运行时检测到的剩余可用内存约束；正值同时受运行时剩余空闲内存封顶。命令行 --stage1-cpu-memory-mib 可覆盖。" />
       <Item id="option_stage1_stage1_cpu_curve_memory_mib" name="CPU Stage1 每条活动曲线的主机内存上限（MiB，支持小数）。多通道 SIMD 后端自动乘以通道数（如 AVX-512 为 8、AVX2 为 4）。0 使用后端默认自动策略（simd_ibdwt 为 8 MiB/曲线）。超出上限时在允许范围内自动降级 NAF 窗口并告警。命令行 --stage1-cpu-curve-memory-mib 可覆盖。" />
-      <Item id="option_stage1_naf_memory_mb" name="旧版 Edwards Stage1 内存上限（1 MB = 1,000,000 字节）。已由 stage1_cpu_memory_mib（CPU 内存）与 stage1_gpu_memory_mib（GPU 显存）取代，不可与二者在同一表内同时设置。" />
       <Item id="option_stage1_ntt_naf_gpu_min_bits" name="CUDA NTT 生产和调优使用 GPU 构造 Edwards NAF 字典的最小梅森指数。auto 或 0 使用内置门槛，正整数表示指数达到该值时优先 GPU，仍受内存预算限制。5242881 表示所有支持的指数都用 GMP。调优按一条曲线准备字典。" />
       <Item id="option_stage1_lcm" name="Montgomery Stage1 标量是 montgomery_lcm_multiplier(1..B1) 乘 1 或 12。Edwards 固定使用 48·montgomery_lcm_multiplier，不接受 12。此选择改变输出点，须与 Stage2 存档约定一致。" />
       <Item id="option_stage1_sigma" name="曲线起始 sigma；0 表示随机生成，连续曲线使用 sigma+i 且不得在 64 位处回绕。CUDA PARAM0 接受完整 64 位范围，PARAM2/3 批次须位于 2^32 以下。CPU 路径的 sigma 超出 Prime95 有符号读取范围时会警告，这不是 Stage1 的限制。ECM/ECM2 任务行的非零 sigma 覆盖此键。" />
-      <Item id="option_stage1_p95_dir" name="保留旧配置兼容性，设置非空值只产生旧选项提示，不启用新的 Prime95 交接流程。需要交接 ECMSTAGE2 任务时使用 prime95_worktodo_file。" />
       <Item id="option_stage1_ckpt_backups" name="Stage1 检查点轮换备份的最大份数，主存档另计，0 表示仅保留主存档。ECM 完成后清理检查点；Pminus1 保留 GpuOwl 终点及其备份供交接。" />
       <Item id="option_stage1_ckpt_seconds" name="设置 Stage1 定期写检查点的间隔，单位为秒。0 关闭定期检查点，负数按 0 处理；仍可通过正常停止或 Ctrl+C 请求保存。实际写盘时机受当前计算后端的安全检查点限制。" />
       <Item id="option_stage1_device" name="选择 GPU 设备编号，从 0 开始。用于 Stage1；Stage2 未显式指定 stage2_device 时也继承此编号。编号对应各可执行文件实际使用的 GPU 后端设备列表。" />
@@ -125,7 +119,7 @@
       <Item id="option_stage1_ntt_batch_penalty" name="balanced 联合评分的批量指数。0 偏向最高吞吐，1 偏向最低延迟。取 0.1 时，批量翻倍需要约 7.18% 的吞吐增益。" />
       <Item id="option_stage1_ntt_batch_max_latency_factor" name="整批每步用时相对单曲线或单任务的倍数上限。0 关闭，启用时须至少为 1。先过滤再评分，缺少单路基准时回退到批量 1。" />
       <Item id="option_stage1_ntt_batch_target_percent" name="仅 target 使用。Stage1 NTT 和 OpenCL PARAM3 共用的选批门槛，以可行吞吐峰值的百分比表示。请求批量达标时优先整批执行。拆批时选择达到可行子批峰值该比例的最小实测批量。" />
-      <Item id="option_stage1_ntt_memory_mib" name="单个 GPU Stage1 worker 的总显存预算（MiB），适用于 CUDA NTT、CUDA CGBN 与 OpenCL。默认 0 不设静态上限，按运行时剩余空闲显存自动规划（CUDA 取空闲显存 80%，OpenCL 取报告全局显存的一半）；正值在此基础上进一步封顶。不可与旧键 ntt_memory_mib 或 naf_memory_mb 在同一表内同时设置。" />
+      <Item id="option_stage1_ntt_memory_mib" name="单个 GPU Stage1 worker 的总显存预算（MiB），适用于 CUDA NTT、CUDA CGBN 与 OpenCL。默认 0 不设静态上限，按运行时剩余空闲显存自动规划（CUDA 取空闲显存 80%，OpenCL 取报告全局显存的一半）；正值在此基础上进一步封顶。" />
       <Item id="option_stage1_ntt_length" name="变换长度。0 推导安全长度或沿用导出的 PRPLL 形状。超过 524288 点的 Goldilocks 长度用于 P-1。原生 radix-3 和 radix-5 需要加权卷积。Edwards、P-1 和 PRP 类型 71 和 74 支持 128K 乘以 2 的幂再乘以 1、3、7、9 或 11，上限为 8192K。" />
       <Item id="option_stage1_ntt_bpw" name="每个数字的位数。0 选择最宽精确线性表示或最短安全加权变换。加权模式下，显式值限制最大 digit 位宽。" />
       <Item id="option_stage1_ntt_profile" name="按长度选择的变换配置：0 自动，1 大 tile（至多 12 层），2 分块 tile（至多 10 层）。显式 tile 和外层设置优先。" />
@@ -147,7 +141,6 @@
       <Item id="option_stage2_stage2_log_file" name="指定 Stage2 普通运行日志，追加记录阶段、批次、警告和结束统计。留空关闭普通文件日志，控制台仍输出；未显式指定时，多 worker 自动给默认文件名加编号后缀。" />
       <Item id="option_stage2_stage2_results_file" name="CPU 与 GPU 队列任务的可选逐曲线 JSONL。留空时队列不写，直接运行 save 使用默认文件名。旧 checkpoint 迁移完成前保留原 JSONL。" />
       <Item id="option_stage2_stage2_debug_log_file" name="指定 Stage2 独立调试日志文件，仅在 debug_log 开启时写入。留空恢复默认文件名；默认名称按 worker 加后缀，显式指定时按原路径使用。" />
-      <Item id="option_stage2_stage2_progress_file" name="旧进度文件路径。checkpoint_dir 为空时，在该路径的父目录查找旧版直接读档 .dat 断点。" />
       <Item id="option_stage2_stage2_progress_dir" name="旧版直接读档 .dat 断点的查找目录。空值使用旧进度路径的父目录或队列目录。新队列和直接读档任务共用存档旁的 &lt;save&gt;.stage2.ckpt。" />
       <Item id="option_stage2_stage2_save_dir" name="指定 Stage2 查找任务所引用 save 的目录。留空继承共享 tmp_dir；任务给出绝对 save 路径时直接使用该路径。程序读取并验证源 save，不修改其内容。" />
       <Item id="option_stage2_stage2_debug_log" name="控制是否将 Stage2 调试细节写入独立日志。true 开启，false 关闭；verbose=true 不会自动开启调试日志，开启本选项也不把全部调试输出刷到控制台。" />
@@ -223,7 +216,6 @@
       <Item id="option_workers.1_extra_args" name="向 GUI 启动的 worker 追加两阶段共用的命令行参数。阶段专用选项使用对应的键。工作流配置、worker 编号和队列路径由 GUI 管理。" />
       <Item id="option_workers.1_stage1_extra_args" name="Stage1 专用命令行参数，追加在共用 extra_args 之后。参数以空格分隔，含空格的路径使用双引号。" />
       <Item id="option_workers.1_stage2_extra_args" name="Stage2 专用命令行参数，追加在共用 extra_args 之后。参数以空格分隔，含空格的路径使用双引号。" />
-      <Item id="option_workers.1_gpucurves" name="保留旧 GUI 配置的曲线数显示字段，可继承全局同名值。Stage1 队列执行的曲线数由各任务行决定，此键不会覆盖任务；直接单次运行的 -gpucurves 是独立命令行参数。" />
       <Item id="option_stage2_stage2_tune_ignore" name="逗号分隔的复用忽略项；留空核对全部条件。memory 默认匹配执行路径。算术合法性及当前显存准入始终检查。" />
       <Item id="option_stage2_stage2_tune_budget_seconds" name="调优预算，包含输入准备、测量及显式开启的预热。每个位宽/B2 从默认模型的 D 开始比较邻档，仅沿超过 2% 且跨过 MAD 噪声界限的实测收益移动。复用已测候选；到期完成正在运行的测量并保留有效摘要。" />
       <Item id="option_stage2_stage2_tune_warmup" name="0 表示 ECM/NTT 调优及启动短校准直接开始正式测量，不执行丢弃的预热轮次；1 表示每个形状先运行一轮经过核验的预热，占用相同预算但不计入中位数/MAD。CLI --tune-warmup 0|1 覆盖此键；必要算术检查始终执行。" />

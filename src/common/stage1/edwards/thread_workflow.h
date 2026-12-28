@@ -294,7 +294,7 @@ ComputationResult run_stage1(const Stage1Request& request, ExecutionOptions& opt
 
         Device device(opt, limbs);
         const auto max_buffer = device.max_buffer();
-        const auto budget = ecm_edwards_memory::configured_budget(device.memory_budget(), opt.execution.naf_memory_mb);
+        const auto budget = ecm_edwards_memory::configured_budget_mib(device.memory_budget(), opt.execution.gpu_memory_mib);
         const auto fits = [&](unsigned window) {
             const auto dictionary = vector_bytes * 4 * entries(window);
             return dictionary <= max_buffer && dictionary <= SIZE_MAX &&

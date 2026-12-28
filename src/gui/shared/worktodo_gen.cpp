@@ -71,6 +71,11 @@ static std::string merge_queue(const std::string& existing, const std::string& b
     for (size_t i = 0; i < sections.size(); ++i) {
         auto& section = sections[i];
         last[section.worker] = i;
+        if (section.worker && !section.lines.empty()) {
+            const auto first = section.lines.begin() + 1;
+            section.lines.erase(first, std::find_if(first, section.lines.end(),
+                [](const auto& line) { return !trim(line).empty(); }));
+        }
         while (!section.lines.empty() && trim(section.lines.back()).empty()) section.lines.pop_back();
     }
     for (const auto& group : additions) {

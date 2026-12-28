@@ -10,7 +10,7 @@
 
 独立 Stage1 程序在队列模式下找不到配置时，仍使用[内嵌默认模板](../../config/ecm.toml.default)，保留 Stage1 的 `gpu` 和 Stage2 的 `auto`。这条路径与构建时第一次部署工作目录分开处理。
 
-根目录的 [`ecm.readme.toml`](../../config/ecm.readme.toml) 列出全部公开键，每项下方依次给出完整的英文和中文说明。[`example/ecm.example.toml`](../../config/ecm.toml.example) 将可选键保留为注释。每个赋值行末尾的 `#` 注释依次标出类型、取值范围和配置项的内置默认值。显式设置优先。例如 CPU 模板写入 `hardware = "cpu"` 时，行末的 `default="gpu"` 说明省略该键时的内置行为。`default=@…` 表示默认值由其他设置决定。双语说明与逐键参考共用 `config/ecm_options.json` 中的描述。
+根目录的 [`ecm.readme.toml`](../../config/ecm.readme.toml) 列出当前配置键，旧版兼容键仅在逐键参考中说明，每项下方依次给出完整的英文和中文说明。[`example/ecm.example.toml`](../../config/ecm.toml.example) 将可选键保留为注释。每个赋值行末尾的 `#` 注释依次标出类型、取值范围和配置项的内置默认值。显式设置优先。例如 CPU 模板写入 `hardware = "cpu"` 时，行末的 `default="gpu"` 说明省略该键时的内置行为。`default=@…` 表示默认值由其他设置决定。双语说明与逐键参考共用 `config/ecm_options.json` 中的描述。
 
 配置定义还用于生成 C++ 绑定、[默认值头](../../src/platform/generated/configuration_defaults.h)、一致性清单和逐键参考。[中文](../ECM_TOML_REFERENCE.zh-CN.md) · [English](../ECM_TOML_REFERENCE.en.md)
 
@@ -36,8 +36,9 @@
 
 **冲突与兼容规则**：
 - 同一张表（如 `[stage1]`、`[stage2]` 或 `[worker.N]`）中同时出现新键与被重命名的旧键（或同一目标的多个旧别名，如 `gpu_workspace_mib` 与 `arena_mib`）时，`read_toml` 直接报配置错误且不修改文件；仅单独使用旧键时保持向后兼容。
-- 启动成功加载有效配置文件时，程序默认原地将生效的旧键名替换为规范新键名，仅替换键名 token 本身，严格保留原缩进、空格、值、换行符、BOM 与行尾注释（文件只读或不可写时降级继续启动）。
-- `naf_memory_mb` 在 CUDA NTT 中继续作为 Edwards NAF 字典的独立子预算，可与 `stage1_gpu_memory_mib` 正交共存；在 CPU Stage1 中仅作无新键时的旧别名兼容，不可与 `stage1_cpu_memory_mib` 同时设为非零值。
+- 对于一对一重命名，成功加载配置后，程序默认原地将生效的旧键名替换为规范新键名，仅替换键名 token 本身，严格保留原缩进、空格、值、换行符、BOM 与行尾注释（文件只读或不可写时降级继续启动）。
+- 读取旧版 `naf_memory_mb` 时，程序在同一个 `[stage1]` 或 `[worker.N]` 表内补齐缺失的 CPU 和 GPU 总预算，再移除旧键。已有新键（含显式 0）和 GPU 别名 `ntt_memory_mib` 优先，字段顺序不影响结果。正值按十进制 MB 换算为 MiB，向下取整且至少为 1。旧值为 0 时不新增预算。Worker 仍可覆盖全局设置。只读文件在内存中完成转换。
+- 例如同表已有 `stage1_cpu_memory_mib = 1024` 和 `stage1_gpu_memory_mib = 8000` 时，旧值 7500 不改变这两项。只有旧值 7500 时，两项均转换为 7152 MiB。GPU 字典和工作区计入同一显存预算。
 - 早期 GPU 内部调试参数 `s4_batch_mib` 与 `fold_resident_mib` 已从正式 TOML 规范移除（出现在 TOML 中直接报未知键错误），仅保留内部默认值与底层调试 CLI。
 
 ## 配置版本

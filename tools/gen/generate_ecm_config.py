@@ -418,7 +418,7 @@ def toml_template(schema, *, hardware=None, mode="preset"):
             "# Reference only. Copy selected keys to ecm.toml to keep implicit defaults.",
             "# 本文件仅供查阅。请按需复制配置项到 ecm.toml，让其余设置沿用隐式默认值。",
         ]
-    options = list(public_options(schema))
+    options = [o for o in public_options(schema) if o.get("template_level") != "legacy"]
     for table, keys in active.items():
         lines = []
         for option in options:

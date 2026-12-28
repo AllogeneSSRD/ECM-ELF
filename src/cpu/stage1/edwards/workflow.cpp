@@ -1266,10 +1266,6 @@ struct EdwardsCpuPlan {
 };
 
 static uint64_t effective_worker_budget(uint64_t available, const ExecutionOptions& opt) {
-    if (opt.execution.has_explicit_cpu_memory_mib)
-        return ecm_edwards_memory::configured_budget_mib(available, opt.execution.cpu_memory_mib);
-    if (opt.execution.naf_memory_mb > 0)
-        return ecm_edwards_memory::configured_budget(available, opt.execution.naf_memory_mb);
     return ecm_edwards_memory::configured_budget_mib(available, opt.execution.cpu_memory_mib);
 }
 

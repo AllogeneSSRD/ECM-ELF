@@ -13,10 +13,6 @@ namespace ecm_edwards_memory {
 constexpr uint64_t mib = 1024 * 1024;
 constexpr uint64_t mb = 1000 * 1000;
 
-inline uint64_t configured_budget(uint64_t available, unsigned limit_mb) {
-    return limit_mb ? (std::min)(available, uint64_t(limit_mb) * mb) : available;
-}
-
 inline uint64_t configured_budget_mib(uint64_t available, uint64_t limit_mib) {
     return limit_mib ? (std::min)(available, limit_mib * mib) : available;
 }

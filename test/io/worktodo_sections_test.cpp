@@ -79,6 +79,34 @@ static void test_header_syntax() {
 static const char *kLine1 = "ECMSTAGE2=1,2,991,-1,m991_1e6.save,0,0,3";
 static const char *kLine2 = "ECMSTAGE2=1,2,4003,-1,m4003_1e6.save,0,0,3";
 
+static void test_worker_spacing() {
+    const std::string path = "worktodo_spacing.tmp";
+    const std::string first = "\xef\xbb\xbf[Worker #1]";
+    const std::string second = "[Worker #2]", third = "[Worker #3]";
+    const std::string extra = "ECMSTAGE2=1,2,997,-1,m997.save,0,0,3";
+    std::string error;
+    write_file(path, {first, "", "  ", kLine1, second, "", "", third, "", "# keep", kLine2});
+    check(ecm_worktodo_append_unique(path, "", 2, extra, error), "append into empty worker", error);
+    const std::vector<std::string> expected{first, kLine1, "", second, extra, "", third, "# keep", kLine2};
+    check(read_file(path) == expected, "one separator before each header, none before content");
+    check(ecm_worktodo_append_unique(path, "", 2, extra, error) && read_file(path) == expected,
+          "repeat delivery preserves spacing and task count");
+    check(ecm_worktodo_append_unique(path, "", 1, "ECM=1,2,101,-1,100,1", error) &&
+          read_file(path) == std::vector<std::string>{first,kLine1,"ECM=1,2,101,-1,100,1","",
+                                                      second,extra,"",third,"# keep",kLine2},
+          "append precedes the existing separator");
+    write_file(path, {"[Worker #1]\r",std::string(kLine1)+"\r","\r",second+"\r",std::string(kLine2)+"\r"});
+    check(ecm_worktodo_advance(path, 1, kLine1, WorktodoAction::AppendToWorker, extra),
+          "queue rotation into same worker");
+    std::ifstream in(path, std::ios::binary);
+    check(std::string(std::istreambuf_iterator<char>(in), {}) ==
+          "[Worker #1]\r\n" + extra + "\r\n\r\n" + second + "\r\n" + kLine2 + "\r\n",
+          "rotation keeps CRLF and does not move the separator above the task");
+    in.close();
+    std::remove(path.c_str());
+    std::remove((path+".edit.lock").c_str());
+}
+
 static void test_first_line_and_advance() {
     printf("[2] section-aware first_line / advance\n");
     const std::string path = "worktodo_sections_test.tmp";
@@ -323,6 +351,7 @@ int main(int argc, char** argv) try {
               !ecm_parse_pm1_line("Pfactor=1,2,127,-1,67,1.5",task,error),
               "malformed FFT hints and unconverted Pfactor cannot run locally");
     }
+    test_worker_spacing();
     test_first_line_and_advance();
     test_list_workers();
     test_stage_selection_and_transition();

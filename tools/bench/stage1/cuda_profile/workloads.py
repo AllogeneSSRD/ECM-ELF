@@ -101,8 +101,7 @@ ntt_window_bits={settings['graph']}
 edwards_naf_window_bits={settings['naf']}
 handoff_mode="off"
 exponent_cache_dir="off"
-ntt_memory_mib={settings['memory_mib']}
-naf_memory_mb={settings['naf_memory_mb']}
+stage1_gpu_memory_mib={settings['memory_mib']}
 [stage2]
 tune_runtime_enabled=false
 ''', encoding='utf-8')
