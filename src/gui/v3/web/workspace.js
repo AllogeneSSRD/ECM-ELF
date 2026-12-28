@@ -2,12 +2,13 @@
 // and defaults come from the same config schema used by the TOML parser.
 const fieldID=f=>f.table+'.'+f.key;
 const editor={group:'general',scope:0,query:'',focus:'',scopes:new Map(),changes:new Map(),
-  pending:new Set(),saving:false,error:'',version:null};
+  pending:new Set(),saving:false,error:'',version:null,locked:null,jump:false,restoreTop:null};
 const desktopOnly=()=>!onDesktop()&&!ui.preview;
 const flowReady=()=>ui.preview||ui.snapshot.workflow===true;
 const keyFor=(f,n=editor.scope)=>n+':'+fieldID(f);
 const generalKeys=['shared.workflow_worker_count','gui.exe','gui.stage2_exe','gui.priority','gui.graceful_stop_ms',
-  'gui.stage2_timing_source','gui.stage2_timing_profile'];
+  'gui.stage2_timing_source','gui.stage2_timing_profile',
+  'gui.window_width','gui.window_height','gui.window_x','gui.window_y','gui.window_maximized'];
 function fieldName(f){return editor.scope?f.local:f.name}
 const fieldTitle=f=>languageText('field.'+fieldID(f)+(fieldName(f)===f.key?'':'.'+fieldName(f)));
 const fieldDoc=f=>languageText('doc.'+fieldID(f));
@@ -33,11 +34,12 @@ function visibleFields(){
     if(editor.scope?(f.globalOnly||f.table==='gui'):f.table==='workers.1')return false;
     if(editor.changedOnly&&!editor.changes.has(keyFor(f)))return false;
     if(query)return [fieldName(f),fieldTitle(f),f.key,fieldDoc(f),...fieldTranslations(f)].join(' ').toLowerCase().includes(query);
-    return editor.changedOnly||fieldGroup(f)===editor.group;
+    return true;
   }).sort((a,b)=>generalKeys.indexOf(fieldID(a))-generalKeys.indexOf(fieldID(b)));
 }
 function resetWorkspace(){
-  Object.assign(editor,{changedOnly:false,group:'general',scope:0,focus:'',query:'',error:'',version:null,saving:false});
+  Object.assign(editor,{changedOnly:false,group:'general',scope:0,focus:'',query:'',error:'',version:null,saving:false,
+    locked:null,jump:false,restoreTop:null});
   editor.changes.clear();editor.scopes.clear();editor.pending.clear();
   resetArchive();resetKit();resetBoard();
 }
@@ -51,6 +53,7 @@ async function loadScope(n){
       const data=await localCall('settings','GET',{worker:n});
       if(profile!==ui.profile||data.epoch!==profile)return;
       editor.version=data.version;
+      editor.locked=Array.isArray(data.lockedWhileBusy)?new Set(data.lockedWhileBusy):null;
       values=data.values;
     }else if(ui.preview){
       if(n){const w=workers().find(w=>w.id===n);values={'workers.1.name':w?.name||'','workers.1.hardware':w?.target||'auto'}}
@@ -68,7 +71,10 @@ function baseValue(f,n=editor.scope){
 }
 const valueOfField=f=>editor.changes.get(keyFor(f))?.value??baseValue(f);
 const busyFlow=()=>!!ui.snapshot.busy;
-const editable=f=>!desktopOnly()&&flowReady()&&editor.scopes.has(editor.scope)&&!editor.saving&&(!busyFlow()||f.key==='pause_schedule');
+// The native host owns the conflict list. Older hosts only permit schedule edits.
+const busyLock=id=>onDesktop()&&busyFlow()&&(editor.locked?.has(id)??(id!=='gui.pause_schedule'));
+const blockedDraft=()=>Array.from(editor.changes.values()).some(edit=>busyLock(edit.id));
+const editable=f=>!desktopOnly()&&flowReady()&&editor.scopes.has(editor.scope)&&!editor.saving&&!busyLock(fieldID(f));
 function setField(f,v){
   if(!editable(f))return;
   const key=keyFor(f);
@@ -76,11 +82,6 @@ function setField(f,v){
   else editor.changes.set(key,{worker:editor.scope,id:fieldID(f),value:v});
   editor.error='';
   editor.focus=fieldID(f);
-}
-function workflowName(){
-  const path=ui.snapshot.local?.path||'';
-  return button('work:edit',path||t('workflow.choose_workflow'),'queue',
-    `<span>${esc(path.split(/[\\/]/).at(-1)||t('workflow.choose_workflow'))}</span>`,'file-badge',ui.zone==='workflow');
 }
 function welcomePage(){
   const choose=t('workflow.choose_workflow');
@@ -122,7 +123,20 @@ function workflowFiles(){
       ${button('work:open',open,'open',`<span>${open}</span>`,'',null,busyFlow()||editor.saving)}</div>`:'';
 }
 function canSave(){
-  return editor.changes.size&&!editor.saving&&(!busyFlow()||[...editor.changes.values()].every(v=>v.id==='gui.pause_schedule'));
+  return editor.changes.size&&!editor.saving&&!exitPanel&&!blockedDraft();
+}
+function scopeControl(){
+  const rows=workers(),label=t('workflow.scope_label');
+  const name=w=>workerNo(w)+' · '+(w.name||deviceName(w));
+  if(rows.length<=5){
+    const item=(n,title,text)=>button('edit:scope:'+n,title,'',esc(text),'',editor.scope===n,editor.saving);
+    return `<div id="scope" class="seg scope-strip" role="group" aria-label="${label}">
+      ${item(0,t('workflow.global_settings'),t('workflow.global'))}
+      ${rows.map(w=>item(w.id,name(w),workerNo(w))).join('')}</div>`;
+  }
+  return `<select id="scope" aria-label="${label}" ${editor.saving?'disabled':''}>
+    <option value="0">${t('workflow.global_settings')}</option>
+    ${rows.map(w=>`<option value="${w.id}" ${w.id===editor.scope?'selected':''}>${esc(name(w))}</option>`).join('')}</select>`;
 }
 function workspaceTools(){
   const compact=workbenchLayout()!=='original';
@@ -131,13 +145,11 @@ function workspaceTools(){
     return actions+archiveTools();
   }
   const save=ui.preview?t('workflow.apply_demo'):t('workflow.save_changes');
-  const scope=`<select id="scope" aria-label="${t('workflow.scope_label')}">
-     <option value="0">${t('workflow.global_settings')}</option>
-     ${workers().map(w=>`<option value="${w.id}" ${w.id===editor.scope?'selected':''}>${workerNo(w)} · ${esc(w.name||deviceName(w))}</option>`).join('')}</select>`;
+  const scope=scopeControl();
   const saveButton=button('edit:save',save,'check',save+(editor.changes.size?' · '+editor.changes.size:''),'ink-button',null,!canSave());
   const discard=button('edit:discard',t('workflow.discard_changes'),'restore',t('workflow.reset'),'',null,!editor.changes.size||editor.saving);
   const note=desktopOnly()?`<span class="workspace-note defaults-note">${t('workflow.defaults_only_edit_on_desktop')}</span>`:
-    busyFlow()?`<span class="workspace-note busy-note">${t('workflow.busy_hint')}</span>`:'';
+    busyFlow()&&!ui.preview?`<span class="workspace-note busy-note" role="status">${icon('lock')}${blockedDraft()?t('workflow.blocked_draft'):t('workflow.busy_hint')}</span>`:'';
   const find=search('fieldSearch',editor.query,t('search_settings'));
   const modified=desktopOnly()?'':button('edit:modified',t('workflow.modified_settings_in_this_scope'),'edit',t('workflow.modified'),'',!!editor.changedOnly);
   const docs=button('reference',t('workflow.documentation'),'panel',t('workflow.docs'),'',pref.showReference);
@@ -151,10 +163,10 @@ function multipleOptions(f){
   return match?match[1].split('|'):[];
 }
 function optionsFor(f){
-  if(f.kind==='bool|string')return ['auto','true','false'];
   if(f.key==='priority'&&f.table==='shared')return ['file_order','stage1_first','stage2_first'];
-  if(f.kind==='string_array'||!(/^\[[\w.+-]+(?:\|[\w.+-]+)+\]$/.test(f.domain))||f.domain.includes('..'))return [];
-  return f.domain.slice(1,-1).split('|').map(o=>o==='empty'?'':o);
+  const domain=f.domain.replace(/^\[(.*)\]$/,'$1');
+  if(f.kind==='string_array'||!/^\w[\w.+-]*(?:\|[\w.+-]+)+$/.test(domain)||domain.includes('..'))return [];
+  return domain.split('|').map(o=>o==='empty'?'':o);
 }
 const enumName=k=>({
   idle:t('message.idle'),below_normal:t('workflow.below_normal'),normal:t('normal'),
@@ -165,14 +177,16 @@ const enumName=k=>({
   file_order:t('workflow.file_order'),stage1_first:t('workflow.stage_1_first'),stage2_first:t('workflow.stage_2_first'),
   off:t('workflow.off'),'':t('workflow.unset')
 })[k]||k;
+const windowAxis=f=>f.table==='gui'&&(f.key==='window_x'||f.key==='window_y');
 function controlFor(f){
   const v=valueOfField(f),key=fieldID(f),label=fieldTitle(f);
   const disabled=editable(f)?'':' disabled';
   const attrs=`data-option="${key}" aria-label="${esc(label)}"${disabled}`;
-  if(f.kind==='bool'){
+  if(f.kind==='bool'||f.kind==='bool|string'){
     const checked=v==='true';
-    return `<button type="button" role="switch" aria-checked="${checked}" class="switch" data-action="edit:toggle:${key}" ${attrs}>
-      <i></i><span>${checked?t('workflow.on'):t('workflow.off')}</span></button>`;
+    const auto=f.kind==='bool|string'?button('edit:auto:'+key,t('worker.auto'),'',t('worker.auto'),'field-auto',v==='auto',!!disabled):'';
+    return `<button type="button" role="switch" aria-checked="${checked}" class="switch" data-auto="${v==='auto'}" data-action="edit:toggle:${key}" ${attrs}>
+      <i></i><span>${v==='auto'?'—':enumName(v)}</span></button>${auto}`;
   }
   if(f.key==='pause_schedule'){
     let lines;
@@ -186,8 +200,8 @@ function controlFor(f){
       button('edit:multi:'+key+'/'+i,enumName(option),'',esc(enumName(option)),'',active.includes(option),!!disabled)).join('')}</div>`;
   }
   const values=optionsFor(f);
-  if(values.length&&(!v||values.includes(v))&&values.length<=4&&values.every(s=>s.length<=12)){
-    return `<div class="seg field-seg">${values.map((option,i)=>
+  if(values.length&&(!v||values.includes(v))&&values.length<=6){
+    return `<div class="seg field-seg" role="group" aria-label="${esc(label)}" data-option="${key}">${values.map((option,i)=>
       button('edit:choice:'+key+'/'+i,enumName(option),'',esc(enumName(option)),'',v===option,!!disabled)).join('')}</div>`;
   }
   if(values.length&&f.kind!=='string|string_array'){
@@ -197,12 +211,14 @@ function controlFor(f){
   const number=['int','u32','u64','i64','double','float'].includes(f.kind);
   const small=number&&f.kind!=='u64'&&Number.isFinite(f.lower)&&Number.isFinite(f.upper)&&f.upper-f.lower<=256&&Number.isInteger(f.lower)&&Number.isInteger(f.upper)&&f.kind==='int';
   const slider=small?`<input type="range" data-slider="${key}" min="${f.lower}" max="${f.upper}" value="${esc(v)}" aria-label="${esc(label)}"${disabled}>`:'';
-  return `${slider}<input type="${number&&f.kind!=='u64'?'number':'text'}" ${attrs} value="${esc(v)}" spellcheck="false" autocomplete="off"
+  const axis=windowAxis(f);
+  return `${slider}<input type="${number&&f.kind!=='u64'?'number':'text'}" ${attrs} value="${axis&&v===String(f.value)?'':esc(v)}" spellcheck="false" autocomplete="off"
       ${number?`inputmode="decimal" step="${['float','double'].includes(f.kind)?'any':'1'}" ${f.lower!=null?'min="'+f.lower+'"':''} ${f.upper!=null?'max="'+f.upper+'"':''}`:''}
-      placeholder="${esc(f.value||t('workflow.default'))}">`;
+      placeholder="${axis?t('worker.auto'):esc(f.value||t('workflow.default'))}">`;
 }
 function fieldReadout(f,v){
-  if(f.kind==='bool')return enumName(v);
+  if(windowAxis(f)&&String(v)===String(f.value))return t('worker.auto');
+  if(f.kind==='bool'||f.kind==='bool|string')return enumName(v);
   if(!/^\d+$/.test(v)||!['int','u32','u64','i64'].includes(f.kind))return v;
   if(/(^|_)b[12]$/.test(f.key))return boundText(v);
   if(/(^|_)(sigma|id|port|exponent|device|index)$/.test(f.key))return v;
@@ -222,7 +238,8 @@ function fieldDocPanel(f){
       f.lower+' – '+f.upper:f.domain;
   return `<small class="ref-label">${icon('help')} ${t('caption.field_reference')}　 /　 ${esc(f.kind)}</small>
     <h2>${esc(fieldTitle(f))}</h2><code>[${esc(path)}] <b>${esc(fieldName(f))}</b></code>
-    ${['bool','int','u32','u64','i64','double','float'].includes(f.kind)?`<div class="doc-value"><small>${t('workflow.current')}</small>
+    ${busyLock(fieldID(f))?`<div class="doc-note lock-note">${t('workflow.stop_before_edit')}</div>`:''}
+    ${['bool','bool|string','int','u32','u64','i64','double','float'].includes(f.kind)?`<div class="doc-value"><small>${t('workflow.current')}</small>
       <b title="${esc(v)}">${show(readout)}</b>${editor.changes.has(keyFor(f))?`<small>${t('workflow.original')}　${show(fieldReadout(f,baseValue(f)))}</small>`:''}</div>`:''}
     <p>${esc(doc)}</p>
     <dl><dt>${t('workflow.domain')}</dt><dd>${esc(domain)}</dd>
@@ -240,36 +257,73 @@ function workspaceBody(){
       empty(t('workflow.reading_settings'));
   }
   const fields=visibleFields();
-  const focus=fields.find(f=>fieldID(f)===editor.focus)||fields[0];
-  const tag=flowGroups().find(([k])=>k===editor.group)?.[1];
-  const web=onDesktop()&&editor.group==='web'&&!editor.query;
-  const block=`<div class="editor-head"><h3>${editor.changedOnly?t('workflow.modified_label'):editor.query?t('workflow.matches'):tag}<small> / ${fields.length}</small></h3>
-    <span class="spacer"></span>
-    ${web?button('service:show',t('workflow.access'),'browser',t('workflow.service_token'),'ink-button'):''}
-    <small>${editor.scope?'[worker.'+editor.scope+']':t('workflow.global_label')}</small></div>`;
-  const entries=fields.map(f=>{
+  const groups=flowGroups().map(([key,title,glyph])=>({
+    key,title,glyph,rows:fields.filter(f=>fieldGroup(f)===key)
+  })).filter(section=>section.rows.length);
+  const current=editor.query||editor.changedOnly?groups[0]:groups.find(g=>g.key===editor.group);
+  const focus=fields.find(f=>fieldID(f)===editor.focus)||current?.rows[0]||groups[0]?.rows[0];
+  const row=f=>{
     const key=fieldID(f);
     const modified=editor.changes.has(keyFor(f));
-    const v=valueOfField(f),hint=fieldReadout(f,v);
-    const changed=modified?button('edit:undo:'+key,t('workflow.revert_field'),'restore','','undo-field'):`<i></i>`;
-    return `<div data-key="${keyFor(f)}" data-field="${key}" class="field-row ${f===focus?'current':''} ${modified?'modified':''} ${f.key==='pause_schedule'?'rules':''}">
+    const v=valueOfField(f),hint=windowAxis(f)||f.kind.startsWith('bool')?v:fieldReadout(f,v);
+    const locked=busyLock(key);
+    const changed=modified?button('edit:undo:'+key,t('workflow.revert_field'),'restore','','undo-field',null,editor.saving):
+      locked?`<span class="field-locked" title="${t('workflow.stop_before_edit')}">${icon('lock')}</span>`:'<i></i>';
+    return `<div data-key="${keyFor(f)}" data-field="${key}" class="field-row ${f===focus?'current':''} ${modified?'modified':''} ${locked?'locked':''} ${f.key==='pause_schedule'?'rules':''}">
       <button class="field-label" data-action="edit:focus:${key}"><strong>${esc(fieldTitle(f))}</strong>
-      <small>${esc(fieldName(f))}</small></button><div class="field-control">${controlFor(f)}${hint!==v&&f.kind!=='bool'?`<output class="field-hint" title="${esc(v)}">${esc(hint)}</output>`:''}</div>${changed}</div>`;
+      <small>${esc(fieldName(f))}</small></button><div class="field-control">${controlFor(f)}${hint!==v?`<output class="field-hint" title="${esc(v)}">${esc(hint)}</output>`:''}</div>${changed}</div>`;
+  };
+  const entries=groups.map(({key,title,glyph,rows})=>{
+    const web=onDesktop()&&key==='web'&&!editor.query&&!editor.changedOnly;
+    return `<section class="flow-section" data-key="group-${key}" data-group="${key}">
+      <div class="editor-head">${icon(glyph)}<h3>${title} <small>${rows.length}</small></h3>
+        <span class="spacer"></span>
+        ${web?button('service:show',t('workflow.access'),'browser',t('workflow.service_token'),'ink-button'):''}
+        <small>${editor.scope?'[worker.'+editor.scope+']':t('workflow.global_label')}</small></div>
+      ${web?serviceStrip():''}${rows.map(row).join('')}</section>`;
   }).join('');
   return `<div class="editor" data-key="editor-${editor.scope}">
     <div class="reference" id="reference">${fieldDocPanel(focus)}</div>
     ${resizeHandle('referenceWidth')}
-    <section class="controls">${block}
+    <section class="controls" id="flowControls" tabindex="0" aria-label="${t('nav.workflow')}">
     ${editor.error?`<div class="work-error" role="alert">${esc(editor.error)}</div>`:''}
-    ${web?serviceStrip():''}
     ${entries||empty(t('workflow.no_matching_settings'))}
     </section></div>`;
 }
+// Scroll only the right pane. Its section headings and navigation share the
+// same group keys, including when the editor loads its scope asynchronously.
+const positionedFlows=new WeakSet();
+function positionWorkflow(){
+  const panel=id('flowControls');
+  if(!panel||(!editor.jump&&positionedFlows.has(panel)))return;
+  positionedFlows.add(panel);
+  const section=panel.querySelector('[data-group="'+editor.group+'"]');
+  panel.scrollTop=editor.restoreTop??(editor.query||editor.changedOnly?0:section?.offsetTop||0);
+  editor.restoreTop=null;
+  editor.jump=false;
+}
+function jumpToGroup(key){
+  editor.changedOnly=false;editor.query='';editor.group=key;editor.focus='';editor.jump=true;editor.restoreTop=null;
+  draw();
+  if(id('reference'))id('reference').scrollTop=0;
+}
+function followFlowScroll(panel){
+  if(editor.query||editor.changedOnly||!panel.isConnected)return;
+  const active=Array.from(panel.querySelectorAll('.flow-section')).findLast(el=>el.offsetTop<=panel.scrollTop+2);
+  if(!active||active.dataset.group===editor.group)return;
+  editor.group=active.dataset.group;
+  for(const tab of document.querySelectorAll('[data-action^="edit:group:"]'))
+    tab.setAttribute('aria-pressed',String(tab.dataset.action==='edit:group:'+editor.group));
+  highlightField(active.querySelector('[data-field]').dataset.field);
+}
+document.addEventListener('scroll',e=>{
+  if(e.target.id==='flowControls')followFlowScroll(e.target);
+},true);
 function chooseScope(scope){
   editor.scope=scope;
   editor.group=scope?'worker':'general';editor.changedOnly=false;editor.query='';editor.focus='';editor.error='';
   loadScope(scope);if(scope)loadScope(0);
-  draw();id('sheet').scrollTop=0;
+  editor.jump=true;editor.restoreTop=null;draw();id('sheet').scrollTop=0;
 }
 function fieldBy(id){return workflowFields.find(f=>fieldID(f)===id)}
 function highlightField(key){
@@ -284,6 +338,8 @@ function highlightField(key){
 function showEditError(message){
   if(message.includes('changed externally')){
     message=t('workflow.external_change');
+  }else if(message.includes('Stop workers before changing this option:')){
+    message=t('workflow.stop_before_edit')+' · '+message.split(':').at(-1).trim();
   }else{
     for(const [source,label] of [
       ['Invalid pause rule #',t('workflow.invalid_pause_rule')],
@@ -310,6 +366,8 @@ async function saveEdits(){
       return;
     }
     const scope=editor.scope,group=editor.group,focus=editor.focus,query=editor.query;
+    const top=editor.changedOnly?null:id('flowControls')?.scrollTop;
+    const restart=busyFlow()&&edits.some(({id})=>!id.startsWith('gui.')||['gui.exe','gui.stage2_exe','gui.priority'].includes(id));
     await localCall('save','POST',{edits});
     editor.changes.clear();editor.scopes.clear();
     // Native messages return in order. Always await the post-save snapshot,
@@ -319,8 +377,11 @@ async function saveEdits(){
     editor.query=query;editor.group=group;editor.scope=scope<=workers().length?scope:0;
     if(!editor.scope&&editor.group==='worker')editor.group='general';
     editor.focus=focus;
-    if(onPage)moveToZone('workflow');
-    toast(t('workflow.workflow_saved'));
+    if(onPage){
+      editor.restoreTop=editor.scope===scope?top:null;
+      editor.jump=true;moveToZone('workflow');
+    }
+    toast(restart?t('workflow.saved_restart'):t('workflow.workflow_saved'));
   }catch(e){showEditError(e.message)}
   finally{editor.saving=false;draw()}
 }
@@ -328,6 +389,7 @@ function inputField(el){
   const f=fieldBy(el.dataset.slider||el.dataset.option);
   if(!f||!editable(f))return;
   let v=el.value;
+  if(windowAxis(f)&&v===''&&!el.validity.badInput)v=String(f.value);
   if(f.key==='pause_schedule')v=JSON.stringify(v.split(/\r?\n/).map(line=>line.trim()).filter(Boolean));
   setField(f,v);
   if(el.dataset.slider)el.parentElement.querySelector('[data-option]').value=v;
@@ -340,7 +402,7 @@ document.addEventListener('focusin',e=>{
 });
 document.addEventListener('input',e=>{
   const el=e.target;
-  if(el.id==='fieldSearch'){editor.query=el.value;editor.focus='';draw();id('sheet').scrollTop=0}
+  if(el.id==='fieldSearch'){editor.query=el.value;editor.focus='';editor.jump=true;draw()}
   if(el.matches('input[data-option],textarea[data-option],[data-slider]'))inputField(el);
 });
 document.addEventListener('change',e=>{
@@ -397,7 +459,7 @@ function openService(){
 function workspaceBack(){
   if(ui.zone==='archive'&&archiveState.onlyTarget){releaseResults();return}
   if(ui.zone==='archive'&&archiveState.view==='factors'&&archiveState.open){archiveAction('book');return}
-  if(ui.zone==='workflow'&&(editor.query||editor.changedOnly)){editor.query='';editor.changedOnly=false;draw();return}
+  if(ui.zone==='workflow'&&(editor.query||editor.changedOnly)){jumpToGroup(editor.group);return}
   moveToZone('workers');
 }
 async function workspaceAction(name,value,extra){
@@ -429,7 +491,7 @@ async function workspaceAction(name,value,extra){
       if(value==='worker'){closePopup();moveToZone('workflow');chooseScope(Number(extra));return}
       if(value==='edit'||value==='web'){
         closePopup();moveToZone('workflow');
-        if(value==='web'){chooseScope(0);editor.group='web';draw()}
+        if(value==='web'){chooseScope(0);jumpToGroup('web')}
         return;
       }
       if(editor.changes.size&&!extra&&value!=='duplicate'){
@@ -443,8 +505,9 @@ async function workspaceAction(name,value,extra){
     }
     if(name==='edit'){
       if(value==='save'){await saveEdits();return}
-      if(value==='modified'){editor.changedOnly=!editor.changedOnly;editor.focus='';id('sheet').scrollTop=0}
-      if(value==='group'){editor.changedOnly=false;editor.query='';editor.group=extra;editor.focus='';id('sheet').scrollTop=0}
+      if(value==='scope'){if(Number(extra)!==editor.scope)chooseScope(Number(extra));return}
+      if(value==='modified'){editor.changedOnly=!editor.changedOnly;editor.focus='';editor.jump=true}
+      if(value==='group'){jumpToGroup(extra);return}
       if(value==='discard'){
         if(!extra){confirmWork(t('workflow.discard_changes_label'),t('workflow.discard_all_unsaved_edits'),'edit:discard:yes');return}
         closePopup();editor.changes.clear();editor.error='';
@@ -457,6 +520,7 @@ async function workspaceAction(name,value,extra){
         markupCache.delete(id('sheet'));
       }
       if(value==='toggle'){const f=fieldBy(extra);setField(f,valueOfField(f)==='true'?'false':'true')}
+      if(value==='auto')setField(fieldBy(extra),'auto');
       if(value==='choice'){const [k,i]=extra.split('/'),f=fieldBy(k);setField(f,optionsFor(f)[Number(i)])}
       if(value==='multi'){
         const [k,i]=extra.split('/'),f=fieldBy(k),options=multipleOptions(f);

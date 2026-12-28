@@ -101,7 +101,7 @@ main{grid-column:1;grid-row:1;container:work / inline-size;isolation:isolate}
 .worker-row .row-id .icon{width:13px}
 .worker-row .engine{display:flex;gap:8px}
 .engine strong,.engine small,.task-label b{min-width:0;text-overflow:ellipsis;overflow:hidden}
-.engine strong{font-weight:620;flex:0 1 auto}
+.engine strong{font-weight:620;flex:none;max-width:100%}
 .engine small{font-weight:500;font-size:10px;color:var(--muted);flex:0 6 auto}
 .worker-row .engine:hover,.worker-row .row-id:hover{color:var(--on);background:var(--raised)}
 .state{display:inline-flex;gap:6px;font:600 var(--small) var(--sans);color:var(--muted);align-items:center;white-space:nowrap}
@@ -137,3 +137,63 @@ main{grid-column:1;grid-row:1;container:work / inline-size;isolation:isolate}
 .batch .meter{flex:1;min-width:70px;max-width:340px}
 .batch small{margin-left:auto;color:var(--muted)}
 .lane{color:var(--muted);font-size:var(--small);overflow-wrap:anywhere}
+
+/* WebView2 owns the title strip. Only the empty space and brand are draggable. */
+#command{user-select:none;cursor:default}
+#command .brand>*{pointer-events:none}
+:root[data-frame] #command{padding-right:0}
+/* Keep a continuous client area while the pointer glow tracks the title.
+   boot.js hands an actual drag to Windows after the pointer moves. */
+:root[data-frame]:not([data-frame=full]):not([data-pointer-glow]) #command{-webkit-app-region:drag;app-region:drag}
+:root[data-frame] #command :is(button,input,select,a,.caption-actions,.review-tools,.top-tools){
+ -webkit-app-region:no-drag;app-region:no-drag
+}
+:root[data-frame] #command .caption-actions{
+ display:flex;align-self:stretch;flex:none;margin-left:auto;border-left:1px solid var(--chrome-rule)
+}
+:root[data-frame] #command .caption-actions button{
+ border-radius:0;clip-path:none;background:transparent;box-shadow:none;border:0;min-height:32px;
+ color:var(--chrome-text);padding:0;width:clamp(36px,3.05vw,48px);transform:none
+}
+:root[data-frame] #command .caption-actions button:hover{background:color-mix(in srgb,currentColor 10%,transparent)}
+:root[data-frame] #command .caption-actions button:active{background:color-mix(in srgb,currentColor 17%,transparent)}
+:root[data-frame] #command .caption-actions .caption-close:hover{background:#c42b3b;color:white}
+:root[data-frame] #command .caption-actions .caption-close:active{background:#a91c2c}
+#command .caption-actions .icon{width:16px;height:16px;stroke-width:1.55}
+#command .config-link .icon,#command .appearance-link .icon{width:18px;height:18px}
+#command .config-link{flex:none}
+#foot button.connection{padding:0;min-height:17px;font:inherit;gap:7px;color:inherit;min-width:0;overflow:hidden}
+#foot button.connection.warn{color:#ffb679}
+#foot button.connection:hover{text-decoration:underline;text-underline-offset:3px}
+#foot button.connection .icon{flex:none}
+@media(max-width:1160px){
+ :root[data-frame] #command{gap:3px}
+ :root[data-frame] #command .top-tools{gap:0}
+ :root[data-frame] #command :is(.config-link,.external,.session,.top-tools button){padding-inline:5px}
+}
+@media(max-width:960px){
+ :root[data-frame] #command{height:auto;min-height:36px;flex-wrap:wrap}
+ :root[data-frame] #command :is(.brand,.fullscreen){display:none}
+ :root[data-frame] #command .caption-actions button{width:35px}
+}
+@media(min-width:681px) and (max-width:960px){
+ :root[data-frame][data-header=C] #command:has(.operations){row-gap:0}
+ :root[data-frame][data-header=C] #command:has(.operations):after{content:'';order:1;flex-basis:100%;height:0}
+ :root[data-frame][data-header=C] #command .operations{order:2}
+ :root[data-frame][data-header=C] #command .worker-brief{order:3}
+ :root[data-frame][data-header=C] #command .header-tools{order:4;margin-left:auto}
+}
+@media(max-width:680px){
+ :root[data-frame] #command{padding:0 0 0 3px;gap:1px}
+ :root[data-frame] #command .caption-actions{margin-left:0}
+ :root[data-frame] #command .caption-actions button{width:32px}
+ :root[data-frame] #command :is(.tabs,.page-nav,.tool-location){order:1}
+ :root[data-frame] #command .tool-location{flex:1 1 100%;justify-content:flex-start}
+ :root[data-frame] #command .tabs{flex:1 1 100%;justify-content:space-evenly}
+ :root[data-frame] #command .tabs button{flex:1}
+ :root[data-frame] #command .tabs span{display:inline;font-size:11px}
+ :root[data-frame] #command .tabs .icon{display:none}
+ :root[data-frame] #command .top-tools{margin-left:auto}
+ :root[data-frame] #command .page-nav{flex:1 1 100%;max-width:100%}
+ :root[data-frame] #command .config-link{margin-left:22px}
+}

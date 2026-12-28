@@ -8,6 +8,14 @@
 
 namespace ecmgui_v3 {
 namespace {
+// These fields define active queue ownership, which workers may consume it, and
+// the completion/result files shared with the archive. Changing them requires
+// reopening the workflow with no running or retrying processes.
+constexpr const char* locked_while_busy[]={
+    "shared.workflow_worker_count","shared.worktodo","shared.skip","shared.shared_finished_file",
+    "stage1.stage1_submission_file","stage2.stage2_submission_file",
+    "stage1.stage1_results_file","stage2.stage2_results_file"
+};
 std::string section(const Field& field,int worker){
     if(!worker)return field.table;
     return ecm_config::toml_binding_section(field.table,worker);
@@ -32,7 +40,7 @@ void validate(const Field& field,const std::string& value){
         if(parsed.ec!=std::errc{}||parsed.ptr!=value.data()+value.size())
             throw std::runtime_error("Expected an integer.");
     }
-    if((field.low[0]||field.high[0])&&value!="auto"&&kind!="string|string_array"){
+    if((field.low[0]||field.high[0])&&value!="auto"&&kind!="bool"&&kind!="string|string_array"){
         const auto v=numeric(value);
         if((field.low[0]&&v<numeric(field.low))||(field.high[0]&&v>numeric(field.high)))
             throw std::runtime_error("Out of range "+std::string(field.domain));
@@ -78,6 +86,9 @@ Value Station::settings(int worker) const{
         }else fields.set(id,Value::string(config.display_value(name,field.key)));
     }
     out.set("values",std::move(fields));
+    Value locked;locked.type='a';
+    for(const auto* id:locked_while_busy)locked.items.push_back(Value::string(id));
+    out.set("lockedWhileBusy",std::move(locked));
     out.set("worker",ecmgui::web_snapshot::number(worker));
     out.set("epoch",Value::string(snapshots_.epoch));
     out.set("version",ecmgui::web_snapshot::number(config.config_version()));
@@ -113,10 +124,13 @@ void Station::save_settings(const Value& draft,const std::string& destination){
     if(edits.type!='a'||(edits.items.empty()&&destination.empty())||edits.items.size()>512)
         throw std::runtime_error("Invalid edit list.");
     const bool schedule_only=edits.items.size()==1&&edits.items.front().get("id").text()=="gui.pause_schedule";
-    if(!schedule_only&&controller.busy())throw std::runtime_error("Stop workers before saving workflow changes.");
+    const bool busy=controller.busy();
+    if(busy&&!destination.empty())throw std::runtime_error("Stop workers before switching workflows.");
     if(!refresh_workflow())throw std::runtime_error(status);
     auto candidate=config;
     std::set<std::pair<int,std::string>> seen;
+    std::set<int> launch_scopes;
+    bool apply_window=false,apply_web=false;
     ecmgui::PauseSchedule schedule;
     std::vector<std::string> rows;
     for(const auto& edit:edits.items){
@@ -133,6 +147,12 @@ void Station::save_settings(const Value& draft,const std::string& destination){
         });
         if(field==std::end(editor_fields)||(!worker&&std::string_view(field->table)=="workers.1")||
            (worker&&std::string_view(field->table)=="gui"))throw std::runtime_error("Invalid option.");
+        if(busy&&std::find(std::begin(locked_while_busy),std::end(locked_while_busy),id)!=std::end(locked_while_busy))
+            throw std::runtime_error("Stop workers before changing this option: "+id);
+        if(id.rfind("gui.window_",0)==0)apply_window=true;
+        if(id.rfind("gui.web_",0)==0)apply_web=true;
+        if(id.rfind("gui.",0)!=0||id=="gui.exe"||id=="gui.stage2_exe"||id=="gui.priority")
+            launch_scopes.insert(worker);
         const auto name=section(*field,worker);
         const auto* meta=ecm_config::toml_option(name,field->key);
         if(!meta||(worker&&meta->global_only))throw std::runtime_error("Invalid option scope.");
@@ -165,15 +185,42 @@ void Station::save_settings(const Value& draft,const std::string& destination){
         create_workflow(candidate,destination);
         return;
     }
+    std::optional<WindowSettings> window;
+    if(apply_window)window=window_settings(candidate);
+    std::optional<ecmgui::WorkerSettings> launch;
+    if(busy&&(!launch_scopes.empty()||seen.count({0,"gui.graceful_stop_ms"}))){
+        launch=worker_settings(candidate,config_path);
+        if(launch->num_workers!=workflow_worker_count)
+            throw std::runtime_error("Stop workers before changing this option: shared.workflow_worker_count");
+    }
+    const bool listen=apply_web&&gui.web_autostart!=ecm_config::read_gui(
+        ecm_config::section_entries(config.lines(),"gui")).web_autostart?gui.web_autostart:web_.running();
     std::string error;
     if(!candidate.save(error,&workflow_source_))throw std::runtime_error(error);
-    if(schedule_only){
+    if(schedule_only||busy){
+        // Retain leases, task history, telemetry and the current workflow identity.
+        // Never start or stop a process solely to refresh its launch parameters.
         adopt_workflow(std::move(candidate));
-        install_pause_schedule(std::move(schedule),{},rows);
-        SYSTEMTIME local{};GetLocalTime(&local);update_pause_schedule(local);
+        if(launch){
+            controller.stage_launch_settings(*launch,launch_scopes);
+            controller.refresh_names();
+            // A changed startup preference must not retain an old PrimeNet
+            // resume authorization. Only a subsequent start may grant it again.
+            for(const auto& edit:seen)
+                if(edit.second=="workers.1.autostart")primenet_resumable_.erase(edit.first);
+        }
+        if(window)pending_window_=window;
+        if(seen.count({0,"gui.pause_schedule"})){
+            install_pause_schedule(std::move(schedule),{},rows);
+            SYSTEMTIME local{};GetLocalTime(&local);update_pause_schedule(local);
+        }
+        if(apply_web){
+            configure_web(listen&&!options_.no_web);
+            if(!web_error_.empty())post_notice(web_error_);
+        }
     }else{
         const auto path=config_path;
-        load(path,false);
+        load(path,false,apply_window);
     }
 }
 } // namespace ecmgui_v3

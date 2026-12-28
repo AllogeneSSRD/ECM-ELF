@@ -1,21 +1,21 @@
-// The toolbox hosts Worktodo generation/inspection, PrimeNet management,
-// ECM probability, Group order analysis, GPU clock control, Reports and Components.
+// PrimeNet reuses the local file viewer without changing the selected tool.
 let kit;
 
+const kitSection=()=>ui.zone==='primenet'?'net':kit.tab;
 const kitNames=()=>[
   ['queue','queue',t('tools.queue_gen'),'WORKTODO'],
-  ['net','network','PrimeNet','PRIMENET'],
   ['prob','trends',t('probability.mode'),t('caption.probability')],
   ['order','grid',t('tools.group_order'),t('caption.group_order')],
-  ['gpu','gpu',t('tools.gpu_clocks'),t('caption.gpu_control')],
   ['reports','archive',t('tools.reports'),t('caption.reports')],
   ['ui','toolkit',t('components'),t('caption.design_kit')]
 ];
-const kitPage=()=>kitNames().find(row=>row[0]===kit.tab)||kitNames()[0];
+const kitPage=()=>ui.zone==='primenet'?['net','globe','PrimeNet','PRIMENET']:
+  kitNames().find(row=>row[0]===kit.tab)||kitNames()[0];
 const kitTable=()=>({name:'',headers:[],rows:[],filter:'',query:'',sort:-1,desc:false,page:0,origin:'',summary:[],error:''});
 function resetKit(){
   kit={tab:'queue',queue:kitTable(),net:kitTable(),reports:kitTable(),ui:kitTable(),gpu:[],index:0,
-    drafts:new Map(),autoDrafts:new Map(),scope:1,busy:false,updated:0,auto:false,from:null,glyph:'stack',size:24,percent:64};
+    drafts:new Map(),autoDrafts:new Map(),clockRequest:0,readingClocks:false,clockError:'',clocksLoaded:false,
+    scope:1,busy:false,auto:false,from:null,expanded:true,glyph:'stack',size:24,percent:64};
   if(typeof resetGen==='function')resetGen();
   if(typeof resetProb==='function')resetProb();
   if(typeof resetOrder==='function')resetOrder();
@@ -24,11 +24,9 @@ function resetKit(){
 resetKit();
 
 function kitStats(){
-  const k=kit.tab,table=kit[k]||kitTable();
+  const k=kitSection(),table=kit[k]||kitTable();
   let stats='';
   if(k==='ui')stats=summaryItem(t('tools.icons'),Object.keys(paths).length)+summaryItem(t('tools.size'),kit.size+' px');
-  else if(k==='gpu')stats=summaryItem(t('tools.devices'),kit.gpu.length)+
-    summaryItem(t('tools.auto'),kit.gpu.filter(g=>g.auto_enabled).length,'on');
   else if(k==='prob'){
     const tl=probState.result?.t_level,est=probState.result?.any_factor;
     stats=summaryItem(t('probability.short_chance'),est?.status==='available'?fmt(est.at_least_one*100,2)+'%':'—','on')+
@@ -41,49 +39,57 @@ function kitStats(){
     const info=genInspectInput(genState.input);
     stats=summaryItem(t('pn.input_source'),info.tasks,'on')+
       summaryItem(t('tools.output'),genState.preview?.output_count??0);
-  }else if(k==='net'&&canUseTools()&&flowReady()&&pnState.data){
+  }else if(k==='net'&&pnWorkflowView()&&pnState.data){
     const d=pnState.data;
     stats=summaryItem(t('tools.runner'),d.enabled?d.runner_state.toUpperCase():t('tools.off'),d.runner_state==='running'?'on':'')+
       summaryItem(t('tools.jobs'),d.status?.jobs?.length||0)+
       summaryItem(t('tools.ready'),d.status?.outbox?.ready||'0');
   }else{
-    stats=summaryItem(t('worker.records'),integer(table.rows.length),'on')+
-      summaryItem(t('archive.matches_label'),integer(kitRows(table).length));
+    stats=summaryItem(t('worker.records'),integer(reportTotal(table)),'on')+
+      summaryItem(t('archive.matches_label'),integer(reportCount(table)));
   }
   return stats;
 }
 function kitBanner(){
-  const stats=kitStats(),table=kit[kit.tab]||kitTable();
-  return `<div class="sheet-title"><b>05</b><div><small>// ${t('caption.toolkit')}</small><h1>${t('tools.toolkit')}</h1></div></div>
+  const stats=kitStats(),table=kit[kitSection()]||kitTable(),pn=ui.zone==='primenet';
+  return `<div class="sheet-title"><b>${pn?'06':'05'}</b><div><small>// ${pn?t('caption.assignments'):t('caption.toolkit')}</small><h1>${pn?'PrimeNet':t('tools.toolkit')}</h1></div></div>
     <div class="counters">${stats}</div><div data-key="art-${pref.theme}" class="visual">${pref.theme==='day'?hexArt:starArt}</div>
     <div class="file-block"><small>${kitPage()[3]}</small><strong>${esc(table.name||kitPage()[2])}</strong></div>`;
 }
 
-function kitTabs(){
-  return `<div class="tabs">${kitNames().map(([key,glyph,title],i)=>button('kit:tab:'+key,title,glyph,
-    `<small>05.${i+1}</small>${title}`,'view-tab',kit.tab===key)).join('')}</div><div class="spacer"></div>
-    ${button('kit:back',t('worker.back_label'),'back',t('worker.back_label'))}`;
+const floatingTools=()=>innerWidth<970;
+const windowToolsVisible=()=>kit.expanded||!floatingTools();
+function toolLocation(){
+  const label=kit.expanded?t('tools.collapse'):t('tools.expand');
+  return `<button class="tool-location" data-action="kit:toggle" aria-controls="toolNav" aria-expanded="${kit.expanded}" title="${label}">
+    ${icon('panel')}<span>${kitPage()[2]}</span>${icon('down')}</button>`;
 }
-
+function kitTabs(){
+  const open=kit.expanded;
+  const name=open?t('tools.collapse'):t('tools.expand');
+  return `<div class="tool-nav-head"><strong>${t('tools.directory')}</strong>${button('kit:toggle',name,open?'left':'right')}</div>
+    ${kitNames().map(([key,glyph,title])=>`${key==='reports'?'<hr>':''}${button('kit:tab:'+key,title,glyph,
+      `<span>${title}</span>`,'tool-entry',kit.tab===key)}`).join('')}`;
+}
 function toolAuthGate(title,sub){
   return empty(title,`<p>${esc(sub)}</p>`+button('login',t('nav.authorize'),'lock',t('tools.authorize'),'ink-button'));
 }
 function toolActions(){
+  if(ui.zone==='primenet')return pnToolbar();
+  const table=kit[kitSection()];
+  const back=button('kit:back',t('worker.back_label'),'back','','tool-return');
   const controls=kitToolbar();
-  if(workbenchLayout()==='original')return controls;
-  const back=t('worker.back_label'),name=kit[kit.tab]?.name;
-  return `${button('kit:back',back,'back','','tool-return')}${controls}
+  if(workbenchLayout()==='original')return back+controls;
+  const name=table?.origin==='file'?table.name:'';
+  return `${back}${controls}
     ${name?`<span class="tool-file" title="${esc(name)}">${esc(name)}</span>`:''}
     <div class="inline-stats">${kitStats()}</div>`;
 }
 function kitToolbar(){
-  const k=kit.tab,a=kit[k]||kitTable(),local=canUseTools()&&flowReady();
+  const k=kitSection(),a=kit[k]||kitTable(),local=canUseTools()&&flowReady();
   if(k==='ui')return `${search('kitQuery',a.query,t('tools.find_icon'))}
     ${group('kit:size',[16,20,24,32,48].map(n=>[n,n+' px']),kit.size)}
     <div class="spacer"></div>${button('theme',t('tools.switch_theme'),'style',t('tools.theme'))}`;
-  if(k==='gpu')return `<span class="workspace-note">${icon('gpu')} NVIDIA　/　NVML　·　${t('tools.manual_auto_policy')}</span><div class="spacer"></div>
-    ${button('kit:devices',t('tools.performance'),'monitor',t('tools.performance'))}
-    ${canUseTools()?button('kit:refresh',t('tools.refresh_devices'),'refresh',t('archive.refresh')):''}`;
   if(k==='prob')return `${canUseTools()&&flowReady()?button('prob:importModal',t('tools.import_ecm_from_queue'),'open',t('tools.import_queue')):''}
     ${canUseTools()?button('prob:calc',t('tools.calculate_now'),'play',t('tools.calculate'),'ink-button',null,probState.busy):''}
     ${canUseTools()?button('prob:auto',t('probability.auto'),'clock',t('tools.auto_label'),'',probState.autoCalc):''}
@@ -91,7 +97,7 @@ function kitToolbar(){
   if(k==='order')return `<span class="workspace-note">${icon('grid')} GMP · PARI · Elkies · GP</span><div class="spacer"></div>
     ${canUseTools()?button('order:refreshFiles',t('tools.refresh'),'refresh',t('archive.refresh')):''}`;
   if(k==='queue'){
-    const modeSwitch=group('gen:mode',[['inspect',t('tools.inspect')],['generate',t('tools.generator')]],genState.mode);
+    const modeSwitch=group('gen:mode',[['generate',t('tools.generator')],['inspect',t('tools.inspect')]],genState.mode);
     if(genState.mode==='generate')return `${modeSwitch}<div class="spacer"></div>
       <span class="workspace-note">ECM · PRP · P-1 / Pfactor</span>`;
     const opts=a.options||(a.options=[...new Set(a.rows.map(r=>r.tag).filter(Boolean))].sort());
@@ -106,20 +112,11 @@ function kitToolbar(){
       ${button('kit:export',t('tools.export_matches'),'down',t('archive.export'),'',null,!kitRows(a).length)}
       ${button('kit:clear',t('tools.clear_view'),'close','','',null,!a.name&&!a.error)}`;
   }
-  if(k==='net'){
-    return `${local?button('kit:refresh',t('tools.refresh_status'),'refresh',t('tools.refresh_label'),'',null,kit.busy):''}
-      ${local?button('kit:auto',t('tools.poll_every_5_seconds'),'clock','5 s','',kit.auto):''}
-      ${button('kit:open',t('tools.open_local_status_json'),'open',t('tools.open_file'))}
-      ${kit.net.origin==='file'&&local?button('kit:clear',t('tools.return_to_workflow_primenet'),'back',t('tools.workflow')):''}
-      <div class="spacer"></div><span class="workspace-note">${local?t('tools.credentials_local'):hasHostTools()?t('tools.authorize_to_manage_primenet'):t('tools.read_only_snapshot')}</span>`;
-  }
-  const opts=a.options||(a.options=[...new Set(a.rows.map(r=>r.tag).filter(Boolean))].sort());
   return `${button('kit:open',t('tools.open_file'),'open',t('tools.open'),'ink-button')}
     ${button('kit:paste',t('tools.paste_text'),'copy',t('tools.paste'))}
-    ${opts.length?`<select id="kitFilter" aria-label="${t('tools.filter')}"><option value="">${t('tools.all_types')}</option>
-      ${opts.map(v=>`<option ${v===a.filter?'selected':''} value="${esc(v)}">${esc(v)}</option>`).join('')}</select>`:''}
-    <div class="spacer"></div>${search('kitQuery',a.query,t('tools.find_in_rows'))}
-    ${button('kit:export',t('tools.export_matches'),'down',t('archive.export'),'',null,!kitRows(a).length)}
+    ${a.source&&!a.phase&&!a.error?button('kit:reverse',a.desc?t('tools.forward_rows'):t('tools.reverse_rows'),'sort',a.desc?t('tools.forward_rows'):t('tools.reverse_rows'),'',a.desc):''}
+    <div class="spacer"></div>${a.indexing?'':search('kitQuery',a.query,t('tools.find_in_rows'))}
+    ${button('kit:export',t('tools.export_matches'),'down',t('archive.export'),'',null,!!a.phase||!!a.error||!reportCount(a))}
     ${button('kit:clear',t('tools.clear_view'),'close','','',null,!a.name&&!a.error)}`;
 }
 
@@ -159,47 +156,13 @@ function primeTable(data,host){
   return a;
 }
 
-function reportTable(text,name){
-  const a=kitTable(),first=text.split(/\r?\n/,1)[0];
-  const sep=/\.tsv$/i.test(name)||first.includes('\t')?'\t':/\.csv$/i.test(name)||first.includes(',')?',':null;
-  const rows=[];
-  if(!sep){
-    a.headers=['#',t('tools.report_text')];
-    text.split(/\r\n?|\n/).forEach((v,i)=>{if(v)rows.push([String(i+1),v])});
-  }else{
-    let row=[],item='',quoted=false;
-    for(let i=0;i<=text.length;i++){
-      const c=text[i];
-      if(quoted){
-        if(c==='"'&&text[i+1]==='"'){item+='"';i++}
-        else if(c==='"')quoted=false;
-        else if(c===undefined)throw Error(t('tools.unclosed_quote'));
-        else item+=c;
-      }else if(c==='"'&&!item)quoted=true;
-      else if(c===sep||c==='\n'||c==='\r'||c===undefined){
-        row.push(item);item='';
-        if(row.length>96)throw Error(t('tools.maximum_96_columns'));
-        if(c!==sep){
-          if(c==='\r'&&text[i+1]==='\n')i++;
-          if(row.length>1||row[0])rows.push(row);
-          row=[];
-        }
-      }else item+=c;
-    }
-    a.headers=rows.shift()||[];
-    const width=rows.reduce((n,row)=>Math.max(n,row.length),a.headers.length);
-    while(a.headers.length<width)a.headers.push('#'+(a.headers.length+1));
-  }
-  a.rows=rows.map(cells=>({cells,warn:cells.length!==a.headers.length}));
-  a.summary=[[t('tools.columns'),a.headers.length],[t('tools.uneven_rows'),a.rows.filter(r=>r.warn).length]];
-  return a;
-}
 function kitCell(a,i,value){
   if(a===kit.queue&&i===4)return taskSummary(value);
   if(a===kit.reports&&/^B[12]$/i.test(a.headers[i].trim()))return boundText(value);
   return value;
 }
 function kitRows(a){
+  if(a.source)return a.rows;
   if(a.matches)return a.matches;
   const q=a.query.trim().toLowerCase();
   const rows=a.rows.filter(r=>(!a.filter||a.filter===r.tag)&&(!q||r.cells.some((c,i)=>c.toLowerCase().includes(q)||kitCell(a,i,c).toLowerCase().includes(q))));
@@ -209,6 +172,10 @@ function kitRows(a){
   }
   return a.matches=rows;
 }
+function kitCellPreview(a,i,value,row){
+  const display=value&&value.length>1024?value.slice(0,1024)+'…':value;
+  return `<td><button data-action="kit:row:${row}" title="${esc(display||'')}">${esc(kitCell(a,i,display||'—'))}</button></td>`;
+}
 function kitTableBody(tab){
   const a=kit[tab],rows=kitRows(a),local=canUseTools()&&flowReady();
   const notes={
@@ -216,34 +183,34 @@ function kitTableBody(tab){
     net:t('tools.inspect_status_hint'),
     reports:t('tools.report_hint')
   };
-  const pageSize=60,pages=Math.max(1,Math.ceil(rows.length/pageSize));
+  const pageSize=kitPageSize,pages=Math.max(1,Math.ceil(reportCount(a)/pageSize));
   a.page=clamp(a.page,0,pages-1);
-  const start=a.page*pageSize;
+  const start=a.source?0:a.page*pageSize;
   return `<section class="kit-view" data-key="tool-${tab}">
-    <div class="kit-strip">${a.summary.map(([key,val])=>`<span>${esc(key)}<b>${esc(val)}</b></span>`).join('')}
-    <small>${esc(notes[tab])}</small></div>
+    <div class="kit-strip">${tab==='reports'?reportFormat(a):''}${a.summary.map(([key,val])=>`<span>${esc(key)}<b>${esc(val)}</b></span>`).join('')}
+    <small>${a.source?t('tools.search_note'):esc(notes[tab])}</small></div>
     ${a.error?`<p class="kit-alert" role="alert">${esc(a.error)}</p>`:''}
-    ${!a.name?`<div class="kit-landing">${icon(kitPage()[1])}<small>05　/　${kitPage()[3]}</small>
-      <h2>${kitPage()[2]}</h2><p>${t('tools.drop_file_hint')}　UTF-8 · ≤ 4 MiB</p>
+    ${a.phase?`<div class="read-progress" role="status"><span>${a.phase}</span><strong>${a.percent}%</strong>${progress(a.percent/100)}
+      ${a.job===reportPage?'':button('kit:cancelReport',t('pn.cancel'),'close',t('pn.cancel'))}</div>`:
+      !a.name?`<div class="kit-landing">${icon(kitPage()[1])}<small>${tab==='net'?'06':'05'}　/　${kitPage()[3]}</small>
+      <h2>${kitPage()[2]}</h2><p>${t('tools.drop_file_hint')}　${tab==='reports'?t('tools.report_local'):'UTF-8 · ≤ 4 MiB'}</p>
       <div>${local&&tab==='queue'?button('gen:mode:generate',t('tools.open_worktodo_generator'),'play',t('generator')):''}
       ${local&&tab!=='reports'?button('kit:refresh',t('tools.from_workflow'),'refresh',t('tools.from_workflow')):''}
       ${button('kit:open',t('tools.open'),'open',t('tools.open'),'ink-button')}</div></div>`:
-      !rows.length?empty(t('tools.no_matching_rows')):
+      a.error?'':!rows.length?empty(t('tools.no_matching_rows')):
       `<div class="kit-grid" data-key="table-${a.page}"><table class="kt-${tab}"><thead><tr>
-        ${a.headers.map((h,i)=>`<th>${button('kit:sort:'+i,h,'',esc(tab==='queue'&&i===4?t('tools.task_summary'):h)+(a.sort===i?(a.desc?' ↓':' ↑'):''))}</th>`).join('')}
+        ${a.headers.map((h,i)=>`<th>${a.source?`<span>${esc(h)}</span>`:button('kit:sort:'+i,h,'',esc(tab==='queue'&&i===4?t('tools.task_summary'):h)+(a.sort===i?(a.desc?' ↓':' ↑'):''))}</th>`).join('')}
         </tr></thead><tbody>${rows.slice(start,start+pageSize).map((r,n)=>`<tr class="${r.warn?'kt-warn':''}">
-        ${a.headers.map((_,i)=>`<td><button data-action="kit:row:${n+start}" title="${esc(r.cells[i])}">${esc(kitCell(a,i,r.cells[i]||'—'))}</button></td>`).join('')}</tr>`).join('')}</tbody></table></div>
-        <div class="page-controls">${button('kit:prev',t('archive.previous'),'prev','','',null,!a.page)}
-        <b>${a.page+1} / ${pages}</b>${button('kit:next',t('archive.next'),'next','','',null,a.page+1>=pages)}</div>`}
+        ${a.headers.map((_,i)=>kitCellPreview(a,i,r.cells[i],n+start)).join('')}</tr>`).join('')}</tbody></table></div>
+        ${tab==='reports'?reportPager(a,pages):`<div class="page-controls">${button('kit:prev',t('archive.previous'),'prev','','',null,!a.page)}
+        <b>${a.page+1} / ${pages}</b>${button('kit:next',t('archive.next'),'next','','',null,a.page+1>=pages)}</div>`}`}
     </section>`;
 }
 
 function kitBody(){
   if(kit.tab==='queue'&&genState.mode==='generate')return genBody();
-  if(kit.tab==='net')return primeNetBody();
   if(kit.tab==='prob')return probBody();
   if(kit.tab==='order')return orderBody();
-  if(kit.tab==='gpu')return clockPage();
   if(kit.tab==='ui')return designPage();
   return kitTableBody(kit.tab);
 }
@@ -252,7 +219,7 @@ function designPage(){
   const keys=Object.keys(paths).filter(k=>k.includes(kit.ui.query.toLowerCase()));
   const states=[t('normal'),t('hover'),t('pressed'),t('tools.disabled'),t('focus'),t('selected')];
   return `<section class="kit-layout"><aside class="kit-side">
-    <small>05.7　 /　 ${t('caption.components')}</small><h2>${t('components')}</h2>
+    <small>05.6　 /　 ${t('caption.components')}</small><h2>${t('components')}</h2>
     <div class="kit-emblem">${icon(kit.glyph)}</div><strong>${kit.glyph}</strong>
     ${button('kit:copyIcon',t('tools.copy_icon_name'),'copy',t('tools.copy_name'))}
     <h3>${t('tools.current_theme')}</h3><div class="kit-swatches">
@@ -286,6 +253,14 @@ const clockReasonLabel=r=>({
   reset:t('tools.reset_to_defaults')
 })[r]||r||'—';
 
+function clockFailureText(g,elevated){
+  const action=g.action==='query'?t('tools.query_driver'):g.action==='auto'?t('tools.auto_clock_policy'):
+    g.action==='apply'?t('tools.apply_range'):clockReasonLabel(g.action);
+  const range=g.id&&g.low&&g.high?' '+g.low+'–'+g.high+' MHz':'';
+  const hint=g.error===4&&elevated?t('gpu.clock_denied_admin'):t(g.hint||'gpu.clock_failed');
+  const driver=g.error?'NVML '+g.error+(g.detail?' · '+g.detail:''):'';
+  return ['GPU '+g.index+' · '+action+range,hint,driver].filter(Boolean).join(' — ');
+}
 function clockPage(){
   if(!canUseTools()){
     if(hasHostTools())return toolAuthGate(t('tools.authorize_to_manage_gpu_clocks'),
@@ -294,18 +269,21 @@ function clockPage(){
       t('tools.see_performance_for_live_telemetry'));
   }
   const g=kit.gpu.find(d=>d.index===kit.index);
+  if(!kit.clocksLoaded&&!kit.clockError)return empty(t('device.awaiting_sensors'));
+  if(!g&&kit.clockError)return empty(esc(kit.clockError));
   if(!g)return empty(t('tools.no_nvidia_devices_available'),
     t('tools.see_performance_for_live_telemetry'));
-  const range=clockRange(g),auto=clockAuto(g),valid=g.min>0&&g.max>=g.min&&!!g.uuid,locked=g.busy||kit.busy;
+  const range=clockRange(g),auto=clockAuto(g),valid=g.min>0&&g.max>=g.min&&!!g.uuid,locked=g.busy||kit.busy||!!kit.clockError;
   const label=t('tools.query_driver');
   const sourceTag=g.smi_range?'nvidia-smi':g.pstate_range?'NVML P-State':'NVML';
   return `<section class="kit-layout"><aside class="kit-side">
-    <small>05.5　 /　 ${t('caption.gpu_control')}</small><h2>${t('tools.devices_label')}</h2>
+    <small>02　 /　 ${t('caption.gpu_control')}</small><h2>${t('tools.devices_label')}</h2>
     ${kit.gpu.map(d=>button('kit:gpuSelect:'+d.index,d.name,'gpu',
       `GPU ${d.index} · ${esc(d.name)}${d.auto_enabled?' ★':''}`,'',d===g)).join('')}
     <div class="tool-card">
       <small>${t('tools.auto_clock_policy')}</small>
       <p class="tool-hint">${t('tools.clock_policy_hint')}</p>
+      <p class="tool-hint">${g.elevated?t('gpu.admin'):t('gpu.standard')}</p>
     </div></aside>
     <article class="kit-main" data-key="gpu-${g.index}">
     <div class="tool-card-head">
@@ -316,6 +294,7 @@ function clockPage(){
       </div>
     </div>
     <p class="tool-mono">${esc(g.uuid||'—')}</p>
+    ${kit.clockError?`<p class="kit-alert" role="alert">${t('device.stale')} · ${esc(kit.clockError)}</p>`:''}
 
     <div class="kpi-row">
       <div class="kpi accent"><span>${t('tools.live_sm_clock')}</span><b>${finite(g.live_sm_mhz)?g.live_sm_mhz+' MHz':'—'}</b></div>
@@ -328,7 +307,7 @@ function clockPage(){
     <span>${t('tools.supported')} (${sourceTag})<b>${valid?g.min+' – '+g.max+' MHz':'—'}</b></span>
     <span>${t('tools.last_accepted')}<b>${g.restored?t('tools.driver_defaults'):g.low?g.low+' – '+g.high+' MHz':'—'}</b></span></div>
 
-    ${g.error?`<p class="kit-alert">NVML ${g.error}　${esc(g.detail||t('tools.unsupported_or_access_denied'))}</p>`:''}
+    ${g.error?`<p class="kit-alert" role="alert">${esc(clockFailureText(g,g.elevated))}</p>`:''}
     ${!g.profiles_valid?`<p class="kit-alert">${t('tools.invalid_clock_ranges')}</p>`:''}
 
     ${valid?`<h3>${t('tools.graphics_clock_limits_automation')}　/　MHz</h3>
@@ -346,23 +325,22 @@ function clockPage(){
 
 function enterKit(){
   if(!canUseTools())return;
-  if(kit.tab==='gpu')kitRead('list');
   if(kit.tab==='queue'&&genState.mode==='generate'&&flowReady()&&!genState.loaded)loadGenInfo();
-  if(kit.tab==='net'&&flowReady()&&kit.net.origin!=='file')loadPrimeNetState();
   if(kit.tab==='prob'&&!probState.result&&!probState.busy)runProbCalc();
   if(kit.tab==='order')loadOrderState(true);
 }
 function leaveKit(){
-  const from=kit.from;kit.from=null;
-  if(from)moveToZone('devices',from);else moveToZone('workers');
+  const from=kit.from;
+  moveToZone(from?.zone||'workers',from?.device);
+  if(from?.clocks){
+    ui.clocks=true;draw();kitRead('list');
+  }
+  if(from?.zone!=='workers')id('sheet').scrollTop=from?.top||0;
 }
 function refreshKit(){
   if(kit.busy||popup.open||!canUseTools())return;
-  if(kit.tab==='gpu')kitRead('list');
+  if(ui.clocks){kitRead('list');return}
   if(kit.tab==='order'&&orderState.busy)loadOrderState(false);
-  if(kit.tab==='net'&&flowReady()&&kit.net.origin!=='file'&&(kit.auto||pnState.data?.command_busy||pnState.data?.runner_state==='running')&&Date.now()-kit.updated>2500){
-    kit.updated=Date.now();loadPrimeNetState(true);
-  }
 }
 function validateKitText(text){
   if(text.length>4194304||new Blob([text]).size>4194304||text.includes('\0')||text.split(/\r\n?|\n/,50001).length>50000)
@@ -370,28 +348,32 @@ function validateKitText(text){
   return text.replace(/^\uFEFF/,'');
 }
 function kitAccept(a,name,origin){
-  const prev=kit[kit.tab];
+  const k=kitSection(),prev=kit[k];
   if(prev.name===name&&prev.origin===origin){
     for(const field of ['query','page','desc'])a[field]=prev[field];
     if(prev.sort<a.headers.length)a.sort=prev.sort;
     if(a.rows.some(r=>r.tag===prev.filter))a.filter=prev.filter;
   }else id('sheet').scrollTop=0;
-  if(origin!=='host')kit.auto=false;
-  kit[kit.tab]=Object.assign(a,{name,origin});
+  if(origin!=='host'&&k==='net'){kit.auto=false;pnState.subtab='overview'}
+  kit[k]=Object.assign(a,{name,origin});
+  if(k==='net')schedulePnPoll();
   draw();
 }
 function kitImport(text,name){
+  const k=kitSection();
+  if(k==='reports')return openReport(new Blob([text]),name);
   text=validateKitText(text);
-  const table=kit.tab==='queue'?queueTable(text):kit.tab==='net'?primeTable(JSON.parse(text),false):reportTable(text,name);
+  const table=k==='queue'?queueTable(text):primeTable(JSON.parse(text),false);
   kitAccept(table,name,'file');
 }
 async function kitFile(file){
-  const owner=kit,k=kit.tab;
+  const owner=kit,k=kitSection();
   try{
     if(!file)return;
+    if(k==='reports')return openReport(file,file.name);
     if(file.size>4194304)throw Error(t('tools.file_exceeds_4_mib'));
     const text=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());
-    if(kit===owner&&k===kit.tab){
+    if(kit===owner&&k===kitSection()){
       if(k==='queue'&&genState.mode==='generate'){genState.input=validateKitText(text);draw()}
       else kitImport(text,file.name);
     }
@@ -399,42 +381,64 @@ async function kitFile(file){
 }
 async function kitRead(action='',body={}){
   if(!canUseTools()||kit.busy)return;
-  const owner=kit,k=kit.tab,scope=kit.scope;
-  const same=()=>kit===owner&&kit.tab===k&&kit.scope===scope;
-  kit.busy=true;kit.updated=Date.now();
+  const owner=kit,k=ui.clocks?'gpu':kit.tab,scope=kit.scope;
+  // Passive clock reads must never disable a field being edited or swallow
+  // an explicit command. A newer operation supersedes any outstanding list.
+  const passive=k==='gpu'&&(!action||action==='list');
+  if(passive&&owner.readingClocks)return;
+  const ticket=k==='gpu'?++owner.clockRequest:0;
+  const same=()=>kit===owner&&(k==='gpu'?ui.clocks&&ticket===owner.clockRequest:kitSection()===k&&kit.scope===scope);
+  if(passive)owner.readingClocks=true;
+  else owner.busy=true;
   if(k==='queue'||action&&action!=='list')draw();
   try{
     if(k==='gpu'){
       const cards=await toolCall('clocks','POST',{action:action||'list',index:kit.index,...body});
-      if(owner!==kit)return;
-      kit.gpu=cards;
+      if(owner!==kit||owner.clockRequest!==ticket)return;
+      if(!Array.isArray(cards))throw Error(t('device.telemetry_unavailable'));
+      kit.gpu=cards;kit.clocksLoaded=true;kit.clockError='';
       if(!cards.some(d=>d.index===kit.index))kit.index=cards[0]?.index??0;
       if(action==='save')toast(t('tools.saved_to_workflow_toml'));
     }else if(k==='queue'){
       const file=await toolCall('queue-file','GET',{worker:scope});
       if(same())kitAccept(queueTable(validateKitText(file.text)),file.name,'host');
-    }else if(k==='net'){
-      kit.net.origin='host';
-      await loadPrimeNetState(false);
     }
   }catch(e){
     if(same()){
-      if(k==='gpu')toast(e.message);
+      if(passive)kit.clockError=e.message;
+      else if(k==='gpu')toast(e.message);
       else kit[k]=Object.assign(kitTable(),{error:e.message});
     }
   }finally{
-    owner.busy=false;
-    if(owner===kit&&ui.zone==='tools')draw();
+    if(passive)owner.readingClocks=false;
+    else owner.busy=false;
+    if(owner===kit&&(ui.zone==='tools'||ui.clocks))draw();
   }
 }
 async function kitAction(action,key){
-  const k=kit.tab,a=kit[k]||kitTable();
-  if(action==='gpu'){kit.from=ui.device;kit.tab='gpu';moveToZone('tools');return}
-  if(action==='devices'){kit.from=null;moveToZone('devices');return}
+  const k=kitSection(),a=kit[k]||kitTable();
+  if(action==='gpu'){
+    if(ui.zone!=='devices')return;
+    if(ui.clocks)return kitAction('devices');
+    const current=deviceBy(key==null?ui.device:'gpu'+key);
+    if(current?.kind==='gpu')kit.index=current.index;
+    kit.monitorScroll=id('sheet').scrollTop;
+    ui.clocks=true;clearCursor();draw();id('sheet').scrollTop=0;
+    return kitRead('list');
+  }
+  if(action==='devices'){
+    ui.clocks=false;draw();id('sheet').scrollTop=kit.monitorScroll||0;return;
+  }
+  if(action==='toggle'){
+    kit.expanded=!kit.expanded;draw();return;
+  }
   if(action==='back'){leaveKit();return}
   if(action==='tab'){
-    if(kit.busy)return;
-    kit.tab=key;id('sheet').scrollTop=0;enterKit();
+    if(!kitNames().some(([id])=>id===key))return;
+    if(floatingTools())kit.expanded=false;
+    if(key!==kit.tab){
+      kit.tab=key;id('sheet').scrollTop=0;enterKit();
+    }
   }
   if(action==='open'){
     const picker=document.createElement('input');
@@ -442,7 +446,7 @@ async function kitAction(action,key){
     picker.onchange=()=>kitFile(picker.files[0]);picker.click();return;
   }
   if(action==='paste'){
-    modal('kitPaste',t('tools.paste_text'),`<div class="kit-paste"><textarea id="kitPaste" spellcheck="false" maxlength="4194304" aria-label="${t('common.text')}"></textarea>
+    modal('kitPaste',t('tools.paste_text'),`<div class="kit-paste"><textarea id="kitPaste" spellcheck="false" ${k==='reports'?'':'maxlength="4194304"'} aria-label="${t('common.text')}"></textarea>
       <p class="work-error"></p>${button('kit:parse',t('worker.read_label'),'check',t('worker.read_label'),'ink-button')}</div>`);
     id('kitPaste').focus();return;
   }
@@ -451,9 +455,20 @@ async function kitAction(action,key){
     catch(e){popup.querySelector('.work-error').textContent=e.message}
     return;
   }
-  if(action==='refresh')return kitRead();
-  if(action==='auto'){kit.auto=!kit.auto;if(kit.auto)await kitRead()}
-  if(action==='clear'){kit[k]=kitTable();kit.auto=false;if(k==='net'&&canUseTools()&&flowReady())await loadPrimeNetState(true)}
+  if(action==='refresh')return k==='net'?loadPrimeNetState():kitRead();
+  if(action==='auto'){
+    kit.auto=!kit.auto;
+    if(kit.auto){draw();await loadPrimeNetState()}else schedulePnPoll();
+  }
+  if(action==='clear'){kit[k]=kitTable();if(k==='net')kit.auto=false;if(k==='net'&&canUseTools()&&flowReady())await loadPrimeNetState(true)}
+  if(k==='reports'){
+    if(action==='cancelReport')return cancelReport(a);
+    if(action==='reverse'){a.desc=!a.desc;return jumpReport(a,0)}
+    if(action==='export'&&a.source)return reportJob(a,t('tools.exporting'),exportReport);
+    if(action==='first')return jumpReport(a,0);
+    if(action==='last')return jumpReport(a,Math.ceil(reportCount(a)/kitPageSize)-1);
+    if(action==='prev'||action==='next')return jumpReport(a,a.page+(action==='prev'?-1:1));
+  }
   if(action==='sort'){a.desc=a.sort===+key&&!a.desc;a.sort=+key;a.matches=null;a.page=0}
   if(action==='prev'||action==='next')a.page+=action==='prev'?-1:1;
   if(action==='row'){
@@ -464,7 +479,7 @@ async function kitAction(action,key){
     popup.querySelector('[data-action="kit:copy"]').onclick=e=>{e.stopPropagation();copyLines(row.cells.join('\t'))};return;
   }
   if(action==='export'){
-    const text=[a.headers,...kitRows(a).map(r=>r.cells)].map(cols=>cols.map(v=>String(v).replace(/[\t\r\n]+/g,' ')).join('\t')).join('\n');
+    const text=[a.headers,...kitRows(a).map(r=>r.cells)].map(tsvLine).join('\n');
     downloadText('ecm-'+k+'.txt',text);return;
   }
   if(action==='size')kit.size=Number(key);
@@ -491,14 +506,19 @@ async function kitAction(action,key){
   draw();
 }
 document.addEventListener('input',e=>{
-  if(ui.zone!=='tools')return;
-  const el=e.target,a=kit[kit.tab];
-  if(el.id==='kitQuery'&&a){a.query=el.value;a.matches=null;a.page=0;draw()}
+  if(!['tools','primenet'].includes(ui.zone))return;
+  const el=e.target,a=kit[kitSection()];
+  if(el.id==='kitQuery'&&a){
+    a.query=el.value;a.matches=null;a.page=0;
+    if(a.source)reportJob(a,t('tools.searching'),searchReport);else draw();
+  }
   if(el.id==='kitProgress'){kit.percent=Number(el.value);draw()}
 });
 document.addEventListener('change',e=>{
-  if(ui.zone!=='tools')return;
+  if(ui.zone!=='tools'&&!ui.clocks)return;
   const el=e.target,a=kit[kit.tab];
+  if(el.id==='reportFormat'&&a.file&&!a.phase)openReport(a.file,a.name,el.value);
+  if(el.id==='reportJump')jumpReport(a,Number(el.value)-1);
   if(el.id==='kitFilter'&&a){a.filter=el.value;a.matches=null;a.page=0;draw()}
   if(el.id==='kitWorker'){kit.scope=+el.value;kit.queue=kitTable();draw();kitRead()}
   if(el.id==='kitClockAuto'){
@@ -516,7 +536,11 @@ document.addEventListener('change',e=>{
   }
 });
 for(const event of ['dragover','drop'])document.addEventListener(event,e=>{
-  if(ui.zone!=='tools'||!e.dataTransfer.types.includes('Files'))return;
+  if(!['tools','primenet'].includes(ui.zone)||!e.dataTransfer.types.includes('Files'))return;
   e.preventDefault();
-  if(event==='drop'&&!popup.open&&['queue','net','reports'].includes(kit.tab))kitFile(e.dataTransfer.files[0]);
+  if(event==='drop'&&!popup.open){
+    const file=e.dataTransfer.files[0];
+    if(ui.zone==='primenet'&&pnState.subtab==='log')pnLogImport(file);
+    else if(['queue','net','reports'].includes(kitSection()))kitFile(file);
+  }
 });

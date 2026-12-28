@@ -264,6 +264,8 @@ bool WorkerProc::spawn_locked(std::string &err) {
     stop_event_ = stop_event;
     running_ = true;
     saw_queue_done_ = false;
+    diagnostic_.clear();
+    input_block_ = false;
     completed_tasks_=0;
     task_label_.clear();
     start_reported_=false;
@@ -327,6 +329,12 @@ void WorkerProc::reader_main() {
             }
         }
     }
+    if (splitter.pending()) {
+        splitter.push("\n", 1);
+        std::string tail;
+        std::lock_guard<std::mutex> guard(mu_);
+        while (splitter.next(tail)) lines_.push_back({std::move(tail), std::time(nullptr)});
+    }
 #endif
 }
 
@@ -379,6 +387,7 @@ void WorkerProc::drain(DrainedOutput &out) {
         // GUI window is just noise). Events keep the timestamp, raw does not (the
         // timestamp column is drawn by the UI).
         const ParsedLine pl = parse_line(line.text);
+        if (running_) remember_diagnostic(pl);
         // Preserve every task boundary in pipe order, even when one UI tick
         // drains several tasks. Progress and factor hits are not completions.
         const auto record_task = [&](const std::string& label, long long completed = 0) {
@@ -503,6 +512,25 @@ void WorkerProc::drain(DrainedOutput &out) {
     if(stage1_ntt_received)out.stage1_ntt=stage1_ntt_status_;
 }
 
+// INPUT[config] can span multiple pipe reads and UI ticks.
+void WorkerProc::remember_diagnostic(const ParsedLine& line) {
+    const auto& text = line.plain;
+    if (text.empty()) return;
+    const bool input = text.compare(0, 6, "INPUT[") == 0;
+    if (input || (!input_block_ && line.kind == LogKind::Error)) {
+        diagnostic_.clear();
+        input_block_ = input;
+    } else if (!input_block_) return;
+    if (diagnostic_.size() + text.size() + 1 > 16384) {
+        diagnostic_ += "\n...";
+        input_block_ = false;
+        return;
+    }
+    if (!diagnostic_.empty()) diagnostic_ += '\n';
+    diagnostic_ += text;
+    if (text.compare(0, 9, "expected ") == 0) input_block_ = false;
+}
+
 void WorkerProc::poll(unsigned long long now_ms) {
 #ifdef _WIN32
     if (running_) {
@@ -519,7 +547,14 @@ void WorkerProc::poll(unsigned long long now_ms) {
             if (reader_.joinable()) reader_.join();
             reader_stop_ = true;
             // The final marker can still be in the pipe queue when exit arrives.
-            {std::lock_guard<std::mutex> guard(mu_);for(const auto &line:lines_)if(parse_line(line.text).queue_done)saw_queue_done_=true;}
+            {
+                std::lock_guard<std::mutex> guard(mu_);
+                for (const auto& line : lines_) {
+                    const auto parsed = parse_line(line.text);
+                    remember_diagnostic(parsed);
+                    if (parsed.queue_done) saw_queue_done_ = true;
+                }
+            }
             close_handles();
             running_ = false;
             if (!want_running_) {
@@ -554,6 +589,7 @@ void WorkerProc::poll(unsigned long long now_ms) {
                               static_cast<int>(crash_times_ms_.size()), limits_.breaker_window_s,
                               static_cast<unsigned long>(code));
                 state_text_ = buf;
+                if (!diagnostic_.empty()) state_text_ += "\n" + diagnostic_;
                 return;
             }
             restart_at_ms_ = now_ms + static_cast<unsigned long long>(limits_.restart_delay_s) * 1000ull;
@@ -562,6 +598,7 @@ void WorkerProc::poll(unsigned long long now_ms) {
             std::snprintf(buf, sizeof(buf), "exit code %lu; restart in %d s",
                           static_cast<unsigned long>(code), limits_.restart_delay_s);
             state_text_ = buf;
+            if (!diagnostic_.empty()) state_text_ += "\n" + diagnostic_;
             return;
         }
     }

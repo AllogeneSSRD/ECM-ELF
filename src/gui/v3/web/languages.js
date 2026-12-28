@@ -31,7 +31,8 @@ function parseLanguage(file,xml){
     const original=item.getAttribute('id'),value=item.getAttribute('name');
     // Pre-migration files used a trailing digest. Export only canonical IDs.
     const old=/^ui\.[a-z0-9_]*\.([a-f0-9]{12})$/.exec(original);
-    const key=old&&legacyIDs[old[1]]||original?.replace(/^(field\..+\.([a-z0-9_]+))\.\2$/i,'$1');
+    // A canonical field ID may end in a lower-case alias of its key.
+    const key=knownIDs.has(original)?original:old&&legacyIDs[old[1]]||original?.replace(/^(field\..+\.([a-z0-9_]+))\.\2$/i,'$1');
     if(!key||seen.has(key)||item.childElementCount||value===null)throw Error();
     seen.add(key);
     if(!value.trim())continue;

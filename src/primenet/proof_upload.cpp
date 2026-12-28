@@ -296,6 +296,7 @@ bool upload_proofs(const Config &c, Json &state, uint64_t now, bool retry, const
                 activity.set("last_proof_upload_utc", str(utc(ecm_results::utc_timestamp())));
                 activity.set("proof_uploads", num(count(activity, "proof_uploads") + 1));
                 completed.insert(id);
+                log_proof(c, p, true);
             }
             p.set("received", num(count(p, "bytes")));
             p.set("state", str("uploaded"));
@@ -309,6 +310,7 @@ bool upload_proofs(const Config &c, Json &state, uint64_t now, bool retry, const
             p.set("error", str(e.what()));
             p.set("retry_at",
                   num(now + std::min<uint64_t>(3600, 60ull << std::min<uint64_t>(6, attempts - 1))));
+            log_proof(c, p, false);
         }
         persist();
     }

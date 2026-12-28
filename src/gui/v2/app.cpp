@@ -939,7 +939,9 @@ void App::draw_workers(const ui::Settings& active, const ui::Fonts& fonts) {
             if(ImGui::IsItemHovered()){
                 ImGui::BeginTooltip();
                 ImGui::TextUnformatted(state_label.c_str());
+                ImGui::PushTextWrapPos(ImGui::GetFontSize()*40);
                 ImGui::TextUnformatted(worker.state_text().c_str());
+                ImGui::PopTextWrapPos();
                 if(worker.breaker_tripped())ImGui::TextUnformatted(ui::text("worker.retry_paused",zh));
                 ImGui::EndTooltip();
             }

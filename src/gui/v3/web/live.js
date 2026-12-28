@@ -4,44 +4,105 @@ const maxSamples=180;
 const kinds=['cpu','memory','gpu','npu'];
 // The embedded view has no HTTP origin on the network. The host accepts only
 // messages from the document served out of its own embedded resources.
-let bridgeID=0,localNotice=0,exitPanel=null;
+let elevationShown=false,bridgeID=0,localNotice=0,exitPanel=null;
+function createExitPanel(){
+  // Existing modal layers would make a modeless progress panel inert.
+  id('resultHistory')?.close();
+  closePopup();
+  clearCursor();
+  const panel=document.createElement('dialog'),shade=document.createElement('div');
+  shade.id='exitShade';
+  panel.id='exitProgress';
+  panel.setAttribute('aria-labelledby','exitHeading');
+  panel.innerHTML=`<div class="popup-top">
+      <h2 id="exitHeading" tabindex="-1" autofocus title="${t('settings.drag_title')}">${t('connection.stopping_workers_safely')}</h2>
+      <strong class="exit-remaining"></strong>
+      ${button('foldExit',t('worker.collapse'),'up')}
+      ${button('cancelExit',t('connection.cancel_exit'),'',t('connection.cancel_exit'))}
+    </div>
+    <div id="exitContent" class="exit-content">
+      <p>${t('connection.exit_countdown')}</p>
+      <div class="exit-workers"></div>
+      <p class="exit-hint">${t('connection.cancel_exit_hint')}</p>
+      <details><summary>${t('connection.cannot_wait')}</summary>
+        <p>${t('connection.force_exit_warning')}</p>
+        ${button('forceExit',t('connection.force_stop_and_exit_anyway'),'',t('connection.force_stop_and_exit_anyway'))}
+      </details>
+    </div>`;
+  const title=panel.querySelector('h2'),fold=panel.querySelector('[data-action=foldExit]');
+  fold.setAttribute('aria-controls','exitContent');
+  fold.setAttribute('aria-expanded','true');
+  function place(x,y){
+    const dx=innerWidth-panel.offsetWidth,dy=innerHeight-panel.offsetHeight;
+    panel.style.left=Math.round(clamp(x??dx/2,8,Math.max(8,dx-8)))+'px';
+    panel.style.top=Math.round(clamp(y??dy/2,8,Math.max(8,dy-8)))+'px';
+  }
+  function fit(){place(panel.offsetLeft,panel.offsetTop)}
+  function toggle(){
+    const folded=panel.classList.toggle('folded');
+    const label=folded?t('worker.expand'):t('worker.collapse');
+    fold.setAttribute('aria-expanded',String(!folded));
+    fold.setAttribute('aria-label',label);fold.title=label;
+    fold.innerHTML=icon(folded?'down':'up');
+    if(folded)panel.querySelector('details').open=false;
+    fold.focus({preventScroll:true});
+    fit();
+  }
+  draggablePanel(panel,()=>true,place,()=>place());
+  panel.onkeydown=e=>{
+    e.stopPropagation();
+    if(e.key==='Escape'){
+      e.preventDefault();
+      if(!panel.classList.contains('folded'))toggle();
+      else id('sheet').focus({preventScroll:true});
+    }
+  };
+  panel.onclick=e=>{
+    e.stopPropagation();
+    const action=e.target.closest('button')?.dataset.action;
+    if(action==='foldExit')toggle();
+    if(e.isTrusted&&(action==='cancelExit'||action==='forceExit')){
+      for(const el of panel.querySelectorAll('button'))el.disabled=true;
+      native.postMessage(action==='cancelExit'?'cancel-exit':'confirm-force-exit');
+    }
+  };
+  const events=new AbortController(),options={signal:events.signal};
+  const observer=new ResizeObserver(fit);
+  window.addEventListener('resize',fit,options);
+  window.addEventListener('blur',()=>panel.classList.add('inactive'),options);
+  window.addEventListener('focus',()=>panel.classList.remove('inactive'),options);
+  document.addEventListener('pointerdown',e=>{
+    if(panel.contains(e.target)){
+      if(!e.target.closest('button,summary'))title.focus({preventScroll:true});
+    }else if(panel.contains(document.activeElement))document.activeElement.blur();
+  },{...options,capture:true});
+  panel.onclose=()=>{
+    observer.disconnect();events.abort();panel.remove();
+    setTimeout(()=>shade.remove(),180);
+  };
+  document.body.append(panel,shade);
+  panel.show();place();observer.observe(panel);
+  return panel;
+}
 function showExitProgress(rows){
   if(!exitPanel){
-    clearTimeout(pollTimer);
-    exitPanel=document.createElement('dialog');
-    exitPanel.id='exitProgress';
-    exitPanel.setAttribute('aria-labelledby','exitHeading');
-    exitPanel.innerHTML=`<div class="popup-top"><h2 id="exitHeading">${t('connection.stopping_workers_safely')}</h2></div>
-      <div class="exit-content">
-        <p>${t('connection.exit_countdown')}</p>
-        <div class="exit-workers"></div>
-        <details><summary>${t('connection.cannot_wait')}</summary>
-          <p>${t('connection.force_exit_warning')}</p>
-          <button type="button">${t('connection.force_stop_and_exit_anyway')}</button>
-        </details>
-      </div>`;
-    exitPanel.oncancel=e=>e.preventDefault();
-    exitPanel.onkeydown=e=>e.stopPropagation();
-    exitPanel.onclick=e=>e.stopPropagation();
-    exitPanel.querySelector('button').onclick=e=>{
-      if(!e.isTrusted)return;
-      e.currentTarget.disabled=true;native.postMessage('confirm-force-exit');
-    };
-    document.body.append(exitPanel);
-    exitPanel.showModal();
-    for(const reply of replies.values()){
-      clearTimeout(reply.timer);
-      reply.resolve({status:503,ok:false,json:async()=>null});
-    }
-    replies.clear();
+    exitPanel=createExitPanel();
+    if(ui.ready)draw();
   }
+  exitPanel.querySelector('.exit-remaining').textContent=rows.length+' · '+Math.max(0,...rows.map(r=>r.seconds))+' s';
   put(exitPanel.querySelector('.exit-workers'),rows.map(r=>`<div data-key="exit-${r.id}">
     <b>${t('common.worker')} ${r.id}</b><span>${r.stage===2?t('connection.waiting_for_stage_two'):t('connection.waiting_for_stage_one')}</span>
     <strong>${r.seconds} s</strong></div>`).join(''));
 }
 const replies=new Map();
 native?.addEventListener('message',({data})=>{
+  if(Number.isInteger(data?.windowState)){setWindowState(data.windowState,data.dragRegions,data.windowHidden===true);return}
   if(Array.isArray(data?.closingWorkers)){showExitProgress(data.closingWorkers);return}
+  if(data?.exitCancelled===true){
+    exitPanel?.close();exitPanel=null;
+    toast(t('connection.exit_cancelled'));
+    schedule(0);return;
+  }
   const pending=replies.get(data?.id);
   if(!pending)return;
   replies.delete(data.id);clearTimeout(pending.timer);
@@ -49,7 +110,6 @@ native?.addEventListener('message',({data})=>{
 });
 function localRequest(path,method='GET',body={}){
   return new Promise((resolve,reject)=>{
-    if(exitPanel){reject(Error(t('connection.closing')));return}
     if(!native){reject(Error(t('error.desktop_only')));return}
     const id=++bridgeID;
     const message=JSON.stringify({id,path,method,body:{...body,epoch:ui.profile}});
@@ -64,7 +124,7 @@ function localRequest(path,method='GET',body={}){
 async function localCall(path,method='GET',body={}){
   const response=await localRequest('/local/'+path,method,body);
   const data=await response.json();
-  if(!response.ok)throw Error(data||t('connection.workflow_changed'));
+  if(!response.ok)throw Error(data||t(exitPanel&&response.status===503?'connection.closing':'connection.workflow_changed'));
   return data;
 }
 const hasHostTools=()=>onDesktop()||(!ui.preview&&!ui.monitor&&ui.snapshot.tools_api===true);
@@ -135,32 +195,51 @@ function validate(data){
   }
   return data;
 }
+// Refresh the instruments independently of the worker heartbeat. A transient
+// missing device gets a gap, never a synthetic "last good" measurement.
+const sensorAgeLimit=()=>Math.max(4200,(sensorRate()+2)*1000);
 function receiveDevices(result){
-  if(!result||!Array.isArray(result.devices)){
-    ui.noSensors=true;
+  if(!result||!Array.isArray(result.devices)||!finite(result.sample_ms)||result.waiting){
+    ui.noSensors=!result?.waiting||!!ui.lastMetric;
     return;
   }
-  if(result.waiting){ui.noSensors=!!ui.lastMetric;return}
-  if(!finite(result.sample_ms)){ui.noSensors=true;return}
   const stamp=result.sample_ms;
   if(stamp===ui.lastMetric){
-    if(performance.now()-ui.metricReceived>4200)ui.noSensors=true;
+    if(performance.now()-ui.metricReceived>sensorAgeLimit())ui.noSensors=true;
     return;
   }
   const previous=ui.lastMetric;
-  if(stamp<previous)ui.history.clear();
+  if(stamp<previous){ui.history.clear();ui.devices=[]}
   ui.lastMetric=stamp;
   ui.metricReceived=performance.now();
-  ui.noSensors=false;
-  const ids=new Set();
-  ui.devices=result.devices.filter(d=>{
-    if(!d||!kinds.includes(d.kind)||typeof d.id!=='string'||ids.has(d.id))return false;
+  const incoming=new Map();
+  for(const d of result.devices){
+    if(!d||!kinds.includes(d.kind)||typeof d.id!=='string'||incoming.has(d.id))continue;
     if(d.kind==='cpu'?d.id!=='cpu':d.kind==='memory'?d.id!=='ram':
-      !d.id.startsWith(d.kind)||!/^\d{1,4}$/.test(d.id.slice(3)))return false;
+      !d.id.startsWith(d.kind)||!/^\d{1,4}$/.test(d.id.slice(3)))continue;
     if(d.kind==='gpu')d.index=Number(d.id.slice(3));
-    ids.add(d.id);
-    return true;
-  });
+    incoming.set(d.id,d);
+  }
+  ui.noSensors=incoming.size===0;
+  const next=[];
+  for(const old of ui.devices){
+    let current=incoming.get(old.id);
+    if(current){
+      incoming.delete(old.id);
+      if(current.name&&old.name&&current.name!==old.name)ui.history.delete(old.id);
+    }else{
+      const since=old.missingSince??stamp;
+      if(stamp-since>=maxSamples*1000){ui.history.delete(old.id);continue}
+      current={id:old.id,kind:old.kind,name:old.name,index:old.index,missingSince:since};
+    }
+    // Keep hardware identity and capacity across gaps, never live counters.
+    if(current.name===old.name||!current.name){
+      for(const key of ['name','total_mib','cores','threads','nominal_mhz','columns','l1_kib','l2_kib','l3_kib'])
+        if(current[key]==null&&old[key]!=null)current[key]=old[key];
+    }
+    next.push(current);
+  }
+  ui.devices=next.concat([...incoming.values()]);
   for(const d of ui.devices){
     if(d.kind!=='memory'&&finite(d.used_mib)&&d.total_mib>0)d.memory_pct=100*d.used_mib/d.total_mib;
     if(d.kind==='memory'&&finite(d.commit_mib)&&d.commit_limit_mib>0)d.commit_pct=100*d.commit_mib/d.commit_limit_mib;
@@ -170,13 +249,12 @@ function receiveDevices(result){
     for(const k of ['load','memory_pct','memory_busy','clock_mhz','memory_clock_mhz','power_w','temp_c','used_mib','commit_pct','commit_mib','cache_mib']){
       if(finite(d[k]))sample[k]=d[k];
     }
-    if(previous&&stamp-previous>2500)history.push({at:previous+1000});
+    if(history.length&&stamp-previous>2500)history.push({at:previous+1000});
     history.push(sample);
     while(history.length>maxSamples||stamp-history[0].at>maxSamples*1000)history.shift();
     ui.history.set(d.id,history);
   }
-  for(const k of ui.history.keys())if(!ids.has(k))ui.history.delete(k);
-  if(!ids.has(ui.device))ui.device='all';
+  if(!deviceBy(ui.device))ui.device='all';
   if(ui.logical&&(!deviceBy('cpu')||!hasMetric(deviceBy('cpu'),'logical')))ui.logical=null;
 }
 function receive(data,performanceData){
@@ -188,7 +266,8 @@ function receive(data,performanceData){
     ui.profile=profile;ui.controlNote=null;
     ui.selection=null;ui.expanded.clear();ui.expandedLanes.clear();ui.drawer=false;ui.returnTo=null;
     ui.history.clear();ui.devices=[];ui.lastMetric=null;ui.lastRevision=null;ui.authorized=false;ui.metricSequence=0;
-    ui.noSensors=false;ui.device='all';ui.logical=null;ui.logMax=false;ui.savedWorker=null;ui.logScope=false;
+    sensorVisible=null;previewSensors.length=0;
+    ui.noSensors=false;ui.device='all';ui.clocks=false;ui.logical=null;ui.logMax=false;ui.savedWorker=null;ui.logScope=false;
     ui.logQuery='';ui.logFilter='all';clearCursor();
     if(ui.ready){
       closePopup();
@@ -197,7 +276,7 @@ function receive(data,performanceData){
     }
     resetMessages();
     resetWorkspace();
-    if(ui.zone==='archive'||ui.zone==='workflow')ui.zone='workers';
+    if(ui.zone==='archive'||ui.zone==='workflow'||ui.zone==='primenet')ui.zone='workers';
     if(ui.preview){
       if(data.workers.length>=2&&innerWidth>=880&&innerHeight>600)ui.expanded.add(2);
       if(innerHeight>=1250&&innerWidth>=1850&&data.workers.length===16){
@@ -219,6 +298,13 @@ function receive(data,performanceData){
   if(onDesktop()){
     ui.authorized=true;
     const local=data.local;
+    receiveClockFailures(local);
+    if(local?.elevation_error&&!elevationShown){
+      elevationShown=true;
+      const text=t('gpu.elevation_failed')+' (Win32 '+local.elevation_error+')';
+      record('state',null,text);
+      toast(text);
+    }
     if(local?.notice&&local.notice_id!==localNotice){
       localNotice=local.notice_id;toast(local.notice);
     }
@@ -230,29 +316,74 @@ function receive(data,performanceData){
     ui.drawer=false;
     if(!ui.selection)ui.view='overview';
   }
-  if(performanceData!==undefined)receiveDevices(performanceData);
+  if(performanceData!==undefined){
+    if(!ui.preview||changed)receiveDevices(performanceData);
+    else if(sensorRate()&&performanceData.sample_ms!==ui.lastMetric){
+      previewSensors.push(performanceData);
+      if(previewSensors.length>=sensorRate())flushPreviewSensors();
+    }
+  }
 }
-// Slow sensors cannot delay the worker heartbeat or hold up control feedback.
+// A minimized desktop renews its subscription from the native UI thread. The
+// browser subscribes independently, including a final read on visibility change.
+let sensorTimer=0, sensorDue=false, sensorVisible=null;
+const previewSensors=[];
+function flushPreviewSensors(){
+  for(const sample of previewSensors)receiveDevices(sample);
+  previewSensors.length=0;
+}
+const sensorRate=()=>pageHidden()||sensorVisible===false?pref.background:pref.foreground;
+function syncSensorPanel(visible){
+  if(sensorVisible===visible)return;
+  sensorVisible=visible;
+  if(review)flushPreviewSensors();
+  else requestSensors();
+}
+function sensorPeriod(){
+  if(review||ui.paused||!ui.profile)return 0;
+  if(pageHidden()&&native)return 0;
+  return sensorRate();
+}
+function updateSensorPolicy(){
+  native?.postMessage('window:refresh:'+pref.background);
+  requestSensors();
+}
+function requestSensors(delay=0){
+  clearTimeout(sensorTimer);
+  if(!sensorPeriod())return;
+  if(ui.sensing){sensorDue=true;return}
+  if(delay)sensorTimer=setTimeout(pollSensors,delay);
+  else pollSensors();
+}
 async function pollSensors(){
-  if(ui.sensing||review||document.hidden)return;
-  const profile=ui.profile;
+  if(ui.sensing||!sensorPeriod())return;
+  const profile=ui.profile,start=performance.now(),keepHistory=pageHidden()||sensorPeriod()>=10;
   ui.sensing=true;
   try{
-    const cursor=ui.snapshot.performance_history===true?'?after='+ui.metricSequence:'';
+    const history=ui.snapshot.performance_history===true;
+    const cursor=history?'?after='+ui.metricSequence+(keepHistory?'&background=1':''):'';
     const result=await json('/api/performance'+cursor).catch(()=>null);
-    if(profile!==ui.profile||document.hidden||ui.offline)return;
-    if(cursor&&Array.isArray(result?.samples)){
+    if(profile!==ui.profile||!sensorPeriod())return;
+    if(history&&Array.isArray(result?.samples)){
       if(result.waiting)ui.noSensors=!!ui.lastMetric;
       else if(!Number.isSafeInteger(result.sequence)||result.sequence<0)ui.noSensors=true;
       else{
-        if(result.sequence<ui.metricSequence){ui.history.clear();ui.lastMetric=null}
+        if(result.sequence<ui.metricSequence){ui.history.clear();ui.lastMetric=null;ui.devices=[]}
         ui.metricSequence=result.sequence;
-        if(!result.samples.length)ui.noSensors=!ui.lastMetric||performance.now()-ui.metricReceived>4200;
+        if(!result.samples.length)ui.noSensors=!ui.lastMetric||performance.now()-ui.metricReceived>sensorAgeLimit();
         for(const sample of result.samples.slice(-maxSamples))receiveDevices(sample);
       }
     }else receiveDevices(result);
-    if(ui.ready)drawSensors();
-  }finally{ui.sensing=false}
+    if(ui.ready&&!pageHidden()&&sensorVisible){
+      drawSensors();
+      if(ui.clocks)refreshKit();
+    }
+  }finally{
+    ui.sensing=false;
+    const delay=sensorDue?0:Math.max(100,sensorPeriod()*1000-(performance.now()-start));
+    sensorDue=false;
+    requestSensors(delay);
+  }
 }
 function setReview(count){
   review=createReview(count);
@@ -262,10 +393,10 @@ function setReview(count){
 }
 function schedule(delay=1000){
   clearTimeout(pollTimer);
-  if(!exitPanel&&!document.hidden&&!ui.paused)pollTimer=setTimeout(poll,delay);
+  if(!pageHidden()&&!ui.paused)pollTimer=setTimeout(poll,delay);
 }
 async function poll(){
-  if(exitPanel||(document.hidden&&ui.ready)||ui.paused)return;
+  if((pageHidden()&&ui.ready)||ui.paused)return;
   if(ui.streaming){pollDue=true;return}
   ui.streaming=true;
   let ok=false;
@@ -284,15 +415,16 @@ async function poll(){
         if(ui.monitor)ui.zone='devices';
         receive(data);
         const profile=ui.profile;
-        pollSensors();
         if(!native&&old!==profile&&!ui.monitor)request('/api/session').then(response=>{
-          if(profile===ui.profile&&!ui.busy&&!ui.authorized){ui.authorized=response.ok;drawCommand()}
+          if(profile===ui.profile&&!ui.busy&&!ui.authorized){
+            ui.authorized=response.ok;drawCommand();
+            if(response.ok&&ui.zone==='primenet')loadPrimeNetState();
+          }
         }).catch(()=>{});
       }
     }
     ok=true;
   }catch{
-    if(exitPanel)return;
     if(ui.ready&&!ui.offline)record('error',null,t('connection.offline_snapshot'));
     ui.offline=true;
     ui.noSensors=true;
@@ -307,14 +439,14 @@ async function poll(){
     ui.ready=true;
     if(first){setVisible('startup',false);setVisible('desktop',true)}
     draw();
-    if(first)native?.postMessage('ready');
+    if(first){native?.postMessage('ready');native?.postMessage('window:refresh:'+pref.background)}
     if(ui.zone==='archive')fetchArchive();
     if(ui.zone==='tools')refreshKit();
     if(ui.dialog==='console')readConsole();
   }
 }
 function canSend(action,target){
-  if(!available()||!ui.snapshot.control||ui.monitor)return false;
+  if(exitPanel||!available()||!ui.snapshot.control||ui.monitor)return false;
   if(action==='watch')return target===(ui.snapshot.task_watch?'off':'on');
   if(action==='hit')return ui.preview;
   if(!['start','stop'].includes(action))return false;
@@ -373,7 +505,9 @@ async function login(event){
     }
     ui.authorized=true;
     if(ui.zone==='archive')fetchArchive(true);
+    if(ui.zone==='primenet')loadPrimeNetState();
     if(ui.zone==='tools')enterKit();
+    if(ui.clocks)kitRead('list');
     replay=!!pending&&pending.epoch===ui.profile;
     closePopup();
   }catch{if(form===id('login')&&id('authError'))id('authError').textContent=t('connection.connection_failed')}

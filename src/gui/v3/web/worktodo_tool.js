@@ -2,7 +2,7 @@
 let genState;
 function resetGen(){
   genState={
-    mode:'inspect',workers:[],loaded:false,busy:false,error:'',
+    mode:'generate',workers:[],loaded:false,busy:false,error:'',
     input:'',split:false,worker:1,targets:new Set(),
     curve:'e',useRec:true,blocksPerSm:2,curvesFixed:-1,
     b1:'',b2Mode:0,b2Abs:'',b2Ratio:'',savePattern:'{curve}_{target}_{b1}.save',aidMode:0,
@@ -63,15 +63,20 @@ async function loadGenInfo(){
 }
 
 function genWorkerTag(w){
-  const dev=w.stage1_target==='npu'?'NPU':w.stage1_target==='cpu'?'CPU':'GPU '+w.stage1_device;
-  return '#'+w.id+' · '+dev+(w.name?' · '+w.name:'');
+  const dev=w.stage1_target==='npu'?'NPU':w.stage1_target==='cpu'?'CPU':w.stage1_device!=null?'GPU '+w.stage1_device:'';
+  return ['#'+w.id,dev,w.name].filter(Boolean).join(' · ');
 }
 
 function genBody(){
   const g=genState;
   if(!flowReady())return empty(t('queue.no_workflow_loaded'),
-    t('queue.inspect_hint'));
-  if(!canUseTools())return hasHostTools()?
+    button('gen:mode:inspect',t('tools.inspect'),'open',t('tools.inspect'))+
+    (onDesktop()?button('work:edit',t('nav.toml'),'gear',t('nav.workflow'),'ink-button'):''));
+  if(ui.preview&&!g.loaded){
+    g.workers=workers().map(({id,device})=>({id,name:device,accepts_stage1:true}));
+    g.targets=new Set(g.workers.map(w=>w.id));g.loaded=true;
+  }
+  if(!ui.preview&&!canUseTools())return hasHostTools()?
     toolAuthGate(t('queue.auth_required'),
       t('queue.auth_hint')):
     empty(t('queue.worktodo_generator_unavailable'),
@@ -140,7 +145,7 @@ function genBody(){
             <div class="tool-field"><label>B2 ${g.b2Mode===2?'(B1 ×)':''}</label>
               <div class="inline-field">
                 ${g.b2Mode===1?`<input type="text" id="genB2Val" value="${esc(g.b2Abs)}" placeholder="B2">`:
-                  g.b2Mode===2?`<input type="text" id="genB2Val" value="${esc(g.b2Ratio)}" placeholder="B2/B1">${button('gen:readRatio',t('queue.read_saved_b2_ratio'),'refresh',t('queue.read'))}`:
+                  g.b2Mode===2?`<input type="text" id="genB2Val" value="${esc(g.b2Ratio)}" placeholder="B2/B1">${button('gen:readRatio',t('queue.read_saved_b2_ratio'),'refresh',t('queue.read'),'',null,ui.preview)}`:
                   `<input type="text" disabled value="${g.b2Mode===3?'0':t('queue.keep_label')}">`}
               </div>
             </div>
@@ -172,13 +177,6 @@ function genBody(){
             </div>
           </details>`:''}
 
-          ${g.error?`<p class="kit-alert" role="alert">${esc(g.error)}</p>`:''}
-          <div class="tool-actions">
-            ${button('gen:preview',t('generate_preview'),'play',g.busy?t('queue.working'):t('generate_preview'),'ink-button',null,g.busy||!sel.length||mixed||needsB1||!g.input.trim())}
-            ${button('gen:apply',t('append_to_queue'),'check',t('append_to_queue'),'',null,g.busy||!current||!!g.preview.copy_only)}
-            ${button('gen:copy',t('queue.copy_preview'),'copy',t('queue.copy'),'',null,!g.preview?.text)}
-            ${button('gen:clear',t('queue.clear'),'close',t('pn.clear_preview'))}
-          </div>
         </div>
       </div>
 
@@ -188,6 +186,13 @@ function genBody(){
             <div><small>03 / ${t('caption.preview')}</small><h3>${t('queue.queue_preview_distribution')}</h3></div>
             ${g.preview?`<span class="pill ${current?'ok':'warn'}">${current?t('queue.current'):t('queue.expired')}</span>`:''}
           </div>
+          <div class="tool-actions">
+            ${button('gen:preview',t('generate_preview'),'play',g.busy?t('queue.working'):t('generate_preview'),'ink-button',null,ui.preview||!g.loaded||g.busy||!sel.length||mixed||needsB1||!g.input.trim())}
+            ${button('gen:apply',t('append_to_queue'),'check',t('append_to_queue'),'',null,ui.preview||g.busy||!current||!!g.preview.copy_only)}
+            ${button('gen:copy',t('queue.copy_preview'),'copy',t('queue.copy'),'',null,!g.preview?.text)}
+            ${button('gen:clear',t('queue.clear'),'close',t('pn.clear_preview'))}
+          </div>
+          ${g.error?`<p class="kit-alert" role="alert">${esc(g.error)}</p>`:''}
           ${g.preview?`<div class="kpi-row">
             <div class="kpi"><span>${t('worker.read_label')}</span><b>${g.preview.read}</b></div>
             <div class="kpi accent"><span>${t('queue.output')}</span><b>${g.preview.output_count}</b></div>
@@ -200,7 +205,7 @@ function genBody(){
           ${(g.preview.parse_errors||[]).map(e=>`<p class="kit-alert">${esc(e)}</p>`).join('')}
           ${(g.preview.warnings||[]).map(w=>`<p class="tool-warn">${esc(w)}</p>`).join('')}
           <pre class="tool-output fs-${g.textSize}" tabindex="0">${esc(g.preview.text||t('queue.no_output_lines'))}</pre>`:
-          `<div class="tool-empty-box">${icon('queue')}<p>${t('queue.preview_hint')}</p></div>`}
+          `<div class="tool-empty-box">${icon('queue')}<p>${ui.preview?t('queue.preview_only'):t('queue.preview_hint')}</p></div>`}
         </div>
       </div>
     </div>
@@ -209,7 +214,7 @@ function genBody(){
 
 async function genAction(action,extra){
   const g=genState;
-  if(action==='mode'){g.mode=extra;if(extra==='generate'&&!g.loaded)loadGenInfo();draw();return}
+  if(action==='mode'){g.mode=extra;if(extra==='generate'&&!g.loaded)loadGenInfo();draw();id('sheet').scrollTop=0;return}
   if(action==='font'){g.textSize=Number(extra);draw();return}
   if(action==='curve'){g.curve=extra;draw();return}
   if(action==='b2Mode'){g.b2Mode=Number(extra);draw();return}

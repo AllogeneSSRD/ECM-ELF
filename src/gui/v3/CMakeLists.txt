@@ -49,7 +49,7 @@ target_compile_features(ecm_gui_v3 PRIVATE cxx_std_17)
 target_compile_options(ecm_gui_v3 PRIVATE /utf-8 /W4 /EHsc)
 target_compile_definitions(ecm_gui_v3 PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 target_link_libraries(ecm_gui_v3 PRIVATE "${native}/x64/WebView2Loader.dll.lib"
-    OpenSSL::SSL OpenSSL::Crypto ws2_32 bcrypt iphlpapi ole32 shell32 shlwapi comdlg32 gdi32 user32)
+    OpenSSL::SSL OpenSSL::Crypto ws2_32 bcrypt iphlpapi ole32 advapi32 shell32 shlwapi comdlg32 gdi32 user32)
 get_filename_component(ssl_root "${OPENSSL_INCLUDE_DIR}" DIRECTORY)
 foreach(file "${native}/x64/WebView2Loader.dll" "${WEBVIEW2_SDK}/LICENSE.txt" "${WEBVIEW2_SDK}/NOTICE.txt"
              "${CMAKE_CURRENT_SOURCE_DIR}/web/Saira-OFL.txt"

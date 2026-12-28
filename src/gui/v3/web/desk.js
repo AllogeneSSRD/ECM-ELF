@@ -249,7 +249,7 @@ function boardData(mode,scope){
   const key=ui.profile+'/'+mode+'/'+(mode==='queue'?scope:0);
   if(!canUseTools()){board.rows=[];board.key='';board.ticket=null;board.busy=false;return []}
   if(key!==board.key){board.key=key;board.rows=[];board.next=0;board.error='';board.busy=false}
-  if(!board.busy&&!document.hidden&&!ui.offline&&Date.now()>=board.next)loadBoard(board,key,scope);
+  if(!board.busy&&!pageHidden()&&!ui.offline&&Date.now()>=board.next)loadBoard(board,key,scope);
   return mode==='history'?board.rows.slice().reverse():board.rows;
 }
 function taskBoard(){

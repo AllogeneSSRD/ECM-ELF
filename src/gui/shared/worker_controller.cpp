@@ -266,13 +266,21 @@ bool WorkerController::busy()const {
 }
 void WorkerController::configure(const WorkerSettings &settings) {
     if(busy())throw std::runtime_error("cannot reconfigure running or restarting workers");
-    ini_path_=settings.ini_path;worker_exe_=settings.worker_exe;stage2_exe_=settings.stage2_exe;
-    priority_=settings.priority;exit_confirm_=settings.exit_confirm;num_workers_=settings.num_workers;
-    graceful_stop_ms_=settings.graceful_stop_ms;stage2_average_=settings.stage2_average;
+    ini_path_=settings.ini_path;num_workers_=settings.num_workers;
+    exit_confirm_=settings.exit_confirm;stage2_average_=settings.stage2_average;
     live_handoff_preview_=settings.live_handoff_preview;
-    workers_.clear();task_log_.clear();resolved_stage2_exe_.clear();
+    workers_.clear();task_log_.clear();
+    stage_launch_settings(settings,{});
     for(int i=1;i<=num_workers_;++i)workers_.push_back(make_worker(i));
     refresh_device_warnings();
+}
+void WorkerController::stage_launch_settings(const WorkerSettings& settings,const std::set<int>& scopes) {
+    if (settings.ini_path!=ini_path_ || settings.num_workers!=num_workers_)
+        throw std::runtime_error("Cannot change the active workflow or worker count.");
+    worker_exe_=settings.worker_exe;stage2_exe_=settings.stage2_exe;resolved_stage2_exe_.clear();
+    priority_=settings.priority;graceful_stop_ms_=settings.graceful_stop_ms;
+    for (auto& worker:workers_) if (scopes.count(0) || scopes.count(worker.index))
+        worker.launch_settings_pending=true;
 }
 void WorkerController::refresh_names() {
     for(auto& worker:workers_)worker.name=worker_name(ini_,worker.index);
@@ -283,7 +291,7 @@ void WorkerController::refresh_stage1_handoffs() {
     std::string error;
     if(!disk.load(ini_path_,error))return;
     for(auto& worker:workers_) {
-        if(worker.stage2)continue;
+        if(worker.stage2 || worker.launch_settings_pending)continue;
         const auto stage1=preview_stage1(ecm_config::preview_entries(disk.lines(),worker.index,true));
         auto handoff=make_stage1_handoff(disk,worker,stage1);
         const auto& previous=worker.stage1_handoff;
@@ -428,21 +436,34 @@ WorkerView WorkerController::make_worker(int index) const {
     return w;
 }
 void WorkerController::refresh_worker_for_queue(WorkerView &w) {
-    if (!w.proc || w.proc->running() || w.proc->state()==WorkerRunState::Restarting ||
-        worker_stage2(w.index)==w.stage2) return;
+    if (!w.proc || w.proc->running()) return;
+    if (!w.launch_settings_pending && (w.proc->state()==WorkerRunState::Restarting ||
+        worker_stage2(w.index)==w.stage2)) return;
     auto replacement=make_worker(w.index);
+    const bool stage_changed=replacement.stage2!=w.stage2;
     replacement.events=std::move(w.events);
     replacement.raw=std::move(w.raw);
     replacement.hits=w.hits;
     replacement.tasks_done=w.tasks_done;
     replacement.progress_lines=w.progress_lines;
     replacement.p95=w.p95;
-    w.proc->stop();
-    trace("worker "+std::to_string(w.index)+": dispatch "+
-          (replacement.stage2?"ECMSTAGE2":"ECMSTAGE1"));
+    if (!stage_changed) {
+        replacement.hist_s_per_curve=std::move(w.hist_s_per_curve);
+        replacement.pm1_iter_history=std::move(w.pm1_iter_history);
+    }
+    if (w.launch_settings_pending) {
+        // Preserve the backoff deadline, crash history and circuit breaker when a save
+        // coincides with a retry. Reconfigure only after the old process has exited.
+        w.proc->configure(replacement.proc->spawn(),WorkerLimits{});
+        w.proc->set_autostart(replacement.autostart);
+        replacement.proc=std::move(w.proc);
+    } else w.proc->stop();
     w=std::move(replacement);
     refresh_device_warnings();
-    notify({WorkerNotice::Kind::StageChanged,w.index,{},0});
+    if (stage_changed) {
+        trace("worker "+std::to_string(w.index)+": dispatch "+(w.stage2?"ECMSTAGE2":"ECMSTAGE1"));
+        notify({WorkerNotice::Kind::StageChanged,w.index,{},0});
+    }
 }
 void WorkerController::refresh_device_warnings() {
     std::map<int,int> seen;
@@ -492,6 +513,7 @@ void WorkerController::tick() {
         // Read the state BEFORE the autostart attempt, so the transition to Running
         // is observed below and reaches the trace/UI like any other transition.
         const WorkerRunState before = w.proc->state();
+        if (before==WorkerRunState::Restarting && w.launch_settings_pending) refresh_worker_for_queue(w);
         const bool was_running=w.proc->running();
         const int restarts_before = w.proc->restarts();
         if (exit_phase_ == ExitPhase::Idle && !quit_requested_ && w.proc->autostart() && !w.proc->running() && before == WorkerRunState::Stopped &&
@@ -596,7 +618,7 @@ void WorkerController::tick() {
         }
         if (!d.last_start_line.empty()) {
             w.task = d.last_start_line;
-            w.effective_config=effective_config_text(w);
+            if (!w.launch_settings_pending) w.effective_config=effective_config_text(w);
             trace("worker " + std::to_string(w.index) + ": task " + w.task);
         }
         if (!w.stage2 && (d.handoff.bits || !d.last_start_line.empty()))

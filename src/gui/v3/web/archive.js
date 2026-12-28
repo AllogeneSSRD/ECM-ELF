@@ -280,7 +280,7 @@ function turnAtlas(direction){
   const shelf=$('.atlas-shelf.open');
   if(!shelf)return;
   revealAtlasTab(shelf.querySelector('.book-tabs'));
-  if(!direction||pref.motion==='duty'||root.dataset.silent==='true'||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  if(!direction||motionMode()==='duty'||root.dataset.silent==='true'||stillFrame())return;
   const leaf=shelf.querySelector('.atlas-leaf');
   const angles=direction>0?[0,-94,-180]:[-180,-86,0];
   leaf.getAnimations().forEach(animation=>animation.cancel());

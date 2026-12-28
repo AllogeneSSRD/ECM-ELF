@@ -57,7 +57,7 @@ function deviceTitle(d,full=false){
   const temp=finite(d.temp_c)?' '+fmt(d.temp_c,0)+'°C':'';
   return `<button class="sensor-title" data-action="device:${d.id}" title="${esc(d.name)}">
     <b>${metricLabel(d)}</b><strong>${esc(point)}</strong>
-    ${ui.noSensors||d.age_ms>3500?`<em>${t('device.stale')}</em>`:`<span>${temp}</span>`}${icon(full&&ui.device===d.id?'fold':'open')}</button>`;
+    ${ui.noSensors||d.missingSince!=null||d.age_ms>3500?`<em>${t('device.stale')}</em>`:`<span>${temp}</span>`}${icon(full&&ui.device===d.id?'fold':'open')}</button>`;
 }
 function sensorCard(d){
   const gpu=d.kind==='gpu', memory=d.kind==='memory';
@@ -84,8 +84,9 @@ function performanceRail(size){
     ${button('rail',close,'close')}</div>`;
   return resizeHandle('railWidth')+`<div class="subbar">
     <strong>${icon('monitor')}${t('device.performance')}</strong>
-    <div class="spacer"></div>${button('zone:devices',t('device.open_performance'),'open')}
+    <div class="spacer"></div>${refreshShortcut(true)}${button('zone:devices',t('device.open_performance'),'open')}
     ${button('railSize',t('device.collapse_sensors'),'right')}${button('rail',close,'close')}</div>
+    ${focusInstrument()}
     <div class="rail-range"><span class="${ui.noSensors?'warn':''}">${ui.noSensors?t('device.stale_label'):ui.lastMetric?timeOf(ui.lastMetric):dash}</span>${periodOptions()}</div>
     <div class="sensor-scroll">${ui.devices.map(sensorCard).join('')||noDevices()}</div>
     <div class="rail-note">${icon('clock')}${t('device.shared_axis_click_to_lock')}</div>`;
@@ -94,23 +95,36 @@ function noDevices(){
   return empty(ui.noSensors?t('device.no_telemetry_received'):t('device.awaiting_sensors'),
     ui.noSensors?button('refresh',t('device.retry'),'refresh',t('device.retry')):'');
 }
+function refreshShortcut(compact=false){
+  const rate=pref.foreground+' s',back=pref.background?pref.background+' s':t('device.refresh_off');
+  const hint=t('device.foreground')+' '+rate+' · '+t('device.background')+' '+back;
+  return button('refreshPolicy',t('device.refresh_help')+' — '+hint,'clock',
+    compact?`<span>${rate}</span>`:`<span>${t('device.refresh_short')} ${rate}</span>`,'refresh-policy');
+}
 function deviceToolbar(){
+  const chartTools=()=>`<div class="spacer"></div>${refreshShortcut()}${scaleButton()}${periodOptions()}`;
+  if(ui.clocks){
+    const back=button('kit:devices',t('device.performance'),'back',t('device.performance'),'back-workers');
+    if(!hasHostTools())return `${back}<strong>${t('device.gpu_clocks_label')}</strong>${chartTools()}`;
+    return `${back}<div class="view-label">${icon('gpu')}<span>${t('device.gpu_clocks')}</span></div>
+      <span class="workspace-note">NVIDIA · NVML</span><div class="spacer"></div>
+      ${canUseTools()?button('kit:refresh',t('tools.refresh_devices'),'refresh',t('archive.refresh'),'',null,kit.busy):''}`;
+  }
   const back=t('device.back_to_workers');
   const title=ui.noSensors?t('device.telemetry_unavailable'):
     !ui.lastMetric?t('device.awaiting_sensors'):t('device.device_telemetry');
   const status=`<div class="view-label${ui.noSensors?' warn':''}" title="${title}">${icon('monitor')}<span>${title}</span></div>`;
-  const clocks=hasHostTools()?button('kit:gpu',t('device.gpu_clocks'),'gpu',`<span>${t('device.gpu_clocks_label')}</span>`,'clock-tool'):'';
   const exit=ui.monitor?'':button('zone:workers',back,'back',`<span>${back}</span>`,'back-workers');
+  const clocks=hasHostTools()||ui.devices.some(d=>d.kind==='gpu')?
+    button('kit:gpu',t(hasHostTools()?'device.gpu_clocks':'device.gpu_clocks_label'),'gpu',t('device.gpu_clocks_label'),'clock-tool'):'';
   if(workbenchLayout()!=='original'){
     const stamp=ui.lastMetric?timeOf(ui.lastMetric):dash;
-    return `${exit}${clocks}${status}<time class="sample-time">${stamp}</time>
-      <div class="spacer"></div>${scaleButton()}${periodOptions()}`;
+    return `${exit}${clocks}${status}<time class="sample-time">${stamp}</time>${chartTools()}`;
   }
-  return `${status}
+  return `${exit}${clocks}${status}
     <div class="filters">${chip('device:all',t('device.all_devices'),ui.device==='all')}
     ${ui.devices.map(d=>chip('device:'+d.id,metricLabel(d),ui.device===d.id)).join('')}</div>
-    <div class="spacer"></div>${scaleButton()}${periodOptions()}
-    ${clocks}${exit}`;
+    ${chartTools()}`;
 }
 function formatDeviceInfo(d){
   const items=[];
@@ -134,19 +148,21 @@ function formatDeviceInfo(d){
   return items.map(([name,value])=>pair(name,value)).join('');
 }
 function cores(d,full){
-  const entries=Object.entries(d.logical_load||{}).filter(([k,v])=>/^\d{1,5}(,\d{1,5})?$/.test(k)&&finite(v))
+  const samples=activeSamples(d);
+  const latest=d.logical_load||samples.findLast(s=>s.logical)?.logical||{};
+  const entries=Object.entries(latest).filter(([k,v])=>/^\d{1,5}(,\d{1,5})?$/.test(k)&&finite(v))
     .sort(([a],[b])=>sorter.compare(a,b));
   if(!entries.length)return '';
-  const samples=activeSamples(d);
   const x=i=>1-(ui.lastMetric-samples[i].at)/(pref.window*1000);
   return `<section class="cpu-map"><div class="core-title">${t('device.logical_processors')} <b> / ${entries.length}</b>
      <small>${t('device.select_a_processor_to_compare')}</small></div><div class="cores">
-   ${entries.map(([name,value])=>{
+   ${entries.map(([name])=>{
+     const value=d.logical_load?.[name];
      const path=lines(samples.map(v=>v.logical?.[name]),110,27,0,100,x).path;
-     return `<button data-key="core-${name}" data-action="logical:${name}" title="CPU ${name}　${fmt(value,0)}%"
-         aria-pressed="${name===ui.logical}"><small>${name.replace(/^0,/,'')}</small><span>${fmt(value,0)}%</span>
+     return `<button data-key="core-${name}" data-action="logical:${name}" title="CPU ${name}　${withUnit(value,'%',0)}"
+         aria-pressed="${name===ui.logical}"><small>${name.replace(/^0,/,'')}</small><span>${withUnit(value,'%',0)}</span>
        <svg viewBox="0 0 110 27" class="spark" preserveAspectRatio="none" aria-hidden="true"><path d="${path}"/></svg>
-       ${full?'':progress(value/100)}</button>`;
+       ${full?'':progress(finite(value)?value/100:null)}</button>`;
    }).join('')}</div></section>`;
 }
 function memoryInfo(d){
@@ -164,6 +180,11 @@ function metricBlock(d,fields){
   const stat=values.length?`<small><span>${t('chart.min')} ${fmt(Math.min(...values),precision)}</span><span>${t('chart.avg')} ${fmt(values.reduce((sum,v)=>sum+v,0)/values.length,precision)}</span><span>${t('chart.max')} ${fmt(Math.max(...values),precision)}</span></small>`:'';
   return `<section class="metric-block"><div class="sensor-info">${meterTitle(d,fields)}</div>
     ${devicePlot(d,fields,'device',true)}${stat}</section>`;
+}
+function gpuReadings(d){
+  const specs=metricSpecs(d);
+  return `<div class="gpu-readings">${['clock_mhz','memory_clock_mhz'].map(k=>
+    `<span>${specs[k][0]} <b>${withUnit(d[k],'MHz')}</b></span>`).join('')}</div>`;
 }
 function devicePanel(d,full){
   const fields=[['load']];
@@ -189,13 +210,22 @@ function devicePanel(d,full){
   }
   return `<article class="device-panel ${d.kind}" data-key="panel-${d.id}">
     ${deviceTitle(d,true)}
-    <div class="device-head">${deviceSymbol(d.kind)}<div class="capacity">${formatDeviceInfo(d)}</div></div>
+    <div class="device-head">${deviceSymbol(d.kind)}<div class="capacity">${formatDeviceInfo(d)}</div>
+      ${hasHostTools()&&d.kind==='gpu'?button('kit:gpu:'+d.index,t('device.gpu_clocks')+' · '+metricLabel(d),'gear','','device-clock'):''}</div>
+    ${d.kind==='gpu'&&!full?gpuReadings(d):''}
     ${d.throttle?`<div class="constraint">${t('device.clock_limits')}　${esc(d.throttle)}</div>`:''}
     <div class="measurements"><div class="metrics">${fields.map(keys=>metricBlock(d,keys)).join('')}</div>
     ${d.kind==='cpu'?cores(d,full):d.kind==='memory'?memoryInfo(d):''}</div>
   </article>`;
 }
 function devicesPage(){
+  if(ui.clocks){
+    if(hasHostTools())return clockPage();
+    const cards=ui.devices.filter(d=>d.kind==='gpu').map(d=>
+      `<article class="device-panel gpu" data-key="frequency-${d.id}">${deviceTitle(d,true)}
+        <div class="metrics">${metricBlock(d,['clock_mhz'])}${metricBlock(d,['memory_clock_mhz'])}</div></article>`);
+    return `<div class="device-grid frequency-grid">${cards.join('')||noDevices()}</div>`;
+  }
   const device=deviceBy(ui.device);
   return `<div class="device-grid ${device?'solo':'group-'+ui.devices.length}">
     ${(device?[device]:ui.devices).map(d=>devicePanel(d,!!device)).join('')||noDevices()}</div>`;

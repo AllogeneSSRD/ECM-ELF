@@ -47,6 +47,7 @@ function showLife(wid){
   modal('life',esc(workerNo(w)+' · '+deviceName(w)),`<section class="life-info">
     ${status(w)}<span>${t('worker.snapshot')}　${ui.lastSeen?timeOf(ui.lastSeen):dash}</span>
     <p>${notes[code]}</p>${w.state&&code!=='unknown'&&w.state!==stateName(w)?'<p>'+esc(w.state)+'</p>':''}
+    ${ui.snapshot.local?.worker_errors?.[w.id]?'<p class="worker-error">'+esc(ui.snapshot.local.worker_errors[w.id])+'</p>':''}
     ${pair(t('notice.task'),show(taskName(w)))}${pair(t('worker.restarts'),integer(w.restarts))}
     ${pair(t('worker.task_watch'),ui.snapshot.task_watch?t('worker.on'):t('worker.off'))}
     ${warnings.length?'<p class="warn">'+warnings.join(' · ')+'</p>':''}
@@ -163,8 +164,8 @@ function drawWorkerMenu(){
         ${action('expandState:active',t('worker.expand_running_only'),'expand')}
         ${action('expandState:error',t('worker.expand_errors_only'),'fault')}`;
     }
-    html+=`<hr>${group('motion',[['duty',t('worker.duty')],['immersive',t('worker.immersive')]],pref.motion)}
-      ${action('settings',t('worker.layout_and_display'),'style')}
+    html+=`<hr><h3>${t('appearance.motion')}</h3>${motionChoices()}
+      ${action('settings',t('nav.settings'),'style')}
       ${action('theme',t('worker.toggle_theme'),'sun')}${action('fullscreen',t('worker.full_screen'),'full')}
       ${action('help',t('worker.guide'),'help')}`;
   }else{

@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <windowsx.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <wrl.h>
@@ -13,6 +14,7 @@
 #include <stdexcept>
 #include <charconv>
 #include <string_view>
+#include <algorithm>
 
 namespace {
 using Microsoft::WRL::Callback;
@@ -24,6 +26,7 @@ ComPtr<ICoreWebView2Controller> controller;
 ComPtr<ICoreWebView2> browser;
 constexpr wchar_t home[]=L"https://ecm-elf.invalid/";
 constexpr UINT connection_failed=WM_APP+1, tray_event=WM_APP+2, bridge_event=WM_APP+3;
+constexpr UINT cancel_exit_event=WM_APP+4;
 Station* app=nullptr;
 std::deque<std::string> messages;
 bool smoke=false,quitting=false,tray=false,handling=false;
@@ -32,6 +35,11 @@ std::string caption_path;
 int result=1;
 WINDOWPLACEMENT placement{};
 LONG_PTR framed_style=0;
+bool drag_regions=false;
+HWND resize_frame=nullptr;
+bool applying_geometry=false;
+unsigned background_seconds=5;
+ULONGLONG next_background=0;
 UINT taskbar_created=0;
 HICON app_icon=nullptr;
 
@@ -75,14 +83,15 @@ bool notify(HWND window,bool show){
     tray=show&&ok;
     return ok;
 }
+void window_state(HWND window, bool force=false);
 void restore(HWND window){
     if(tray)notify(window,false);
     ShowWindow(window,IsIconic(window)?SW_RESTORE:SW_SHOW);
     if(controller)controller->put_IsVisible(TRUE);
+    window_state(window);
     SetForegroundWindow(window);
 }
-// The command bridge is closed during shutdown. Keep a separate, read-only
-// progress feed alive even when the last pending snapshot request was dropped.
+// Exit progress remains live even if normal snapshot polling is paused.
 void show_exit_progress(HWND window) {
     const auto now = GetTickCount64();
     static ULONGLONG next = 0;
@@ -101,8 +110,11 @@ void show_exit_progress(HWND window) {
                 L",\"stage\":" + (worker.stage2 ? L"2" : L"1") +
                 L",\"seconds\":" + std::to_wstring(left) + L"}";
     }
-    const auto title = L"ECM-ELF   /   " + app->caption("native.stopping") + L" · " +
-                       app->caption("native.remaining") + L" " + std::to_wstring(count) + L" · " +
+    auto remaining = app->caption("native.remaining");
+    const auto slot = remaining.find(L"{count}");
+    if (slot == std::wstring::npos) remaining += L" " + std::to_wstring(count);
+    else remaining.replace(slot, 7, std::to_wstring(count));
+    const auto title = L"ECM-ELF   /   " + app->caption("native.stopping") + L" · " + remaining + L" · " +
                        app->caption("native.timeout") + L" " + std::to_wstring(longest) + L" s";
     SetWindowTextW(window, title.c_str());
     if (browser) browser->PostWebMessageAsJson((L"{\"closingWorkers\":[" + rows + L"]}").c_str());
@@ -113,7 +125,6 @@ void quit(HWND window){
     quitting=true;
     if(tray)restore(window);
     if(!app->controller.busy()){DestroyWindow(window);return;}
-    messages.clear();
     app->begin_exit();
     show_exit_progress(window);
 }
@@ -170,10 +181,124 @@ void fail(HWND window, const wchar_t* message) {
     PostMessageW(window, WM_CLOSE, 0, 0);
 }
 
+// Retain the standard resizable window styles for keyboard commands, Snap,
+// the taskbar and accessibility. The web application paints the whole client.
+void window_state(HWND window, bool force) {
+    if (!browser) return;
+    // WebView2 can keep document.visibilityState visible even after
+    // put_IsVisible(FALSE). Publish native visibility on both transitions.
+    static int last=-1;
+    const bool hidden=tray || IsIconic(window);
+    const int state=framed_style?2:IsZoomed(window)?1:0;
+    const int key=state+(hidden?4:0);
+    if (!force && last==key) return;
+    last=key;
+    const std::wstring json=L"{\"windowState\":"+std::to_wstring(state)+
+        L",\"windowHidden\":"+(hidden?L"true":L"false")+
+        L",\"dragRegions\":"+(drag_regions?L"true":L"false")+L"}";
+    browser->PostWebMessageAsJson(json.c_str());
+}
+int resize_border(HWND window) { return MulDiv(6,GetDpiForWindow(window),96); }
+LRESULT resize_hit(HWND window, POINT point) {
+    if (framed_style || IsZoomed(window)) return HTCLIENT;
+    RECT rect{};
+    if (!GetWindowRect(window,&rect) || !PtInRect(&rect,point)) return HTCLIENT;
+    const int edge=resize_border(window);
+    const bool left=point.x<rect.left+edge, right=point.x>=rect.right-edge;
+    if (point.y<rect.top+edge) return left?HTTOPLEFT:right?HTTOPRIGHT:HTTOP;
+    if (point.y>=rect.bottom-edge) return left?HTBOTTOMLEFT:right?HTBOTTOMRIGHT:HTBOTTOM;
+    return left?HTLEFT:right?HTRIGHT:HTCLIENT;
+}
+
+// WebView2's child HWND receives mouse input before the host. Keep a hollow,
+// unpainted sibling above it so sizing starts synchronously on the Win32 thread.
+LRESULT CALLBACK frame_proc(HWND frame, UINT msg, WPARAM wp, LPARAM lp) {
+    HWND owner=GetParent(frame);
+    switch (msg) {
+    case WM_NCHITTEST: return resize_hit(owner,{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)});
+    case WM_NCLBUTTONDOWN: return SendMessageW(owner,msg,wp,lp);
+    case WM_SETCURSOR: return DefWindowProcW(owner,msg,reinterpret_cast<WPARAM>(owner),lp);
+    }
+    return DefWindowProcW(frame,msg,wp,lp);
+}
+
+void layout_frame(HWND window, const RECT& bounds) {
+    if (!resize_frame) return;
+    if (framed_style || IsZoomed(window) || IsIconic(window)) {
+        ShowWindow(resize_frame,SW_HIDE);
+        return;
+    }
+    const int w=bounds.right,h=bounds.bottom,edge=resize_border(window);
+    HRGN outer=CreateRectRgn(0,0,w,h);
+    HRGN inner=CreateRectRgn(edge,edge,w-edge,h-edge);
+    if (outer && inner && CombineRgn(outer,outer,inner,RGN_DIFF)!=ERROR &&
+        SetWindowRgn(resize_frame,outer,FALSE)) {
+        // SetWindowRgn takes ownership on success.
+        SetWindowPos(resize_frame,HWND_TOP,0,0,w,h,SWP_NOACTIVATE|SWP_SHOWWINDOW);
+    } else if (outer) DeleteObject(outer);
+    if (inner) DeleteObject(inner);
+}
+
+void window_command(HWND window, std::wstring_view action) {
+    if (action==L"close") PostMessageW(window,WM_CLOSE,0,0);
+    else if (action==L"minimize") PostMessageW(window,WM_SYSCOMMAND,SC_MINIMIZE,0);
+    else if (action==L"maximize" && !framed_style)
+        PostMessageW(window,WM_SYSCOMMAND,IsZoomed(window)?SC_RESTORE:SC_MAXIMIZE,0);
+    // A client-side title drag can also originate from a WebView with native
+    // drag support when the pointer glow needs uninterrupted hover events.
+    else if (action==L"move" && !framed_style) {
+        POINT point{};
+        if (!GetCursorPos(&point) || !(GetAsyncKeyState(VK_LBUTTON)&0x8000)) return;
+        PostMessageW(window,WM_NCLBUTTONDOWN,HTCAPTION,MAKELPARAM(point.x,point.y));
+    } else if (action.substr(0,8)==L"refresh:") {
+        const auto value=action.substr(8);
+        for (unsigned seconds : {0u,1u,2u,5u,10u,30u}) {
+            if (value==std::to_wstring(seconds)) {
+                background_seconds=seconds;
+                next_background=0;
+                break;
+            }
+        }
+    }
+}
+
 void resize(HWND window) {
     RECT bounds{};
     GetClientRect(window, &bounds);
-    if (controller) controller->put_Bounds(bounds);
+    if (controller && !IsIconic(window)) controller->put_Bounds(bounds);
+    layout_frame(window,bounds);
+}
+
+// TOML uses physical screen coordinates, including negative monitor origins.
+// Start with the system's position for unspecified axes. Keep the top bar
+// reachable if a monitor was removed or its work area changed.
+void apply_window_settings(HWND window, const ecmgui_v3::WindowSettings& prefs, bool startup) {
+    if (!startup && (IsZoomed(window) || IsIconic(window))) ShowWindow(window,SW_RESTORE);
+    RECT r{};
+    GetWindowRect(window,&r);
+    LONG x=prefs.x==CW_USEDEFAULT?r.left:prefs.x;
+    LONG y=prefs.y==CW_USEDEFAULT?r.top:prefs.y;
+    MONITORINFO monitor{};
+    monitor.cbSize=sizeof(monitor);
+    LONG width=prefs.width,height=prefs.height;
+    if (GetMonitorInfoW(MonitorFromPoint({x,y},MONITOR_DEFAULTTONEAREST),&monitor)) {
+        const auto& work=monitor.rcWork;
+        width=std::min(width,work.right-work.left);
+        height=std::min(height,work.bottom-work.top);
+        x=std::clamp(x,work.left,work.right-width);
+        y=std::clamp(y,work.top,work.bottom-height);
+    }
+    // A cross-monitor SetWindowPos can synchronously suggest a different
+    // logical size. The explicit TOML rectangle already uses physical pixels.
+    applying_geometry=true;
+    SetWindowPos(window,nullptr,x,y,width,height,SWP_NOZORDER|SWP_NOACTIVATE);
+    applying_geometry=false;
+    if (!startup && prefs.maximized) ShowWindow(window,SW_MAXIMIZE);
+}
+
+void update_window_settings(HWND window) {
+    if (framed_style) return; // defer until the saved fullscreen placement is restored
+    if (auto prefs=app->take_window_settings()) apply_window_settings(window,*prefs,false);
 }
 
 void fullscreen(HWND window, bool enabled) {
@@ -193,14 +318,25 @@ void fullscreen(HWND window, bool enabled) {
         framed_style=0;
         SetWindowPlacement(window,&placement);
         SetWindowPos(window,nullptr,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_FRAMECHANGED);
+        update_window_settings(window);
     }
     resize(window);
+    window_state(window);
 }
 
 HRESULT attach(HWND window, ICoreWebView2Controller* value) {
     controller = value;
     if (FAILED(value->get_CoreWebView2(&browser))) return E_FAIL;
+    resize_frame=CreateWindowExW(WS_EX_TRANSPARENT|WS_EX_NOACTIVATE,L"ECMELFv3Resize",nullptr,
+        WS_CHILD,0,0,0,0,window,nullptr,GetModuleHandleW(nullptr),nullptr);
+    if (!resize_frame) return E_FAIL;
     resize(window);
+#ifdef __ICoreWebView2Settings9_INTERFACE_DEFINED__
+    ComPtr<ICoreWebView2Settings> settings;
+    ComPtr<ICoreWebView2Settings9> regions;
+    drag_regions=SUCCEEDED(browser->get_Settings(&settings)) && SUCCEEDED(settings.As(&regions)) &&
+                 SUCCEEDED(regions->put_IsNonClientRegionSupportEnabled(TRUE));
+#endif
     EventRegistrationToken token{};
     auto navigation = Callback<ICoreWebView2NavigationStartingEventHandler>(
         [](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args) -> HRESULT {
@@ -246,12 +382,18 @@ HRESULT attach(HWND window, ICoreWebView2Controller* value) {
             if(SUCCEEDED(args->get_Source(&source))&&source&&std::wstring_view(home)==source&&
                SUCCEEDED(args->TryGetWebMessageAsString(&message))&&message){
                 const std::wstring_view text(message);
-                if(quitting){
+                if(quitting && text==L"cancel-exit"){
+                    PostMessageW(window,cancel_exit_event,0,0);
+                }else if(quitting && text==L"confirm-force-exit"){
                     // Defer destruction until the WebView callback has returned.
-                    if(text==L"confirm-force-exit")force_exit_confirmed=true;
+                    force_exit_confirmed=true;
                 }else if(smoke&&text==L"ready"){
                     result=0;
                     PostMessageW(window,WM_CLOSE,0,0);
+                }else if(!smoke&&text==L"ready"){
+                    window_state(window,true);
+                }else if(!smoke&&text.substr(0,7)==L"window:"){
+                    window_command(window,text.substr(7));
                 }else if(!smoke&&text==L"browser"&&!app->url().empty()){
                     ShellExecuteW(window,L"open",wide(app->url()).c_str(),nullptr,nullptr,SW_SHOWNORMAL);
                 }else if(!text.empty()&&text.front()==L'{'&&text.size()<=4194304&&messages.size()<64){
@@ -295,13 +437,23 @@ LRESULT CALLBACK handle(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
     }
     switch(msg){
     case connection_failed:fail(window,L"无法加载内置界面。请检查 WebView2 Runtime。");return 0;
+    case cancel_exit_event:
+        if (quitting && !force_exit_confirmed && app->controller.exit_phase()==ecmgui::WorkerController::ExitPhase::Stopping) {
+            app->cancel_exit();
+            quitting=false;
+            caption_path.clear();
+            update_caption(window);
+            if (browser) browser->PostWebMessageAsJson(L"{\"exitCancelled\":true}");
+        }
+        return 0;
     case bridge_event:
         // Process outside WebView2 callbacks. A native picker can pump messages.
-        if(handling||messages.empty()||quitting)return 0;
+        if(handling||messages.empty())return 0;
         handling=true;
         {
             auto input=std::move(messages.front());messages.pop_front();
             const auto answer=app->message(window,input);
+            update_window_settings(window);
             update_caption(window);
             if(browser)browser->PostWebMessageAsJson(wide(answer).c_str());
         }
@@ -324,6 +476,7 @@ LRESULT CALLBACK handle(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
         close_pending=false;KillTimer(window,3);
         if(!quitting&&!smoke&&!result&&app->minimize_on_close()){
             if(notify(window,true)){
+                window_state(window);
                 if(controller)controller->put_IsVisible(FALSE);
                 ShowWindow(window,SW_HIDE);
             }else ShowWindow(window,SW_MINIMIZE);
@@ -332,20 +485,30 @@ LRESULT CALLBACK handle(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_ENDSESSION:
         if(wp)quit(window);
         return 0;
+    case WM_NCCALCSIZE: {
+        // The first member of NCCALCSIZE_PARAMS and the simple form both
+        // start with the proposed rectangle. Exclude the taskbar on maximize.
+        auto& r=wp?reinterpret_cast<NCCALCSIZE_PARAMS*>(lp)->rgrc[0]:*reinterpret_cast<RECT*>(lp);
+        if (!framed_style && IsZoomed(window)) {
+            MONITORINFO info{};
+            info.cbSize=sizeof(info);
+            if (GetMonitorInfoW(MonitorFromRect(&r,MONITOR_DEFAULTTONEAREST),&info)) r=info.rcWork;
+        }
+        return 0;
+    }
+    case WM_NCHITTEST: return resize_hit(window,{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)});
     case WM_GETMINMAXINFO: {
-        // Keep the mobile layout reachable at non-default Windows DPI.
-        const auto dpi=GetDpiForWindow(window);
-        RECT minimum{0,0,MulDiv(360,dpi,96),MulDiv(420,dpi,96)};
-        if (AdjustWindowRectExForDpi(&minimum,WS_OVERLAPPEDWINDOW,FALSE,0,dpi))
-            reinterpret_cast<MINMAXINFO*>(lp)->ptMinTrackSize={minimum.right-minimum.left,minimum.bottom-minimum.top};
+        // Match [gui] dimensions in physical pixels, also at 150% DPI.
+        reinterpret_cast<MINMAXINFO*>(lp)->ptMinTrackSize={480,360};
         return 0;
     }
     case WM_SIZE:
-        if (controller) controller->put_IsVisible(wp != SIZE_MINIMIZED);
+        if (controller) controller->put_IsVisible(!tray && wp != SIZE_MINIMIZED);
         resize(window);
+        window_state(window);
         return 0;
     case WM_DPICHANGED: {
-        if (framed_style) { resize(window); return 0; }
+        if (framed_style || applying_geometry) { resize(window); return 0; }
         const auto& r = *reinterpret_cast<RECT*>(lp);
         SetWindowPos(window, nullptr, r.left, r.top, r.right-r.left, r.bottom-r.top, SWP_NOZORDER);
         return 0;
@@ -365,7 +528,18 @@ LRESULT CALLBACK handle(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
                 DestroyWindow(window);
                 return 0;
             }
-            try {app->tick();}
+            try {
+                // Hidden WebViews can suspend JavaScript timers. The host
+                // keeps the same shared ring warm without rendering hidden UI.
+                if (background_seconds && (tray || IsIconic(window))) {
+                    const auto now=GetTickCount64();
+                    if (now>=next_background) {
+                        app->keep_monitoring(background_seconds);
+                        next_background=now+1000ULL*background_seconds;
+                    }
+                } else next_background=0;
+                app->tick();
+            }
             catch(const std::exception& e){fail(window,wide(e.what()).c_str());return 0;}
             if(quitting&&(!app->controller.busy()||app->controller.quit_requested()))DestroyWindow(window);
             else if(quitting)show_exit_progress(window);
@@ -399,6 +573,7 @@ Options arguments(int count,wchar_t** argv){
         const std::wstring_view arg=argv[i];
         if(arg==L"--no-web")options.no_web=true;
         else if(arg==L"--no-autostart")options.no_autostart=true;
+        else if(arg==L"--no-elevate")options.no_elevate=true;
         else if(arg==L"--no-sensors")options.no_sensors=true;
         else if(arg==L"--profile"&&i+1<count)options.profile=std::filesystem::absolute(argv[++i]);
         else if(arg==L"--config"&&i+1<count&&options.workflow.empty())options.workflow=utf8(argv[++i]);
@@ -427,12 +602,49 @@ Options arguments(int count,wchar_t** argv){
         options.profile=std::filesystem::path(local)/"ECM-ELF"/(options.smoke?"Smoke":options.preview?"Review":options.monitor?"Monitor":"GUIv3");
         CoTaskMemFree(local);
     }
-    std::filesystem::create_directories(options.profile);
     return options;
 }
 
-int run(HINSTANCE instance,int show,int count,wchar_t** argv){
+bool elevated_token(){
+    HANDLE token=nullptr;
+    if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token))return false;
+    TOKEN_ELEVATION elevation{};
+    DWORD size=0;
+    const BOOL ok=GetTokenInformation(token,TokenElevation,&elevation,sizeof(elevation),&size);
+    CloseHandle(token);
+    return ok&&elevation.TokenIsElevated;
+}
+
+bool relaunch_elevated(Options& options,int show,const wchar_t* args){
+    options.elevated=elevated_token();
+    if(options.elevated||options.no_elevate||options.preview||options.monitor||options.no_sensors)return false;
+    std::wstring exe(32768,L'\0');
+    const DWORD length=GetModuleFileNameW(nullptr,exe.data(),static_cast<DWORD>(exe.size()));
+    if(!length||length>=exe.size()){
+        options.elevation_error=GetLastError();
+        return false;
+    }
+    exe.resize(length);
+    // Preserve the original quoting and prevent a second request even if the shell returns a filtered token.
+    const auto params=std::wstring(L"--no-elevate ")+args;
+    const auto cwd=std::filesystem::current_path();
+    SHELLEXECUTEINFOW request{};
+    request.cbSize=sizeof(request);
+    request.fMask=SEE_MASK_NOASYNC|SEE_MASK_FLAG_NO_UI;
+    request.lpVerb=L"runas";
+    request.lpFile=exe.c_str();
+    request.lpParameters=params.c_str();
+    request.lpDirectory=cwd.c_str();
+    request.nShow=show;
+    if(ShellExecuteExW(&request))return true;
+    options.elevation_error=GetLastError();
+    return false;
+}
+
+int run(HINSTANCE instance,int show,int count,wchar_t** argv,const wchar_t* args){
     auto options=arguments(count,argv);
+    if(relaunch_elevated(options,show,args))return 0;
+    std::filesystem::create_directories(options.profile);
     smoke=options.smoke;
     Station station(std::move(options));
     app=&station;
@@ -446,11 +658,17 @@ int run(HINSTANCE instance,int show,int count,wchar_t** argv){
     wc.lpszClassName = L"ECMELFv3";
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     if (!RegisterClassW(&wc)) return 1;
+    WNDCLASSW frame{};
+    frame.hInstance=instance;
+    frame.lpfnWndProc=frame_proc;
+    frame.lpszClassName=L"ECMELFv3Resize";
+    if (!RegisterClassW(&frame)) return 1;
     caption_path=app->config_path;
     const auto title=L"ECM-ELF   /   GUI v3     "+wide(ecmgui::file_name(caption_path));
     HWND window = CreateWindowW(wc.lpszClassName, title.c_str(), WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, nullptr, nullptr, instance, nullptr);
     if (!window) return 1;
+    SetWindowPos(window,nullptr,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_FRAMECHANGED);
     if(!SetTimer(window,2,100,nullptr)){DestroyWindow(window);return 1;}
     if (smoke) {
         if (!SetTimer(window, 1, 20000, nullptr)) {
@@ -458,7 +676,13 @@ int run(HINSTANCE instance,int show,int count,wchar_t** argv){
             return 1;
         }
     }
-    else ShowWindow(window, show == SW_SHOWDEFAULT || show == SW_SHOWNORMAL ? SW_MAXIMIZE : show);
+    else {
+        const auto prefs=app->take_window_settings();
+        if (prefs) apply_window_settings(window,*prefs,true);
+        if (show==SW_SHOWDEFAULT || show==SW_SHOWNORMAL || show==SW_SHOW)
+            show=(!prefs || prefs->maximized) ? SW_MAXIMIZE : SW_SHOWNORMAL;
+        ShowWindow(window,show);
+    }
     if (FAILED(launch(window))) fail(window, L"请检查 Microsoft Edge WebView2 Runtime 是否已安装。");
     else if (!smoke) result = 0;
     MSG event{};
@@ -471,7 +695,7 @@ int run(HINSTANCE instance,int show,int count,wchar_t** argv){
 }
 }
 
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int show) {
     int count = 0;
     auto argv = CommandLineToArgvW(GetCommandLineW(), &count);
     if (!argv) return 1;
@@ -497,7 +721,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         return 1;
     }
     int code=1;
-    try {code=run(instance,show,count,argv);}
+    try {code=run(instance,show,count,argv,args);}
     catch(const std::exception& e){if(!smoke)MessageBoxW(nullptr,wide(e.what()).c_str(),L"ECM-ELF GUI v3",MB_ICONERROR);}
     if(app_icon)DestroyIcon(app_icon);
     CoUninitialize();

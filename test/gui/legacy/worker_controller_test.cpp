@@ -16,7 +16,7 @@
 #include <type_traits>
 namespace fs=std::filesystem;
 using namespace ecmgui;
-static int checks=0;
+static int checks=0,scenarios=0;
 static void check(bool yes,const char *message){if(!yes)throw std::runtime_error(message);++checks;}
 static std::string quoted(const std::string &s){std::ostringstream out;out<<std::quoted(s);return out.str();}
 static std::string value(int argc,char **argv,const char *key){for(int i=1;i+1<argc;++i)if(std::string(argv[i])==key)return argv[i+1];return {};}
@@ -111,6 +111,7 @@ struct Fixture {
     std::vector<WorkerNotice> notices;
     Fixture(const fs::path &root,const fs::path &self,const std::string &name,const std::string &scenario,
             bool stage2=false,int autostart=0):directory(root/name) {
+        ++scenarios;
         fs::create_directories(directory/"bin");
         const auto exe=directory/"bin/fixture.exe";fs::copy_file(self,exe);
         queue=directory/"worktodo.txt";{std::ofstream out(queue);out<<(stage2?"ECMSTAGE2=fixture\n":"ECMSTAGE1=fixture\n");}
@@ -192,6 +193,7 @@ int main(int argc,char **argv) {
         check(!fs::exists(root),"output must be fresh");fs::create_directories(root);
         static_assert(std::is_const_v<std::remove_reference_t<decltype(std::declval<WorkerController &>().workers()[0])>>);
         for(const bool stage2:{false,true}) {
+            ++scenarios;
             WorkerProc worker;
             WorkerSpawn spawn;
             spawn.exe=self.string();
@@ -208,6 +210,55 @@ int main(int argc,char **argv) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
             }
             check(worker.state()==WorkerRunState::QueueEmpty,"stage CLI prefix or inherited stop handle is incorrect");
+        }
+        for(const bool stage2:{false,true}) {
+            Fixture f(root,self,stage2?"live-edit-stage2":"live-edit-stage1","counter-stream",stage2);
+            check(f.controller.start(1),"live config fixture start failed");
+            f.wait([&]{return f.view().hits==1;});
+            const auto previous=f.view().command_line();
+            auto wrong=f.settings;
+            ++wrong.num_workers;
+            bool rejected=false;
+            try{f.controller.stage_launch_settings(wrong,{0});}catch(const std::runtime_error&){rejected=true;}
+            check(rejected,"staged edit changed the worker count");
+            f.ini.set("workers.1","extra_args","--controller-fixture ok");
+            f.controller.stage_launch_settings(f.settings,{stage2?0:1});
+            f.controller.tick();
+            check(f.view().running() && f.view().command_line()==previous,
+                  "staged edit changed an active worker");
+            {std::ofstream next(fs::u8path(f.view().working_dir)/"next-output");next<<"next";}
+            f.wait([&]{return f.view().state()==WorkerRunState::QueueEmpty;});
+            const auto tasks=f.view().tasks_done,hits=f.view().hits;
+            check(f.controller.start(1),"staged worker restart failed");
+            check(f.view().command_line().find("--controller-fixture ok")!=std::string::npos,
+                  "same-stage restart used stale arguments");
+            f.wait([&]{return f.view().state()==WorkerRunState::QueueEmpty;});
+            check(f.view().tasks_done==tasks && f.view().hits==hits &&
+                  contains(f.view().raw,stage2?"stage2_plan:":"START: ECMSTAGE1=first"),
+                  "staged restart reset worker counters or logs");
+        }
+        {
+            Fixture f(root,self,"live-edit-cancel","checkpoint");
+            f.controller.suppress_autostart();
+            check(f.controller.start(1),"pending edit stop fixture failed");
+            f.wait([&]{return !f.view().task.empty();});
+            f.ini.set("workers.1","autostart","1");
+            f.ini.set("workers.1","extra_args","--controller-fixture ok");
+            f.controller.stage_launch_settings(f.settings,{1});
+            f.controller.request_stop(1);
+            const auto deadline=f.controller.stop_deadline(f.view());
+            f.controller.begin_graceful_exit();
+            f.controller.stop_all();
+            f.controller.cancel_close();
+            check(f.view().stop_requested && f.controller.stop_deadline(f.view())==deadline,
+                  "cancel changed pending worker stop");
+            f.wait([&]{return !f.controller.busy()&&!f.view().stop_requested;});
+            f.controller.tick();
+            check(!f.controller.quit_requested() && !f.controller.busy() &&
+                  f.view().state()==WorkerRunState::Stopped && !contains(f.trace,"autostart pid="),
+                  "pending edit restarted a stopped worker after cancel");
+            check(f.controller.start(1) && f.view().autostart,"next manual start lost staged settings");
+            f.wait([&]{return f.view().state()==WorkerRunState::QueueEmpty;});
         }
         {
             Fixture f(root,self,"counter-stage1","counter-stream");
@@ -377,6 +428,6 @@ int main(int argc,char **argv) {
             int changed=0;for(const auto &n:f.notices)changed+=n.kind==WorkerNotice::Kind::StageChanged;
             check(changed==2,"duplicate mixed dispatch");
         }
-        std::cout<<"{\"passed\":true,\"checks\":"<<checks<<",\"scenarios\":16,\"gpu_devices\":0}\n";return 0;
+        std::cout<<"{\"passed\":true,\"checks\":"<<checks<<",\"scenarios\":"<<scenarios<<",\"gpu_devices\":0}\n";return 0;
     }catch(const std::exception &e){std::cerr<<"Controller test: "<<e.what()<<'\n';return 1;}
 }

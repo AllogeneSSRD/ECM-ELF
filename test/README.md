@@ -38,7 +38,8 @@ python -B test/run.py standard --bin build_local/bin
 | GUI v2 状态与交互 | `gui.v2.simulation`，窗口、输入和渲染变化再跑 `gui.v2.desktop` |
 | CPU Worker 执行参数和布局 | `gui.legacy.log` 核对命令行文本解析与后端切换，`gui.v2.simulation` 核对共享快照。离线运行 `node test/gui/v3/browser.cjs preview <独立证据目录> --offline <gui.v3.assets 的 result 目录>` 可验证两种主题的列宽、CPU FFT、阶段进度、多任务通道独立折叠与对齐、总用时位置及详情，无需加载工作流。需要 Playwright 和 Edge。 |
 | GUI v3 共用界面和数据 | `gui.v3.assets` 检查资源，`gui.v3.service` 检查浏览器服务，`gui.v3.workflow` 验证桌面工作流，`gui.v3.desktop` 和 `gui.v3.browser` 验证共用界面。具体模式见 [GUI v3 评测](../docs/development/GUI_V3_DRAFT.md) |
-| PrimeNet | `primenet.simulation`，涉及 HTTP 适配器时加[模拟 HTTP 验证](#primenet-离线验证) |
+| GUI v3 桌面窗口 | [`gui.v3.window`](gui/v3/test_window.py) 单独启动临时空工作流，检查物理像素位置、尺寸、四边和四角拖动及最大化还原。需可交互桌面，测试期间会移动鼠标并在结束后恢复指针位置。 |
+| PrimeNet | `primenet.simulation` 验证通信记录、脱敏与日志轮转，涉及 HTTP 适配器时加[模拟 HTTP 验证](#primenet-离线验证)。运行 `node test/gui/v3/primenet_log.cjs` 验证 ECM、Prime95 日志导入和解析。GUI v3 浏览器测试覆盖分组设置、独立对账请求与日志筛选，桌面工作流测试验证本机日志读取。 |
 | 构建、工具链、部署或打包 | `build`、`packaging.contracts`，再按平台补充手动任务。对交付件运行 `packaging.bundle` |
 | 特定后端、设备、保存点或性能 | 按[专项测试](#专项测试)选择对应程序和输入，另外核验实际设备和性能样本 |
 
@@ -137,13 +138,13 @@ python -B test/run.py standard --bin build_local/bin
 | [`gui.legacy.generator`](gui/legacy/gen_test.cpp) | `ecm_gui_gen_test.exe` 用模拟设备资料检查任务生成、选择与覆盖，核对引号、FFT2、AID 和文件名 | 生成重复任务，带引号的字段错位，覆盖选项丢失，空输入或非法设置被接受 | — |
 | [`gui.legacy.log`](gui/legacy/log_parse_test.cpp) | `ecm_gui_log_parse_test.exe` 解析 Worker 前缀、时间、换行、PRP 批次和 proof、P-1 进度、NTT 计数与预计用时 | 跨行拼接字段，切换阶段沿用旧进度，溢出数字、截断文本或内嵌空字符被当成有效数据 | — |
 | [`gui.legacy.results`](gui/legacy/results_test.cpp) | `ecm_gui_results_test.exe` 只读载入多个结果路径，检查去重、F/NF 筛选、增量刷新和复制的 JSON 顺序 | 同一文件被重复统计，正在写入的尾行提前显示，重新加载后结果丢失或复制顺序错误 | — |
-| [`gui.legacy.controller`](gui/legacy/worker_controller_test.cpp) | `ecm_gui_controller_test.exe` 用模拟子进程检查启动参数、停止、重启、手动关闭和进度合并 | 参数传递错误，停机后错误重启，重复进度累计两次，旧阶段的状态覆盖新任务 | — |
+| [`gui.legacy.controller`](gui/legacy/worker_controller_test.cpp) | `ecm_gui_controller_test.exe` 用模拟子进程检查启动参数、运行中保存、同阶段重启、停止、取消退出和进度合并 | 参数传递错误，停机后错误重启，重复进度累计两次，旧阶段的状态覆盖新任务 | — |
 | [`gui.v2.simulation`](gui/v2/app_test.cpp) | 应用测试程序配合模拟 Worker 和本机回环连接，检查队列占用、运行中拆分任务、监视分派、定时暂停、重启恢复、日志、结果、配置及 Web 会话 | 不支持所有权协议的程序仍可写同一队列，暂停期误启动，重启后重复派发，日志和进度对应错 Worker，会话访问控制失效 | — |
 | [`gui.v2.desktop`](gui/v2/run_all.py) | 在 Windows 交互桌面执行下列 DX11 子项，实际启动并操作窗口 | 状态测试通过但窗口打不开，点击无效，换语言后控件不可见，多视口拖动或退出异常 | — |
-| [`gui.v2.web`](gui/v2/app_test.cpp) | 用 GUI v2 辅助程序的 `--worker-web` 模式测试回环服务，检查授权、Worker 字段、通知、硬件采样以及增量读取 | 静态资源缺失、数据越界、会话失效后仍能操作、订阅取不到下一帧 | — |
+| [`gui.v2.web`](gui/v2/app_test.cpp) | 用 GUI v2 辅助程序的 `--worker-web` 模式测试回环服务，检查授权、Worker 字段、通知与空队列去重、硬件采样以及增量读取 | 静态资源缺失、数据越界、会话失效后仍能操作、订阅取不到下一帧 | — |
 | [`gui.v3.service`](gui/v3/browser.cjs) | 独立宿主、浏览器及模拟 Worker 联调，检查控制授权、进度、会话注销和档案 | 经典页面误打包、越权、快照丢失、早期命中不可见 | — |
-| [`gui.v3.workflow`](gui/v3/browser.cjs) | WebView2 原生消息、新建、另存为与配置往返、队列检查、PrimeNet 本地状态、导入和复制原始行、日志、运行保护、网页开关和模拟 Worker | 关闭网页后不可操作、作用域错误、外部编辑被覆盖 | — |
-| [桌面退出](gui/v3/test_exit.py) | Windows 下执行 `python -B test/gui/v3/test_exit.py --exe <v3程序> --worker <ecm_gui_v2_fake_worker.exe路径> --output <独立证据目录>`，用独立配置、模拟 Worker 和本机临时端口检查分批退出与超时 | 关窗卡住、重复关窗延长等待、剩余数量或倒计时停更 | — |
+| [`gui.v3.workflow`](gui/v3/browser.cjs) | WebView2 原生消息、新建、另存为与配置往返、队列检查、PrimeNet 一级导航与本地状态、导入和复制原始行、日志、运行中编辑与冲突保护、网页开关、退出浮窗与取消退出 | 关闭网页后不可操作、作用域错误、外部编辑被覆盖 | — |
+| [桌面退出](gui/v3/test_exit.py) | Windows 下执行 `python -B test/gui/v3/test_exit.py --exe <v3程序> --worker <ecm_gui_v2_fake_worker.exe路径> --output <独立证据目录>`，用独立配置、模拟 Worker 和本机临时端口检查分批退出、超时、等待期间的只读访问、取消退出与原会话恢复 | 关窗卡住、重复关窗延长等待、剩余数量或倒计时停更、等待期间仍能下发命令、取消后无法操作 | — |
 | [GUI v3 语言包](gui/v3/browser.cjs) | `node test/gui/v3/browser.cjs <v3程序> <独立证据目录> --languages` 用独立程序副本、WebView2 与 Edge 核对默认中英文 XML 的直接修改与刷新、共享 XML 的增删改、本机导入、模板往返、V2 公共键及刷新 | 改动未生效、损坏文件覆盖译文、语言偏好丢失 | — |
 | [`gui.v3.desktop`](gui/v3/browser.cjs) | WebView2 桌面预览、图表、详情和逐层返回 | 桌面资源缺失、详情失去选择 | — |
 | [`gui.v3.browser`](gui/v3/browser.cjs) | 用 Node.js、Playwright、Edge 和 GUI v3 宿主在本机运行模拟演示与网络夹具，检查工具表格、组件预览、双主题、多尺寸与交互回读 | 缩放裁切、失联误操作、数据回退或选中项丢失 | — |

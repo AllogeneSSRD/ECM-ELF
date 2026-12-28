@@ -12,18 +12,27 @@
 #include "../shared/group_order_job.h"
 #include "../shared/primenet_manager.h"
 #include <map>
+#include <optional>
 #include <set>
 
 namespace ecmgui_v3 {
 using Value = ecm_results::json::Value;
 struct Options {
     bool smoke = false, preview = false, monitor = false, no_web = false, no_autostart = false, no_sensors = false;
+    bool no_elevate = false, elevated = false;
+    DWORD elevation_error = 0;
     int port = 0;
     std::string workflow;
     std::filesystem::path profile;
 };
 
 ecmgui::WorkerWeb::Asset asset(std::string_view path);
+
+struct WindowSettings {
+    int x = CW_USEDEFAULT, y = CW_USEDEFAULT;
+    int width = 1280, height = 850;
+    bool maximized = false;
+};
 
 class Station final : public ecmgui::Workflow {
 public:
@@ -32,12 +41,19 @@ public:
     std::wstring caption(const std::string& key) const;
     std::wstring result_filter(bool executable = false) const;
     void tick();
+    void keep_monitoring(unsigned seconds);
     bool minimize_on_close() const;
     void begin_exit();
+    void cancel_exit();
     // Called exclusively by the trusted embedded document, on the Win32 thread.
     std::string message(HWND owner, const std::string& input);
     const Options& options() const { return options_; }
     const std::string& url() const { return url_; }
+    std::optional<WindowSettings> take_window_settings() {
+        auto settings = pending_window_;
+        pending_window_.reset();
+        return settings;
+    }
 private:
     std::map<std::string, std::wstring> captions_;
     struct Reply {
@@ -47,7 +63,9 @@ private:
     Reply request(HWND owner, const std::string& method, const std::string& path, const Value& payload);
     Reply web_tool_request(const std::string& method, const std::string& path, const Value& payload);
     void workflow_event(Event event, int index) override;
-    void load(const std::string& path, bool start);
+    void load(const std::string& path, bool start, bool apply_window = true);
+    static WindowSettings window_settings(const ecm_config::TomlFile& file);
+    std::optional<WindowSettings> pending_window_;
     void remember() const;
     void configure_web(bool enabled);
     void publish(unsigned long long now);
@@ -69,6 +87,10 @@ private:
     // GPU clocks + auto policy
     Reply clock_request(const Value& payload);
     void tick_gpu_clocks();
+    void clock_failure(int index, const char* action, int error, const std::string& detail,
+                       ecmgui::ClockRange range = {});
+    Value clock_failures_;
+    unsigned long long clock_event_id_ = 0;
     bool save_gpu_clock_range(const std::string& uuid, ecmgui::ClockRange range, bool automatic, std::string& error);
     void reload_clock_profiles();
 

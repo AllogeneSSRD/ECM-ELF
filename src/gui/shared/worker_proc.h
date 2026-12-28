@@ -136,6 +136,9 @@ private:
 
     WorkerRunState state_ = WorkerRunState::Stopped;
     std::string state_text_;
+    std::string diagnostic_;
+    bool input_block_ = false;
+    void remember_diagnostic(const ParsedLine& line);
     unsigned long exit_code_ = 0;
     int restarts_ = 0;
     bool breaker_tripped_ = false;

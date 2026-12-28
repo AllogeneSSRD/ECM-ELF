@@ -6,6 +6,52 @@
       <Item id="action.stop" name="停止" />
       <Item id="all" name="全部" />
       <Item id="append_to_queue" name="追加写入队列" />
+      <Item id="appearance.apply_note" name="更改即时生效" />
+      <Item id="appearance.auto" name="跟随系统" />
+      <Item id="appearance.classic" name="经典版" />
+      <Item id="appearance.classic_help" name="切换回旧版外观，保留原来的底色与配色。" />
+      <Item id="appearance.color_label" name="主题" />
+      <Item id="appearance.crystal" name="棱晶" />
+      <Item id="appearance.dark" name="深色" />
+      <Item id="appearance.description_native" name="简洁 · 无装饰" />
+      <Item id="appearance.description_prism" name="星涟 · 玻璃光效" />
+      <Item id="appearance.disabled_storage" name="无法保存显示偏好，本次更改仅在当前窗口生效。" />
+      <Item id="appearance.display" name="外观" />
+      <Item id="appearance.feedback" name="仅反馈" />
+      <Item id="appearance.focus" name="当前 Worker" />
+      <Item id="appearance.focus_detail" name="打开当前 Worker 详情" />
+      <Item id="appearance.frost" name="柔雾" />
+      <Item id="appearance.general" name="通用" />
+      <Item id="appearance.glass" name="晶透" />
+      <Item id="appearance.language_heading" name="语言与本地化" />
+      <Item id="appearance.layout_heading" name="视图与密度" />
+      <Item id="appearance.layout_navigation" name="导航与面板" />
+      <Item id="appearance.lighting" name="光照强度" />
+      <Item id="appearance.material" name="材质" />
+      <Item id="appearance.motion" name="动效强度" />
+      <Item id="appearance.motion_native" name="原生使用纯色界面。选择晶曜可调整材质、光照和图案。" />
+      <Item id="appearance.native" name="原生" />
+      <Item id="appearance.none" name="关闭" />
+      <Item id="appearance.old_background" name="经典底色" />
+      <Item id="appearance.open_look" name="外观设置" />
+      <Item id="appearance.orbit" name="星环" />
+      <Item id="appearance.ornament" name="星涟图案" />
+      <Item id="appearance.prism" name="晶曜" />
+      <Item id="appearance.reduced" name="系统已启用减少动态效果，当前仅显示静态反馈。" />
+      <Item id="appearance.glow_intensity" name="光晕强度" />
+      <Item id="appearance.glow_radius" name="光晕半径" />
+      <Item id="appearance.reset" name="重置外观" />
+      <Item id="appearance.reset_help" name="恢复当前风格的材质和动效，并重置当前明暗模式的配色。" />
+      <Item id="appearance.rich" name="增强" />
+      <Item id="appearance.shortcut_help" name="顶部按钮切换明暗。在设置的「外观」中选择原生、晶曜或经典版。" />
+      <Item id="appearance.shortcuts" name="打开或关闭设置。" />
+      <Item id="appearance.solid" name="实色" />
+      <Item id="appearance.standard" name="标准" />
+      <Item id="appearance.switch_mode" name="切换明暗" />
+      <Item id="appearance.system_current" name="当前" />
+      <Item id="appearance.system_help" name="明暗跟随系统。点击顶栏的明暗按钮可改为手动选择。" />
+      <Item id="appearance.typography" name="字体" />
+      <Item id="appearance.workspace" name="工作台" />
       <Item id="archive.access_required" name="档案需要控制授权" />
       <Item id="archive.all" name="全部结果" />
       <Item id="archive.all_records_for_this_target" name="查看同目标全部记录" />
@@ -135,7 +181,7 @@
       <Item id="caption.proofs" name="PROOFS" />
       <Item id="caption.reports" name="REPORTS" />
       <Item id="caption.result_files" name="RESULT FILES" />
-      <Item id="caption.settings" name="SETTINGS" />
+      <Item id="caption.settings" name="INTERFACE" />
       <Item id="caption.stellar" name="STELLAR" />
       <Item id="caption.targets" name="TARGETS" />
       <Item id="caption.toolkit" name="TOOLKIT" />
@@ -167,6 +213,8 @@
       <Item id="components" name="组件图鉴" />
       <Item id="connection.applied_refreshing_status" name="已执行，正在刷新状态" />
       <Item id="connection.authorize_control_first" name="请先完成控制授权" />
+      <Item id="connection.cancel_exit" name="取消退出" />
+      <Item id="connection.cancel_exit_hint" name="取消退出可保留窗口。Worker 仍会安全停止，任务监听保持关闭。" />
       <Item id="connection.cannot_read_worker_snapshot" name="无法读取 Worker 快照" />
       <Item id="connection.cannot_wait" name="无法继续等待？" />
       <Item id="connection.closing" name="正在退出" />
@@ -176,6 +224,7 @@
       <Item id="connection.connection_lost" name="连接中断，指令状态未知，请检查快照" />
       <Item id="connection.demo_state_updated" name="已更新模拟状态" />
       <Item id="connection.desktop_not_responding" name="桌面端未响应" />
+      <Item id="connection.exit_cancelled" name="已取消退出。Worker 继续安全停止，任务监听已关闭。" />
       <Item id="connection.exit_countdown" name="所有 Worker 退出后将自动关闭。倒计时为最长等待时间，超时将强制结束对应进程。" />
       <Item id="connection.force_exit_warning" name="立即结束可能中断保存，丢失尚未写入的进度。" />
       <Item id="connection.force_stop_and_exit_anyway" name="仍要强制结束并退出" />
@@ -204,6 +253,8 @@
       <Item id="device.available" name="可用" />
       <Item id="device.awaiting_sensors" name="等待设备采样" />
       <Item id="device.back_to_workers" name="返回 Worker" />
+      <Item id="device.background" name="后台刷新" />
+      <Item id="device.background_hint" name="性能页或 Worker 性能栏可见时使用前台间隔。切到其他页面、隐藏标签页、最小化或收到托盘后使用后台间隔。返回立即补读，缺失时段留空。" />
       <Item id="device.clock_limits" name="频率限制" />
       <Item id="device.collapse_sensors" name="收窄性能栏" />
       <Item id="device.columns" name="总列数" />
@@ -217,6 +268,7 @@
       <Item id="device.est_power" name="估算功耗" />
       <Item id="device.estimated" name="估算" />
       <Item id="device.expand_sensors" name="展开性能栏" />
+      <Item id="device.foreground" name="前台刷新" />
       <Item id="device.gpu_clocks" name="GPU 频率控制" />
       <Item id="device.gpu_clocks_label" name="GPU 频率" />
       <Item id="device.hide_sensors" name="隐藏性能栏" />
@@ -234,6 +286,10 @@
       <Item id="device.physical_memory" name="物理内存" />
       <Item id="device.power_limit" name="功耗上限" />
       <Item id="device.processor" name="逻辑处理器" />
+      <Item id="device.refresh_help" name="设置前台与后台刷新间隔" />
+      <Item id="device.refresh_off" name="关闭" />
+      <Item id="device.refresh_policy" name="刷新频率" />
+      <Item id="device.refresh_short" name="刷新" />
       <Item id="device.resident" name="常驻内存" />
       <Item id="device.retry" name="重新读取" />
       <Item id="device.select_a_processor_to_compare" name="选择编号以对比负载" />
@@ -269,6 +325,11 @@
       <Item id="field.gui.stage2_timing_source" name="阶段计时来源" />
       <Item id="field.gui.web_autostart" name="加载工作流时开启网页" />
       <Item id="field.gui.web_bind" name="监听地址" />
+      <Item id="field.gui.window_width" name="窗口宽度（像素）" />
+      <Item id="field.gui.window_height" name="窗口高度（像素）" />
+      <Item id="field.gui.window_x" name="窗口左上角 X" />
+      <Item id="field.gui.window_y" name="窗口左上角 Y" />
+      <Item id="field.gui.window_maximized" name="启动时最大化" />
       <Item id="field.gui.web_https" name="启用 HTTPS" />
       <Item id="field.gui.web_port" name="服务端口" />
       <Item id="field.gui.web_tls_cert" name="证书文件" />
@@ -576,7 +637,7 @@
       <Item id="native.open" name="打开 ECM-ELF 工作流" />
       <Item id="native.pick_gp" name="选择 PARI/GP 可执行文件" />
       <Item id="native.pick_results" name="选择 ECM 结果文件" />
-      <Item id="native.remaining" name="剩余" />
+      <Item id="native.remaining" name="剩余 {count} 个" />
       <Item id="native.results" name="结果文件" />
       <Item id="native.running" name="运行中的 Worker" />
       <Item id="native.save" name="选择新的工作流文件" />
@@ -620,10 +681,11 @@
       <Item id="nav.result_table" name="结果明细" />
       <Item id="nav.resume" name="继续" />
       <Item id="nav.review_size" name="模拟数量" />
-      <Item id="nav.safe_stop_all" name="全部安全停止" />
+      <Item id="nav.safe_stop_all" name="全部停止" />
       <Item id="nav.select_a_field_for_help_ctrl_s_to_save" name="选择字段查看说明 · Ctrl + S 保存" />
       <Item id="nav.sensors" name="性能栏" />
-      <Item id="nav.settings" name="系统设置" />
+      <Item id="nav.settings" name="界面设置" />
+      <Item id="nav.settings_label" name="界面设置" />
       <Item id="nav.sign_out" name="退出授权" />
       <Item id="nav.snapshot_stalled" name="快照停更，操作已暂停" />
       <Item id="nav.stale" name="快照停更" />
@@ -633,6 +695,7 @@
       <Item id="nav.telemetry_unavailable" name="采样中断" />
       <Item id="nav.timing_matrix" name="耗时矩阵" />
       <Item id="nav.toggle_full_screen" name="切换全屏" />
+      <Item id="nav.toml" name="工作流与 Worker 配置（TOML）" />
       <Item id="nav.toolkit_esc_to_return" name="工具工作区 · Esc 返回" />
       <Item id="nav.tools" name="工具" />
       <Item id="nav.unsaved_changes" name="有未保存的修改" />
@@ -674,7 +737,7 @@
       <Item id="notice.queue" name="队列" />
       <Item id="notice.receive_notifications" name="接收以下通知" />
       <Item id="notice.removed" name="已移除" />
-      <Item id="notice.restart_failed" name="重启失败后停止" />
+      <Item id="notice.restart_failed" name="Worker 运行失败" />
       <Item id="notice.restore" name="还原" />
       <Item id="notice.session_only" name="本次会话" />
       <Item id="notice.snapshot_resumed" name="快照已恢复更新" />
@@ -716,6 +779,114 @@
       <Item id="pn.work_preference" name="任务偏好" />
       <Item id="power" name="功耗" />
       <Item id="pressed" name="按下" />
+      <Item id="pnlog.adopt" name="接管 PRP" />
+      <Item id="pnlog.assign" name="注册任务" />
+      <Item id="pnlog.assignments" name="查询任务" />
+      <Item id="pnlog.bench" name="提交基准测试" />
+      <Item id="pnlog.code" name="返回码" />
+      <Item id="pnlog.details" name="详细信息" />
+      <Item id="pnlog.empty_file" name="没有识别到通信记录，请选择 primenet.log 或 Prime95 的 prime.log。" />
+      <Item id="pnlog.error" name="错误" />
+      <Item id="pnlog.fetch" name="任务请求" />
+      <Item id="pnlog.hidden" name="仅显示已识别的字段，隐藏原始响应和身份信息。" />
+      <Item id="pnlog.info" name="信息" />
+      <Item id="pnlog.local" name="仅本地处理" />
+      <Item id="pnlog.net" name="网络通信" />
+      <Item id="pnlog.no_ack" name="未收到确认" />
+      <Item id="pnlog.no_work" name="暂无可分配任务" />
+      <Item id="pnlog.noentries" name="暂无通信记录。首次通信后，将在这里显示当前工作流的日志。" />
+      <Item id="pnlog.offline" name="选择 primenet.log 或 Prime95 的 prime.log，在当前设备解析。文件不会上传。" />
+      <Item id="pnlog.open" name="导入日志" />
+      <Item id="pnlog.progress" name="上报进度" />
+      <Item id="pnlog.proof" name="上传证明" />
+      <Item id="pnlog.read_error" name="无法读取日志，请检查文件格式和访问权限。" />
+      <Item id="pnlog.readonly" name="本地文件 · 不上传" />
+      <Item id="pnlog.register" name="注册" />
+      <Item id="pnlog.rejected" name="服务器拒绝" />
+      <Item id="pnlog.report" name="提交结果" />
+      <Item id="pnlog.requests" name="请求数" />
+      <Item id="pnlog.retry" name="等待重试" />
+      <Item id="pnlog.retry_prp" name="重试 PRP" />
+      <Item id="pnlog.return" name="返回实时日志" />
+      <Item id="pnlog.search" name="事件、Worker、指数、错误码" />
+      <Item id="pnlog.sim" name="模拟" />
+      <Item id="pnlog.skipped" name="已略过的行" />
+      <Item id="pnlog.stamp" name="Prime95 时间取自原日志分组。" />
+      <Item id="pnlog.success" name="成功" />
+      <Item id="pnlog.system" name="本地通信组件" />
+      <Item id="pnlog.truncated" name="仅显示末尾" />
+      <Item id="pnlog.unassign" name="归还任务" />
+      <Item id="pnset.bounds" name="ECM 映射" />
+      <Item id="pnset.builtin" name="内置档位" />
+      <Item id="pnset.cleared" name="离开页面时已清空未保存的登录 ID。其他修改已保留。" />
+      <Item id="pnset.curves" name="最多曲线数不能小于最少曲线数，填 0 表示不限。" />
+      <Item id="pnset.custom" name="自定义" />
+      <Item id="pnset.exponents" name="最大指数必须大于最小指数，填 0 表示不限。" />
+      <Item id="pnset.identity" name="账户与连接" />
+      <Item id="pnset.jobs" name="任务领取" />
+      <Item id="pnset.keep" name="保留原值" />
+      <Item id="pnset.levels" name="自定义映射需要填写递增的 B1 档位列表。" />
+      <Item id="pnset.locked" name="先停用 PrimeNet，再修改账户、计算机或连接方式。" />
+      <Item id="pnset.login" name="PrimeNet 登录 ID" />
+      <Item id="pnset.normal" name="一般" />
+      <Item id="pnset.optional" name="留空沿用用户标识" />
+      <Item id="pnset.required" name="请填写此项。" />
+      <Item id="pnset.simulation" name="本地模拟" />
+      <Item id="pnset.stale" name="其他操作已更改 PrimeNet 设置。请记下草稿后点击「撤销」，载入最新设置。" />
+      <Item id="pnset.strict" name="严格" />
+      <Item id="pnset.sync" name="同步策略" />
+      <Item id="pnset.transport" name="连接方式" />
+      <Item id="pnset.upload" name="提交与证明" />
+      <Item id="pnui.alerts" name="需关注" />
+      <Item id="pnui.code.assignment_limit" name="任务数已满" />
+      <Item id="pnui.code.blocked" name="已拦截" />
+      <Item id="pnui.code.cache" name="缓存已满" />
+      <Item id="pnui.code.confirmed" name="已确认" />
+      <Item id="pnui.code.factored" name="已找到因子" />
+      <Item id="pnui.code.missing_local" name="本地任务缺失" />
+      <Item id="pnui.code.missing_route" name="无可用投递路径" />
+      <Item id="pnui.code.new" name="新领用" />
+      <Item id="pnui.code.no_work" name="暂无任务" />
+      <Item id="pnui.code.paused" name="已暂停" />
+      <Item id="pnui.code.pending" name="待推送" />
+      <Item id="pnui.code.prp_sampling" name="等待 PRP 采样" />
+      <Item id="pnui.code.queue_conflict" name="队列冲突" />
+      <Item id="pnui.code.queued" name="已入队" />
+      <Item id="pnui.code.ready" name="可领用" />
+      <Item id="pnui.code.review" name="待检查" />
+      <Item id="pnui.code.route" name="缺少投递路径" />
+      <Item id="pnui.code.sent" name="已推送" />
+      <Item id="pnui.code.stage2_only" name="仅 Stage 2" />
+      <Item id="pnui.code.synced" name="已同步" />
+      <Item id="pnui.code.unexpected_preference" name="任务类型与偏好不符" />
+      <Item id="pnui.code.unknown_duration" name="等待耗时数据" />
+      <Item id="pnui.comm" name="手动通信" />
+      <Item id="pnui.contact" name="最近联系" />
+      <Item id="pnui.delivery" name="提交管理" />
+      <Item id="pnui.enable_first" name="请先在设置中启用 PrimeNet，才能执行通信操作。" />
+      <Item id="pnui.execute" name="执行所选" />
+      <Item id="pnui.help.computer" name="发送本机资料，尚未注册时先完成注册。" />
+      <Item id="pnui.help.preferences" name="发送 Worker 数量和任务偏好。单独执行时不领取任务。" />
+      <Item id="pnui.help.progress" name="同时更新设备信息，上报有效任务的进度与剩余时间。" />
+      <Item id="pnui.help.reconcile" name="对账并恢复缺失的本地任务记录。单独执行时不会补领任务、上传结果或删除本地任务。" />
+      <Item id="pnui.help.sync" name="根据已保存的策略领取任务、上报进度和提交结果。" />
+      <Item id="pnui.last" name="上次执行" />
+      <Item id="pnui.last_sync" name="最近同步" />
+      <Item id="pnui.log" name="通信日志" />
+      <Item id="pnui.once" name="仅执行一次，保留当前通信策略" />
+      <Item id="pnui.open_status" name="打开快照" />
+      <Item id="pnui.overview" name="任务总览" />
+      <Item id="pnui.pending" name="处理中" />
+      <Item id="pnui.read" name="本地刷新" />
+      <Item id="pnui.rejected" name="已拒绝" />
+      <Item id="pnui.search" name="Worker / 指数 / 状态" />
+      <Item id="pnui.service" name="同步服务" />
+      <Item id="pnui.settings" name="设置" />
+      <Item id="pnui.task.computer" name="更新设备信息" />
+      <Item id="pnui.task.preferences" name="推送任务偏好" />
+      <Item id="pnui.task.progress" name="重新上报进度" />
+      <Item id="pnui.task.reconcile" name="核对并恢复任务" />
+      <Item id="pnui.task.sync" name="常规同步" />
       <Item id="primenet.24h" name="24 小时" />
       <Item id="primenet.30d" name="30 天" />
       <Item id="primenet.7d" name="7 天" />
@@ -999,6 +1170,7 @@
       <Item id="queue.override" name="覆盖" />
       <Item id="queue.paste_assignments" name="粘贴任务分配" />
       <Item id="queue.preview_hint" name="粘贴任务分配并点击「生成预览」，系统将验证参数、检查保存名格式并在写回前校验文件时间戳。" />
+      <Item id="queue.preview_only" name="当前为模拟评测。生成和写入需连接工作流，可切换到「队列检查」读取本地文件。" />
       <Item id="queue.queue_preview_distribution" name="队列预览与分派结果" />
       <Item id="queue.ratio" name="比例 B1×" />
       <Item id="queue.read" name="读取比例" />
@@ -1113,7 +1285,7 @@
       <Item id="settings.standard" name="标准" />
       <Item id="settings.starting_awaiting_first_progress" name="正在启动，等待首次进度。" />
       <Item id="settings.state_badge" name="状态标签" />
-      <Item id="settings.stop_all_workers" name="全部安全停止" />
+      <Item id="settings.stop_all_workers" name="全部停止" />
       <Item id="settings.stop_and_exit" name="安全退出" />
       <Item id="settings.stopped_help" name="当前未运行。允许启动时可点击「启动」。" />
       <Item id="settings.stopping_help" name="已请求安全停止，等待退出。" />
@@ -1212,6 +1384,7 @@
       <Item id="tools.clear_view" name="清除当前视图" />
       <Item id="tools.clock_auth_hint" name="完成访问令牌授权后即可查询支持范围、应用锁定频率并管理自动策略。" />
       <Item id="tools.clock_policy_hint" name="启用并保存至工作流后，GUI 会在首次加载、每个整点以及检测到核心频率偏离范围持续 5 秒以上时自动重新锁定频率。" />
+      <Item id="tools.collapse" name="收起工具目录" />
       <Item id="tools.columns" name="字段" />
       <Item id="tools.comment" name="注释" />
       <Item id="tools.comments" name="注释" />
@@ -1225,17 +1398,23 @@
       <Item id="tools.current_theme" name="当前主题" />
       <Item id="tools.devices" name="设备" />
       <Item id="tools.devices_label" name="计算设备" />
+      <Item id="tools.directory" name="工具目录" />
       <Item id="tools.disabled" name="禁用" />
       <Item id="tools.driver_defaults" name="驱动默认" />
       <Item id="tools.drop_file_hint" name="可直接拖入本地文件，文件仅在当前窗口读取。" />
       <Item id="tools.duplicate" name="重复" />
+      <Item id="tools.expand" name="展开工具目录" />
       <Item id="tools.export_matches" name="导出匹配行" />
+      <Item id="tools.exporting" name="正在导出匹配行" />
       <Item id="tools.file_exceeds_4_mib" name="文件超过 4 MiB" />
+      <Item id="tools.file_size" name="文件大小" />
       <Item id="tools.files" name="结果文件" />
       <Item id="tools.filter" name="筛选" />
       <Item id="tools.find_icon" name="搜索图标" />
       <Item id="tools.find_in_rows" name="搜索当前记录" />
+      <Item id="tools.first_page" name="首页" />
       <Item id="tools.flag" name="标记" />
+      <Item id="tools.forward_rows" name="正序查看" />
       <Item id="tools.from_workflow" name="从工作流读取" />
       <Item id="tools.generator" name="Worktodo 生成" />
       <Item id="tools.gpu_clocks" name="GPU 频率" />
@@ -1246,14 +1425,17 @@
       <Item id="tools.icons" name="图标" />
       <Item id="tools.import_ecm_from_queue" name="从队列导入 ECM 任务" />
       <Item id="tools.import_queue" name="从队列导入" />
+      <Item id="tools.indexing" name="正在建立行索引" />
       <Item id="tools.inspect" name="队列检查" />
       <Item id="tools.inspect_file_hint" name="读取整个队列文件，按 Worker 分区标记重复行。可切换到「Worktodo 生成」生成并追加新任务。" />
       <Item id="tools.inspect_status_hint" name="读取 PrimeNet 本地 status.json 快照。" />
       <Item id="tools.invalid_clock_ranges" name="工作流中现有的 gui.gpu_clock_ranges 格式无效，请修正后重新加载。" />
       <Item id="tools.invalid_limits" name="频率范围无效" />
+      <Item id="tools.invalid_utf8" name="请使用不含二进制内容的 UTF-8 文本文件。" />
       <Item id="tools.issues" name="异常" />
       <Item id="tools.jobs" name="已跟踪" />
       <Item id="tools.last_accepted" name="本次会话最近设置" />
+      <Item id="tools.last_page" name="末页" />
       <Item id="tools.live_sm_clock" name="实时核心频率" />
       <Item id="tools.manual" name="手动模式" />
       <Item id="tools.manual_apply" name="手动应用" />
@@ -1274,42 +1456,57 @@
       <Item id="tools.open_worktodo_generator" name="打开 Worktodo 生成器" />
       <Item id="tools.other" name="其他" />
       <Item id="tools.output" name="预览输出" />
+      <Item id="tools.page_number" name="跳至页码" />
       <Item id="tools.paste" name="粘贴" />
       <Item id="tools.paste_text" name="粘贴文本" />
       <Item id="tools.pasted_text" name="粘贴文本" />
       <Item id="tools.performance" name="设备监控" />
-      <Item id="tools.poll_every_5_seconds" name="每 5 秒轮询状态" />
+      <Item id="tools.poll_every_5_seconds" name="每 5 秒读取本机状态。只刷新此页，不会向 PrimeNet 发起请求或更改任务获取周期。" />
       <Item id="tools.power_temp" name="实时功耗 / 温度" />
       <Item id="tools.preview_only" name="样本仅作预览" />
       <Item id="tools.query_driver" name="读取驱动范围" />
-      <Item id="tools.queue_gen" name="队列与生成" />
+      <Item id="tools.queue_gen" name="Worktodo" />
       <Item id="tools.queue_text" name="队列原文" />
+      <Item id="tools.read_at" name="本机读取" />
       <Item id="tools.read_only_snapshot" name="只读快照" />
       <Item id="tools.read_queue" name="读取队列" />
+      <Item id="tools.reading_page" name="正在读取页面" />
       <Item id="tools.ready" name="待提交" />
       <Item id="tools.ready_label" name="待发" />
+      <Item id="tools.record_too_long" name="单条记录超过读取缓冲区，请检查 CSV 引号或换行。" />
       <Item id="tools.refresh" name="刷新状态与文件" />
       <Item id="tools.refresh_devices" name="刷新设备" />
       <Item id="tools.refresh_label" name="刷新状态" />
       <Item id="tools.refresh_status" name="刷新状态" />
+      <Item id="tools.reopen_file" name="文件已改变或无法读取，请重新打开。" />
       <Item id="tools.repeated_in_section" name="同分区重复行" />
-      <Item id="tools.report_hint" name="打开已有 CSV、TSV 报告或纯文本日志。首行作为表头，长数字保留原文。" />
+      <Item id="tools.report_auto" name="自动识别" />
+      <Item id="tools.report_format" name="格式" />
+      <Item id="tools.report_hint" name="支持文本日志、JSONL、CSV 和 TSV。表格文件首行作为列名。" />
+      <Item id="tools.report_local" name="UTF-8 · 本地分块读取" />
+      <Item id="tools.report_plain" name="纯文本" />
       <Item id="tools.report_text" name="原始报告" />
       <Item id="tools.reported" name="已上报 %" />
-      <Item id="tools.reports" name="报告查看" />
+      <Item id="tools.reports" name="日志与报告" />
       <Item id="tools.reset_to_defaults" name="已恢复驱动默认" />
       <Item id="tools.reset_to_defaults_label" name="恢复驱动默认" />
       <Item id="tools.reset_to_driver_defaults" name="恢复驱动默认" />
       <Item id="tools.restore_clock_hint" name="恢复驱动默认设置（同时关闭自动策略）" />
       <Item id="tools.return_to_workflow_primenet" name="返回工作流 PrimeNet" />
+      <Item id="tools.reverse_rows" name="倒序查看" />
       <Item id="tools.runner" name="状态" />
       <Item id="tools.save_clock_hint" name="「保存到工作流」会将当前范围与自动标记写入 ecm.toml 的 gui.gpu_clock_ranges（支持 Worker 运行中直接保存）。「应用范围」与「恢复默认」将直接调用 NVML 驱动接口。" />
       <Item id="tools.save_to_workflow" name="保存到工作流" />
       <Item id="tools.saved_in_toml" name="工作流已存策略" />
       <Item id="tools.saved_to_workflow_toml" name="已保存到工作流配置" />
+      <Item id="tools.search_note" name="已分块索引 · 全文检索和导出全部匹配行" />
+      <Item id="tools.searching" name="正在搜索全文" />
       <Item id="tools.see_performance_for_live_telemetry" name="设备实时数据可在性能监控中查看。" />
       <Item id="tools.size" name="尺寸" />
       <Item id="tools.startup_auto_apply" name="启动自动应用" />
+      <Item id="tools.status_auto" name="自动刷新 · 5 秒" />
+      <Item id="tools.status_note" name="仅刷新本机状态，不请求任务" />
+      <Item id="tools.status_off" name="自动刷新已关" />
       <Item id="tools.supported" name="驱动支持" />
       <Item id="tools.switch_theme" name="切换主题" />
       <Item id="tools.sync_setting" name="同步配置" />
@@ -1318,6 +1515,16 @@
       <Item id="tools.toolkit" name="工具工作区" />
       <Item id="tools.unclosed_quote" name="引号未闭合" />
       <Item id="tools.uneven_rows" name="列数不一致" />
+      <Item id="gpu.clock_failed" name="GPU 调频失败" />
+      <Item id="gpu.clock_permission" name="驱动拒绝访问。请以管理员身份重新启动 GUI，允许 Windows 提权后再试。" />
+      <Item id="gpu.clock_denied_admin" name="GUI 已有管理员权限，驱动仍拒绝访问。请检查驱动限制和设备管理策略。" />
+      <Item id="gpu.clock_invalid" name="请检查频率是否在支持范围内，且下限不高于上限。" />
+      <Item id="gpu.clock_disconnected" name="设备不可用或身份已变更，请刷新设备后重试。" />
+      <Item id="gpu.clock_unsupported" name="此设备或驱动不支持该频率操作。" />
+      <Item id="gpu.clock_unavailable" name="未能提交调频请求。请刷新设备，检查设备是否忙碌、支持的频率范围及设备选择。" />
+      <Item id="gpu.elevation_failed" name="未获得管理员权限，GUI 继续以普通权限运行。调频可能失败。" />
+      <Item id="gpu.admin" name="GUI 已以管理员身份运行。" />
+      <Item id="gpu.standard" name="GUI 以普通权限运行。修改频率可能需要管理员权限。" />
       <Item id="tools.unsupported_or_access_denied" name="设备不可用或权限不足" />
       <Item id="tools.updated" name="更新时间" />
       <Item id="tools.use_utf_8_text_up_to_4_mib_and" name="仅支持 4 MiB、5 万行以内的 UTF-8 文本。" />
@@ -1328,7 +1535,11 @@
       <Item id="tools.yes" name="是" />
       <Item id="type" name="类型" />
       <Item id="use_b2_b1_ratio" name="使用 B2/B1 比例" />
+      <Item id="window.actions" name="窗口控制" />
       <Item id="window.close" name="关闭" />
+      <Item id="window.maximize" name="最大化" />
+      <Item id="window.minimize" name="最小化" />
+      <Item id="window.restore" name="还原" />
       <Item id="worker.action" name="操作" />
       <Item id="worker.active" name="运行中" />
       <Item id="worker.active_batch_eta" name="活动批次剩余" />
@@ -1572,7 +1783,10 @@
       <Item id="workflow.below_normal" name="低于正常" />
       <Item id="workflow.bind_address" name="监听地址" />
       <Item id="workflow.browser_access" name="浏览器访问" />
-      <Item id="workflow.busy_hint" name="运行中仅可调整暂停计划" />
+      <Item id="workflow.blocked_draft" name="草稿包含锁定项，请撤销这些修改或停止 Worker 后保存" />
+      <Item id="workflow.busy_hint" name="运行参数保存后，重启对应 Worker 生效" />
+      <Item id="workflow.saved_restart" name="已保存。重启对应 Worker 后使用新的运行参数" />
+      <Item id="workflow.stop_before_edit" name="此设置与运行中的工作流关联，请先安全停止所有 Worker。" />
       <Item id="workflow.choose_file_hint" name="选择 ecm.toml，载入 Worker 列表、暂停计划与结果文件。" />
       <Item id="workflow.choose_workflow" name="选择工作流" />
       <Item id="workflow.configure" name="修改配置" />

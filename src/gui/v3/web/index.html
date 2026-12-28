@@ -17,6 +17,7 @@
       <section id="banner"></section>
       <div id="views"></div>
       <div id="columns">
+        <nav id="toolNav" hidden></nav>
         <main>
           <div id="tools"></div>
           <div id="sheet" tabindex="0"></div>
@@ -31,6 +32,18 @@
   <div id="toast" role="status" hidden></div>
   <div id="readout" hidden></div>
   <aside id="workerMenu" hidden></aside>
+  <svg class="meter-paints" width="0" height="0" aria-hidden="true" focusable="false">
+    <defs>
+      <linearGradient id="glassStage1" class="s1">
+        <stop offset="0" class="shade"/><stop offset=".7"/><stop offset=".97"/><stop offset="1" class="tip"/>
+      </linearGradient>
+      <linearGradient id="glassStage2" class="s2">
+        <stop offset="0" class="shade"/><stop offset=".7"/><stop offset=".97"/><stop offset="1" class="tip"/>
+      </linearGradient>
+    </defs>
+  </svg>
+  <div id="pointerGlow" aria-hidden="true" inert hidden></div>
+  <div id="appearanceVeil" aria-hidden="true"></div>
   <dialog id="popup"></dialog>
 </body>
 </html>

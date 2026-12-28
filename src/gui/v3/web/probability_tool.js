@@ -86,8 +86,9 @@ function probPlotSvg(key,xs,seriesList,xLabel,yMax=100,markerX=null){
     const mx=Math.round(400*(markerX-xMin)/span*10)/10;
     markLine=`<line class="prob-marker" x1="${mx}" x2="${mx}" y1="0" y2="110"/>`;
   }
-  charts.set(key,{series:seriesList,xs:xs.map((_,i)=>xAt(i)),stamps:null,caption:xLabel,key});
-  return `<div class="plot axes" data-chart="${key}">
+  charts.set(key,{series:seriesList,xs:xs.map((_,i)=>xAt(i)),stamps:null,caption:xLabel,xValues:xs,key});
+  return `<div class="prob-legend">${seriesList.map(s=>`<span class="ink-${s.color}"><i></i>${esc(s.label)}</span>`).join('')}<small>${esc(xLabel)}</small></div>
+  <div class="plot axes" data-chart="${key}">
     <div class="y-labels"><span>${fmt(hi,1)}%</span><span>${fmt(hi/2,1)}%</span><span>0%</span></div>
     <div class="graph"><svg viewBox="0 0 400 110" preserveAspectRatio="none">${traces}${markLine}</svg><i class="cross"></i></div>
     <div class="x-labels"><span>${fmt(xMin,1)}</span><span>${fmt((xMin+xMax)/2,1)}</span><span>${fmt(xMax,1)}</span></div>

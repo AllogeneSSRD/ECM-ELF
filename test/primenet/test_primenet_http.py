@@ -90,6 +90,19 @@ class WireTest(unittest.TestCase):
         with self.results.open("a", encoding="utf8") as out:
             print(json.dumps(result(**fields), ensure_ascii=False), file=out)
 
+    def test_communication_log_redacts_server_replies(self):
+        self.configure('auto_fetch=true')
+        self.run_cli(register() + [reply("ga", 40)])
+        response = reply("uc", 7)
+        response["body"] = response["body"].replace("ERROR", "private-error-detail")
+        self.run_cli([response], "communicate", "--actions", "computer", failed=True)
+        text = (self.data / "primenet.log").read_text()
+        self.assertIn("https WARN ga worker=1 code=40 |", text)
+        self.assertIn("https ERROR uc code=7 |", text)
+        self.assertIn("https ERROR communicate ", text)
+        for private in ("Fixture", "Mock", GUID, "Public name", "private-error-detail", "/v5server/"):
+            self.assertNotIn(private, text)
+
     def test_force_preferences_only_and_combined(self):
         self.configure('communication_mode="manual"')
         before = self.run_cli(register(), "register")
@@ -647,6 +660,12 @@ class WireTest(unittest.TestCase):
         self.run_cli([])
         self.assertEqual(len(self.calls("ar")), 1)
         self.assertNotIn("test-ticket", (self.data / "state.json").read_text())
+        log = (self.data / "primenet.log").read_text()
+        self.assertIn("https WARN proof ", log)
+        self.assertIn("https OK proof worker=1 exponent=29 |", log)
+        self.assertEqual(log.count("https OK ar "), 1)
+        for private in ("test-ticket", "Fixture", "Displayed", path.name, hashlib.md5(data).hexdigest()):
+            self.assertNotIn(private, log)
         init, first, second, end = self.proof_calls()
         self.assertEqual(init, second)
         self.assertEqual(init["host"], "www.mersenne.org")

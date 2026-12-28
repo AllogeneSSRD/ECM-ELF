@@ -27,13 +27,16 @@ template<typename T> inline Value number(T value) {
 class RecentAlerts {
     struct State {
         long long hits=0;
-        bool failed=false, empty=false;
+        bool failed=false, empty_notified=false;
+        long long completed=0, progress_lines=0;
     };
     std::map<int,State> previous_;
     std::deque<Value> entries_;
     unsigned long long sequence_=0;
+    std::map<unsigned long long,std::string> local_errors_;
 public:
-    void observe(int id, long long hits, bool failed, bool empty, long long time_ms) {
+    void observe(int id, long long hits, bool failed, bool empty, long long time_ms, const std::string& reason = {},
+                 bool watching=false, long long completed=0, long long progress_lines=0) {
         const auto add=[&](const char* kind,long long count) {
             Value row;
             row.type='o';
@@ -42,15 +45,30 @@ public:
             row.set("kind",Value::string(kind));
             row.set("count",number(count));
             row.set("time_ms",number(time_ms));
-            if(entries_.size()==96)entries_.pop_front();
+            if(entries_.size()==96) {
+                local_errors_.erase(sequence_-96);
+                entries_.pop_front();
+            }
+            if(std::string_view(kind)=="error" && !reason.empty()) local_errors_[sequence_]=reason;
             entries_.push_back(std::move(row));
         };
         const auto [it,first]=previous_.try_emplace(id);
         auto& last=it->second;
         if(!first&&hits>last.hits)add("hit",hits-last.hits);
         if(failed&&!last.failed)add("error",1);
-        if(empty&&!last.empty)add("empty",1);
-        last={hits,failed,empty};
+        // A watch probe may briefly run and return empty without claiming work.
+        // Rearm on real work, even if a short job finished between two snapshots.
+        const bool same_queue=last.empty_notified && completed==last.completed &&
+            progress_lines==last.progress_lines && hits==last.hits;
+        if(empty&&!same_queue)add("empty",1);
+        last={hits,failed,empty||(watching&&same_queue),completed,progress_lines};
+    }
+    // Native desktop only. Never include diagnostics in the HTTP snapshot.
+    Value local_errors() const {
+        Value details; details.type='o';
+        for(const auto& entry:local_errors_)
+            details.set(std::to_string(entry.first),Value::string(entry.second));
+        return details;
     }
     Value snapshot() const {
         Value rows;

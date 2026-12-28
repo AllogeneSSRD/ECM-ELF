@@ -6,6 +6,52 @@
       <Item id="action.stop" name="Stop" />
       <Item id="all" name="All" />
       <Item id="append_to_queue" name="Append to queue" />
+      <Item id="appearance.apply_note" name="Changes apply instantly" />
+      <Item id="appearance.auto" name="Match system" />
+      <Item id="appearance.classic" name="Classic" />
+      <Item id="appearance.classic_help" name="Use the previous design with its saved background and colors." />
+      <Item id="appearance.color_label" name="Accent" />
+      <Item id="appearance.crystal" name="Crystal" />
+      <Item id="appearance.dark" name="Dark" />
+      <Item id="appearance.description_native" name="Minimal surfaces" />
+      <Item id="appearance.description_prism" name="Stellar glass" />
+      <Item id="appearance.disabled_storage" name="Preferences could not be saved. Changes apply to this window only." />
+      <Item id="appearance.display" name="Appearance" />
+      <Item id="appearance.feedback" name="Feedback" />
+      <Item id="appearance.focus" name="Focused worker" />
+      <Item id="appearance.focus_detail" name="Inspect focused worker" />
+      <Item id="appearance.frost" name="Frost" />
+      <Item id="appearance.general" name="General" />
+      <Item id="appearance.glass" name="Glass" />
+      <Item id="appearance.language_heading" name="Language &amp; localization" />
+      <Item id="appearance.layout_heading" name="View &amp; density" />
+      <Item id="appearance.layout_navigation" name="Navigation &amp; panels" />
+      <Item id="appearance.lighting" name="Lighting" />
+      <Item id="appearance.material" name="Material" />
+      <Item id="appearance.motion" name="Motion" />
+      <Item id="appearance.motion_native" name="Native uses solid surfaces. Choose Prism for material, lighting and motif controls." />
+      <Item id="appearance.native" name="Native" />
+      <Item id="appearance.none" name="Off" />
+      <Item id="appearance.old_background" name="Classic backgrounds" />
+      <Item id="appearance.open_look" name="Appearance settings" />
+      <Item id="appearance.orbit" name="Orbit" />
+      <Item id="appearance.ornament" name="Motif" />
+      <Item id="appearance.prism" name="Prism" />
+      <Item id="appearance.reduced" name="Reduced motion is enabled on this device. Only static feedback is shown." />
+      <Item id="appearance.glow_intensity" name="Glow intensity" />
+      <Item id="appearance.glow_radius" name="Glow radius" />
+      <Item id="appearance.reset" name="Reset appearance" />
+      <Item id="appearance.reset_help" name="Restore effects for this style and reset colors for this mode." />
+      <Item id="appearance.rich" name="Enhanced" />
+      <Item id="appearance.shortcut_help" name="Toggle light and dark in the toolbar. Choose Native, Prism or Classic in Appearance." />
+      <Item id="appearance.shortcuts" name="Open or close settings." />
+      <Item id="appearance.solid" name="Solid" />
+      <Item id="appearance.standard" name="Standard" />
+      <Item id="appearance.switch_mode" name="Toggle light / dark" />
+      <Item id="appearance.system_current" name="Current" />
+      <Item id="appearance.system_help" name="Follows your system. Use the toolbar light/dark button for a manual choice." />
+      <Item id="appearance.typography" name="Typography" />
+      <Item id="appearance.workspace" name="Workspace" />
       <Item id="archive.access_required" name="Archive access requires authorization" />
       <Item id="archive.all" name="All" />
       <Item id="archive.all_records_for_this_target" name="All records for this target" />
@@ -135,7 +181,7 @@
       <Item id="caption.proofs" name="PROOFS" />
       <Item id="caption.reports" name="REPORTS" />
       <Item id="caption.result_files" name="RESULT FILES" />
-      <Item id="caption.settings" name="SETTINGS" />
+      <Item id="caption.settings" name="INTERFACE" />
       <Item id="caption.stellar" name="STELLAR" />
       <Item id="caption.targets" name="TARGETS" />
       <Item id="caption.toolkit" name="TOOLKIT" />
@@ -167,6 +213,8 @@
       <Item id="components" name="Components" />
       <Item id="connection.applied_refreshing_status" name="Applied. Refreshing status." />
       <Item id="connection.authorize_control_first" name="Authorize control first" />
+      <Item id="connection.cancel_exit" name="Cancel exit" />
+      <Item id="connection.cancel_exit_hint" name="Cancel exit to keep the window open. Workers will still stop and task watch will stay off." />
       <Item id="connection.cannot_read_worker_snapshot" name="Cannot read Worker snapshot" />
       <Item id="connection.cannot_wait" name="Cannot wait?" />
       <Item id="connection.closing" name="Closing" />
@@ -176,6 +224,7 @@
       <Item id="connection.connection_lost" name="Connection lost. Check the snapshot before retrying." />
       <Item id="connection.demo_state_updated" name="Demo state updated" />
       <Item id="connection.desktop_not_responding" name="Desktop not responding" />
+      <Item id="connection.exit_cancelled" name="Exit cancelled. Workers will still stop. Task watch is off." />
       <Item id="connection.exit_countdown" name="Closes automatically once all workers exit. Each countdown is a time limit. Remaining processes will be terminated at their deadlines." />
       <Item id="connection.force_exit_warning" name="Forcing exit can interrupt a save and lose unsaved progress." />
       <Item id="connection.force_stop_and_exit_anyway" name="Force stop and exit anyway" />
@@ -204,6 +253,8 @@
       <Item id="device.available" name="Available" />
       <Item id="device.awaiting_sensors" name="Awaiting sensors" />
       <Item id="device.back_to_workers" name="Back to workers" />
+      <Item id="device.background" name="Background" />
+      <Item id="device.background_hint" name="Foreground applies when the performance page or Worker sidebar is visible. Other views, hidden tabs, minimized windows and tray use the background interval. Returning reads recent samples. Missing data leaves gaps." />
       <Item id="device.clock_limits" name="Clock limits" />
       <Item id="device.collapse_sensors" name="Collapse sensors" />
       <Item id="device.columns" name="Columns" />
@@ -217,6 +268,7 @@
       <Item id="device.est_power" name="Est. power" />
       <Item id="device.estimated" name="Estimated" />
       <Item id="device.expand_sensors" name="Expand sensors" />
+      <Item id="device.foreground" name="Foreground" />
       <Item id="device.gpu_clocks" name="GPU clocks" />
       <Item id="device.gpu_clocks_label" name="GPU clocks" />
       <Item id="device.hide_sensors" name="Hide sensors" />
@@ -234,6 +286,10 @@
       <Item id="device.physical_memory" name="Physical memory" />
       <Item id="device.power_limit" name="Power limit" />
       <Item id="device.processor" name="Processor" />
+      <Item id="device.refresh_help" name="Adjust foreground and background refresh" />
+      <Item id="device.refresh_off" name="Off" />
+      <Item id="device.refresh_policy" name="Refresh intervals" />
+      <Item id="device.refresh_short" name="Refresh" />
       <Item id="device.resident" name="Resident" />
       <Item id="device.retry" name="Retry" />
       <Item id="device.select_a_processor_to_compare" name="Select a processor to compare" />
@@ -269,6 +325,11 @@
       <Item id="field.gui.stage2_timing_source" name="Stage2 timing source" />
       <Item id="field.gui.web_autostart" name="Web autostart" />
       <Item id="field.gui.web_bind" name="Web bind" />
+      <Item id="field.gui.window_width" name="Window width (px)" />
+      <Item id="field.gui.window_height" name="Window height (px)" />
+      <Item id="field.gui.window_x" name="Window left (X)" />
+      <Item id="field.gui.window_y" name="Window top (Y)" />
+      <Item id="field.gui.window_maximized" name="Start maximized" />
       <Item id="field.gui.web_https" name="Web https" />
       <Item id="field.gui.web_port" name="Web port" />
       <Item id="field.gui.web_tls_cert" name="Web tls cert" />
@@ -576,7 +637,7 @@
       <Item id="native.open" name="Open ECM-ELF workflow" />
       <Item id="native.pick_gp" name="Select PARI/GP executable" />
       <Item id="native.pick_results" name="Select ECM results" />
-      <Item id="native.remaining" name="Remaining" />
+      <Item id="native.remaining" name="Remaining {count}" />
       <Item id="native.results" name="Result files" />
       <Item id="native.running" name="Running workers" />
       <Item id="native.save" name="Choose a new workflow file" />
@@ -620,10 +681,11 @@
       <Item id="nav.result_table" name="Result table" />
       <Item id="nav.resume" name="Resume" />
       <Item id="nav.review_size" name="Review size" />
-      <Item id="nav.safe_stop_all" name="Safe stop all" />
+      <Item id="nav.safe_stop_all" name="Stop all" />
       <Item id="nav.select_a_field_for_help_ctrl_s_to_save" name="Select a field for help · Ctrl + S to save" />
       <Item id="nav.sensors" name="Sensors" />
-      <Item id="nav.settings" name="Settings" />
+      <Item id="nav.settings" name="Interface settings" />
+      <Item id="nav.settings_label" name="Settings" />
       <Item id="nav.sign_out" name="Sign out" />
       <Item id="nav.snapshot_stalled" name="Snapshot stalled" />
       <Item id="nav.stale" name="Stale" />
@@ -633,6 +695,7 @@
       <Item id="nav.telemetry_unavailable" name="Telemetry unavailable" />
       <Item id="nav.timing_matrix" name="Timing matrix" />
       <Item id="nav.toggle_full_screen" name="Toggle full screen" />
+      <Item id="nav.toml" name="Workflow and Worker settings (TOML)" />
       <Item id="nav.toolkit_esc_to_return" name="Toolkit · Esc to return" />
       <Item id="nav.tools" name="Tools" />
       <Item id="nav.unsaved_changes" name="Unsaved changes" />
@@ -674,7 +737,7 @@
       <Item id="notice.queue" name="Queue" />
       <Item id="notice.receive_notifications" name="Receive notifications" />
       <Item id="notice.removed" name="Removed" />
-      <Item id="notice.restart_failed" name="Restart failed" />
+      <Item id="notice.restart_failed" name="Worker failed" />
       <Item id="notice.restore" name="Restore" />
       <Item id="notice.session_only" name="Session only" />
       <Item id="notice.snapshot_resumed" name="Snapshot resumed" />
@@ -716,6 +779,114 @@
       <Item id="pn.work_preference" name="Work preference" />
       <Item id="power" name="Power" />
       <Item id="pressed" name="Pressed" />
+      <Item id="pnlog.adopt" name="Adopt PRP" />
+      <Item id="pnlog.assign" name="Register assignment" />
+      <Item id="pnlog.assignments" name="List assignments" />
+      <Item id="pnlog.bench" name="Send benchmark" />
+      <Item id="pnlog.code" name="Code" />
+      <Item id="pnlog.details" name="Details" />
+      <Item id="pnlog.empty_file" name="No communication events found. Select primenet.log or a Prime95 prime.log." />
+      <Item id="pnlog.error" name="Error" />
+      <Item id="pnlog.fetch" name="Assignment request" />
+      <Item id="pnlog.hidden" name="Only recognized fields are shown. Raw replies and identity data stay hidden." />
+      <Item id="pnlog.info" name="Info" />
+      <Item id="pnlog.local" name="Local only" />
+      <Item id="pnlog.net" name="Network" />
+      <Item id="pnlog.no_ack" name="No acknowledgement" />
+      <Item id="pnlog.no_work" name="No work available" />
+      <Item id="pnlog.noentries" name="No events yet. Communication events for this workflow will appear here." />
+      <Item id="pnlog.offline" name="Choose primenet.log or a Prime95 prime.log file. Parsing stays on this device." />
+      <Item id="pnlog.open" name="Open log" />
+      <Item id="pnlog.progress" name="Report progress" />
+      <Item id="pnlog.proof" name="Upload proof" />
+      <Item id="pnlog.read_error" name="Could not read the log. Check its format and permissions." />
+      <Item id="pnlog.readonly" name="Local file · no upload" />
+      <Item id="pnlog.register" name="Register" />
+      <Item id="pnlog.rejected" name="Server rejected request" />
+      <Item id="pnlog.report" name="Report result" />
+      <Item id="pnlog.requests" name="Requests" />
+      <Item id="pnlog.retry" name="Awaiting retry" />
+      <Item id="pnlog.retry_prp" name="Retry PRP" />
+      <Item id="pnlog.return" name="Return to live log" />
+      <Item id="pnlog.search" name="Event, worker, exponent, code" />
+      <Item id="pnlog.sim" name="Simulation" />
+      <Item id="pnlog.skipped" name="Lines skipped" />
+      <Item id="pnlog.stamp" name="Prime95 times refer to groups of messages in the original log." />
+      <Item id="pnlog.success" name="Success" />
+      <Item id="pnlog.system" name="Local communication service" />
+      <Item id="pnlog.truncated" name="Showing the last" />
+      <Item id="pnlog.unassign" name="Unreserve assignment" />
+      <Item id="pnset.bounds" name="ECM mapping" />
+      <Item id="pnset.builtin" name="Built-in" />
+      <Item id="pnset.cleared" name="The unsaved login ID was cleared when you left this page. Other edits were kept." />
+      <Item id="pnset.curves" name="Set the maximum curve count at or above the minimum, or enter 0 for no limit." />
+      <Item id="pnset.custom" name="Custom" />
+      <Item id="pnset.exponents" name="Set the maximum exponent above the minimum, or enter 0 for no limit." />
+      <Item id="pnset.identity" name="Account" />
+      <Item id="pnset.jobs" name="Assignments" />
+      <Item id="pnset.keep" name="Keep value" />
+      <Item id="pnset.levels" name="Custom mapping requires an ascending list of B1 levels." />
+      <Item id="pnset.locked" name="Disable PrimeNet before changing the account, computer or connection." />
+      <Item id="pnset.login" name="PrimeNet login ID" />
+      <Item id="pnset.normal" name="Normal" />
+      <Item id="pnset.optional" name="Leave blank to use the user name" />
+      <Item id="pnset.required" name="Enter a value." />
+      <Item id="pnset.simulation" name="Simulation" />
+      <Item id="pnset.stale" name="PrimeNet settings changed elsewhere. Note your edits, then discard them to load the latest settings." />
+      <Item id="pnset.strict" name="Strict" />
+      <Item id="pnset.sync" name="Sync" />
+      <Item id="pnset.transport" name="Connection" />
+      <Item id="pnset.upload" name="Uploads" />
+      <Item id="pnui.alerts" name="Needs attention" />
+      <Item id="pnui.code.assignment_limit" name="At assignment limit" />
+      <Item id="pnui.code.blocked" name="Blocked" />
+      <Item id="pnui.code.cache" name="Cache full" />
+      <Item id="pnui.code.confirmed" name="Confirmed" />
+      <Item id="pnui.code.factored" name="Factored" />
+      <Item id="pnui.code.missing_local" name="Missing locally" />
+      <Item id="pnui.code.missing_route" name="No route" />
+      <Item id="pnui.code.new" name="New" />
+      <Item id="pnui.code.no_work" name="No work" />
+      <Item id="pnui.code.paused" name="Paused" />
+      <Item id="pnui.code.pending" name="Pending" />
+      <Item id="pnui.code.prp_sampling" name="Sampling PRP" />
+      <Item id="pnui.code.queue_conflict" name="Queue conflict" />
+      <Item id="pnui.code.queued" name="Queued" />
+      <Item id="pnui.code.ready" name="Ready" />
+      <Item id="pnui.code.review" name="Check required" />
+      <Item id="pnui.code.route" name="Missing route" />
+      <Item id="pnui.code.sent" name="Sent" />
+      <Item id="pnui.code.stage2_only" name="Stage 2 only" />
+      <Item id="pnui.code.synced" name="Synced" />
+      <Item id="pnui.code.unexpected_preference" name="Unexpected assignment type" />
+      <Item id="pnui.code.unknown_duration" name="Awaiting timing" />
+      <Item id="pnui.comm" name="Communication" />
+      <Item id="pnui.contact" name="Last contact" />
+      <Item id="pnui.delivery" name="Submissions" />
+      <Item id="pnui.enable_first" name="Enable PrimeNet in Settings to run these actions." />
+      <Item id="pnui.execute" name="Run selected" />
+      <Item id="pnui.help.computer" name="Send host information and register the computer if necessary." />
+      <Item id="pnui.help.preferences" name="Send the Worker count and preferences. On its own this does not fetch work." />
+      <Item id="pnui.help.progress" name="Update computer information and send progress and ETA for eligible jobs." />
+      <Item id="pnui.help.reconcile" name="Compare assigned work and restore missing local records. On its own this does not fetch, upload or delete work." />
+      <Item id="pnui.help.sync" name="Fetch work, report progress and submit results using the saved policy." />
+      <Item id="pnui.last" name="Last run" />
+      <Item id="pnui.last_sync" name="Last sync" />
+      <Item id="pnui.log" name="Log" />
+      <Item id="pnui.once" name="Runs once without changing the saved policy" />
+      <Item id="pnui.open_status" name="Open snapshot" />
+      <Item id="pnui.overview" name="Assignments" />
+      <Item id="pnui.pending" name="Pending" />
+      <Item id="pnui.read" name="Read status" />
+      <Item id="pnui.rejected" name="Rejected" />
+      <Item id="pnui.search" name="Worker / exponent / state" />
+      <Item id="pnui.service" name="Sync service" />
+      <Item id="pnui.settings" name="Settings" />
+      <Item id="pnui.task.computer" name="Update computer" />
+      <Item id="pnui.task.preferences" name="Send preferences" />
+      <Item id="pnui.task.progress" name="Report progress" />
+      <Item id="pnui.task.reconcile" name="Reconcile assignments" />
+      <Item id="pnui.task.sync" name="Routine sync" />
       <Item id="primenet.24h" name="24h" />
       <Item id="primenet.30d" name="30d" />
       <Item id="primenet.7d" name="7d" />
@@ -999,6 +1170,7 @@
       <Item id="queue.override" name="override" />
       <Item id="queue.paste_assignments" name="Paste Assignments" />
       <Item id="queue.preview_hint" name="Paste assignments and click Generate Preview. Queue files are validated before atomic append." />
+      <Item id="queue.preview_only" name="Review mode · generation and queue writes require a connected workflow. Open Queue inspection to read local files." />
       <Item id="queue.queue_preview_distribution" name="Queue Preview &amp; Distribution" />
       <Item id="queue.ratio" name="Ratio" />
       <Item id="queue.read" name="Read" />
@@ -1212,6 +1384,7 @@
       <Item id="tools.clear_view" name="Clear view" />
       <Item id="tools.clock_auth_hint" name="Sign in with your access token to query limits and manage GPU clock policies." />
       <Item id="tools.clock_policy_hint" name="When saved with Auto enabled, the GUI enforces limits at startup, every local hour, and after 5s out-of-range deviation." />
+      <Item id="tools.collapse" name="Collapse tool list" />
       <Item id="tools.columns" name="Columns" />
       <Item id="tools.comment" name="Comment" />
       <Item id="tools.comments" name="Comments" />
@@ -1225,17 +1398,23 @@
       <Item id="tools.current_theme" name="Current theme" />
       <Item id="tools.devices" name="Devices" />
       <Item id="tools.devices_label" name="Devices" />
+      <Item id="tools.directory" name="Tool list" />
       <Item id="tools.disabled" name="Disabled" />
       <Item id="tools.driver_defaults" name="Driver defaults" />
       <Item id="tools.drop_file_hint" name="Drop a file to inspect it in this window." />
       <Item id="tools.duplicate" name="Duplicate" />
+      <Item id="tools.expand" name="Expand tool list" />
       <Item id="tools.export_matches" name="Export matches" />
+      <Item id="tools.exporting" name="Exporting matching rows" />
       <Item id="tools.file_exceeds_4_mib" name="File exceeds 4 MiB" />
+      <Item id="tools.file_size" name="File size" />
       <Item id="tools.files" name="Files" />
       <Item id="tools.filter" name="Filter" />
       <Item id="tools.find_icon" name="Find icon" />
       <Item id="tools.find_in_rows" name="Find in rows" />
+      <Item id="tools.first_page" name="First page" />
       <Item id="tools.flag" name="Flag" />
+      <Item id="tools.forward_rows" name="Original file order" />
       <Item id="tools.from_workflow" name="From workflow" />
       <Item id="tools.generator" name="Generator" />
       <Item id="tools.gpu_clocks" name="GPU Clocks" />
@@ -1246,14 +1425,17 @@
       <Item id="tools.icons" name="Icons" />
       <Item id="tools.import_ecm_from_queue" name="Import ECM from queue" />
       <Item id="tools.import_queue" name="Import queue" />
+      <Item id="tools.indexing" name="Indexing records" />
       <Item id="tools.inspect" name="Inspect" />
       <Item id="tools.inspect_file_hint" name="Inspect the queue file read-only, or switch to Generator to create and append tasks." />
       <Item id="tools.inspect_status_hint" name="Inspect a local PrimeNet status.json snapshot." />
       <Item id="tools.invalid_clock_ranges" name="Existing gui.gpu_clock_ranges in TOML is invalid." />
       <Item id="tools.invalid_limits" name="Invalid limits" />
+      <Item id="tools.invalid_utf8" name="Open a UTF-8 text file without binary data." />
       <Item id="tools.issues" name="Issues" />
       <Item id="tools.jobs" name="Jobs" />
       <Item id="tools.last_accepted" name="Last accepted" />
+      <Item id="tools.last_page" name="Last page" />
       <Item id="tools.live_sm_clock" name="Live SM Clock" />
       <Item id="tools.manual" name="Manual" />
       <Item id="tools.manual_apply" name="Manual apply" />
@@ -1274,42 +1456,57 @@
       <Item id="tools.open_worktodo_generator" name="Open Worktodo Generator" />
       <Item id="tools.other" name="Other" />
       <Item id="tools.output" name="Output" />
+      <Item id="tools.page_number" name="Go to page" />
       <Item id="tools.paste" name="Paste" />
       <Item id="tools.paste_text" name="Paste text" />
       <Item id="tools.pasted_text" name="Pasted text" />
       <Item id="tools.performance" name="Performance" />
-      <Item id="tools.poll_every_5_seconds" name="Poll every 5 seconds" />
+      <Item id="tools.poll_every_5_seconds" name="Refresh local status every 5 seconds. This does not contact PrimeNet or change job requests." />
       <Item id="tools.power_temp" name="Power / Temp" />
       <Item id="tools.preview_only" name="Preview only" />
       <Item id="tools.query_driver" name="Query driver" />
-      <Item id="tools.queue_gen" name="Queue &amp; Gen" />
+      <Item id="tools.queue_gen" name="Worktodo" />
       <Item id="tools.queue_text" name="Queue text" />
+      <Item id="tools.read_at" name="Local read" />
       <Item id="tools.read_only_snapshot" name="Read-only snapshot" />
       <Item id="tools.read_queue" name="Read queue" />
+      <Item id="tools.reading_page" name="Reading page" />
       <Item id="tools.ready" name="Ready" />
       <Item id="tools.ready_label" name="Ready" />
+      <Item id="tools.record_too_long" name="One record exceeds the reader buffer. Check the CSV quotes or line endings." />
       <Item id="tools.refresh" name="Refresh" />
       <Item id="tools.refresh_devices" name="Refresh devices" />
       <Item id="tools.refresh_label" name="Refresh" />
       <Item id="tools.refresh_status" name="Refresh status" />
+      <Item id="tools.reopen_file" name="The file changed or is no longer readable. Open it again." />
       <Item id="tools.repeated_in_section" name="Repeated in section" />
-      <Item id="tools.report_hint" name="Open a CSV or TSV report with column headers, or plain text. Long numbers are preserved." />
+      <Item id="tools.report_auto" name="Auto" />
+      <Item id="tools.report_format" name="Format" />
+      <Item id="tools.report_hint" name="LOG, JSONL and text · CSV and TSV use the first row as column names" />
+      <Item id="tools.report_local" name="UTF-8 · read locally in blocks" />
+      <Item id="tools.report_plain" name="Plain text" />
       <Item id="tools.report_text" name="Report text" />
       <Item id="tools.reported" name="Reported %" />
-      <Item id="tools.reports" name="Reports" />
+      <Item id="tools.reports" name="Logs &amp; reports" />
       <Item id="tools.reset_to_defaults" name="Reset to defaults" />
       <Item id="tools.reset_to_defaults_label" name="Reset to defaults" />
       <Item id="tools.reset_to_driver_defaults" name="Reset to driver defaults" />
       <Item id="tools.restore_clock_hint" name="Restore driver defaults (disables Auto policy)" />
       <Item id="tools.return_to_workflow_primenet" name="Return to workflow PrimeNet" />
+      <Item id="tools.reverse_rows" name="Reverse file order" />
       <Item id="tools.runner" name="Runner" />
       <Item id="tools.save_clock_hint" name="Save to Workflow writes gui.gpu_clock_ranges to ecm.toml (safe while workers run). Apply &amp; Reset invoke NVML directly." />
       <Item id="tools.save_to_workflow" name="Save to workflow" />
       <Item id="tools.saved_in_toml" name="Saved in TOML" />
       <Item id="tools.saved_to_workflow_toml" name="Saved to workflow TOML" />
+      <Item id="tools.search_note" name="Indexed · Search the full file and export all matches" />
+      <Item id="tools.searching" name="Searching the entire file" />
       <Item id="tools.see_performance_for_live_telemetry" name="See Performance for live telemetry." />
       <Item id="tools.size" name="Size" />
       <Item id="tools.startup_auto_apply" name="Startup auto-apply" />
+      <Item id="tools.status_auto" name="Auto-refresh · 5 s" />
+      <Item id="tools.status_note" name="Local status only · does not request work" />
+      <Item id="tools.status_off" name="Auto-refresh off" />
       <Item id="tools.supported" name="Supported" />
       <Item id="tools.switch_theme" name="Switch theme" />
       <Item id="tools.sync_setting" name="Sync setting" />
@@ -1318,6 +1515,16 @@
       <Item id="tools.toolkit" name="Toolkit" />
       <Item id="tools.unclosed_quote" name="Unclosed quote" />
       <Item id="tools.uneven_rows" name="Uneven rows" />
+      <Item id="gpu.clock_failed" name="GPU clock operation failed" />
+      <Item id="gpu.clock_permission" name="The driver denied access. Restart the GUI and approve the Windows administrator prompt, then retry." />
+      <Item id="gpu.clock_denied_admin" name="The GUI is already elevated. Check driver restrictions and device management policies." />
+      <Item id="gpu.clock_invalid" name="Check the supported range and ensure the minimum does not exceed the maximum." />
+      <Item id="gpu.clock_disconnected" name="The device is unavailable or has changed. Refresh the device list and retry." />
+      <Item id="gpu.clock_unsupported" name="This device or driver does not support the requested clock operation." />
+      <Item id="gpu.clock_unavailable" name="Clock request unavailable. Refresh devices and check device activity, supported limits and device selection." />
+      <Item id="gpu.elevation_failed" name="The GUI is running without administrator privileges. GPU clock changes may fail." />
+      <Item id="gpu.admin" name="The GUI is running as administrator." />
+      <Item id="gpu.standard" name="The GUI is running with standard privileges. Changing clocks may require administrator access." />
       <Item id="tools.unsupported_or_access_denied" name="Unsupported or access denied" />
       <Item id="tools.updated" name="Updated" />
       <Item id="tools.use_utf_8_text_up_to_4_mib_and" name="Use UTF-8 text up to 4 MiB and 50,000 lines." />
@@ -1328,7 +1535,11 @@
       <Item id="tools.yes" name="Yes" />
       <Item id="type" name="Type" />
       <Item id="use_b2_b1_ratio" name="Use B2/B1 ratio" />
+      <Item id="window.actions" name="Window controls" />
       <Item id="window.close" name="Close" />
+      <Item id="window.maximize" name="Maximize" />
+      <Item id="window.minimize" name="Minimize" />
+      <Item id="window.restore" name="Restore" />
       <Item id="worker.action" name="Action" />
       <Item id="worker.active" name="Active" />
       <Item id="worker.active_batch_eta" name="Active batch ETA" />
@@ -1572,7 +1783,10 @@
       <Item id="workflow.below_normal" name="Below normal" />
       <Item id="workflow.bind_address" name="Bind address" />
       <Item id="workflow.browser_access" name="Browser access" />
-      <Item id="workflow.busy_hint" name="Only schedules editable while busy" />
+      <Item id="workflow.blocked_draft" name="Revert locked edits or stop all Workers before saving" />
+      <Item id="workflow.busy_hint" name="Restart affected Workers to apply saved run settings" />
+      <Item id="workflow.saved_restart" name="Saved. Restart affected Workers to apply new run settings" />
+      <Item id="workflow.stop_before_edit" name="This setting is in use. Safely stop all Workers before editing it." />
       <Item id="workflow.choose_file_hint" name="Choose ecm.toml to load workers, schedules and results." />
       <Item id="workflow.choose_workflow" name="Choose workflow" />
       <Item id="workflow.configure" name="Configure" />

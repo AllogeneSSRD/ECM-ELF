@@ -1,9 +1,9 @@
 // The journal is a bounded, per-tab event stream. The inbox persists only
 // selected notifications, scoped to this origin and workflow epoch.
-const noticeTypes=()=>({hit:t('notice.factor_found'),error:t('notice.restart_failed'),empty:t('message.queue_empty')});
+const noticeTypes=()=>({hit:t('notice.factor_found'),error:t('notice.restart_failed'),empty:t('message.queue_empty'),clock:t('gpu.clock_failed')});
 const eventTypes=()=>({...noticeTypes(),error:t('notice.fault'),empty:t('notice.queue'),hit:t('notice.hit'),
   task:t('notice.task'),progress:t('notice.progress'),state:t('worker.state'),link:t('notice.link')});
-let eventId=0, lastTasks=[], memoryOnly=false, lastAlert=0;
+let eventId=0, lastTasks=[], memoryOnly=false, lastAlert=0,lastClock='';
 function resetMessages(){
   ui.events=[];ui.logFrozen=null;lastTasks=[];lastAlert=0;
   readMail();
@@ -11,11 +11,12 @@ function resetMessages(){
 }
 function readMail(){
   const box=read('mail',{});
-  ui.mail=box.profile===ui.profile&&Array.isArray(box.items)?box.items.filter(n=>n&&['hit','error','empty'].includes(n.kind)&&Number.isInteger(n.wid)&&Number.isInteger(n.key)).slice(0,80):[];
+  ui.mail=box.profile===ui.profile&&Array.isArray(box.items)?box.items.filter(n=>n&&(n.kind==='clock'?n.wid===null:['hit','error','empty'].includes(n.kind)&&Number.isInteger(n.wid))&&Number.isInteger(n.key)).slice(0,80):[];
+  if(box.profile===ui.profile&&typeof box.lastClock==='string')lastClock=box.lastClock;
   if(box.profile===ui.profile&&Number.isSafeInteger(box.lastAlert))lastAlert=box.lastAlert;
 }
 function saveMail(){
-  memoryOnly=!save('mail',{profile:ui.profile,items:ui.mail,lastAlert});
+  memoryOnly=!save('mail',{profile:ui.profile,items:ui.mail,lastAlert,lastClock});
 }
 window.addEventListener('storage',event=>{
   if(event.key!=='ecm.v3.mail'||!ui.ready||read('mail',{}).profile!==ui.profile)return;
@@ -27,13 +28,16 @@ window.addEventListener('storage',event=>{
 const unread=()=>ui.mail.filter(n=>!n.read).length;
 let hitWorker=null,hitTimer=0;
 function markHit(wid){
-  if(!ui.ready||!pref.hit||document.hidden)return;
+  if(!ui.ready||!pref.hit||pageHidden())return;
   hitWorker=wid;
   clearTimeout(hitTimer);
   hitTimer=setTimeout(()=>{hitWorker=null;draw()},4200);
 }
 function hitBadge(){
-  if(!hitWorker||pref.motion!=='immersive')return '';
+  if(!hitWorker)return '';
+  if(pref.appearance==='native'||motionMode()==='duty'||stillFrame()){
+    return `<div data-key="hit-text-${hitWorker}" class="hit-badge hit-text"><b>W${pad(hitWorker)} · ${t('notice.factor_found')}</b></div>`;
+  }
   const star=pref.theme==='stellar';
   return `<div data-key="hit-${hitWorker}" class="hit-badge" aria-hidden="true">
     <svg viewBox="-50 -50 100 100">
@@ -56,8 +60,18 @@ function record(kind,w,text,notify=false,stamp='',reportedAt=0){
     if(kind==='hit')markHit(w.id);
     saveMail();
     if(ui.dialog==='inbox')fillInbox();
-    if(ui.ready)toast(workerNo(w)+'　'+text);
+    if(ui.ready)toast(w?workerNo(w)+'　'+text:text);
   }
+}
+function receiveClockFailures(local){
+  const events=local?.clock_failures;
+  if(!Array.isArray(events))return;
+  const start=events.findIndex(e=>e.id===lastClock)+1;
+  for(const event of events.slice(start)){
+    lastClock=event.id;
+    record('clock',null,clockFailureText(event,local.elevated),true);
+  }
+  if(start<events.length&&!pref.clock)saveMail();
 }
 function receiveAlerts(data,changed){
   const before=lastAlert;
@@ -65,12 +79,13 @@ function receiveAlerts(data,changed){
   let accepted=0;
   for(const event of data.alerts.slice(-96)){
     if(!event||!Number.isSafeInteger(event.id)||event.id<=lastAlert||!Number.isSafeInteger(event.worker)||
-       event.worker<1||event.worker>64||!Object.hasOwn(titles,event.kind)||!Number.isSafeInteger(event.time_ms)||
+       event.worker<1||event.worker>64||event.kind==='clock'||!Object.hasOwn(titles,event.kind)||!Number.isSafeInteger(event.time_ms)||
        event.time_ms<1||event.time_ms>8640000000000000)continue;
     if(lastAlert&&event.id>lastAlert+1)record('link',null,t('notice.earlier_notifications_expired'));
     lastAlert=event.id;
     const suffix=event.kind==='hit'&&Number.isSafeInteger(event.count)&&event.count>0?'　+'+event.count:'';
-    const text=titles[event.kind]+suffix;
+    const reason=event.kind==='error'&&data.local?.alert_errors?.[event.id];
+    const text=reason||titles[event.kind]+suffix;
     record(event.kind,{id:event.worker},text,true,timeOf(event.time_ms),event.time_ms);
     if(!changed&&event.kind==='hit'&&data.sample_ms-event.time_ms<3500)markHit(event.worker);
     if(pref[event.kind])accepted++;
@@ -78,7 +93,7 @@ function receiveAlerts(data,changed){
   if(before===lastAlert)return;
   saveMail();
   if(ui.dialog==='inbox')fillInbox();
-  if(ui.ready&&accepted)toast(accepted===1?'W'+pad(ui.mail[0].wid)+'　'+ui.mail[0].text:
+  if(ui.ready&&accepted)toast(accepted===1?'W'+pad(ui.mail[0].wid)+'　'+(ui.mail[0].kind==='error'?titles.error:ui.mail[0].text):
     t('notice.count_new_notifications').replace('{count}',accepted));
 }
 function observe(data,changed,stale){
@@ -105,11 +120,12 @@ function observe(data,changed,stale){
     const caption=w.details.number||w.name||workerNo(w);
     if(!replay&&prev&&w.hits>prev.hits)record('hit',w,caption+'　'+t('notice.factor_found')+'　+'+(w.hits-prev.hits),true);
     if(stateChanged||!prev||prev.breaker!==w.breaker){
-      const isError=w.breaker&&w.state_mark==='error', empty=w.state_code==='empty';
+      const isError=w.state_mark==='error', empty=w.state_code==='empty';
       const kind=isError?'error':empty?'empty':'state';
       const notify=(isError||empty)&&(!!prev||!ui.mail.some(n=>n.wid===w.id&&n.kind===kind));
       if((!replay||kind==='state')&&(prev||!running(w)||!data.events?.length))
-        record(kind,w,caption+'　'+(noticeTypes()[kind]||stateName(w)),notify);
+        record(kind,w,caption+'　'+(noticeTypes()[kind]||stateName(w))+
+          (data.local?.worker_errors?.[w.id]?'\n'+data.local.worker_errors[w.id]:''),notify);
     }else if(prev.done!==w.done)record('task',w,caption+'　'+t('notice.completed_label')+' '+w.done);
     else if(prev.progress!==w.progress&&running(w))record('progress',w,caption+'　'+w.progress+'　 ETA '+(w.eta||dash));
   }
@@ -120,7 +136,7 @@ function journalRows(scope=false,limit=120,detail=false){
   const text=detail?'':ui.logQuery.trim().toLowerCase();
   const source=detail?ui.events:ui.logFrozen||ui.events;
   const lines=source.filter(n=>(!scope||n.wid===ui.selection)&&
-    (detail||ui.logFilter==='all'||ui.logFilter===n.kind||ui.logFilter==='alerts'&&['hit','error','empty'].includes(n.kind))&&
+    (detail||ui.logFilter==='all'||ui.logFilter===n.kind||ui.logFilter==='alerts'&&['hit','error','empty','clock'].includes(n.kind))&&
     (!text||[n.text,n.wid?'W'+pad(n.wid):'',n.time].join(' ').toLowerCase().includes(text))).slice(0,limit);
   return lines;
 }
@@ -165,8 +181,8 @@ function fillInbox(absentId){
   const titles=noticeTypes();
   const settings=Object.entries(titles).map(([kind,title])=>button('notify:'+kind,title,pref[kind]?'check':'',title,'tag',pref[kind])).join('');
   const entries=ui.mail.map(n=>`<button data-key="m${n.key}" class="mail-item ${n.read?'seen':''}" data-action="notice:${n.key}">
-    ${icon(n.kind==='hit'?'star':n.kind==='error'?'alarm':'queue')}
-    <span><strong>W${pad(n.wid)}　${titles[n.kind]}</strong><small>${esc(n.text)}</small></span>
+    ${icon(n.kind==='hit'?'star':['error','clock'].includes(n.kind)?'alarm':'queue')}
+    <span><strong>${n.wid?'W'+pad(n.wid):'SYS'}　${titles[n.kind]}</strong><small>${esc(n.text)}</small></span>
     <time>${esc(n.day)}<br>${esc(n.time)}</time></button>`).join('');
   put('inboxContent',`<p>${t('notice.receive_notifications')}</p><div class="options">${settings}</div>
     <div class="mail-summary">${memoryOnly?t('notice.session_only'):t('notice.stored_locally')} / ${ui.mail.length}

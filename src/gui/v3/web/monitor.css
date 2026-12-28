@@ -99,10 +99,6 @@ button.ink-button:not(:disabled):hover{background:var(--signal);color:var(--on-s
 .brand span{font:800 21px/1 var(--display);letter-spacing:-.025em}
 .brand small{align-self:flex-start;margin-top:10px;font-size:10px;color:var(--lamp);font-weight:800;letter-spacing:.08em}
 .mark{width:27px;height:29px}
-#command .mode-badge{gap:7px}
-#command .mode-badge .icon{color:var(--lamp)}
-#command .mode-badge.lost{color:#ffb079}
-#command .mode-badge.lost .icon{color:inherit}
 .review-tools,.top-tools{display:flex;align-items:center;gap:4px}
 .review-tools{padding:0 8px;border-inline:1px solid var(--chrome-rule)}
 #count{background:var(--chrome);color:var(--chrome-text);font-size:12px;border:0}

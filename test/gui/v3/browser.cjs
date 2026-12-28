@@ -2,6 +2,44 @@
 // Uses an ephemeral loopback port and a fresh profile. Only --service and --workflow exercise
 // native worker control, with the explicitly named fake executable and a unique config.
 'use strict';
+// node browser.cjs --clock-inbox runs offline without WebView2, Playwright or a GPU.
+if(process.argv[2]==='--clock-inbox'){
+  const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+  const load=name=>fs.readFileSync(path.join(__dirname,'../../../src/gui/v3/web',name),'utf8');
+  const tools=load('toolkit.js');
+  const ui={profile:'test',ready:true,logQuery:'',logFilter:'alerts'};
+  let stored={};
+  const target={addEventListener(){}};
+  const ctx={window:target,id:()=>target,ui,pref:{clock:true},t:key=>key,timeOf:String,toast(){},
+    read:()=>stored,save:(_,v)=>{stored=structuredClone(v);return true}};
+  require('node:vm').runInNewContext(tools.slice(tools.indexOf('const clockReasonLabel'),tools.indexOf('function clockPage'))+
+    load('messages.js'),ctx);
+  const denied={id:'a',index:0,action:'startup',low:2600,high:2610,error:4,hint:'gpu.clock_permission',
+    detail:'nvmlDeviceSetGpuLockedClocks: Insufficient Permissions'};
+  const reset={id:'b',index:1,action:'reset',error:3,hint:'gpu.clock_unsupported',detail:'Not Supported'};
+  const snapshot={clock_failures:[denied,reset],elevated:false};
+  ctx.resetMessages();
+  ctx.receiveClockFailures(snapshot);
+  ctx.receiveClockFailures(snapshot);
+  assert.equal(ctx.journalRows().length,2);
+  assert.equal(ui.mail.length,2);
+  assert.equal(ui.mail[0].wid,null);
+  assert.match(ui.mail[0].text,/GPU 1.*reset.*NVML 3.*Not Supported/);
+  assert.match(ui.mail[1].text,/GPU 0.*2600–2610 MHz.*clock_permission.*NVML 4.*nvmlDeviceSetGpuLockedClocks: Insufficient Permissions/);
+  assert.match(ctx.clockFailureText(denied,true),/clock_denied_admin/);
+  // Card low/high fields describe the last accepted range, not the failed request.
+  assert.doesNotMatch(ctx.clockFailureText({...denied,id:undefined},true),/2600/);
+  ctx.resetMessages();
+  ctx.receiveClockFailures(snapshot);
+  assert.equal(ui.mail.length,2);
+  assert.equal(ui.events.length,0);
+  ctx.pref.clock=false;
+  ctx.receiveClockFailures({clock_failures:[reset,{...denied,id:'c'}]});
+  assert.equal(ui.mail.length,2);
+  assert.equal(ui.events.length,1);
+  console.log('GPU clock inbox tests passed');
+  process.exit(0);
+}
 const {chromium}=require('playwright');
 const {spawn}=require('node:child_process');
 const {randomBytes}=require('node:crypto');
@@ -298,13 +336,58 @@ autostart=false
     program:{name:'ECM-ELF',version:'fixture'},checksum:{version:1,checksum:'1234ABCD'},stage:1,factors:['233']};
   fs.writeFileSync(file('review.jsonl'),JSON.stringify(record)+'\n');
   fs.mkdirSync(file('ecm.toml.primenet-sim'));
+  fs.writeFileSync(file('ecm.toml.primenet-sim/primenet.log'),
+    '[2026-12-28T01:23:45Z] simulation WARN ga worker=1 code=40 | ignore-private-test-id\n'+
+    '[2026-12-28T01:23:48Z] simulation OK ap worker=2 exponent=18049 | progress\n');
   fs.writeFileSync(file('ecm.toml.primenet-sim/status.json'),JSON.stringify({
     registered:1,communication_mode:'manual',summary:{time:'2026-12-01 08:45:30'},outbox:{ready:1},
     jobs:[{worker:2,phase:'queued',aid:'private-test-id',exponent:31}]}));
   return ['--config',file('ecm.toml'),'--no-sensors','--no-autostart'];
 }
+async function checkExitPanel(p){
+  // Hidden WebView2 windows can throttle Playwright's actionability frames to
+  // one per second. Keep the drag and final confirmation trusted, and use
+  // DOM activation for navigation before the fake process finishes its stop.
+  const act=key=>button(p,key).evaluate(el=>{el.focus();el.click()});
+  await act('settings');await act('settingsTab:general');
+  await act('closeMode:exit');
+  await until(async()=>await button(p,'closeMode:exit').getAttribute('aria-pressed')==='true','exit mode');
+  await p.keyboard.press('Escape');
+  await act('caption:close');
+  const dialog=p.locator('#exitProgress'),shade=p.locator('#exitShade');
+  const opacity=()=>shade.evaluate(el=>Number(getComputedStyle(el).opacity));
+  await dialog.waitFor();
+  await until(async()=>await opacity()>.2,'exit shade fade in');
+  const title=await p.locator('#exitHeading').boundingBox();
+  await p.mouse.move(title.x+20,title.y+12);
+  await p.mouse.down();await p.mouse.move(title.x+136,title.y+84);await p.mouse.up();
+  assert((await p.locator('#exitHeading').boundingBox()).x>title.x+80);
+  await act('zone:devices');
+  await until(async()=>await opacity()===0,'background is interactive without shade');
+  assert(await dialog.isVisible());
+  await act('foldExit');
+  assert(await p.locator('#exitContent').isHidden());
+  assert.equal(await opacity(),0);
+  await act('zone:workers');
+  assert(await button(p,'control:start:all').isDisabled());
+  await act('foldExit');
+  await p.locator('.exit-workers>div').first().waitFor();
+  await shot(p,'exit-movable');
+  await button(p,'cancelExit').press('Enter');
+  await dialog.waitFor({state:'detached'});
+  await until(()=>button(p,'control:start:1').isEnabled({timeout:500}).catch(()=>false),'safe stop after cancelling exit',15000);
+  assert(await button(p,'control:watch:on').isEnabled());
+}
 async function workflowPage(p,url){
-  const act=k=>click(p,k);
+  // Use native keyboard activation for the hidden WebView. Waiting for
+  // two compositor frames per mouse click can outlast the fixture's 30 s
+  // watchdog and unintentionally exercise crash recovery instead of Save.
+  const act=async k=>{
+    const target=button(p,k);
+    await target.waitFor();
+    await until(()=>target.isEnabled(),'enable '+k);
+    await target.press('Enter');
+  };
   const contents=()=>fs.readFileSync(file('ecm.toml'),'utf8');
   const available=()=>fetch(url+'api/workers',{signal:AbortSignal.timeout(1000)}).then(r=>r.ok).catch(()=>false);
   const persisted=()=>JSON.parse(fs.readFileSync(file('Profile/station.json'),'utf8'));
@@ -317,6 +400,9 @@ async function workflowPage(p,url){
     assert(contents().includes('stage1_cpu_memory_mib=1024')&&contents().includes('stage1_gpu_memory_mib=8000'));
     assert.equal(persisted().close,'busy');
     await act('zone:tools');
+    assert.equal(await button(p,'gen:mode:generate').getAttribute('aria-pressed'),'true');
+    await p.locator('#genInput').waitFor();
+    await act('gen:mode:inspect');
     await button(p,'kit:refresh').first().click();
     await p.locator('.kt-queue tbody tr').first().waitFor();
     assert.match(await p.locator('.kt-queue tbody').innerText(),/W01/);
@@ -328,17 +414,37 @@ async function workflowPage(p,url){
     await act('gen:apply');
     await until(()=>fs.readFileSync(file('worktodo.txt'),'utf8').includes('110e6'),'worktodo appended');
     await act('gen:mode:inspect');
-    await act('kit:tab:net');
+    await act('zone:primenet');
+    assert.equal(await p.locator('html').getAttribute('data-view'),'primenet');
+    assert(await p.locator('#toolNav').isHidden());
     await p.locator('.kt-net tbody tr').first().waitFor();
-    assert.match(await p.locator('.kt-net tbody').innerText(),/queued/);
+    assert.equal(await p.locator('.kt-net tbody [title="queued"]').count(),1);
     assert(!await p.locator('#sheet').innerHTML().then(text=>text.includes('private-test-id')));
     await act('pn:setup');
     await p.locator('#pnConfigForm').waitFor();
+    assert.equal(await p.locator('#pnConfigForm select').count(),0);
+    await act('pnset:choose:transport/https');
+    await p.locator('#pnUserId').fill('private-test-id');
+    await act('pn:sub:log');
+    await p.locator('.pn-log-row[data-level="WARN"]').waitFor();
+    assert.equal(await p.locator('.pn-log-row').count(),2);
+    assert(!(await p.locator('#sheet').innerHTML()).includes('private-test-id'));
+    await act('pn:log:OK');
+    assert.equal(await p.locator('.pn-log-row').count(),1);
+    await act('pn:sub:settings');
+    assert.equal(await p.locator('#pnUserId').inputValue(),'');
+    assert.equal(await button(p,'pnset:choose:transport/https').getAttribute('aria-pressed'),'true');
+    await act('pnset:reset');
     await p.keyboard.press('Escape');
+    await p.locator('.kt-net tbody tr').first().waitFor();
     await shot(p,'prime-local');
+    await act('zone:tools');
+    await p.locator('.kt-queue').waitFor();
     await act('kit:tab:prob');
     await p.locator('.prob-panel .plot').first().waitFor();
     assert.match(await p.locator('.prob-panel .kpi-row').innerText(),/%/);
+    assert(await p.locator('.prob-panel .plot .graph').first().evaluate(el=>el.clientHeight>=185));
+    assert(await p.locator('.prob-legend').count()>0);
     await shot(p,'probability-local');
     await act('kit:tab:order');
     await act('order:profile:0');
@@ -347,12 +453,14 @@ async function workflowPage(p,url){
     await act('order:start');
     await until(async()=>await p.locator('.order-math').first().innerText().then(t=>t.includes('=')).catch(()=>false),'group order factorization',20000);
     await shot(p,'group-order-local');
-    await act('kit:tab:gpu');
+    assert.equal(await button(p,'kit:tab:gpu').count(),0);
+    await act('kit:back');await act('zone:devices');await act('kit:gpu');
+    assert.equal(await p.locator('html').getAttribute('data-view'),'devices');
     await p.locator('#sheet .empty').waitFor();
     assert.equal(await button(p,'kit:apply').count(),0);
-    await act('kit:back');
+    await act('kit:devices');await act('zone:workers');
     assert.equal(await button(p,'login').count(),0);
-    await act('settings');
+    await act('settings');await act('settingsTab:general');
     await act('closeMode:tray');
     await until(()=>persisted().close==='tray','save close policy');
     await act('closeMode:busy');
@@ -364,7 +472,7 @@ async function workflowPage(p,url){
     await field('gui.priority').waitFor();
     assert.equal(await field('shared.workflow_worker_count').inputValue(),'2');
     await shot(p,'configuration');
-    await p.locator('#scope').selectOption('1');
+    await act('edit:scope:1');
     await p.waitForFunction(()=>document.querySelector('[data-option="workers.1.name"]')?.value==='Test A');
     await field('workers.1.name').fill('独立 Worker 1');
     await act('edit:toggle:workers.1.autostart');
@@ -380,7 +488,7 @@ async function workflowPage(p,url){
     await field('workers.1.name').waitFor();
     assert.equal(await field('workers.1.name').inputValue(),'独立 Worker 1');
     assert.equal(await field('workers.1.autostart').getAttribute('aria-checked'),'true');
-    await p.locator('#scope').selectOption('0');
+    await act('edit:scope:0');
     await act('edit:group:stage2');
     const multiple=button(p,'edit:multi:stage2.stage2_tune_ignore/4');
     await multiple.waitFor();
@@ -466,15 +574,33 @@ async function workflowPage(p,url){
     await shot(p,'worker-inspection');
     await p.keyboard.press('Escape');
     await act('zone:workflow');
-    await p.waitForFunction(()=>document.querySelector('#scope')?.disabled===false);
+    await button(p,'edit:scope:0').waitFor();
+    assert(await button(p,'edit:scope:0').isEnabled());
     await act('edit:group:general');
+    assert(await field('shared.workflow_worker_count').isDisabled());
+    assert(await field('shared.worktodo').isDisabled());
+    assert(await field('gui.pause_schedule').isEnabled());
+    assert(await p.locator('.busy-note').isVisible());
+    await act('edit:choice:gui.priority/0');
+    await act('edit:toggle:stage2.stage2_ntt_counts');
+    await act('edit:scope:1');
+    await field('workers.1.extra_args').fill('--scenario v2-exit-wait --stop-delay 14000');
+    await act('edit:scope:0');
+    await act('edit:save');
+    await until(()=>/priority\s*=\s*"idle"/.test(contents()),'edit next startup priority during run');
+    assert(contents().includes('v2-exit-wait')&&/ntt_length_counts\s*=\s*true/.test(contents()));
+    await p.locator('[data-option="gui.priority"]').waitFor();
+    assert.equal(await button(p,'edit:choice:gui.priority/0').getAttribute('aria-pressed'),'true');
     assert(await field('shared.workflow_worker_count').isDisabled());
     await act('zone:workers');
     await act('control:stop:1');
     await until(()=>button(p,'control:start:1').isEnabled({timeout:500}).catch(()=>false),'native stop');
+    await act('control:start:1');
+    await p.locator('[data-worker="1"] .state[data-life="running"]').waitFor();
+    await checkExitPanel(p);
     await act('zone:workflow');
     await act('edit:group:general');
-    await field('gui.priority').selectOption('normal');
+    await act('edit:choice:gui.priority/2');
     fs.appendFileSync(file('ecm.toml'),'\n# External change.\n');
     const before=contents();
     await act('edit:save');
@@ -482,6 +608,9 @@ async function workflowPage(p,url){
     assert.equal(contents(),before,'Conflicting changes must not overwrite the file');
     await act('work:reload');await act('work:reload:yes');
     await p.waitForFunction(()=>!document.querySelector('#popup[open]'));
+    // The confirmation closes before the native reload changes the profile.
+    // Wait for the new overview so it cannot dismiss the next file dialog.
+    await p.locator('html[data-view="overview"] .worker-row').first().waitFor();
     await act('zone:workflow');
     await saveFile('work:new','blank.toml');
     await until(()=>path.resolve(persisted().last)===file('blank.toml'),'new workflow');
@@ -555,8 +684,16 @@ async function desktop(port,url){
       await soak(p,url);
       return;
     }
+    await p.locator('html[data-frame]:not([data-frame=loading])').waitFor();
+    assert.equal(await p.locator('.caption-actions button').count(),3);
+    assert.equal(await p.locator('#command .mode-badge,#command .file-badge').count(),0);
+    assert.equal(await p.locator('#command .config-link').count(),1);
     await shot(p,'webview-light');
-    await click(p,'theme');
+    assert.equal(await p.locator('html').getAttribute('data-appearance'),'native');
+    await click(p,'settings');await click(p,'appearance:prism');await click(p,'material:frost');
+    await p.keyboard.press('Escape');await click(p,'theme');
+    assert.equal(await p.locator('html').getAttribute('data-material'),'frost');
+    assert.equal(await p.locator('html').getAttribute('data-appearance'),'prism');
     await click(p,'inspect:2');
     await click(p,'pin');
     await shot(p,'webview-stellar');
@@ -567,7 +704,7 @@ async function desktop(port,url){
     await click(p,'zone:devices');
     assert.equal(await p.locator('.device-panel').count(),5);
     assert.equal(await p.locator('#command .page-links b').count(),5);
-    await click(p,'settings');await click(p,'workbench:original');await p.keyboard.press('Escape');
+    await click(p,'settings');await click(p,'settingsTab:layout');await click(p,'workbench:original');await p.keyboard.press('Escape');
     const layouts=await p.evaluate(()=>{
       const counters=[...document.querySelectorAll('#banner .counter')];
       const saved=counters.map(el=>el.querySelector('b').textContent);
@@ -582,7 +719,7 @@ async function desktop(port,url){
     assert.equal(layouts[0].length,4);
     assert.deepEqual(layouts[0],layouts[1]);
     assert.deepEqual(layouts[1],layouts[2]);
-    await click(p,'settings');await click(p,'workbench:B');await p.keyboard.press('Escape');
+    await click(p,'settings');await click(p,'settingsTab:layout');await click(p,'workbench:B');await p.keyboard.press('Escape');
     await shot(p,'webview-devices');
     await p.keyboard.press('Escape');
     assert(await p.locator('#inspector').isVisible());
@@ -602,7 +739,18 @@ async function desktop(port,url){
     await p.keyboard.press('Escape');
     await p.locator('.atlas-shelf:not(.open)').waitFor();
     assert.deepEqual(errors,[]);
-    console.log('Embedded WebView2 preview, inspector, charts, settings and return OK');
+    // WebView2 can report a visible document even while its HWND is iconic.
+    // Minimize only this disposable preview, after the last interactive check.
+    await p.evaluate(()=>{
+      window.chrome.webview.addEventListener('message',({data})=>{
+        if(data.windowHidden)document.body.dataset.hostHidden='true';
+      });
+    });
+    await button(p,'caption:minimize').evaluate(el=>el.click());
+    await until(()=>p.evaluate(()=>document.body.dataset.hostHidden==='true'&&
+      document.documentElement.dataset.silent==='true'),'minimized window stopped foreground work');
+    assert.deepEqual(errors,[]);
+    console.log('Embedded WebView2 preview, inspector, charts, settings, return and minimize OK');
   }finally{
     if(webview)await webview.close();
     await stop(host);
@@ -623,7 +771,7 @@ async function languagePacks(desktopPage,url){
     assert.notEqual(xml,original[index]);
     fs.writeFileSync(path.join(dir,files[index][1]),xml);
   }
-  await click(desktopPage,'settings');
+  await click(desktopPage,'settings');await click(desktopPage,'settingsTab:general');
   for(const [i,[key,,caption]] of files.entries()){
     await select(desktopPage,key);
     overwrite(i,caption);
@@ -638,7 +786,7 @@ async function languagePacks(desktopPage,url){
   try{
     const p=await openPage(browser,url);
     await label(p,files[0][2]);
-    await click(p,'settings');
+    await click(p,'settings');await click(p,'settingsTab:general');
     assert.equal(await p.locator('#languageChoice option').count(),3);
     for(const [i,[key,name,caption]] of files.entries()){
       await select(p,key);
@@ -672,7 +820,7 @@ async function languagePacks(desktopPage,url){
     }
     await p.reload();
     await label(p,'Révision');
-    await click(p,'settings');
+    await click(p,'settings');await click(p,'settingsTab:general');
     fs.writeFileSync(target,'<EcmGui>');
     await click(p,'locale:reload');
     await p.locator('.language-tools small').filter({hasText:'Skipped · test.xml'}).waitFor();
@@ -692,12 +840,13 @@ async function languagePacks(desktopPage,url){
     await label(p,'Nouveau');
     await p.reload();
     await label(p,'Nouveau');
-    await click(p,'settings');
+    await click(p,'settings');await click(p,'settingsTab:general');
     const download=p.waitForEvent('download');
     await click(p,'locale:export');
     await (await download).saveAs(file('custom.xml'));
     const exported=fs.readFileSync(file('custom.xml'),'utf8');
     assert.match(exported,/id="device\.performance" name="Performances XML"/);
+    assert.match(exported,/id="field\.shared\.log_file_max_KB\.log_file_max_kb" name="Log file max kb"/);
     assert.doesNotMatch(exported,/id="[^"]*\.[0-9a-f]{12}"/);
     await click(p,'locale:remove');
     await label(p,'Workers');
@@ -853,7 +1002,7 @@ async function checkWorkbench(browser,url){
   }),{viewport:{width:1707,height:960},deviceScaleFactor:1.5,reducedMotion:'reduce'});
   const act=k=>click(p,k);
   const setting=async key=>{
-    await act('settings');
+    await act('settings');await act('settingsTab:layout');
     await p.locator('#popup [data-action="'+key+'"]').click();
     await p.keyboard.press('Escape');
   };
@@ -864,10 +1013,38 @@ async function checkWorkbench(browser,url){
     assert.equal(await p.locator('#primary').evaluate(el=>el.offsetWidth),51);
     assert(await p.locator('#sheet').evaluate(el=>el.getBoundingClientRect().top<=84),zone+' top');
     assert(await p.locator('#tools').isVisible());
-    assert.equal(await p.locator('#command .page-links').isVisible(),true);
-    assert.doesNotMatch(await font('#command .view-tab'),/Consolas/);
+    const nav=zone==='tools'?'#toolNav':'#command .page-links';
+    assert.equal(await p.locator(nav).isVisible(),true);
+    assert.doesNotMatch(await font(nav+' button'),/Consolas/);
   };
+  assert.equal(await p.locator('.caption-actions').count(),0);
+  assert.equal(await p.locator('#command .file-badge,#command .mode-badge').count(),0);
+  await p.locator('#command .config-link').click();
+  assert.equal(await p.locator('html').getAttribute('data-view'),'workflow');
   await check('devices');
+  assert.equal(await p.locator('#command select#pagePicker').count(),0);
+  assert(await p.locator('#tools .back-workers + [data-action="kit:gpu"]').isVisible());
+  assert.equal(await p.locator('.gpu-readings b').count(),4);
+  await act('kit:gpu');
+  assert.equal(await p.locator('.frequency-grid .metric-block').count(),4);
+  await p.keyboard.press('Escape');
+  assert.equal(await p.locator('.device-panel').count(),5);
+  for(const seconds of [30,180,60]){
+    const command='window:'+seconds;
+    await act(command);
+    assert.equal(await button(p,command).getAttribute('aria-pressed'),'true');
+    assert.match(await p.locator('.device-panel .x-labels').first().innerText(),new RegExp(seconds+'s'));
+  }
+  await act('refreshPolicy');
+  assert.match(await p.locator('.language-tools small').innerText(),/(\d+) \/ \1\s/,'the built-in translation must cover every known ID');
+  assert.equal(await button(p,'foreground:1').getAttribute('aria-pressed'),'true');
+  assert.equal(await button(p,'background:5').getAttribute('aria-pressed'),'true');
+  await act('foreground:2');await act('background:0');
+  await p.keyboard.press('Escape');
+  await act('refreshPolicy');
+  assert.equal(await button(p,'foreground:2').getAttribute('aria-pressed'),'true');
+  assert.equal(await button(p,'background:0').getAttribute('aria-pressed'),'true');
+  await act('foreground:1');await act('background:5');await p.keyboard.press('Escape');
   assert.match(await font('.metric b'),/Consolas/);
   const meters=p.locator('#command .page-links b');
   assert.equal(await meters.count(),5);
@@ -890,6 +1067,52 @@ async function checkWorkbench(browser,url){
   await setting('workbench:B');
   await check('workflow');
   await p.locator('#reference').waitFor();
+  const controls=p.locator('#flowControls');
+  assert.deepEqual(await controls.locator('.flow-section').evaluateAll(rows=>rows.map(el=>el.dataset.group)),
+    ['general','shared','stage1','stage2','schedule','web']);
+  assert(await controls.locator('.editor-head').evaluateAll(heads=>heads.every(head=>{
+    const glyph=head.querySelector(':scope > .icon'),style=getComputedStyle(head);
+    return glyph&&glyph.getBoundingClientRect().left-head.getBoundingClientRect().left>=10&&
+      style.backgroundColor!=='rgba(0, 0, 0, 0)'&&style.backgroundColor!==getComputedStyle(head.closest('.controls')).backgroundColor;
+  })),'section icons inset from the edge and headings distinct from the form');
+  assert.equal(await controls.locator('[data-field="gui.priority"] .field-seg button').count(),5);
+  assert.equal(await controls.locator('[data-field="stage1.tpi"] .field-seg button').count(),6);
+  assert.equal(await controls.locator('[data-field="stage2.stage2_cpu_backend"] .field-seg button').count(),5);
+  assert.equal(await controls.locator('select[data-option="stage1.progress_color"]').count(),1);
+  assert(await controls.locator('[role=switch]').count()>25);
+  await act('edit:choice:gui.priority/2');
+  assert.equal(await button(p,'edit:choice:gui.priority/2').getAttribute('aria-pressed'),'true');
+  await act('edit:undo:gui.priority');
+  const auto=button(p,'edit:auto:stage1.ntt_warp_tail'),toggle=button(p,'edit:toggle:stage1.ntt_warp_tail');
+  assert.equal(await auto.getAttribute('aria-pressed'),'true');
+  await toggle.click();assert.equal(await toggle.getAttribute('aria-checked'),'true');
+  await toggle.click();assert.equal(await toggle.getAttribute('aria-checked'),'false');
+  await auto.click();assert.equal(await auto.getAttribute('aria-pressed'),'true');
+  assert.equal(await controls.locator('.modified').count(),0);
+  await act('edit:group:stage2');
+  assert(await controls.evaluate(el=>Math.abs(el.querySelector('[data-group="stage2"]').offsetTop-el.scrollTop)<2));
+  await controls.hover();
+  await p.mouse.wheel(0,30000);
+  await until(async()=>await button(p,'edit:group:web').getAttribute('aria-pressed')==='true','scroll follows last workflow section');
+  await p.locator('#fieldSearch').fill('window_width');
+  assert.equal(await controls.locator('.field-row').count(),1);
+  await act('edit:group:schedule');
+  assert.equal(await p.locator('#fieldSearch').inputValue(),'');
+  assert(await controls.locator('textarea[data-option="gui.pause_schedule"]').isVisible());
+  for(const width of [1707,1344,1024,900,768,390]){
+    await p.setViewportSize({width,height:780});
+    assert(await controls.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&
+      [...el.querySelectorAll('.field-control,.field-seg,button.field-label,.field-seg button')].every(
+        node=>node.scrollWidth<=node.clientWidth+2)),'workflow fields fit at '+width);
+    const tabs=p.locator('.page-links [data-action^="edit:group:"]');
+    assert.equal(await tabs.count(),6);
+    assert(await tabs.evaluateAll(nodes=>nodes.every(el=>{
+      const box=el.getBoundingClientRect();
+      return box.width>0&&box.left>=0&&box.right<=innerWidth+1;
+    })),'workflow buttons at '+width);
+  }
+  await p.setViewportSize({width:1707,height:960});
+  await act('edit:group:general');
   const width=async()=>p.locator('#reference').evaluate(el=>el.offsetWidth);
   const old=await width();
   await p.locator('[data-resize=referenceWidth]').press('ArrowRight');
@@ -897,16 +1120,234 @@ async function checkWorkbench(browser,url){
   await act('reference');assert(await p.locator('#reference').isHidden());
   await act('reference');assert.equal(await width(),old+12);
   await check('tools');
-  assert.equal(await p.locator('#command .page-links button').count(),7);
+  assert.deepEqual(await p.locator('#toolNav .tool-entry').evaluateAll(els=>els.map(el=>el.dataset.action)),
+    ['queue','prob','order','reports','ui'].map(name=>'kit:tab:'+name));
+  assert.equal(await p.locator('#toolNav').getAttribute('data-expanded'),'true');
+  await p.locator('.tool-location').click();
+  assert.equal(await p.locator('#toolNav').getAttribute('data-expanded'),'false');
+  await p.locator('.tool-location').click();
   await p.setViewportSize({width:390,height:844});
-  await p.locator('#pagePicker').selectOption('kit:tab:ui');
+  await act('kit:tab:ui');assert(await p.locator('#toolNav').isHidden());
   await p.locator('#kitQuery').waitFor();
-  await p.locator('#pagePicker').selectOption('kit:tab:reports');
+  await act('kit:toggle');await act('kit:tab:reports');
   await p.locator('#tools [data-action="kit:paste"]').waitFor();
   assert(await p.locator('#command').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   await p.close();
 }
+async function checkPanelFit(p){
+  const rail=mode=>p.waitForFunction(v=>document.querySelector('#columns').dataset.rail===v,mode);
+  const size=async(width,height,mode)=>{
+    await p.setViewportSize({width,height});
+    await rail(mode);
+    await p.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+  };
+  for(const [width,height,mode] of [[1920,1080,'wide'],[1707,960,'wide'],[1536,864,'wide'],
+    [1366,768,'wide'],[1280,720,'wide'],[1210,680,'wide'],[1024,576,'mini'],[854,480,'hidden']]){
+    await size(width,height,mode);
+    const failures=await p.evaluate(()=>{
+      const issues=[];
+      for(const el of document.querySelectorAll('#command,#views,.row-header>.sort,.row-header,.worker-row .engine strong,.worker-row .control,.worker-row .row-meter>span:first-child,.worker-row .row-meter>b,.worker-row .eta')){
+        if(el.offsetWidth&&el.scrollWidth>el.clientWidth+1)issues.push([el.id||el.className,el.clientWidth,el.scrollWidth]);
+      }
+      if(document.querySelector('.worker-row').offsetHeight>48)issues.push('main row wrapped');
+      return issues;
+    });
+    assert.deepEqual(failures,[],`Worker fit at ${width} × ${height}`);
+  }
+  await size(1024,640,'mini');
+  await click(p,'rail');await rail('hidden');await click(p,'rail');await rail('mini');
+  await click(p,'railSize');await rail('wide');
+  await click(p,'railSize');await rail('mini');
+  await size(1707,960,'mini');
+  await click(p,'settings');await click(p,'settingsTab:layout');await click(p,'rail:auto');
+  await p.keyboard.press('Escape');await rail('wide');
+}
+async function checkAppearance(browser,url){
+  const p=await openPage(browser,url,null,{viewport:{width:1707,height:960},deviceScaleFactor:1.5,
+    reducedMotion:'no-preference',colorScheme:'light'});
+  const act=k=>click(p,k);
+  const pref=()=>p.evaluate(()=>JSON.parse(localStorage.getItem('ecm.v3.settings')));
+  const attr=key=>p.locator('html').getAttribute('data-'+key);
+  const custom=async color=>{
+    await p.locator('[data-ink="0"]').fill(color);
+    assert.equal(await p.evaluate(()=>document.documentElement.style.getPropertyValue('--signal')),color);
+  };
+  const close=()=>p.keyboard.press('Escape');
+  const state=()=>p.evaluate(()=>({
+    focus:document.querySelector('.worker-block.selected')?.dataset.worker,
+    ids:[...document.querySelectorAll('.worker-block')].map(el=>el.dataset.worker),
+    open:[...document.querySelectorAll('.worker-block:has(.expanded)')].map(el=>el.dataset.worker),
+    drawer:!document.querySelector('#inspector').hidden
+  }));
+  const choose=async(name,mode)=>{
+    await act('appearance:'+name);await act('theme:'+mode);
+    assert.equal(await attr('appearance'),name);
+    assert.equal(await attr('theme'),mode);
+  };
+  assert.equal(await attr('appearance'),'native');
+  assert.equal(await attr('theme'),'day');
+  assert.equal(await attr('header'),'B');
+  assert.equal(await attr('effects'),'duty');
+  assert.equal(await p.locator('#commandArt,.focus-instrument').count(),0);
+  await checkPanelFit(p);
+  await act('workerMenu:more');
+  const motionLabels=await p.locator('#workerMenu [data-action^="motion:"]').allTextContents();
+  assert.equal(motionLabels.length,4);
+  await close();await p.keyboard.press('Control+,');
+  assert.deepEqual(await p.locator('#popup [data-action^="motion:"]').allTextContents(),motionLabels);
+  assert.equal(await p.locator('#pref-look').getAttribute('aria-selected'),'true');
+  await p.locator('#pref-look').press('ArrowRight');
+  assert.equal(await p.locator('#pref-layout').getAttribute('aria-selected'),'true');
+  await p.locator('#pref-layout').press('End');
+  await act('notify:empty');assert.equal((await pref()).empty,false);
+  await p.keyboard.press('Control+,');
+  await act('inbox');assert.equal(await button(p,'notify:empty').getAttribute('aria-pressed'),'false');
+  await act('notify:empty');await close();
+  await act('settings');
+  await choose('native','stellar');await custom('#873f67');
+  await act('motion:off');await act('theme:system');
+  assert.equal(await attr('theme'),'day');assert.equal((await pref()).followSystem,true);
+  await p.emulateMedia({colorScheme:'dark'});
+  await p.waitForSelector('html[data-theme=stellar]');
+  assert.equal(await p.locator('[data-ink="0"]').inputValue(),'#873f67');
+  await close();await act('theme');
+  assert.equal((await pref()).followSystem,false);
+  await p.emulateMedia({colorScheme:'light'});
+  await p.emulateMedia({colorScheme:'dark'});
+  assert.equal(await attr('theme'),'day');
+  await act('settings');
+  await choose('prism','stellar');
+  assert.equal(await attr('effects'),'immersive');
+  assert.equal(await p.locator('.prismArt:visible').count(),1);
+  await act('material:frost');await act('ornament:orbit');
+  assert.equal(await attr('material'),'frost');
+  assert(await p.locator('.prismPlanet').isVisible());
+  await act('motion:rich');await custom('#ceb2ee');
+  const light=p.locator('#appearanceLight');
+  await light.press('Home');
+  assert.equal(await light.inputValue(),'0');
+  const strength=p.locator('#glowIntensity'),radius=p.locator('#glowRadius');
+  assert.equal(await strength.inputValue(),'65');
+  assert.equal(await radius.inputValue(),'200');
+  await strength.press('Home');
+  assert.equal((await pref()).glowIntensity,0);
+  await p.locator('#popup').hover();
+  await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+  assert(await p.locator('#pointerGlow').isHidden());
+  await strength.press('End');
+  await radius.press('Home');
+  assert.equal(await p.locator('output[for=glowRadius]').innerText(),'60 px');
+  await radius.press('End');
+  assert.equal((await pref()).glowRadius,400);
+  assert.equal(await p.locator('output[for=glowIntensity]').innerText(),'100%');
+  await light.press('End');await light.press('ArrowLeft');
+  assert.equal((await pref()).lighting,99);
+  assert.equal(await p.locator('output[for=appearanceLight]').innerText(),'99%');
+  assert.equal((await pref()).glowIntensity,100,'Independent material lighting');
+  await choose('native','stellar');
+  assert.equal(await p.locator('[data-ink="0"]').inputValue(),'#873f67');
+  assert.equal(await attr('effects'),'off');
+  await act('appearance:prism');
+  assert.equal(await attr('effects'),'rich');
+  assert.equal(await p.locator('[data-ink="0"]').inputValue(),'#ceb2ee');
+  await p.reload();await p.waitForSelector('.prismPlanet:visible');
+  assert.equal(await attr('material'),'frost');
+  assert.equal((await pref()).lighting,99);
+  assert.equal((await pref()).glowIntensity,100);
+  assert.equal((await pref()).glowRadius,400);
+  await p.locator('.worker-row').first().hover();
+  await p.locator('#pointerGlow').waitFor();
+  assert.equal((await p.locator('#pointerGlow').boundingBox()).width,800);
+  await p.emulateMedia({reducedMotion:'reduce'});
+  await p.waitForSelector('html[data-effects=off]');
+  assert.equal(await p.locator('.prismArt').evaluate(el=>el.getAnimations({subtree:true}).length),0);
+  await p.emulateMedia({reducedMotion:'no-preference'});
+  await p.waitForSelector('html[data-effects=rich]');
+  await act('settings');await act('ornament:none');
+  assert.equal(await p.locator('#commandArt,.focus-instrument').count(),0);
+  await act('resetAppearance');
+  assert.equal(await attr('effects'),'immersive');
+  assert.equal(await attr('material'),'glass');assert.equal(await attr('ornament'),'crystal');
+  assert.equal((await pref()).lighting,65);
+  assert.equal((await pref()).glowIntensity,65);
+  assert.equal((await pref()).glowRadius,200);
+  await strength.press('End');await radius.press('Home');await act('resetAppearance');
+  assert.equal(await strength.inputValue(),'65');assert.equal(await radius.inputValue(),'200');
+  await light.press('Home');await act('resetAppearance');
+  assert.equal(await light.inputValue(),'65','direct reset restores the slider thumb');
+  assert.equal(await p.locator('output[for=appearanceLight]').innerText(),'65%');
+  await custom('#ceb2ee');await act('resetColor');
+  assert.notEqual(await p.locator('[data-ink="0"]').inputValue(),'#ceb2ee');
+  const glow=p.locator('#pointerGlow');
+  const checkGlow=async(target,modal,offset=null)=>{
+    const r=await target.boundingBox(),x=Math.round(r.x+r.width/2),y=Math.round(r.y+(offset??r.height/2));
+    await p.mouse.move(x,y);
+    await p.waitForFunction(({x,y})=>{
+      const g=document.querySelector('#pointerGlow'),b=g.getBoundingClientRect();
+      return b.width>0&&Math.abs(b.x+b.width/2-x)<1&&Math.abs(b.y+b.height/2-y)<1;
+    },{x,y});
+    const result=await glow.evaluate(el=>{
+      const b=el.getBoundingClientRect(),s=getComputedStyle(el);
+      return [b.width===b.height,s.pointerEvents,el.matches(':popover-open'),s.backgroundImage];
+    });
+    assert.deepEqual(result.slice(0,3),[true,'none',modal]);
+    assert.match(result[3],/^radial-gradient\((?:circle )?\d+px,/);
+  };
+  await checkGlow(p.locator('#popup'),true);
+  await close();await glow.waitFor({state:'hidden'});
+  const brand=p.locator('#command .brand');
+  await checkGlow(brand,false);
+  const steady=await glow.boundingBox();
+  await p.evaluate(async()=>{
+    document.querySelector('#sheet').dispatchEvent(new Event('scroll'));
+    await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())));
+  });
+  assert.deepEqual(await glow.boundingBox(),steady,'Unrelated scrolling must not blink the title glow');
+  await checkGlow(p.locator('#command'),false);
+  await checkGlow(p.locator('.worker-row').first(),false);
+  assert((await glow.boundingBox()).height>(await p.locator('.worker-row').first().boundingBox()).height);
+  await p.locator('.focus-instrument').click();
+  assert(await p.locator('#inspector').isVisible());await act('dismiss');
+  await p.keyboard.press('/');await p.locator('#query').fill('52537');await close();
+  const sheet=p.locator('#sheet');
+  const emptyY=(await sheet.boundingBox()).height-12;
+  assert(await sheet.evaluate((el,y)=>{
+    const box=el.getBoundingClientRect(),target=document.elementFromPoint(box.x+box.width/2,box.y+y);
+    return el.contains(target)&&!target.closest('.worker-block,.watch-board');
+  },emptyY),'Blank area beneath the filtered Worker list');
+  await checkGlow(sheet,false,emptyY);
+  await act('inspect:1');
+  const before=await state();
+  assert.equal(before.ids.length,1);assert(before.drawer);
+  await act('settings');await choose('native','day');await close();
+  assert.deepEqual(await state(),before,'appearance switch must not reset a live view');
+  await act('dismiss');await act('resetFilter');
+  await p.close();
+
+  const en=await openPage(browser,url,null,{locale:'en-US',deviceScaleFactor:1.25});
+  await click(en,'settings');await click(en,'appearance:prism');await click(en,'theme:stellar');
+  await click(en,'settingsTab:layout');await click(en,'density:standard');await en.keyboard.press('Escape');
+  await checkPanelFit(en);await en.close();
+
+  const old=await openPage(browser,url,p=>p.addInitScript(()=>{
+    if(localStorage.getItem('ecm.v3.settings'))return;
+    localStorage.setItem('ecm.v3.settings',JSON.stringify({theme:'stellar',stellarPaper:'gray',motion:'duty',workerHeader:'C',reflection:false,lighting:80}));
+    localStorage.setItem('ecm.v3.colors',JSON.stringify({stellar:['#fcbcef','#a1c5fe','#ef99aa']}));
+  }));
+  const oldAttr=key=>old.locator('html').getAttribute('data-'+key);
+  assert.equal(await oldAttr('appearance'),'classic');
+  assert.equal(await oldAttr('paper'),'gray');
+  assert.equal(await oldAttr('header'),'C');
+  await click(old,'settings');await click(old,'appearance:prism');
+  assert.equal(await old.locator('#glowIntensity').inputValue(),'0','Preserve legacy disabled glow');
+  await click(old,'appearance:native');await click(old,'appearance:classic');
+  assert.equal(await old.locator('[data-ink="0"]').inputValue(),'#fcbcef');
+  assert.equal(await oldAttr('effects'),'duty');
+  await old.close();
+  console.log('Appearance profiles, live settings, keyboard, motion, palette and legacy migration OK');
+}
 async function preview(browser,url){
+  await checkAppearance(browser,url);
   await checkWorkbench(browser,url);
   const p=await openPage(browser,url,null,{viewport:{width:2560,height:1440}});
   const act=k=>click(p,k);
@@ -916,6 +1357,7 @@ async function preview(browser,url){
   const pick=()=>p.locator('#workerPick:visible').inputValue();
   async function setting(k){
     await act('settings');
+    if(!/^(paper|motion):/.test(k))await act('settingsTab:layout');
     await p.locator('#popup [data-action="'+k+'"]').click();
     await esc();
     await p.locator('#popup').waitFor({state:'hidden'});
@@ -1239,7 +1681,7 @@ async function preview(browser,url){
   await esc();
   await p.locator('#logKind').selectOption('all');
   await act('inbox');await act('readAll');await esc();
-  await act('settings');await act('demoHit');
+  await act('settings');await act('settingsTab:general');await act('demoHit');
   await p.locator('.hit-badge').waitFor();
   await shot(p,'07b-hit');
   await act('inbox');
@@ -1390,6 +1832,8 @@ async function preview(browser,url){
   await p.locator('.book-tabs button[title="M11"]').click();
   assert.equal(await p.locator('.book-entry strong').count(),2);
   await act('zone:tools');
+  assert.equal(await button(p,'gen:mode:generate').getAttribute('aria-pressed'),'true');
+  await act('gen:mode:inspect');
   await act('kit:paste');
   await p.locator('#kitPaste').fill('[Worker #1]\nSample=1\nSample=1\nSample=B1=44000000 B2=248334425531\nECM2=1,2,18049,-1,44000000,0,128\n[Worker #2]\nSample=1');
   await act('kit:parse');
@@ -1412,6 +1856,7 @@ async function preview(browser,url){
   await act('kit:paste');
   await p.locator('#kitPaste').fill('Key,Note,ID,B1\nA,"first, second",12345678901234567890,44000000\nB,"two\nlines",12,1000');
   await act('kit:parse');
+  await p.locator('.kt-reports tbody tr').first().waitFor();
   assert.equal(await p.locator('.kt-reports tbody tr').count(),2);
   assert.match(await p.locator('.kt-reports tbody').innerText(),/44M/);
   await p.locator('#kitQuery').fill('first');
@@ -1419,6 +1864,7 @@ async function preview(browser,url){
   await p.locator('.kt-reports tbody button').first().click();
   assert.match(await p.locator('.kit-record').innerText(),/12345678901234567890/);
   await esc();
+  await checkLargeReports(p);
   await act('kit:tab:ui');await act('kit:size:32');await act('kit:icon:monitor');
   assert.equal(await p.locator('.kit-side strong').innerText(),'monitor');
   await shot(p,'toolkit');
@@ -1427,6 +1873,53 @@ async function preview(browser,url){
   await layout(browser,url);
   console.log('Preview, charts, panels, preferences and layout OK');
 }
+async function checkLargeReports(p){
+  const act=key=>click(p,key);
+  const open=async(name,contents)=>{
+    const picker=p.waitForEvent('filechooser');
+    await p.locator('#tools [data-action="kit:open"]').click();
+    await (await picker).setFiles({name,buffer:Buffer.from(contents),mimeType:'text/plain'});
+    await p.locator('.kt-reports tbody tr').first().waitFor();
+  };
+  const rows=p.locator('.kt-reports tbody tr');
+  const line='Worker, log message · 中文 🧩 · 0123456789'.repeat(2)+'\r\n';
+  await open('daily.log','marker first\r\n'+line.repeat(60000)+'marker last');
+  assert.equal(await rows.count(),60);
+  assert.equal(await rows.first().locator('td').count(),2);
+  await p.locator('#reportJump').fill('101');
+  await p.locator('#reportJump').press('Enter');
+  await until(async()=>await rows.first().locator('td').first().innerText()==='6001','jump to report page');
+  await act('kit:last');
+  await rows.filter({hasText:'marker last'}).waitFor();
+  assert.match(await rows.last().innerText(),/60002\s+marker last/);
+  await act('kit:reverse');
+  await rows.first().filter({hasText:'marker last'}).waitFor();
+  await p.locator('#kitQuery').fill('cancel this search');
+  await act('kit:cancelReport');
+  await rows.first().filter({hasText:'marker last'}).waitFor();
+  assert.equal(await p.locator('#kitQuery').inputValue(),'');
+  await p.locator('#kitQuery').fill('discarded query');
+  await p.locator('#kitQuery').fill('marker');
+  await rows.nth(1).filter({hasText:'marker first'}).waitFor();
+  assert.equal(await rows.count(),2);
+  const dl=p.waitForEvent('download');
+  await act('kit:export');
+  const saved=fs.readFileSync(await (await dl).path(),'utf8');
+  assert.match(saved,/60002\tmarker last\n1\tmarker first$/);
+  await open('daily.csv','\uFEFFid,note,B1\n'+'1,"a, ""b""\n下一行",44000000\r\n'.repeat(55000)+'2,tail,1000');
+  assert.match(await rows.first().innerText(),/44M/);
+  await act('kit:last');
+  await rows.last().filter({hasText:'tail'}).waitFor();
+  assert.equal(await rows.last().locator('td').count(),3);
+  await open('ambiguous.txt','time,message\n1,alpha\n2,beta');
+  await p.locator('#reportFormat').selectOption('text');
+  await rows.first().filter({hasText:'time,message'}).waitFor();
+  assert.equal(await rows.count(),3);
+  await p.locator('#reportFormat').selectOption('csv');
+  await rows.first().filter({hasText:'alpha'}).waitFor();
+  assert.equal(await rows.count(),2);
+  await act('kit:clear');
+}
 async function layout(browser,url){
   const widths=[[2560,1440],[2048,1152],[1920,1080],[1707,960],[1536,864],[1440,900],[1366,768],[1280,720],
     [1152,720],[1024,768],[1024,576],[960,680],[900,670],[854,480],[768,420],[768,1024],[600,930],[540,820],[412,915],[390,844],[360,780]];
@@ -1434,7 +1927,7 @@ async function layout(browser,url){
   for(const locale of ['zh-CN','en-US']){
     const p=await openPage(browser,url,null,{locale,deviceScaleFactor:locale==='zh-CN'?1.25:1.5,reducedMotion:'reduce'});
     const act=k=>click(p,k);
-    await act('settings');await act('workbench:original');await p.keyboard.press('Escape');
+    await act('settings');await act('appearance:classic');await act('settingsTab:layout');await act('workbench:original');await p.keyboard.press('Escape');
     const inspect=async(label)=>{
       const failed=await p.evaluate(label=>{
         const issues=[];
@@ -1540,13 +2033,97 @@ function laneFixture(){
       {lane:3,type:'PRP-CF DC',number:'M19550623',done:'19167777',total:'19550623',iter_s:3239,fraction:.98,eta_s:117}]};
   return [worker(1,'GPU 0 / 4070 Ti',pm1),worker(2,'GPU 1 / 4060 Laptop',prp)];
 }
+async function checkToolRefresh(p,reads,pnPosts){
+  const act=k=>click(p,k);
+  await act('zone:tools');await p.locator('#genInput').waitFor();
+  await act('zone:primenet');await p.locator('.pn-subtabs').waitFor();
+  assert.equal(await p.locator('html').getAttribute('data-view'),'primenet');
+  assert(await p.locator('#toolNav').isHidden());
+  await act('pn:sub:preview');
+  assert.equal(await button(p,'pn:sub:preview').getAttribute('aria-pressed'),'true');
+  await act('pn:sub:overview');
+  assert.equal(await button(p,'kit:auto').getAttribute('aria-checked'),'false');
+  assert.equal(await p.locator('.pn-subtabs .view-tab').count(),6);
+  assert.equal(await p.locator('[data-action="pn:reconcile"]').count(),0);
+  assert.equal(await p.locator('.kt-net tbody tr').count(),3);
+  await act('pn:alerts');
+  assert.equal(await p.locator('.kt-net tbody tr').count(),1);
+  await act('pn:alerts');
+  await p.locator('#pnQuery').fill('18049');
+  assert.equal(await p.locator('.kt-net tbody tr').count(),1);
+  await p.locator('#pnQuery').fill('');
+  await shot(p,'prime-overview');
+  await act('pn:sub:comm');
+  assert(await p.locator('#pnCommForm button[type=submit]').isDisabled());
+  await act('pn:choose:reconcile');
+  await shot(p,'prime-communicate');
+  await p.locator('#pnCommForm button[type=submit]').click();
+  await until(async()=>reads.length===2&&await button(p,'pn:choose:reconcile').isEnabled(),'finish local command while periodic reads are off');
+  assert.equal(pnPosts.length,1);
+  assert.equal(pnPosts[0].actions,'reconcile');
+  assert(!('manual' in pnPosts[0]),'One-shot actions must leave the saved policy untouched');
+  await wait(650);assert.equal(reads.length,2);
+  await act('kit:auto');
+  await until(()=>reads.length>=4,'PrimeNet periodic local state refresh',7500);
+  assert(reads[3]-reads[2]>=4850,'PrimeNet refreshed early');
+  await act('kit:auto');
+  assert.equal(await button(p,'kit:auto').getAttribute('aria-checked'),'false');
+  await act('pn:policy');
+  await p.locator('#pnConfigForm').waitFor();
+  const toggle=button(p,'pnset:toggle:auto_fetch');
+  await act('pnset:group:jobs');
+  const initial=await toggle.getAttribute('aria-checked');
+  await toggle.click();
+  assert.notEqual(await toggle.getAttribute('aria-checked'),initial);
+  await shot(p,'prime-settings');
+  await act('pn:sub:outbox');
+  await act('pn:delivery:history');
+  await p.locator('#pnHistFrom').waitFor();
+  await act('pn:sub:log');
+  await p.locator('.pn-log-row[data-level="WARN"]').waitFor();
+  await shot(p,'prime-log');
+  await p.locator('#pnLogFile').setInputFiles({name:'prime.log',mimeType:'text/plain',
+    buffer:Buffer.from('[Mon Dec 28 01:23:45 2026 - ver 31.6]\nPrimeNet error 40: private-test-id\n')});
+  await p.locator('.pn-log-row[data-level="ERROR"]').waitFor();
+  assert(!(await p.locator('#sheet').innerHTML()).includes('private-test-id'));
+  await act('pn:sub:settings');
+  assert.notEqual(await toggle.getAttribute('aria-checked'),initial);
+  await act('pnset:undo:auto_fetch');
+  assert.equal(await toggle.getAttribute('aria-checked'),initial);
+  const saved=p.viewportSize();
+  for(const width of [320,540,1024,1707]){
+    await p.setViewportSize({width,height:900});
+    for(const tab of ['overview','outbox','comm','preview','settings','log']){
+      await act('pn:sub:'+tab);
+      assert(await p.locator('#sheet').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'PrimeNet overflow '+tab+' at '+width);
+      if(width===540&&tab==='overview')await shot(p,'prime-narrow');
+    }
+  }
+  await p.setViewportSize(saved);
+  await act('zone:tools');await p.locator('#genInput').waitFor();
+  await act('kit:tab:prob');await p.locator('.prob-panel .plot').first().waitFor();
+  assert(await p.locator('.prob-panel .plot .graph').first().evaluate(el=>el.clientHeight>=185));
+  assert.equal(await button(p,'kit:tab:gpu').count(),0);
+  await act('zone:devices');
+  await act('kit:gpu:1');await p.locator('#kitClockAuto').waitFor();
+  assert.match(await p.locator('.kit-main h2').innerText(),/Test GPU/);
+  const low=p.locator('input[type=number][data-bound=low]');
+  await low.fill('1300');await low.press('Tab');
+  await act('zone:tools');await p.keyboard.press('Escape');
+  await p.locator('#kitClockAuto').waitFor();
+  assert.equal(await low.inputValue(),'1300');
+  await p.keyboard.press('Escape');
+  assert.equal(await p.locator('.device-panel.gpu').count(),1);
+  await act('zone:workers');
+}
 async function transport(browser,url,assets=null){
   let auth=false,failed=false,holdSensors=false,revision=0,epoch='probe',stuck=false;
-  let slow=false,bad=false,mockHits=0,restarts=0,commands=0,watch=false,changed=false,gets=0,missingPower=false;
+  let slow=false,bad=false,mockHits=0,restarts=0,commands=0,watch=false,changed=false,gets=0,missingPower=false,missingGPU=false,sensorGets=0;
   let estimate=.002;
   const pending=()=>new Promise(resolve=>{release=resolve});
   let release;
-  let notifications;
+  let notifications,diagnostics;
+  const reason='INPUT[config]\nfile=example.toml:31\nkey=stage1_cpu_memory_mib\nvalue=-1\nexpected <integer>';
   const source=[
     {id:1,name:'<i>Device 1</i>',device:'GPU <img src=x>',state:'运行',state_code:'running',stage:'stage1',state_mark:'active',
       task:'<img src=x>',lanes:['<script>bad()</script>'],progress:'40%',fraction:.4,history:[1,null,2,1.5],rate:'612',rate_unit:'iter/s',
@@ -1556,7 +2133,7 @@ async function transport(browser,url,assets=null){
       task:'& <svg onload="bad()">',can_stop:true,done:0,hits:0,history:[],details:{}}
   ];
   const token='fake-token-123';
-  const calls=[];
+  const calls=[],reads=[],pnPosts=[];
   const p=await openPage(browser,url,async p=>{
     if(assets)await p.route('**/*',route=>{
       const target=new URL(route.request().url());
@@ -1582,19 +2159,48 @@ async function transport(browser,url,assets=null){
         workers[0].hits=mockHits;
         if(changed)Object.assign(workers[1],{state_code:'empty',state_mark:'idle',can_stop:false,can_start:true});
         if(restarts)Object.assign(workers[0],{state_code:'error',state_mark:'error',breaker:true,restarts});
-        return reply(200,{schema:3,workers,epoch,revision,sample_ms:Date.now(),alerts:notifications,control:true,task_watch:watch,
+        return reply(200,{schema:3,workers,epoch,revision,sample_ms:Date.now(),alerts:notifications,local:diagnostics,control:true,task_watch:watch,tools_api:true,workflow:true,
           events:[{worker:1,time:'15:21:09',number:'<img src=x>',completed:0}]});
       }
       if(method==='GET'&&path==='performance'){
+        sensorGets++;
         if(holdSensors){slow=true;await wait(3600)}
         return reply(200,{sample_ms:Date.now(),devices:[
           {kind:'cpu',id:'cpu',name:'CPU',load:70,logical_load:{'0,0':50,'<img src=x>':70}},
-          {kind:'gpu',id:'gpu1',index:'<img src=x>',name:'<img src=x>',load:55,used_mib:600,total_mib:800,power_w:missingPower?undefined:43},
+          ...missingGPU?[]:[{kind:'gpu',id:'gpu1',index:'<img src=x>',name:'<img src=x>',load:55,used_mib:600,total_mib:800,power_w:missingPower?undefined:43}],
           {kind:'npu',id:'npu0',name:'NPU',load:0,power_w:estimate},
           {kind:'memory',id:'ram',load:32,total_mib:63000},{kind:'gpu',id:'"><img src=x>',index:1}
         ]});
       }
       if(method==='GET'&&path==='session')return reply(auth?200:401);
+      // Fixtures only. No remote PrimeNet contact, GPU changes or task writes.
+      if(auth&&path.startsWith('tools/')){
+        if(method==='GET'&&path==='tools/generator/info')return reply(200,{workers:[{id:1,name:'Test GPU',accepts_stage1:true}]});
+        const local={enabled:true,runner_state:'running',transport:'SIMULATION',status_exists:true,
+          settings:{user:'Example',computer:'Workstation',options:{auto_fetch:'true'},proofs:true,upload:true},status:{
+            registered:'1',last_sync_utc:'2026-12-28T01:23:45Z',activity:{last_contact_utc:'2026-12-28T01:25:59Z'},
+            latest_summary:{time:'2026-12-28T01:23:45Z',fetched:'2',progress:'1'},
+            outbox:{ready:'1',accepted:'37'},workers:[{worker:'1',work_preference:'5',last_preference:'5',preference_status:'synced',worktodo_tasks:'2',eta_text:'3h 12m',status:'ready'},
+            {worker:'2',work_preference:'150',last_preference:'150',preference_status:'sent',worktodo_tasks:'1',eta_text:'47m',status:'cache'}],
+            jobs:[{worker:'1',phase:'queued',exponent:'18049',b1:'44000000',stage1:'96',stage2:'64',curves:'256',reported_percent:'35.2',reported_eta:'12600'},
+              {worker:'2',phase:'confirmed',exponent:'19550581',prp:'PRP',percent:'81.14',reported_percent:'80.1',reported_eta:'2820'},
+              {worker:'1',phase:'blocked',exponent:'18311',reason:'missing_local'}]}};
+        if(method==='GET'&&path==='tools/primenet/state'){reads.push(Date.now());return reply(200,local)}
+        if(method==='GET'&&path==='tools/primenet/log')return reply(200,{exists:true,
+          text:'[2026-12-28T01:23:45Z] simulation OK ap worker=1 exponent=18049\n[2026-12-28T01:25:59Z] simulation WARN ga worker=2 code=40\n'});
+        if(method!=='POST'||headers['x-ecm-action']!=='1')return reply(403);
+        if(path==='tools/primenet/action'&&req.postDataJSON().action==='communicate'){
+          pnPosts.push(req.postDataJSON());
+          return reply(200,{...local,command_busy:true,command_action:'communicate'});
+        }
+        if(path==='tools/clocks'&&req.postDataJSON().action==='list')
+          return reply(200,[{index:1,uuid:'TEST-GPU',name:'Test GPU',min:300,max:2910,low:900,high:2600,profiles_valid:true}]);
+        if(path==='tools/probability/calculate')
+          return reply(200,{any_factor:{status:'available',at_least_one:.012,exact_one:.0118,two_or_more:.0002,
+            curve:[[64,.01,.009],[96,.005,.003],[128,.001,.0009]]},
+            t_level:{ready:true,total_level:92,already_sufficient:true,batch:{},points:[]}});
+        return reply(404);
+      }
       if(method!=='POST'||headers['x-ecm-action']!=='1')return reply(403);
       calls.push(path);
       if(path==='session'){
@@ -1732,6 +2338,41 @@ async function transport(browser,url,assets=null){
   await until(async()=>await power.innerText()==='43 W','restored power');
   const pathData=await p.locator('#rail [data-key="sensor-gpu1"] .trace').last().getAttribute('d');
   assert.equal(pathData.match(/M/g)?.length,2,'power trace filled in a missing sample');
+  await act('device:gpu1');
+  missingGPU=true;
+  await p.locator('.device-panel.gpu .sensor-title em').waitFor();
+  assert.equal(await p.locator('.device-panel').count(),1,'a missed device cleared the selected panel');
+  assert(await p.locator('.device-panel.gpu .metric-block .trace').count()>0);
+  missingGPU=false;
+  await p.locator('.device-panel.gpu .sensor-title em').waitFor({state:'detached'});
+  assert.equal(await p.locator('.device-panel').count(),1);
+  const hide=hidden=>p.evaluate(hidden=>{
+    Object.defineProperty(document,'hidden',{value:hidden,configurable:true});
+    document.dispatchEvent(new Event('visibilitychange'));
+  },hidden);
+  await act('refreshPolicy');
+  await act('background:1');await p.keyboard.press('Escape');
+  await hide(true);
+  const initial=sensorGets;
+  await until(()=>sensorGets>=initial+2,'hidden performance refresh',3600);
+  await hide(false);
+  await act('refreshPolicy');await act('background:0');await p.keyboard.press('Escape');
+  await hide(true);await wait(300);
+  const stopped=sensorGets;
+  await wait(1250);assert.equal(sensorGets,stopped,'disabled background refresh sent a request');
+  await hide(false);
+  await until(()=>sensorGets>stopped,'immediate visibility refresh',1200);
+  await act('zone:tools');await wait(250);
+  const offPage=sensorGets;
+  await wait(1250);assert.equal(sensorGets,offPage,'background off must also apply when no panel is visible');
+  await act('zone:devices');
+  await until(()=>sensorGets>offPage,'immediate performance page refresh',1200);
+  await act('refreshPolicy');await act('foreground:5');await p.keyboard.press('Escape');
+  await wait(250);
+  const longInterval=sensorGets;
+  await wait(1400);assert.equal(sensorGets,longInterval,'worker heartbeat changed the foreground interval');
+  await act('refreshPolicy');await act('foreground:1');await act('background:5');await p.keyboard.press('Escape');
+  await act('zone:workers');
   await act('inspect:1');
   assert.match(await p.locator('#inspector').innerText(),/18446744073709551614/);
   assert.equal(await p.locator('img,iframe,object,svg[onload]').count(),0);
@@ -1748,6 +2389,7 @@ async function transport(browser,url,assets=null){
   await act('control:watch:on');
   await button(p,'control:watch:off').waitFor();
   assert.equal(watch,true);
+  await checkToolRefresh(p,reads,pnPosts);
   await act('logout');
   await button(p,'login').waitFor();
   await act('control:stop:1');
@@ -1817,6 +2459,10 @@ async function transport(browser,url,assets=null){
   await act('inbox');
   assert.equal(await p.locator('.mail-item').count(),2,'duplicate or muted alert');
   assert.equal(await p.locator('.mail-item:not(.seen)').count(),1);
+  diagnostics={alert_errors:{4:reason},worker_errors:{1:'later error'}};
+  notifications.push({id:4,time_ms:Date.now(),kind:'error',worker:1,count:1});
+  await p.locator('.mail-item').filter({hasText:'example.toml:31'}).waitFor({timeout:10000});
+  assert((await p.locator('.mail-item').first().textContent()).includes(reason));
   await p.close();
   console.log('Live transport, auth, stalled sensors, escapes and recovery OK');
 }
@@ -1839,6 +2485,11 @@ async function monitor(browser,url){
   await wait(3200);
   const catchup=await fetch(url+'api/performance?after=0').then(r=>r.json());
   assert(catchup.sequence>=3&&catchup.samples.length>=3);
+  const background=await fetch(url+'api/performance?after=0&background=1').then(r=>r.json());
+  assert(background.sequence>=catchup.sequence&&background.samples.length>=3);
+  for(const suffix of ['','-1','18446744073709551616','0&background=2','1&background=1&background=1']){
+    assert.equal((await fetch(url+'api/performance?after='+suffix)).status,400,'invalid history cursor '+suffix);
+  }
   const tail=await fetch(url+'api/performance?after='+catchup.sequence).then(r=>r.json());
   assert.equal(tail.samples.length,tail.sequence-catchup.sequence);
   for(const row of tail.samples)assert(row.sample_ms>catchup.samples.at(-1).sample_ms);
@@ -1880,7 +2531,7 @@ async function soak(p,url){
     assert(await control.isEnabled(),action);
     await control.press('Enter');
   }
-  await activate('settings');await activate('workbench:original');await activate('closePopup');
+  await activate('settings');await activate('settingsTab:layout');await activate('workbench:original');await activate('closePopup');
   await p.locator('#count').selectOption('64');
   await activate('expand');
   const state=async()=>p.evaluate(()=>({

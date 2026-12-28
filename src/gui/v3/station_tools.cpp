@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <iomanip>
+#include <memory>
 #include <sstream>
 
 namespace ecmgui_v3 {
@@ -194,6 +195,27 @@ bool Station::save_gpu_clock_range(const std::string& uuid, ecmgui::ClockRange r
     return true;
 }
 
+void Station::clock_failure(int index, const char* action, int error, const std::string& detail,
+                            ecmgui::ClockRange range) {
+    // Keep simultaneous device failures separate until the desktop receives a snapshot.
+    Value event; event.type = 'o';
+    event.set("id", Value::string(std::to_string(GetCurrentProcessId()) + "-" +
+        std::to_string(GetTickCount64()) + "-" + std::to_string(++clock_event_id_)));
+    event.set("index", number(index));
+    event.set("action", Value::string(action));
+    event.set("error", number(error));
+    event.set("hint", Value::string(error ? ecmgui::clock_error_key(error) : "gpu.clock_unavailable"));
+    event.set("detail", Value::string(detail));
+    if (range.valid()) {
+        event.set("low", number(range.low));
+        event.set("high", number(range.high));
+    }
+    clock_failures_.type = 'a';
+    auto& events = clock_failures_.items;
+    if (events.size() >= 16) events.erase(events.begin());
+    events.push_back(std::move(event));
+}
+
 void Station::tick_gpu_clocks() {
     const auto now = GetTickCount64();
     const auto hour = ecmgui::clock_local_hour();
@@ -224,10 +246,17 @@ void Station::tick_gpu_clocks() {
                         }
                     }
                 } else {
-                    post_notice("GPU " + std::to_string(device.index) + " NVML " + std::to_string(snap.error) +
-                                (snap.detail.empty() ? "" : ": " + snap.detail));
+                    const bool reset = snap.action == ecmgui::ClockAction::Reset;
+                    const ClockPending request = pending == clock_pending_.end() ? ClockPending{} : pending->second;
+                    const char* action = reset ? "reset" :
+                        request.reason == ecmgui::ClockAutoReason::Startup ? "startup" :
+                        request.reason == ecmgui::ClockAutoReason::Hourly ? "hourly" :
+                        request.reason == ecmgui::ClockAutoReason::Deviation ? "deviation" : "manual";
+                    clock_failure(device.index, action, snap.error, snap.detail, request.range);
                 }
                 clock_pending_.erase(device.index);
+            } else if (snap.error) {
+                clock_failure(device.index, "query", snap.error, snap.detail);
             }
         }
         const auto uuid = gpu_details_.get(device.index).uuid;
@@ -247,7 +276,7 @@ void Station::tick_gpu_clocks() {
             if (policy.startup || policy.checked_hour != hour) {
                 policy.startup = false;
                 policy.checked_hour = hour;
-                post_notice("GPU " + std::to_string(device.index) + " auto clock policy unavailable.");
+                if (!snap.error) clock_failure(device.index, "auto", 0, {}, policy.range);
             }
             continue;
         }
@@ -257,6 +286,8 @@ void Station::tick_gpu_clocks() {
         if (reason == ecmgui::ClockAutoReason::None) continue;
         if (clocks_.apply(device.index, uuid, policy.range))
             clock_pending_[device.index] = {policy.range, true, reason};
+        else
+            clock_failure(device.index, "auto", 0, {}, policy.range);
     }
 }
 
@@ -288,9 +319,13 @@ Station::Reply Station::clock_request(const Value& payload) {
                 throw std::runtime_error(error);
         } else {
             const auto previous = clocks_.get(index);
-            if (payload.get("confirm").text() != "yes" || !ecmgui::clock_uuid(uuid) || previous.uuid != uuid ||
-                payload.get("revision").text() != std::to_string(previous.completed))
+            if (payload.get("confirm").text() != "yes") return {409};
+            if (!ecmgui::clock_uuid(uuid) || previous.uuid != uuid ||
+                payload.get("revision").text() != std::to_string(previous.completed)) {
+                if (action == "apply" || action == "reset")
+                    clock_failure(index, action == "apply" ? "manual" : "reset", 0, {});
                 return {409};
+            }
             bool accepted = false;
             if (action == "apply") {
                 const ecmgui::ClockRange range{parse_int(payload.get("low").text(), 1, 100000),
@@ -301,7 +336,11 @@ Station::Reply Station::clock_request(const Value& payload) {
             } else if (action == "reset" && previous.can_reset) {
                 accepted = clocks_.reset(index, uuid);
             }
-            if (!accepted) throw std::runtime_error("Device busy, unsupported range or stale selection.");
+            if (!accepted) {
+                if (action == "apply" || action == "reset")
+                    clock_failure(index, action == "apply" ? "manual" : "reset", 0, {});
+                throw std::runtime_error("Device busy, unsupported range or stale selection.");
+            }
         }
     }
     Value out; out.type = 'a';
@@ -318,6 +357,10 @@ Station::Reply Station::clock_request(const Value& payload) {
         row.set("revision", number(snap.completed));
         row.set("error", number(snap.error));
         row.set("detail", Value::string(snap.detail));
+        row.set("elevated", flag(options_.elevated));
+        row.set("hint", Value::string(ecmgui::clock_error_key(snap.error)));
+        row.set("action", Value::string(snap.action == ecmgui::ClockAction::Query ? "query" :
+                                       snap.action == ecmgui::ClockAction::Reset ? "reset" : "apply"));
         row.set("apply", flag(snap.can_apply));
         row.set("reset", flag(snap.can_reset));
         row.set("smi_range", flag(snap.smi_range));
@@ -906,6 +949,104 @@ Station::Reply Station::group_order_request(HWND owner, const std::string& metho
 
 // ── PrimeNet Full Management ─────────────────────────────────────────────────
 
+namespace {
+// The log is a local text file, possibly replaced or edited by another program.
+// Only pass the known event header to the UI. Never forward a raw message,
+// server response, assignment ID, account name or debug URL to a browser.
+bool prime_log_header(std::string_view text, bool live) {
+    constexpr std::string_view stamp = "[0000-00-00T00:00:00Z] ";
+    if (text.size() < stamp.size() || text.size() > 192) return false;
+    for (size_t i = 0; i < stamp.size(); ++i) {
+        if (stamp[i] == '0' ? text[i] < '0' || text[i] > '9' : text[i] != stamp[i]) return false;
+    }
+    text.remove_prefix(stamp.size());
+    const auto token = [&text] {
+        const size_t n = text.find(' ');
+        const auto part = text.substr(0, n);
+        text.remove_prefix(n == std::string_view::npos ? text.size() : n + 1);
+        return part;
+    };
+    if (token() != (live ? "https" : "simulation")) return false;
+    const auto level = token();
+    if (level != "OK" && level != "WARN" && level != "ERROR") return false;
+    constexpr std::string_view actions[] = {"uc", "po", "ga", "ap", "ar", "proof", "background", "communicate",
+        "sync", "recover", "register", "fetch", "progress", "adopt_prp", "assignments", "proofs", "retry_prp", "history"};
+    const auto action = token();
+    if (std::find(std::begin(actions), std::end(actions), action) == std::end(actions)) return false;
+    constexpr std::string_view keys[] = {"worker", "exponent", "code", "contacted", "requests"};
+    unsigned seen = 0;
+    while (!text.empty()) {
+        const auto field = token();
+        const size_t sep = field.find('=');
+        if (sep == std::string_view::npos) return false;
+        const auto key = field.substr(0, sep);
+        const auto it = std::find(std::begin(keys), std::end(keys), key);
+        if (it == std::end(keys)) return false;
+        const unsigned bit = 1u << (it - std::begin(keys));
+        if (seen & bit) return false;
+        seen |= bit;
+        unsigned value = 0;
+        const auto end = field.data() + field.size();
+        const auto result = std::from_chars(field.data() + sep + 1, end, value);
+        if (result.ec != std::errc{} || result.ptr != end || (key == "contacted" && value > 1) ||
+            (key == "worker" && value == 0)) return false;
+    }
+    return true;
+}
+
+Value prime_log_tail(const fs::path& directory, bool live) {
+    Value out; out.type = 'o';
+    out.set("exists", flag(false));
+    const auto fail = [] { throw std::runtime_error("Cannot read primenet.log."); };
+    const auto attr = GetFileAttributesW(directory.c_str());
+    if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_REPARSE_POINT)) fail();
+    const HANDLE handle = CreateFileW((directory / "primenet.log").c_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
+        const auto err = GetLastError();
+        if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) return out;
+        fail();
+    }
+    std::unique_ptr<void, decltype(&CloseHandle)> file(handle, &CloseHandle);
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(handle, &info) || info.nNumberOfLinks != 1 ||
+        (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) fail();
+    // Bound work on the desktop refresh thread. Read one extra byte to detect
+    // a split line, and wait for the next poll if the last line is incomplete.
+    constexpr DWORD limit = 256 * 1024;
+    LARGE_INTEGER size{}, offset{};
+    if (!GetFileSizeEx(handle, &size)) fail();
+    if (size.QuadPart > limit) offset.QuadPart = size.QuadPart - limit - 1;
+    if (!SetFilePointerEx(handle, offset, nullptr, FILE_BEGIN)) fail();
+    const auto length = static_cast<DWORD>(size.QuadPart - offset.QuadPart);
+    std::string bytes(length, '\0'), safe;
+    DWORD read = 0;
+    if (!ReadFile(handle, bytes.data(), length, &read, nullptr) || read != length) fail();
+    std::string_view tail(bytes);
+    size_t skipped = 0;
+    bool partial = size.QuadPart > limit;
+    while (!tail.empty()) {
+        const auto lf = tail.find('\n');
+        if (lf == std::string_view::npos) break;
+        const auto line = tail.substr(0, lf);
+        tail.remove_prefix(lf + 1);
+        if (partial) { partial = false; continue; }
+        const auto sep = line.find(" | ");
+        if (sep == std::string_view::npos || !prime_log_header(line.substr(0, sep), live)) {
+            ++skipped;
+            continue;
+        }
+        safe.append(line.data(), sep);
+        safe.push_back('\n');
+    }
+    out.set("exists", flag(true));
+    out.set("truncated", flag(size.QuadPart > limit));
+    out.set("skipped", number(skipped));
+    out.set("text", Value::string(std::move(safe)));
+    return out;
+}
+} // namespace
+
 Value Station::primenet_state() const {
     const auto s = primenet_.loaded ? primenet_.settings : ecmgui::PrimeNetManager::read_settings(config);
     Value out; out.type = 'o';
@@ -1033,6 +1174,10 @@ Value Station::primenet_state() const {
 }
 
 Station::Reply Station::primenet_request(const std::string& method, const std::string& path, const Value& payload) {
+    if (method == "GET" && path == "/local/primenet/log") {
+        const bool live = config.get("primenet", "transport") == "https";
+        return {200, prime_log_tail(::primenet::state_dir(config_path, live), live).dump()};
+    }
     if (method == "GET" && path == "/local/primenet/state") {
         // Ensure latest status.json is visible even when PrimeNet is disabled.
         if (primenet_.status.type != 'o' || GetTickCount64() >= primenet_.refresh) {
@@ -1049,6 +1194,11 @@ Station::Reply Station::primenet_request(const std::string& method, const std::s
         return {200, primenet_state().dump()};
     }
     if (method != "POST") return {405};
+    // A second client may still display the previous snapshot. Do not cancel
+    // the active command by saving settings, or silently drop a second action.
+    if (primenet_.command && (path == "/local/primenet/save" ||
+        (path == "/local/primenet/action" && payload.get("action").text() != "refresh")))
+        return {409, Value::string("A PrimeNet command is already in progress.").dump()};
     if (path == "/local/primenet/save") {
         if (!refresh_workflow()) throw std::runtime_error(status);
         const bool enable = parse_bool(payload.get("enable"), true);
@@ -1094,6 +1244,22 @@ Station::Reply Station::primenet_request(const std::string& method, const std::s
     if (path == "/local/primenet/action") {
         const auto act = payload.get("action").text();
         if (act == "communicate") {
+            const bool contact = parse_bool(payload.get("contact"), true);
+            const auto actions = payload.get("actions").text();
+            if (contact) {
+                // The helper receives one comma-separated argument. Check it
+                // before updating the optional persistent communication mode.
+                std::string_view rest(actions);
+                if (rest.empty() || rest.size() > 64 || rest.back() == ',') return {400};
+                while (!rest.empty()) {
+                    const auto pos = rest.find(',');
+                    const auto key = rest.substr(0, pos);
+                    if (key != "sync" && key != "computer" && key != "preferences" &&
+                        key != "progress" && key != "reconcile") return {400};
+                    if (pos == rest.npos) break;
+                    rest.remove_prefix(pos + 1);
+                }
+            }
             const bool draft_manual = parse_bool(payload.get("manual"), primenet_.settings.manual);
             if (draft_manual != primenet_.settings.manual) {
                 if (config.dirty()) throw std::runtime_error("Save or discard workflow edits first.");
@@ -1105,9 +1271,7 @@ Station::Reply Station::primenet_request(const std::string& method, const std::s
                 adopt_workflow(std::move(next));
                 primenet_.settings.manual = draft_manual;
             }
-            if (parse_bool(payload.get("contact"), true)) {
-                const auto actions = payload.get("actions").text();
-                if (actions.empty()) throw std::runtime_error("Select at least one communication action.");
+            if (contact) {
                 primenet_.start_action("communicate", config_path, config, actions);
             }
             return {200, primenet_state().dump()};
@@ -1131,6 +1295,11 @@ Station::Reply Station::primenet_request(const std::string& method, const std::s
         }
         if (act == "confirm") {
             if (payload.get("confirm").text() != "yes") return {409};
+            if (payload.get("from").text() != primenet_.confirmed_from ||
+                payload.get("to").text() != primenet_.confirmed_to ||
+                payload.get("count").text() != primenet_.selection.get("count").text() ||
+                primenet_.token.empty())
+                return {409, Value::string("The PrimeNet selection changed. Preview this range again.").dump()};
             primenet_.start_action("confirm", config_path, config);
             return {200, primenet_state().dump()};
         }

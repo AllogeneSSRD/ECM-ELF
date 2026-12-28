@@ -72,6 +72,45 @@ class Simulation(unittest.TestCase):
             for row in rows:
                 stream.write((row if isinstance(row, str) else json.dumps(row)) + "\n")
 
+    def test_communication_log_records_sanitized_outcomes(self):
+        self.configure()
+        self.mock(assignments=[task()])
+        self.execute("sync")
+        log = self.data / "primenet.log"
+        before = log.read_bytes()
+        self.execute("status")
+        self.execute("history", "--from", FROM, "--to", TO)
+        self.assertEqual(log.read_bytes(), before, "reading the client must not generate log traffic")
+        text = before.decode("utf8")
+        for line in text.splitlines():
+            self.assertRegex(line, r"^\[\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\] simulation "
+                                   r"(OK|WARN|ERROR) [a-z_]+(?: (?:worker|exponent|code|requests|contacted)=\d+)*"
+                                   r" \| [A-Za-z ]+$")
+        self.assertIn("OK uc |", text)
+        self.assertIn("OK po worker=1 |", text)
+        self.assertIn("OK ga worker=1 exponent=127 |", text)
+        self.assertIn("OK ap worker=1 exponent=127 |", text)
+        self.assertIn("OK sync contacted=1 requests=", text)
+        for secret in ("Fixture", "Mock", AID, self.trace("uc")[0]["g"]):
+            self.assertNotIn(secret, text)
+
+    def test_communication_log_rotation_and_unwritable_log(self):
+        log = self.data / "primenet.log"
+        backup = self.data / "primenet.log.1"
+        for prefix in (b"a", b"b"):
+            previous = prefix * 2_000_000
+            log.write_bytes(previous)
+            self.execute("sync")
+            self.assertEqual(backup.read_bytes(), previous)
+            self.assertLess(log.stat().st_size, 2_000_000)
+            self.assertIn("OK sync", log.read_text())
+        log.rename(self.data / "saved.log")
+        log.mkdir()
+        self.add(result())
+        self.assertEqual(self.execute("sync")["outbox"], {"accepted": 1})
+        self.assertEqual(self.execute("sync")["outbox"], {"accepted": 1})
+        self.assertEqual(len(self.trace("ar")), 1)
+
     def test_profile_refresh_once_per_computer_and_custom_interval(self):
         self.configure("auto_fetch=false\ncomputer_update_hours=48", "worker_count=3\n")
         self.execute("sync")
@@ -133,6 +172,7 @@ class Simulation(unittest.TestCase):
                 time.sleep(.05)
             self.assertEqual(self.execute("status")["outbox"], {"ready": 1})
             self.assertFalse((self.data / "requests.jsonl").exists())
+            self.assertFalse((self.data / "primenet.log").exists())
             self.configure("auto_fetch=false")
             for _ in range(100):
                 if self.execute("status")["outbox"].get("accepted") == 1:
@@ -393,6 +433,11 @@ ecm_b1_map="off"
         self.assertEqual(len(self.trace("ar")), 5)
         new = self.execute(*args)
         self.execute(*args, "--confirm", new["token"])
+        log = (self.data / "primenet.log").read_text()
+        self.assertEqual(log.count(" OK history "), 1)
+        self.assertEqual(log.count(" OK ar "), 8)
+        for secret in (OTHER, new["token"], selected["token"], "0000000000000011"):
+            self.assertNotIn(secret, log)
         self.assertEqual(len(self.trace("ar")), 8)
         self.assertEqual(self.execute(*args)["count"], 0)
         self.execute("sync")
@@ -421,6 +466,11 @@ ecm_b1_map="off"
 
         self.assertEqual(self.execute("recover")["outbox"], {"accepted": 1})
         self.assertEqual(len(self.trace("ar")), 1)
+        text = (self.data / "primenet.log").read_text()
+        self.assertIn("ERROR sync contacted=0 requests=0", text)
+        self.assertIn("ERROR ar exponent=127 | Response not confirmed", text)
+        self.assertNotIn("OK ar ", text)
+        self.assertIn("OK recover ", text)
 
     def test_offline_baseline_and_explicit_paths(self):
         self.configure("auto_fetch=false", """worker_count=2

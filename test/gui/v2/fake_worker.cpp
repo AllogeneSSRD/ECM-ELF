@@ -31,7 +31,9 @@ int main(int argc, char** argv) {
         }
         if (arg_value("--scenario") == "v2-recover-after-breaker") {
             if (!std::filesystem::exists(std::filesystem::u8path(arg_value("--marker")))) {
-                out("ERROR: fixture fault still present\n");
+                out("ERROR: fixture fault still present\nINPUT[config]\nfile=fixture.toml:31\nworker=1\n");
+                Sleep(30);
+                out("key=stage1_cpu_memory_mib\nvalue=-1\ninvalid budget\nexpected nonnegative integer");
                 return 3;
             }
             out("===== queue done, 1 task(s) processed =====\n");

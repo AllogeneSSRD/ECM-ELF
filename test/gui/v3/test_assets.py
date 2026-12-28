@@ -48,12 +48,22 @@ def validate_editor(output):
         raise ValueError('Duplicate options or native / web editor mismatch')
     keys = {f['table'] + '.' + f['key'] for f in fields}
     if not {'shared.workflow_worker_count', 'gui.web_port', 'gui.pause_schedule',
+            'gui.window_width', 'gui.window_height', 'gui.window_x', 'gui.window_y', 'gui.window_maximized',
             'workers.1.autostart', 'workers.1.name'} <= keys:
         raise ValueError('Daily workflow controls are missing')
     if 'stage1.naf_memory_mb' in keys:
         raise ValueError('Retired memory budget still editable')
     if 'gui.web_token' in keys or any(k.startswith('primenet.') for k in keys):
         raise ValueError('Service credentials must stay outside the generic editor')
+    # The dedicated PrimeNet page consumes descriptions and defaults only.
+    prime = json.loads(re.search(r'^const primeNetFields=(.+);$', script, re.M)[1])
+    by_key = {field['key']: field for field in prime}
+    if len(prime) != len(by_key) or any(field['table'] != 'primenet' for field in prime):
+        raise ValueError('Invalid PrimeNet field schema')
+    if not {'transport', 'user_id', 'communication_mode', 'auto_fetch', 'upload_types'} <= by_key.keys():
+        raise ValueError('Missing PrimeNet settings')
+    if by_key['user_id']['value'] or {'enabled', 'computer_guid', 'last_sync_utc'} & by_key.keys():
+        raise ValueError('Runtime identity must stay out of the PrimeNet schema')
     for field in fields:
         if not field['name'] or not field['local'] or 'doc' in field:
             raise ValueError('Incomplete workflow documentation for ' + field['key'])
@@ -63,8 +73,12 @@ def validate_languages(output):
     script = (output / 'gui.js').read_text(encoding='utf-8')
     keys = json.loads(re.search(r'^const languageIDs=(.+);$', script, re.M)[1])
     fields = json.loads(re.search(r'^const workflowFields=(.+);$', script, re.M)[1])
-    required = {'nav.workspace', 'worker.title', 'native.show', 'paper.day.default', 'chart.min',
-                'caption.workflow', 'caption.toolkit', 'startup.connecting'}
+    required = {'gpu.clock_permission', 'gpu.clock_denied_admin', 'gpu.clock_failed', 'gpu.elevation_failed',
+                'nav.workspace', 'worker.title', 'native.show', 'paper.day.default', 'chart.min',
+                'caption.workflow', 'caption.toolkit', 'startup.connecting',
+                'pnui.task.reconcile', 'pnlog.open', 'pnset.identity', 'pnui.delivery'}
+    prime = json.loads(re.search(r'^const primeNetFields=(.+);$', script, re.M)[1])
+    required.update('doc.primenet.' + field['key'] for field in prime)
     for field in fields:
         key = field['table'] + '.' + field['key']
         required.add('doc.' + key)

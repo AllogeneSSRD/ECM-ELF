@@ -2,6 +2,7 @@
 #include "client.h"
 #include "registration.h"
 #include "ecm/platform/program_version.h"
+#include <charconv>
 #include <fstream>
 #include <iomanip>
 #include <random>
@@ -10,6 +11,111 @@
 namespace primenet {
 namespace {
 std::string timestamp() { return utc(ecm_results::utc_timestamp()); }
+
+// cycle.lock serializes both CLI and GUI clients for this profile. The log
+// is diagnostic only: a failed write must never change a submission receipt.
+// Build messages from a closed vocabulary and numeric fields. Raw exchanges,
+// exception text, paths and proof URLs may all contain credentials.
+template <class Format> void log_line(const Config &c, Format format) noexcept {
+    try {
+        auto path = c.dir / "primenet.log";
+        std::string line = "[" + timestamp() + (c.live() ? "] https " : "] simulation ");
+        format(line);
+        const auto status = fs::symlink_status(path);
+        if (fs::exists(status)) {
+            if (!fs::is_regular_file(status))
+                return;
+            constexpr uintmax_t limit = 2000000;
+            if (fs::file_size(path) > limit - line.size() - 2)
+                fs::rename(path, c.dir / "primenet.log.1");
+        }
+        ecm_io::append_durable_line(path, line);
+    } catch (const std::exception &) {
+        // In particular, do not retry a successful ar on a disk error here.
+    }
+}
+
+unsigned log_number(std::string_view value) noexcept {
+    unsigned number = 0;
+    if (value.empty())
+        return 0;
+    auto end = value.data() + value.size();
+    auto result = std::from_chars(value.data(), end, number);
+    return result.ec == std::errc{} && result.ptr == end ? number : 0;
+}
+
+struct Exchange {
+    const char *type = nullptr;
+    const char *message = nullptr;
+    unsigned worker = 0, exponent = 0;
+
+    Exchange(const Fields &params, const Json *job) {
+        const auto &t = params.at("t");
+        if (t == "uc") {
+            type = "uc";
+            message = "Computer information acknowledged";
+        } else if (t == "po") {
+            type = "po";
+            message = "Worker options acknowledged";
+        } else if (t == "ga") {
+            type = "ga";
+            message = params.count("a") ? "Assignment list queried" : "Assignment received";
+        } else if (t == "ap") {
+            type = "ap";
+            message = "Progress acknowledged";
+        } else if (t == "ar") {
+            type = "ar";
+            message = "Result acknowledged";
+            exponent = log_number(params.at("n"));
+        }
+        // Only po, ga and ap encode the zero-based worker in c.
+        if (t == "po" || t == "ga" || t == "ap")
+            worker = log_number(params.at("c")) + 1;
+        if (job) {
+            if (!worker)
+                worker = log_number(job->get("worker").text());
+            if (!exponent)
+                exponent = log_number(job->get("exponent").text());
+        }
+    }
+    void record(const Config &c, const Fields *reply, int code = 0) const noexcept {
+        if (!type)
+            return;
+        log_line(c, [&](std::string &line) {
+            const bool empty = code == 40 && std::string_view(type) == "ga";
+            line += reply ? "OK " : empty ? "WARN " : "ERROR ";
+            line += type;
+            if (worker)
+                line += " worker=" + std::to_string(worker);
+            unsigned n = reply && std::string_view(type) == "ga" && reply->count("n")
+                             ? log_number(reply->at("n")) : exponent;
+            if (n)
+                line += " exponent=" + std::to_string(n);
+            if (code > 0)
+                line += " code=" + std::to_string(code);
+            line += " | ";
+            line += reply ? message : empty ? "No assignments available"
+                                            : code ? "Request rejected" : "Response not confirmed";
+        });
+    }
+};
+
+const char *command_name(Operation operation) {
+    switch (operation) {
+    case Operation::background: return "background";
+    case Operation::communicate: return "communicate";
+    case Operation::sync: return "sync";
+    case Operation::recover: return "recover";
+    case Operation::registration: return "register";
+    case Operation::fetch: return "fetch";
+    case Operation::progress: return "progress";
+    case Operation::adopt_prp: return "adopt_prp";
+    case Operation::assignments: return "assignments";
+    case Operation::proofs: return "proofs";
+    case Operation::retry_prp: return "retry_prp";
+    }
+    return "sync";
+}
 
 std::string guid() {
     std::random_device random;
@@ -86,6 +192,9 @@ class Cycle {
     uint64_t now = std::time(nullptr);
     const std::string started = timestamp();
     bool exchanged = false;
+    uint64_t requests = 0;
+    const char *command = "history";
+    int selected_worker = 0;
     Json summary = object();
     uint64_t uploads_before = 0;
     // Allocate this child before iterating jobs/outbox. Growing the root object
@@ -135,17 +244,25 @@ class Cycle {
     Fields request(Fields p) {
         check_active();
         p["g"] = state.get("guid").text();
+        const auto *item = p.count("k") ? job_index.find(jobs(), p.at("k")) : nullptr;
+        const Exchange event(p, item ? &item->second : nullptr);
+        ++requests;
         exchanged = true;
         try {
             auto reply = server.send(std::move(p));
+            event.record(c, &reply);
             activity().set("last_contact_utc", str(timestamp()));
             return reply;
         } catch (const Denied &e) {
+            event.record(c, nullptr, e.code);
             activity().set("last_contact_utc", str(timestamp()));
             if (e.registration_expired()) {
                 state.set("registered", num(0));
                 persist();
             }
+            throw;
+        } catch (const std::exception &) {
+            event.record(c, nullptr);
             throw;
         }
     }
@@ -1162,6 +1279,20 @@ class Cycle {
         result.set("issues", std::move(issues));
         result.set("proofs", proof_status(state));
         save(c.dir / "status.json", result);
+        // Do not turn idle daemon polls or manual-mode local scans into
+        // recurring log entries. Explicit commands still get a receipt.
+        if (exchanged || !error.empty() || std::string_view(command) != "background")
+            log_line(c, [&](std::string &line) {
+                const bool warning = summary.has("unconfirmed_preferences") ||
+                                     summary.has("unconfirmed_moves") || summary.has("blocked");
+                line += !error.empty() ? "ERROR " : warning ? "WARN " : "OK ";
+                line += command;
+                if (selected_worker)
+                    line += " worker=" + std::to_string(selected_worker);
+                line += " contacted=" + std::to_string(exchanged) + " requests=" + std::to_string(requests);
+                line += !error.empty() ? " | Command failed" : warning ? " | Completed with warnings"
+                                                                       : " | Command completed";
+            });
         return result;
     }
 
@@ -1202,6 +1333,8 @@ class Cycle {
     }
     Json run(Operation operation, int worker, unsigned exponent, unsigned fft_length,
              Communication actions) {
+        command = command_name(operation);
+        selected_worker = worker;
         const bool background = operation == Operation::background;
         const bool local = background && c.options.communication_mode == "manual";
         const bool recover = operation == Operation::recover || actions.reconcile;
@@ -1384,6 +1517,17 @@ ecm_io::FileLock lock_cycle(const Config &c) {
     return ecm_io::FileLock((c.dir / "cycle").u8string(), ecm_io::FileLockDomain::Publication, 120000);
 }
 } // namespace
+void log_proof(const Config &c, const Json &proof, bool uploaded) noexcept {
+    log_line(c, [&](std::string &line) {
+        line += uploaded ? "OK proof" : "WARN proof";
+        if (const auto worker = log_number(proof.get("worker").text()))
+            line += " worker=" + std::to_string(worker);
+        if (const auto exponent = log_number(proof.get("exponent").text()))
+            line += " exponent=" + std::to_string(exponent);
+        line += uploaded ? " | Proof upload confirmed" : " | Proof upload awaiting retry";
+    });
+}
+
 static void refresh_after_lock(Config &c) {
     // A preceding cycle may have stored its receipt in TOML while we waited.
     // Never start a queued command against an outdated transport or identity.

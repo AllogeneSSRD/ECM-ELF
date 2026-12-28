@@ -153,7 +153,7 @@ function refreshCursor(){
     }
   }
   if(!cursor.saved){
-    const label=stamps?timeOf(stamps[index]):'#'+(index+1);
+    const label=stamps?timeOf(stamps[index]):info.xValues?fmt(info.xValues[index],2):'#'+(index+1);
     const body=series.map(s=>`<div class="ink-${s.color}"><span>${esc(s.label)}</span>
       <b>${fmt(s.data[index],s.precision)} ${esc(s.unit)}</b></div>`).join('');
     put('readout',`<strong>${esc(caption)}　 /　 ${label}${cursor.locked?'　◆':''}</strong>${body}`);
@@ -165,7 +165,7 @@ function refreshCursor(){
   document.querySelectorAll('[data-chart]').forEach(node=>{
     const other=charts.get(node.dataset.chart);
     const graph=node.querySelector('.graph');
-    const sync=index>=0&&other&&(other===info||stamps&&other.stamps||!stamps&&!other.stamps&&ui.view==='matrix');
+    const sync=index>=0&&other&&(other===info||stamps&&other.stamps||!stamps&&!other.stamps&&ui.zone==='workers'&&ui.view==='matrix');
     graph.classList.toggle('tracking',!!sync);
     if(sync){
       const relative=stamps?xs[index]:other.xs[other.xs.length-(xs.length-index)];

@@ -188,7 +188,6 @@
  #foot{min-height:20px;font-size:10px}
  .view-tab .icon{display:none}
  #command button{padding-inline:6px}
- #command .mode-badge b{font-size:11px}
  #command .icon{width:16px}
  .review-tools{border-left:0}
  .brand .mark{width:21px}
@@ -216,7 +215,7 @@
  .brand span{font-size:15px}
  #command .brand{padding-inline:6px}
  #command{gap:0}
- #command .external,#command .mode-badge .icon{display:none}
+ #command .external{display:none}
  .review-tools #count{width:57px;font-size:11px}
  .top-tools{gap:0}
  .drawer-head select{max-width:none}
@@ -364,7 +363,7 @@
  .data-grid{grid-template-columns:51px 68px minmax(145px,1.65fr) 76px minmax(136px,1.32fr) minmax(142px,1.7fr) 72px 68px 79px 74px minmax(32px,.6fr)}
  .data-grid>*{padding-inline:5px}
  .data-grid .engine small{display:none}
- .worker-row .row-meter{grid-template-columns:minmax(0,35%) minmax(32px,1fr) 49px;gap:4px}
+ .worker-row .row-meter{grid-template-columns:clamp(71px,38%,95px) minmax(25px,1fr) 47px;gap:4px}
 }
 @container work (min-width:641px) and (max-width:950px){
  .data-grid .engine small{display:none}
@@ -474,7 +473,8 @@
  .s2 .expanded .batch .scope{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:1em}
 }
 .data-grid .actions{padding-inline:1px;gap:2px}
-.worker-row .row-id,.row-header>:first-child{padding-inline:3px;gap:2px;justify-content:center}
+.worker-row .row-id,.row-header>:first-child{padding-inline:2px;gap:2px;justify-content:center}
+.row-header>:first-child .icon{width:11px}
 .worker-row .actions button{min-width:28px;min-height:28px}
 .worker-row .actions .stop{color:var(--warning)}
 .expanded .pair.transform b{overflow-wrap:anywhere;min-width:0}
@@ -548,11 +548,6 @@
  --graph-paper:#f7f1e5;--graph-grid:#d8cfbe
 }
 :root:not([data-paper=default]) #banner{background:var(--pale)}
-.papers{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));width:min(100%,324px);gap:4px;margin-left:auto}
-.papers button{border:1px solid var(--line);padding-inline:3px;gap:4px;font-size:12px}
-.papers button:first-child{grid-column:2}
-@media(max-width:350px){.papers{grid-template-columns:repeat(3,minmax(0,1fr))}.papers button:first-child{grid-column:1}}
-.papers svg{border:1px solid var(--faint)}
 .settings .setting .seg{flex-wrap:wrap}
 #lifeFilter{font-size:var(--small);width:102px;flex:none}
 #lifeFilter.chosen{border-color:var(--on);color:var(--on)}
@@ -630,10 +625,23 @@ button.state.life:hover:not(:disabled){background:var(--tint);color:var(--tone);
  [data-worker-style=console] .data-grid>:nth-child(3){grid-column:4;grid-row:1}
  [data-worker-style=console] .data-grid>:nth-child(4){grid-column:3;grid-row:1}
 }
+/* Leave room for a full GPU name and task counts before adding the sparkline. */
+@container work (min-width:951px) and (max-width:1130px){
+ :root:not([data-worker-style=classic]) .data-grid{
+  --engine:minmax(0,1.5fr);--trend: minmax(42px,.69fr);
+  grid-template-columns:42px 76px var(--identity) minmax(126px,1.2fr) minmax(163px,1.6fr) 68px 64px 75px 71px var(--trend)}
+ .data-grid>*{padding-inline:4px}
+ .data-grid .trend,.row-header>:nth-child(11){padding-left:5px}
+}
+@container work (min-width:951px) and (max-width:1000px){
+ :root:not([data-worker-style=classic]) .data-grid{--trend:0px}
+ :root:not([data-worker-style=classic]) .data-grid>:nth-child(11){display:none}
+}
 @container work (min-width:791px) and (max-width:950px){
- :root:not([data-worker-style=classic]) .data-grid{grid-template-columns:44px 78px var(--identity) minmax(114px,1.23fr) minmax(108px,1.6fr) 71px 72px 68px}
+ :root:not([data-worker-style=classic]) .data-grid{--engine:minmax(0,1.95fr);grid-template-columns:44px 78px var(--identity) minmax(109px,1.23fr) minmax(96px,1.4fr) 71px 72px 68px}
 }
 @container work (min-width:641px) and (max-width:790px){
+ :root:not([data-worker-style=classic]) .worker-row .actions .control{padding-inline:2px;gap:3px}
  :root:not([data-worker-style=classic]) .data-grid{grid-template-columns:42px 72px var(--identity) minmax(90px,1.2fr) minmax(82px,1.5fr) 67px 70px}
 }
 @container work (min-width:480px) and (max-width:640px){
@@ -727,8 +735,8 @@ button.state.life:hover:not(:disabled){background:var(--tint);color:var(--tone);
 #workerMenu .filter[aria-pressed=false]{background:var(--pale)}
 #workerMenu .filter b{min-width:0}
 #workerMenu .utilities,#workerMenu .list-buttons{display:block}
-#workerMenu .seg{display:flex;margin-bottom:5px}
-#workerMenu .seg button{flex:1}
+#workerMenu .seg{display:flex;flex-wrap:wrap;margin-bottom:5px}
+#workerMenu .seg button{flex:1 0 auto;padding-inline:6px}
 #workerMenu :is(.utilities,.list-buttons) span{display:inline}
 #workerMenu>button,#workerMenu :is(.utilities,.list-buttons) button{width:100%;justify-content:flex-start;min-height:32px;gap:10px}
 .worker-nodes{grid-template-columns:repeat(8,1fr)}
@@ -754,9 +762,9 @@ button.state.life:hover:not(:disabled){background:var(--tint);color:var(--tone);
 @container work (max-width:520px){
  [data-header=A] #tools .worker-filter span,#tools .list-buttons{display:none}
 }
-[data-header=C] #command :is(.worker-brief .flag-empty,.worker-brief .flag-hits,.worker-brief .flag-error span,.worker-brief .flag-warnings span,.mode-badge b){display:none}
+[data-header=C] #command :is(.worker-brief .flag-empty,.worker-brief .flag-hits,.worker-brief .flag-error span,.worker-brief .flag-warnings span){display:none}
 @media(max-width:1550px){
- [data-header=C] #command .view-tab .icon,[data-header=C] #command .file-badge span{display:none}
+ [data-header=C] #command .view-tab .icon{display:none}
  [data-header=C] #command .operations button{padding-inline:5px}
 }
 @media(max-width:1360px){
@@ -766,12 +774,12 @@ button.state.life:hover:not(:disabled){background:var(--tint);color:var(--tone);
 }
 @media(max-width:1190px){
  [data-header] .tabs .view-tab .icon,.worker-brief .flag-empty,.worker-brief .flag-hits{display:none}
- [data-header=C] #command .view-tab span,[data-header=C] #command .file-badge{display:none}
+ [data-header=C] #command .view-tab span{display:none}
  [data-header=C] #command .view-tab .icon{display:block}
  [data-header] .header-tools .header-menu span{max-width:65px}
 }
 @media(max-width:1030px){
- [data-header] #command .brand span,[data-header] #command .mode-badge b,[data-header] .header-tools .header-menu span{display:none}
+ [data-header] #command .brand span,[data-header] .header-tools .header-menu span{display:none}
  [data-header] .worker-brief .tally span{display:none}
  [data-header] .tabs .view-tab{padding-inline:6px}
 }
@@ -784,7 +792,6 @@ button.state.life:hover:not(:disabled){background:var(--tint);color:var(--tone);
 }
 @media(max-width:700px){
  [data-header] #command{height:auto;min-height:36px;flex-wrap:wrap;padding:2px 4px;gap:2px}
- [data-header] #command .mode-badge .icon{display:block}
  [data-header] #command .tabs{height:30px;align-self:center;padding:0}
  [data-header] #command .tabs button{height:30px}
  [data-header] #views{flex-wrap:wrap;padding:1px 4px;gap:2px}
@@ -806,7 +813,7 @@ button.state.life:hover:not(:disabled){background:var(--tint);color:var(--tone);
 }
 @media(max-width:550px){
  [data-header] .operations button span,[data-header] #command .theme-quick{display:none}
- [data-header=B] #command .brand,[data-header=C] #command .mode-badge b{display:none}
+ [data-header=B] #command .brand{display:none}
  [data-header] #command .review-tools{padding:0;gap:0}
  [data-header] .worker-brief .tally small{display:none}
  [data-header=C] #command .operations{padding:0}
@@ -850,11 +857,12 @@ button.state.life:hover:not(:disabled){background:var(--tint);color:var(--tone);
 }
 
 /* The same view switcher sits in the command bar (B/C) or beneath it (A).
-   Measure available space after the connection, file and global controls. */
+   Measure available space after the global controls and native window buttons. */
 .page-nav{container:page-nav / inline-size;display:flex;align-self:stretch;min-width:0;flex:1;align-items:center}
-#command:has(.page-nav) .spacer{display:none}
+.page-art{position:relative;align-self:stretch;flex:1;min-width:0;pointer-events:none}
 #command .page-nav{border-left:1px solid var(--chrome-rule);padding-left:5px}
-.page-links{display:flex;align-self:stretch;gap:2px;min-width:0}
+.page-links{display:flex;align-self:stretch;gap:2px;min-width:0;max-width:100%;overflow-x:auto;
+ scrollbar-width:thin;-webkit-app-region:no-drag;app-region:no-drag}
 .page-links .view-tab{gap:7px;padding-inline:clamp(10px,1vw,18px);border:0;flex:none}
 :root .page-links .view-tab,#command .page-links .view-tab{font:500 13px var(--ui-text)}
 #command .page-links .view-tab{color:#c7d0e2}
@@ -864,31 +872,26 @@ button.state.life:hover:not(:disabled){background:var(--tint);color:var(--tone);
 #command .page-links .view-tab:after{height:2px}
 .page-links b{font:500 13px var(--reading);min-width:6ch;text-align:right;font-variant-numeric:tabular-nums;color:var(--on)}
 #command .page-links b{color:var(--lamp)}
-#pagePicker{display:none;width:min(100%,290px);text-overflow:ellipsis}
-#command #pagePicker{background:var(--chrome);color:var(--chrome-text);border-color:var(--chrome-rule)}
 @container page-nav (max-width:1000px){
  .page-links .view-tab{padding-inline:8px;gap:4px}
 }
 @container page-nav (max-width:870px){
  .page-links .view-tab .icon{display:none}
 }
-@container page-nav (max-width:700px){
- [data-view=tools] .page-links,.page-links:has(.view-tab:nth-child(7)){display:none}
- [data-view=tools] #pagePicker,.page-links:has(.view-tab:nth-child(7))+#pagePicker{display:block}
+@container page-nav (max-width:740px){
+ .page-links b{display:none}
+ .page-links .view-tab{padding-inline:7px}
+ :root .page-links .view-tab,#command .page-links .view-tab{font-size:12px}
 }
-@container page-nav (max-width:585px){
- :is([data-view=workflow],[data-view=devices]) .page-links{display:none}
- :is([data-view=workflow],[data-view=devices]) #pagePicker{display:block}
+.page-links:has(:nth-child(8)) b{display:none}
+#views .page-links{flex-wrap:wrap;flex:1;overflow:visible}
+#views .page-links .view-tab{height:auto;min-height:32px}
+@container page-nav (max-width:560px){
+ #views .page-links .view-tab{flex:1 0 auto;padding-inline:5px}
 }
-@container page-nav (max-width:320px){
- .page-links{display:none}
- #pagePicker{display:block}
-}
-.page-nav:has(.view-tab:nth-child(8)) .page-links{display:none}
-.page-nav:has(.view-tab:nth-child(8)) #pagePicker{display:block}
 [data-header] #views:has(.page-nav){padding:0 6px}
 [data-header] #views .page-nav{flex:1}
-[data-header]:is([data-view=devices],[data-view=tools],[data-view=workflow],[data-view=archive]) #tools{
+[data-header]:is([data-view=devices],[data-view=tools],[data-view=primenet],[data-view=workflow],[data-view=archive]) #tools{
  min-height:38px;gap:5px;padding:4px 9px;flex-wrap:wrap;align-items:center}
 [data-header] #tools .inline-stats{display:flex;align-items:center;gap:12px;padding-inline:12px;
  border-left:1px solid var(--rule);white-space:nowrap;max-width:100%;overflow-x:auto}
@@ -910,7 +913,7 @@ button.state.life:hover:not(:disabled){background:var(--tint);color:var(--tone);
 [data-header][data-view=archive] #tools .spacer{flex:0}
 [data-header] #tools :is(#archiveSource,#scope){max-width:clamp(130px,14vw,235px)}
 [data-header] #tools :is(.defaults-note,.busy-note){display:block;max-width:none}
-[data-header][data-view=tools] #tools .workspace-note{white-space:normal}
+[data-header]:is([data-view=tools],[data-view=primenet]) #tools .workspace-note{white-space:normal}
 [data-header=C]:not([data-view=overview]) #tools{padding-block:2px;min-height:32px}
 [data-header=C] #tools .inline-stats{display:none}
 [data-header=C] #tools .tool-file{max-width:11vw}
@@ -926,7 +929,6 @@ button.state.life:hover:not(:disabled){background:var(--tint);color:var(--tone);
 }
 @media(max-width:700px){
  [data-header] #command:has(.page-nav):after{display:none}
- [data-header] #command:has(.page-nav) .mode-badge:not(.lost) b{display:none}
  [data-header] #command:has(.page-nav) .page-nav{height:32px;align-self:center}
  [data-header] #tools .search{flex:1 1 135px;min-width:100px}
  [data-header] #tools .file-actions{gap:0}
@@ -937,7 +939,6 @@ button.state.life:hover:not(:disabled){background:var(--tint);color:var(--tone);
 @media(max-width:450px){
  #command:has(.page-nav) #count{width:54px;padding:2px 3px}
  #command .page-nav{padding-left:1px}
- #pagePicker{font-size:12px;padding-inline:3px}
 }
 
 /* Preserve decorative lettering on the cover, keep values and controls readable. */
@@ -951,7 +952,7 @@ button.state.life:hover:not(:disabled){background:var(--tint);color:var(--tone);
  font-family:var(--ui-text);font-weight:400}
 :root :is(.editor-head h3,.drawer-head h2,.sensor-title strong){font-weight:600}
 #tools .search input,.header-tools .worker-find{font-family:var(--ui-text)}
-#tools select,#pagePicker,.field-control input,.field-control select{font-variant-numeric:tabular-nums}
+#tools select,.field-control input,.field-control select{font-variant-numeric:tabular-nums}
 @media(min-width:1100px){
  .reference p,.field-control input,.field-control select,.field-label strong,.field-hint{font-size:calc(var(--font) + 1px)}
  .x-labels,.y-labels{font-size:11px}

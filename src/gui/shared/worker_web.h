@@ -37,6 +37,8 @@ public:
     void attach_telemetry(std::shared_ptr<WorkerTelemetry> telemetry);
     void publish_archive(std::string archive);
     void enable_tools(bool enabled);
+    // Keep existing telemetry clients connected during a cancellable exit.
+    void suspend_control(bool suspended);
     static std::optional<Command> command_for(std::string_view path);
     bool watching_performance() const;
     bool watching_archive() const;

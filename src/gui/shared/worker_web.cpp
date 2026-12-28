@@ -194,12 +194,9 @@ struct WorkerWeb::Service {
                 return {"200 OK","application/json; charset=utf-8",telemetry?telemetry->read():R"({"schema":3,"waiting":true,"devices":[]})"};
             constexpr std::string_view samples="/api/performance?after=";
             if(request.method=="GET"&&path.substr(0,samples.size())==samples){
-                const auto text=path.substr(samples.size());
-                if(text.empty()||text.size()>20)return {"400 Bad Request"};
-                std::uint64_t after=0;
-                const auto parsed=std::from_chars(text.data(),text.data()+text.size(),after);
-                if(parsed.ec!=std::errc{}||parsed.ptr!=text.data()+text.size())return {"400 Bad Request"};
-                return {"200 OK","application/json; charset=utf-8",telemetry?telemetry->read(after):
+                const auto cursor=parse_telemetry_cursor(path.substr(samples.size()));
+                if(!cursor)return {"400 Bad Request"};
+                return {"200 OK","application/json; charset=utf-8",telemetry?telemetry->read(cursor->after,cursor->background):
                     R"({"schema":3,"waiting":true,"samples":[]})"};
             }
             const auto id=WorkerWebSessions::cookie_id(request.cookie,encrypted);
@@ -216,7 +213,7 @@ struct WorkerWeb::Service {
                 if(request.method!="GET"&&request.method!="POST")return {"405 Method Not Allowed"};
                 if(request.method=="POST"&&!request.same_origin_action(encrypted))return {"403 Forbidden"};
                 if(!sessions.authorized(id,now))return {"401 Unauthorized"};
-                if(rpc_calls.size()>=16)return {"503 Service Unavailable"};
+                if(control_suspended||rpc_calls.size()>=16)return {"503 Service Unavailable"};
                 auto call=std::make_unique<RpcCall>();
                 call->method=std::string(request.method);
                 call->path=std::string(path);
@@ -244,7 +241,7 @@ struct WorkerWeb::Service {
                 if(!sessions.authorized(id,now))return {"401 Unauthorized"};
                 const auto command=command_for(path);
                 if(!command)return {"404 Not Found"};
-                if(commands.size()>=64)return {"503 Service Unavailable"};
+                if(control_suspended||commands.size()>=64)return {"503 Service Unavailable"};
                 commands.push_back(*command);
                 return {"202 Accepted"};
             }
@@ -345,7 +342,7 @@ struct WorkerWeb::Service {
     std::shared_ptr<WorkerTelemetry> telemetry;
     Clock::time_point archive_until{};
     std::string archive;
-    bool tools_enabled=false;
+    bool tools_enabled=false,control_suspended=false;
     std::vector<Command> commands;
     std::vector<std::unique_ptr<RpcCall>> rpc_calls;
 };
@@ -473,6 +470,19 @@ void WorkerWeb::enable_tools(bool enabled){
     if(!service_)return;
     const std::lock_guard lock(service_->mutex);
     service_->tools_enabled=enabled;
+}
+void WorkerWeb::suspend_control(bool suspended){
+    if(!service_)return;
+    {
+        const std::lock_guard lock(service_->mutex);
+        if(service_->control_suspended==suspended)return;
+        service_->control_suspended=suspended;
+        // A request still being read must not cross either transition and
+        // enqueue work after the user has cancelled an exit.
+        ++service_->generation;
+        service_->commands.clear();
+    }
+    if(suspended)service_->abort_rpcs();
 }
 bool WorkerWeb::watching_archive() const{
     if(!service_)return false;

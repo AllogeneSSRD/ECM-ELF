@@ -1,0 +1,55 @@
+/* Keep event labels and codes aligned, collapse to a two-line entry when
+   there isn't room for seven columns. Navigation stays outside the scroller. */
+.pn-log{display:flex;flex-direction:column;min-width:0;height:100%;container:pnlog / inline-size;gap:0;
+ background:var(--panel);border:1px solid var(--rule);font:400 var(--font)/1.45 var(--reading);font-variant-numeric:tabular-nums}
+.pn-log :is(.pn-log-bar,.pn-log-filter,.pn-log-foot){display:flex;align-items:center;flex-wrap:wrap;gap:6px;
+ padding:7px 10px;border-bottom:1px solid var(--line);min-width:0}
+.pn-log :is(button,.search){min-height:29px;border:1px solid var(--rule);padding-inline:9px;font-size:var(--small)}
+.pn-log :is(.pn-log-bar,.pn-log-filter) button{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.pn-log-bar strong{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 var(--font) var(--mono)}
+.pn-log-actions{display:flex;flex-wrap:wrap;gap:5px;margin-left:auto;min-width:0}
+.pn-log-bar small,.pn-log-row small,.pn-log-foot{color:var(--muted);font-size:var(--small)}
+.pn-log-filter button b{font:600 var(--font) var(--num)}
+.pn-log-filter button[aria-pressed=true]{background:var(--solid);color:var(--on-solid);border-color:var(--solid)}
+.pn-log-filter .search{width:clamp(220px,26cqi,315px);max-width:100%;min-width:0}
+.pn-log-filter .search input{min-width:0}
+.pn-log-data{flex:1;min-height:180px;overflow:auto;min-width:0;scrollbar-gutter:stable;user-select:text}
+.pn-log-data>.tool-hint{text-align:center;padding:48px 14px}
+.pn-log-head,.pn-log-row{display:grid;grid-template-columns:13em 6em 1.25fr 5.3em 7.9em 1.5fr 8em;gap:0;
+ border-bottom:1px solid var(--line);align-items:center}
+.pn-log-head{position:sticky;top:0;background:var(--head);color:var(--ink);z-index:1;font-weight:600}
+.pn-log-head>*,.pn-log-row>*{min-width:0;overflow-wrap:anywhere;padding:6px 9px}
+.pn-log-row:nth-child(odd){background:var(--pale)}
+.pn-log-row>:empty:before{content:"—";color:var(--muted)}
+.pn-log-row:hover{background:var(--raised)}
+.pn-log-row b{display:inline-block;color:var(--on);background:color-mix(in srgb,currentColor 9%,transparent);
+ padding:1px 7px;font-size:var(--small);border-inline-start:2px solid currentColor}
+.pn-log-row[data-level=INFO] b{color:var(--muted)}
+.pn-log-row[data-level=WARN] b{color:var(--warning)}
+.pn-log-row[data-level=ERROR] b{color:color-mix(in srgb,#ef4658 76%,var(--ink))}
+.pn-log-row time{color:var(--muted);font-size:var(--small)}
+.pn-log-row strong{font-weight:600}
+.pn-log-row div small{font-family:var(--mono)}
+.pn-log-foot span+span{margin-left:6px}
+.pn-log-foot b{color:var(--ink)}
+.pn-log>.tool-hint{padding:6px 10px}
+@container pnlog (max-width:760px){
+ .pn-log-head{display:none}
+ .pn-log-row{grid-template-columns:5.8em 1fr 5em 7.5em 8em;grid-template-areas:'status event worker target source' 'stamp stamp details details details';padding:5px 0}
+ .pn-log-row>*{padding:2px 8px}
+ .pn-log-row>:empty{display:none}
+ .pn-log-row time{grid-area:stamp}
+ .pn-log-row span:nth-child(2){grid-area:status}
+ .pn-log-row div{grid-area:event}
+ .pn-log-row span:nth-child(4){grid-area:worker}
+ .pn-log-row strong{grid-area:target}
+ .pn-log-row span:nth-child(6){grid-area:details}
+ .pn-log-row>small{grid-area:source;text-align:right}
+}
+@container pnlog (max-width:540px){
+ .pn-log-filter .search{width:100%}
+ .pn-log-filter .spacer{display:none}
+ .pn-log-row{grid-template-columns:5.6em 1fr 8em;grid-template-areas:'status event event' 'worker target source' 'stamp stamp stamp' 'details details details'}
+ .pn-log :is(.pn-log-bar,.pn-log-filter,.pn-log-foot){padding:6px;gap:4px}
+ .pn-log :is(button,.search){padding-inline:6px}
+}

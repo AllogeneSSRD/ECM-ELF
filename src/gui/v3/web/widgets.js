@@ -1,5 +1,13 @@
 const $=s=>document.querySelector(s);
 const paths={
+  gear:'M10 2H14L14.6 4.5L16.1 5.2L18.4 3.9L21.1 6.7L19.8 9L20.5 10.5L23 11V14L20.4 14.6L19.7 16L21 18.3L18.2 21L16 19.7L14.4 20.4L14 22H10L9.5 20L8 19.4L5.8 20.7L3 18L4.3 15.8L3.6 14.3L1.5 13.7V10.3L3.7 9.6L4.4 8.1L3.1 5.9L5.9 3.2L8.1 4.6L9.5 4Z M15.7 12A3.7 3.7 0 1 0 8.3 12A3.7 3.7 0 1 0 15.7 12Z',
+  sort:'M7 4V20M3 8L7 4L11 8M17 4V20M13 16L17 20L21 16',
+  firstPage:'M6 5V19M18 5L11 12L18 19',lastPage:'M18 5V19M6 5L13 12L6 19',
+  minimize:'M4 12H20',maximize:'M4 4H20V20H4Z',unmaximize:'M4 8H16V20H4ZM8 8V4H20V16H16',
+  moon:'M21 14A9.3 9.3 0 0 1 10 3A9.3 9.3 0 1 0 21 14Z',
+  appearance:'M12 3A9 9 0 1 0 12 21H14A2 2 0 0 0 16 19A2 2 0 0 0 15 17Q13 14 17 14H19Q22 14 21 10A9 9 0 0 0 12 3Z M7 12h.5M9 8h.5M13 7h.5M17 10h.5',
+  sliders:'M4 4H20V20H4ZM4 9H20M10 9V20',
+  globe:'M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12M3 12H21M12 3C7 7 7 17 12 21C17 17 17 7 12 3Z',
   dots:'M4 12h1m6 0h1m6 0h1',funnel:'M3 4H21L14 12V19L10 21V12Z',
   toolkit:'M3 3H10V10H3ZM14 3H21V10H14ZM3 14H10V21H3ZM17.5 13V22M13 17.5H22',
   overview:'M3 4H21V20H3ZM3 9H21M3 14H21M9 9V20',detail:'M3 3H16V7M3 3V21H12M6 8H11M6 12H9M19 17L22 21M20 14A4.5 4.5 0 1 1 11 14A4.5 4.5 0 1 1 20 14',
@@ -101,29 +109,38 @@ const read=(key,fallback)=>{try{return JSON.parse(localStorage.getItem('ecm.v3.'
 function save(key,value){
   try{localStorage.setItem('ecm.v3.'+key,JSON.stringify(value));return true}catch{return false}
 }
-const defaults={navStyle:'auto',referenceWidth:420,showReference:true,workbench:'B',titleFont:'saira',infoFont:'system',workerStyle:'track',dayPaper:'default',stellarPaper:'default',theme:'day',lang:navigator.language.startsWith('zh')?'zh':'en',nav:'left',density:'compact',
-  motion:'immersive',rail:'wide',layout:'compact',pin:false,railWidth:352,detailWidth:444,
-  dock:true,dockHeight:clamp(Math.round(innerHeight*.18),146,260),window:60,samples:90,autoscale:true,autoSensors:false,
-  hit:true,error:true,empty:true};
-const ranges={referenceWidth:[255,660],railWidth:[283,600],detailWidth:[328,740],dockHeight:[115,540]};
-const choices={navStyle:['auto','icons','labels'],workbench:['original','A','B','C'],titleFont:['saira','system'],infoFont:['system','consolas','cascadia'],workerStyle:['classic','badge','track','console'],dayPaper:['default','mist','sand'],stellarPaper:['default','gray','pine','ink'],theme:['day','stellar'],lang:['zh','en'],nav:['left','top','right'],
-  density:['tight','compact','standard'],motion:['duty','immersive'],rail:['hidden','mini','wide'],
-  layout:['compact','float','cover'],window:[30,60,180],samples:[30,90,180]};
+// Light/dark is independent of the visual treatment. "day" and "stellar"
+// remain the palette identifiers used by older profiles.
+const defaults={appearance:'native',followSystem:false,material:'glass',lighting:65,glowIntensity:65,glowRadius:200,ornament:'crystal',
+  nativeMotion:'duty',prismMotion:'immersive',navStyle:'auto',referenceWidth:420,showReference:true,workbench:'B',titleFont:'auto',infoFont:'system',workerStyle:'track',dayPaper:'default',stellarPaper:'default',theme:'day',lang:navigator.language.startsWith('zh')?'zh':'en',nav:'left',density:'compact',
+  motion:'immersive',rail:'auto',railBeforeHide:'auto',layout:'compact',pin:false,railWidth:352,detailWidth:444,
+  dock:true,dockHeight:clamp(Math.round(innerHeight*.18),146,260),window:60,samples:90,autoscale:true,autoSensors:false,foreground:1,background:5,
+  hit:true,error:true,empty:true,clock:true};
+const ranges={lighting:[0,100],glowIntensity:[0,100],glowRadius:[60,400],referenceWidth:[255,660],railWidth:[283,600],detailWidth:[328,740],dockHeight:[115,540]};
+const motionLevels=['off','duty','immersive','rich'];
+const choices={appearance:['native','prism','classic'],material:['solid','frost','glass'],ornament:['none','crystal','orbit'],
+  nativeMotion:motionLevels,prismMotion:motionLevels,navStyle:['auto','icons','labels'],workbench:['original','A','B','C'],titleFont:['auto','saira','system'],infoFont:['system','consolas','cascadia'],workerStyle:['classic','badge','track','console'],dayPaper:['default','mist','sand'],stellarPaper:['default','gray','pine','ink'],theme:['day','stellar'],lang:['zh','en'],nav:['left','top','right'],
+  density:['tight','compact','standard'],motion:motionLevels,rail:['auto','hidden','mini','wide'],railBeforeHide:['auto','wide','mini'],
+  layout:['compact','float','cover'],window:[30,60,180],foreground:[1,2,5],background:[0,1,2,5,10,30],samples:[30,90,180]};
 const pref={...defaults};
-const saved=read('settings',{});
+const saved=read('settings',null)??{};
+if(!Object.hasOwn(saved,'appearance')&&choices.theme.includes(saved.theme))pref.appearance='classic';
 for(const [k,v] of Object.entries(defaults)){
   const x=k==='workbench'?saved.workbench??saved.workerHeader:saved[k];
   if(choices[k]?.includes(x)||typeof v==='boolean'&&typeof x==='boolean')pref[k]=x;
   if(ranges[k]&&finite(x))pref[k]=clamp(x,...ranges[k]);
 }
+// Older profiles used the material light level as the pointer glow strength.
+if(!finite(saved.glowIntensity)&&typeof saved.reflection==='boolean')
+  pref.glowIntensity=saved.reflection?pref.lighting:0;
 const t=key=>translated(key);
 const remember=()=>save('settings',pref);
 const ui={
   zone:'workers',view:'overview',selection:null,expanded:new Set(),expandedLanes:new Set(),drawer:false,returnTo:null,
-  filter:'all',stageFilter:0,query:'',sort:'id',reverse:false,device:'all',logical:null,logFilter:'all',logScope:false,logMax:false,logQuery:'',logFrozen:null,
+  filter:'all',stageFilter:0,query:'',sort:'id',reverse:false,device:'all',clocks:false,logical:null,logFilter:'all',logScope:false,logMax:false,logQuery:'',logFrozen:null,
   dialog:'',offline:false,stale:false,busy:false,profile:'',authorized:false,preview:false,monitor:false,
   snapshot:{workers:[],control:false},devices:[],history:new Map(),events:[],mail:[],lastSeen:null,
-  noSensors:false,paused:false,ready:false,streaming:false,sensing:false
+  noSensors:false,paused:false,windowHidden:false,ready:false,streaming:false,sensing:false
 };
 const workers=()=>ui.snapshot.workers;
 const selected=()=>workers().find(w=>w.id===ui.selection);
@@ -131,7 +148,10 @@ const deviceBy=key=>ui.devices.find(d=>d.id===key);
 const stage=w=>w.stage==='stage2'?2:1;
 const running=w=>w.state_mark==='active';
 const needsCare=w=>w.state_mark==='error'||w.state_mark==='pending'||w.state_code==='empty'||w.duplicate_device||w.old_driver;
-const available=()=>!ui.offline&&!ui.stale&&!ui.busy&&!ui.paused&&!document.hidden&&
+// Desktop visibility comes from the Win32 host. A hidden WebView may
+// still report the document as visible, especially when dev tools attach.
+const pageHidden=()=>native?ui.windowHidden:document.hidden;
+const available=()=>!ui.offline&&!ui.stale&&!ui.busy&&!ui.paused&&!pageHidden()&&
   (ui.preview||performance.now()-ui.revisedAt<=4500);
 const workerNo=w=>'W'+pad(w.id);
 const inputs=['INPUT','TEXTAREA','SELECT'];
@@ -176,10 +196,11 @@ function syncNode(a,b){
   }
   for(const {name,value} of b.attributes)if(a.getAttribute(name)!==value)a.setAttribute(name,value);
   if(document.activeElement!==a&&a.tagName==='INPUT'&&
-     (a.type==='search'||a.dataset.option||a.dataset.slider)&&a.value!==b.value)a.value=b.value;
-  if(a.tagName==='TEXTAREA'&&a.dataset.option&&document.activeElement!==a&&a.value!==b.value)a.value=b.value;
+     (a.type==='search'||a.dataset.option||a.dataset.pnInput||a.dataset.slider||a.dataset.ink||a.dataset.appearanceRange||a.id==='reportJump'||a.dataset.bound)&&a.value!==b.value)a.value=b.value;
+  if(a.tagName==='TEXTAREA'&&(a.dataset.option||a.dataset.pnInput||a.id==='genInput')&&document.activeElement!==a&&a.value!==b.value)a.value=b.value;
   if(!b.hasAttribute('data-static'))patchChildren(a,b);
   if(a.tagName==='SELECT'&&a.value!==b.value)a.value=b.value;
+  if(a.id==='kitClockAuto'&&a.checked!==b.checked)a.checked=b.checked;
 }
 function patchChildren(parent,next){
   let a=parent.firstChild;

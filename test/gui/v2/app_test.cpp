@@ -79,14 +79,37 @@ static void worker_web_contract(const fs::path& root,const fs::path& fixture){
         assert(alerts.snapshot().items.empty());
         alerts.observe(1,6,false,true,1500);
         alerts.observe(1,6,false,true,2000);
-        alerts.observe(1,6,true,false,2500);
+        alerts.observe(1,6,true,false,2500,"INPUT[config] private path");
+        alerts.observe(1,6,true,false,2600,"duplicate");
+        assert(alerts.local_errors().get("3").text()=="INPUT[config] private path");
+        assert(alerts.snapshot().dump().find("private path")==std::string::npos);
         const auto events=alerts.snapshot();
         assert(events.items.size()==3&&events.items[0].get("kind").text()=="hit");
         assert(events.items[0].get("count").scalar=="2"&&events.items[1].get("kind").text()=="empty");
         assert(events.items[2].get("kind").text()=="error");
         for(int i=0;i<120;++i)alerts.observe(1,7+i,false,false,3000+i);
+        assert(alerts.local_errors().dump()=="{}");
         const auto limited=alerts.snapshot();
         assert(limited.items.size()==96&&limited.items.back().get("id").scalar=="123");
+    }
+    {
+        ecmgui::web_snapshot::RecentAlerts watch;
+        watch.observe(1,0,false,true,1000,{},true);
+        for(int i=0;i<110;++i){
+            watch.observe(1,0,false,false,1001+2*i,{},true);
+            watch.observe(1,0,false,true,1002+2*i,{},true);
+        }
+        watch.observe(2,0,false,true,1300,{},true);
+        assert(watch.snapshot().items.size()==2);
+        watch.observe(1,0,false,true,1400,{},true,1);
+        watch.observe(1,0,false,true,1500,{},true,1);
+        assert(watch.snapshot().items.size()==3);
+        watch.observe(1,0,false,false,1600,{},true,1,1);
+        watch.observe(1,0,false,true,1700,{},true,1,1);
+        assert(watch.snapshot().items.size()==4);
+        watch.observe(1,0,false,false,1800);
+        watch.observe(1,0,false,true,1900);
+        assert(watch.snapshot().items.size()==5);
     }
     {
         const auto memory=ecmgui::parse_line("stage1_ntt_memory: owned_bytes=1048576 observed_bytes=2048000 budget_bytes=4294967296").stage1;
@@ -803,6 +826,7 @@ static void worker_breaker_recovery(const fs::path& root,const fs::path& fixture
     };
     wait(ecmgui::WorkerRunState::Error);
     assert(worker().breaker_tripped()&&worker().restarts()==2&&!app.controller.busy());
+    assert(worker().state_text().find("INPUT[config]\nfile=fixture.toml:31\nworker=1\nkey=stage1_cpu_memory_mib\nvalue=-1\ninvalid budget\nexpected nonnegative integer")!=std::string::npos);
     write(fixed,"ready");
     app.set_task_watch(true);
     app.poll_task_watch(GetTickCount64());

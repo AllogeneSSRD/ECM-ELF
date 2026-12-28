@@ -10,6 +10,7 @@
 #include <pdhmsg.h>
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <optional>
@@ -178,16 +179,39 @@ WorkerTelemetry::~WorkerTelemetry() {
     if (sampler_.joinable()) sampler_.join();
 }
 
-std::string WorkerTelemetry::read(std::optional<std::uint64_t> after) {
-    std::lock_guard lock(mutex_);
+std::optional<TelemetryCursor> parse_telemetry_cursor(std::string_view text) {
+    constexpr std::string_view suffix="&background=1";
+    const bool background=text.size()>=suffix.size() && text.substr(text.size()-suffix.size())==suffix;
+    if (background) text.remove_suffix(suffix.size());
+    if (text.empty() || text.size()>20) return std::nullopt;
+    std::uint64_t after=0;
+    const auto parsed=std::from_chars(text.data(),text.data()+text.size(),after);
+    if (parsed.ec!=std::errc{} || parsed.ptr!=text.data()+text.size()) return std::nullopt;
+    return TelemetryCursor{after,background};
+}
+
+void WorkerTelemetry::renew_locked(std::chrono::seconds duration) {
     if (!sampler_.joinable()) sampler_=std::thread(&WorkerTelemetry::run,this);
     const auto now=Clock::now();
     if (now>=until_) {
         history_.clear();
         retained_bytes_=0;
     }
-    until_=now+10s;
+    // A foreground tab must not shorten another viewer's lease.
+    if (now + duration > until_) until_=now+duration;
     wake_.notify_one();
+}
+
+void WorkerTelemetry::keep_alive(std::chrono::seconds interval) {
+    std::lock_guard lock(mutex_);
+    renew_locked(interval + 5s);
+}
+
+std::string WorkerTelemetry::read(std::optional<std::uint64_t> after, bool background) {
+    std::lock_guard lock(mutex_);
+    // Hidden browser timers can be batched at one minute. Keep the bounded
+    // sample ring available until the next read, even with that delay.
+    renew_locked(background ? 75s : 10s);
     if (!after) return history_.empty()?R"({"schema":3,"waiting":true,"devices":[]})":history_.back().json;
     if (history_.empty()) return R"({"schema":3,"waiting":true,"samples":[]})";
     // A late client gets the same coordinates as an existing viewer. On a

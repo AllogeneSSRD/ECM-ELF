@@ -47,20 +47,24 @@ Workflow::Prepared Workflow::prepare_workflow(const std::string& input) const {
     if(!stamp_file(path,after)||!matches_load(out.stamp,after,upgrade))
         throw std::runtime_error("Workflow changed while opening. Please retry.");
     out.stamp=after;
-    const int worker_count=ecm_config::configured_workflow_worker_count(file.lines(),path);
     out.pause_rows=ecm_config::toml_string_array(file.get("gui","pause_schedule","[]"));
     out.schedule.parse(out.pause_rows,out.schedule_error);
+    out.settings=worker_settings(file,path);
+    out.results.set_paths(result_paths(file.lines(),path,out.settings.num_workers));
+    return out;
+}
+
+WorkerSettings Workflow::worker_settings(const ecm_config::TomlFile& file,const std::string& path) {
+    const int worker_count=ecm_config::configured_workflow_worker_count(file.lines(),path);
     auto settings = ecm_config::read_gui(ecm_config::section_entries(file.lines(), "gui"));
-    auto& workers=out.settings;
+    WorkerSettings workers;
     workers.stage2_average=false;
     workers.live_handoff_preview=true;
     workers.ini_path = path;
     workers.num_workers = std::max(1,worker_count);
-    // Validate the per-worker bindings and result paths before detaching
-    // the previous workflow. No process or service is started by this step.
+    // Validate bindings before either replacing the workflow or staging a new launch.
     for(int n=1;n<=workers.num_workers;++n)
         ecm_config::read_worker(ecm_config::section_entries(file.lines(),"workers."+std::to_string(n)));
-    out.results.set_paths(result_paths(file.lines(),path,workers.num_workers));
     const auto base = path_dir(path);
     auto first = settings.exe;
     auto installed = [&](const char* cuda, const char* opencl) {
@@ -76,7 +80,7 @@ Workflow::Prepared Workflow::prepare_workflow(const std::string& input) const {
     workers.stage2_exe = settings.stage2_exe.empty() ? adjacent_stage2_exe(base) : executable_path(settings.stage2_exe, base);
     workers.priority = settings.priority; workers.exit_confirm = settings.exit_confirm;
     workers.graceful_stop_ms = static_cast<unsigned long long>(settings.graceful_stop_ms);
-    return out;
+    return workers;
 }
 
 void Workflow::activate_workflow(Prepared prepared,bool autostart) {

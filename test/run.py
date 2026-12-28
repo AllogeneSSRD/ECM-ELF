@@ -101,6 +101,9 @@ CASES = (
          ('windows', 'gui-v3-bin', 'gui-fake-worker', 'node', 'desktop')),
     Case('gui.v3.desktop', 'manual', ('node', '{root}/test/gui/v3/browser.cjs',
         '{gui}/ecm_gui_v3.exe', '{out}', '--desktop'), ('windows', 'gui-v3-bin', 'node', 'desktop')),
+    Case('gui.v3.window', 'manual', PYTHON + (
+        '{root}/test/gui/v3/test_window.py', '--exe', '{gui}/ecm_gui_v3.exe', '--output', '{out}', '--drag'),
+         ('windows', 'gui-v3-bin', 'desktop')),
     Case('gui.v3.browser', 'manual', ('node', '{root}/test/gui/v3/browser.cjs',
         '{gui}/ecm_gui_v3.exe', '{out}'), ('windows', 'gui-v3-bin', 'node', 'desktop')),
 )

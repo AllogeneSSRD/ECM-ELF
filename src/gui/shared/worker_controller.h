@@ -6,6 +6,7 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 namespace ecm_config { class TomlFile; }
@@ -102,6 +103,7 @@ private:
     friend class WorkerController;
     std::unique_ptr<WorkerProc> proc;
     unsigned long version_pid = 0;
+    bool launch_settings_pending = false;
     double last_traced_pct = -1.0;
     unsigned long long stop_deadline_ms = 0;
     long long ckpt_baseline = 0;      // newest checkpoint mtime when the stop was requested
@@ -127,6 +129,8 @@ public:
     void set_sinks(std::function<void(const std::string &)> trace,std::function<void(const WorkerNotice &)> notice);
     // Reject active/restarting workers before changing any settings or ownership.
     void configure(const WorkerSettings &settings);
+    // Scope 0 applies to all workers. Does not replace active processes or reset retry budgets.
+    void stage_launch_settings(const WorkerSettings& settings,const std::set<int>& scopes);
     void refresh_names();
     bool busy() const;
     bool start(int index,bool detailed_trace=false,WorkerStart origin=WorkerStart::Manual);

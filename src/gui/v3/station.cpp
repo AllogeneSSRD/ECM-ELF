@@ -166,8 +166,25 @@ void Station::remember() const {
         throw std::runtime_error("Cannot save local GUI preferences.");
 }
 
-void Station::load(const std::string& path, bool start) {
+WindowSettings Station::window_settings(const ecm_config::TomlFile& file) {
+    WindowSettings window;
+    const auto read = [&](const char* key, auto& value) {
+        if (file.has("gui", key))
+            ecm_config::assign_value(value, file.get("gui", key));
+    };
+    read("window_width", window.width);
+    read("window_height", window.height);
+    read("window_x", window.x);
+    read("window_y", window.y);
+    read("window_maximized", window.maximized);
+    if (window.width < 480 || window.width > 16384 || window.height < 360 || window.height > 16384)
+        throw std::runtime_error("Invalid [gui] window_width or window_height.");
+    return window;
+}
+
+void Station::load(const std::string& path, bool start, bool apply_window) {
     auto prepared = prepare_workflow(path);
+    const auto window = apply_window ? window_settings(prepared.file) : WindowSettings{};
     const auto gui = ecm_config::read_gui(ecm_config::section_entries(prepared.file.lines(), "gui"));
     // A manual service switch lasts for this workflow. Ordinary saves
     // must not turn a stopped listener back on or close a running one.
@@ -189,6 +206,7 @@ void Station::load(const std::string& path, bool start) {
     gen_batches_.clear();
     gen_token_.clear();
     activate_workflow(std::move(prepared), start && !options_.no_autostart);
+    if (apply_window) pending_window_ = window;
     last_path_ = config_path;
     notice_.clear(); load_error_.clear();
     try { remember(); } catch (const std::exception& e) { post_notice(e.what()); }
@@ -235,10 +253,23 @@ void Station::begin_exit() {
     if (closing_) return;
     closing_ = true;
     autostart_pending = false;
+    set_task_watch(false);
     controller.begin_graceful_exit();
-    group_order_job_.cancel();
-    primenet_.stop(config, true);
-    web_.stop();
+    // Keep the listener and its sessions alive. On Windows an exclusive
+    // socket may not be immediately reusable if the user cancels the exit.
+    web_.suspend_control(true);
+    next_snapshot_ = 0;
+}
+
+void Station::cancel_exit() {
+    if (!closing_) return;
+    // A stop already sent to a process cannot be revoked. Keep its original
+    // deadline and clear pending automatic resumes just like "Stop all".
+    stop_all();
+    controller.cancel_close();
+    closing_ = false;
+    next_snapshot_ = 0;
+    web_.suspend_control(false);
 }
 
 void Station::workflow_event(Event event, int index) {
@@ -255,11 +286,21 @@ void Station::workflow_event(Event event, int index) {
     }
 }
 
+void Station::keep_monitoring(unsigned seconds) {
+    if (!options_.preview && !options_.no_sensors)
+        telemetry_->keep_alive(std::chrono::seconds(seconds));
+}
+
 void Station::tick() {
-    if (closing_) { controller.tick(); return; }
     if (!options_.preview && !options_.no_sensors) {
         npu_.set_active(telemetry_->watching());
-        tick_gpu_clocks();
+        if (!closing_) tick_gpu_clocks();
+    }
+    if (closing_) {
+        controller.tick();
+        const auto now = GetTickCount64();
+        if (!controller.quit_requested() && now >= next_snapshot_) publish(now);
+        return;
     }
     if (options_.preview || options_.monitor) return;
     tick_group_order();
@@ -302,7 +343,7 @@ void Station::publish(unsigned long long now) {
     data.set("busy", flag(controller.busy()));
     data.set("schedule_valid", flag(schedule_valid()));
     data.set("archive", flag(ready));
-    data.set("tools_api", flag(ready));
+    data.set("tools_api", flag(ready && !closing_));
     if (web_.running()) web_.publish(data.dump());
     // Local paths and diagnostics do not enter the HTTP snapshot.
     data.set("local", local_state());
@@ -311,6 +352,14 @@ void Station::publish(unsigned long long now) {
 
 Value Station::local_state() const {
     Value item; item.type = 'o';
+    Value failures; failures.type = 'o';
+    for (const auto& worker : controller.workers()) {
+        if (worker.state() == ecmgui::WorkerRunState::Error ||
+            worker.state() == ecmgui::WorkerRunState::Restarting)
+            failures.set(std::to_string(worker.index), Value::string(worker.state_text()));
+    }
+    item.set("worker_errors", std::move(failures));
+    item.set("alert_errors", snapshots_.alerts.local_errors());
     item.set("path", Value::string(config_path));
     item.set("close", Value::string(close_mode_));
     item.set("load_error", Value::string(load_error_));
@@ -318,6 +367,9 @@ Value Station::local_state() const {
     item.set("url", Value::string(url_));
     item.set("no_web", flag(options_.no_web));
     item.set("no_autostart", flag(options_.no_autostart));
+    item.set("elevated", flag(options_.elevated));
+    item.set("elevation_error", number(options_.elevation_error));
+    if (!clock_failures_.items.empty()) item.set("clock_failures", clock_failures_);
     item.set("notice", Value::string(notice_));
     item.set("notice_id", number(notice_id_));
     item.set("primenet_enabled", flag(primenet_.loaded && primenet_.settings.enabled));
@@ -495,7 +547,10 @@ std::string Station::archive(const ecmgui::ResultStore& store, bool local) const
 }
 
 Station::Reply Station::request(HWND owner, const std::string& method, const std::string& path, const Value& payload) {
-    if (closing_) return {503};
+    // Some read-only views carry structured filters in the POST body.
+    if (closing_ && method != "GET" && path != "/local/task-board" && path != "/local/history" &&
+        path != "/local/original" && path != "/local/language" &&
+        !(path == "/local/clocks" && payload.get("action").text() == "list")) return {503};
     if (path == "/local/language" && method == "POST") {
         const auto& labels = payload.get("strings");
         if (labels.type != 'o' || labels.members.empty() || labels.members.size() > 64) return {400};
@@ -520,11 +575,9 @@ Station::Reply Station::request(HWND owner, const std::string& method, const std
         if (path == "/api/performance") return {200, telemetry_->read()};
         constexpr std::string_view samples = "/api/performance?after=";
         if (path.compare(0, samples.size(), samples) == 0) {
-            const auto text = std::string_view(path).substr(samples.size());
-            std::uint64_t cursor = 0;
-            const auto parsed = std::from_chars(text.data(), text.data() + text.size(), cursor);
-            if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size()) return {400};
-            return {200, telemetry_->read(cursor)};
+            const auto cursor = ecmgui::parse_telemetry_cursor(std::string_view(path).substr(samples.size()));
+            if (!cursor) return {400};
+            return {200, telemetry_->read(cursor->after, cursor->background)};
         }
         if (path.rfind("/local/group-order/", 0) == 0)
             return group_order_request(owner, method, path, payload);

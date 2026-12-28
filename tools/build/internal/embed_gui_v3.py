@@ -12,11 +12,13 @@ import generate_ecm_config as config
 # Desktop-only settings are never sent over the public worker-snapshot endpoint.
 GUI_KEYS = {'exe','stage2_exe','priority','graceful_stop_ms','pause_schedule','web_autostart',
             'web_bind','web_port','web_https','web_tls_cert','web_tls_key',
-            'stage2_timing_source','stage2_timing_profile'}
+            'stage2_timing_source','stage2_timing_profile',
+            'window_x','window_y','window_width','window_height','window_maximized'}
 
 
 def editor_schema(output, docs):
     fields = []
+    prime_fields = []
     header = ['#pragma once', 'namespace ecmgui_v3 {',
               'struct Field { const char *table,*key,*type,*domain,*low,*high; };',
               'inline constexpr Field editor_fields[]={']
@@ -24,12 +26,21 @@ def editor_schema(output, docs):
         table, key = config.config_table(option), option['key']
         if option.get('template_level') == 'legacy':
             continue
-        if table == 'primenet' or (table == 'gui' and key not in GUI_KEYS):
+        if table == 'gui' and key not in GUI_KEYS:
             continue
         kind, domain = config.toml_description_type(option)
         default = config.toml_literal(option)
         if default.startswith('"'):
             default = json.loads(default)
+        # PrimeNet controls have a separate, authenticated state/save protocol.
+        # Share the schema and help text only, never generic editor bindings.
+        if table == 'primenet':
+            if key not in {'enabled', 'computer_guid', 'last_sync_utc'}:
+                prime_fields.append(dict(table=table, key=key, kind=kind, domain=domain,
+                                         lower=option.get('minimum'), upper=option.get('maximum'),
+                                         value='' if key == 'user_id' else default))
+                docs['doc.' + table + '.' + key] = option['description']
+            continue
         fields.append(dict(table=table, key=key, section=config.toml_table(option),
                            name=config.global_toml_key(option), local=config.toml_key(option),
                            kind=kind, domain=domain, value=default, globalOnly=option.get('global_only',False),
@@ -41,11 +52,12 @@ def editor_schema(output, docs):
     data = '\n'.join(header+['};','}', '']).encode('utf-8')
     if not fields_header.exists() or fields_header.read_bytes() != data:
         fields_header.write_bytes(data)
-    return 'const workflowFields='+json.dumps(fields,ensure_ascii=False,separators=(',',':'))+';\n'
+    return ('const workflowFields='+json.dumps(fields,ensure_ascii=False,separators=(',',':'))+';\n' +
+            'const primeNetFields='+json.dumps(prime_fields,ensure_ascii=False,separators=(',',':'))+';\n')
 
 
-CSS = 'monitor station atlas live world workspace toolkit'.split()
-JS = 'widgets languages art stellar snapshot live messages plots pages atlas station workspace archive desk worktodo_tool probability_tool group_order_tool primenet_tool toolkit boot'.split()
+CSS = 'monitor station atlas live world workspace toolkit primenet_settings primenet_log appearance'.split()
+JS = 'widgets languages art stellar snapshot live messages plots pages atlas station workspace archive desk worktodo_tool probability_tool group_order_tool primenet_tool primenet_settings primenet_log reports toolkit appearance boot'.split()
 
 
 def catalog(source, output, script, docs):
