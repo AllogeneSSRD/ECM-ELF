@@ -272,7 +272,7 @@ fs::path cache_prpll_recipe(int device, unsigned p, const PrpllRecipe& recipe,
     const auto uses = ecm_stage1::normalize_prpll_uses(recipe.uses);
     const std::string uuid(gpu.uuid.bytes, sizeof(gpu.uuid.bytes));
     const bool edwards = kind == PrpllPlanKind::Edwards;
-    const auto identity = std::string(edwards ? "ECM PRPLL native Edwards replay v2\n" : "ECM PRPLL native replay v5\n") +
+    const auto identity = std::string(edwards ? "ECM PRPLL native Edwards replay v2\n" : "ECM PRPLL native replay v6\n") +
         std::to_string(gpu.major*10+gpu.minor) + "\n" +
         uuid + "\n" + std::to_string(p) + "\n" + recipe.fft + "\n" + uses;
     std::ostringstream digest;

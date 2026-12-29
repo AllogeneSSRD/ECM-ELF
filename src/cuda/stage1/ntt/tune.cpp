@@ -2764,11 +2764,31 @@ Pm1BatchPlan select_pm1_batch(int index, const std::vector<unsigned>& exponents,
     if (is_prpll_type(base.type_pm1)) {
         if (auto tuned=prpll()) return std::move(*tuned);
         const auto plan=pm1_prpll_plan(index,exponents.front(),weighted);
-        Pm1BatchPlan selected{1,1,weighted,{}};
+        unsigned batch = 1;
+        unsigned available = 1;
+        const unsigned limit = weighted.max_batch ? std::min<unsigned>(unsigned(exponents.size()), weighted.max_batch) : 1u;
+        if (limit > 1) {
+            size_t free = 0, total = 0;
+            if (cudaSetDevice(index) == cudaSuccess && cudaMemGetInfo(&free, &total) == cudaSuccess) {
+                const auto budget = memory_budget(free, base.memory_mib);
+                const size_t per_lane = plan.buffer_bytes > plan.shared_bytes
+                    ? (plan.buffer_bytes - plan.shared_bytes) : plan.buffer_bytes;
+                const size_t shared = plan.shared_bytes;
+                unsigned compatible = 1;
+                for (size_t i = 1; i < exponents.size() && compatible < limit; ++i) {
+                    if (!prpll_recipe_accepts(base.type_pm1, exponents[i], plan.fft, weighted.bpw)) break;
+                    const size_t needed = shared + size_t(compatible + 1) * per_lane;
+                    if (needed > budget) break;
+                    ++compatible;
+                }
+                batch = available = compatible;
+            }
+        }
+        Pm1BatchPlan selected{batch,available,weighted,{}};
         selected.ntt.length=plan.length;
         selected.ntt.prpll_fft=plan.fft;
         selected.ntt.prpll_uses=plan.uses;
-        selected.ntt.prpll_plan=plan.id;
+        selected.ntt.prpll_plan=batch == 1 ? plan.id : std::string{};
         selected.selection=choice.details(weighted);
         return selected;
     }

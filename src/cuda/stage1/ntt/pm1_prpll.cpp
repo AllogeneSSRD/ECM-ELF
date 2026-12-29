@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "pm1_prpll.h"
 #include "pm1_replay.h"
+#include "prpll_builtin.h"
 #include "prpll_cache.h"
 #include "prpll_plan_runtime.h"
 #include "ladder.h"
@@ -44,6 +45,20 @@ PrpllCandidate describe(const std::filesystem::path& directory, unsigned p,
             directory.filename().u8string(), recipe.fft, recipe.uses, directory};
 }
 
+std::string default_sm89_pm1_uses(int device, unsigned type, const std::string& fft) {
+    if (type != prpll_323161) return "INPLACE=1";
+    int major = 0, minor = 0;
+    if (cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, device) != cudaSuccess ||
+        cudaDeviceGetAttribute(&minor, cudaDevAttrComputeCapabilityMinor, device) != cudaSuccess ||
+        major * 10 + minor != 89)
+        return "INPLACE=1";
+    std::string uses = "INPLACE=1,NTT_WEIGHT_TABLE=1,L1CUDA=3";
+    const unsigned swizzle = prpll_lds_swizzle_mask(device, fft, uses);
+    if (swizzle & 1u) uses += ",LDS_SWIZZLE_W=1";
+    if (swizzle & 2u) uses += ",LDS_SWIZZLE_H=1";
+    return uses;
+}
+
 PrpllCandidate native_plan(int device, unsigned p, const ecm_stage1::Stage1NttOptions& options,
                            bool fallback, PrpllPlanKind kind) {
     const auto type = prpll_plan_type(options, kind);
@@ -59,7 +74,9 @@ PrpllCandidate native_plan(int device, unsigned p, const ecm_stage1::Stage1NttOp
         try { return build({options.prpll_fft, options.prpll_uses}); }
         catch (const std::exception& e) { error = e.what(); }
     }
-    for (const auto& recipe : prpll_recipes(type, p, options.length, options.bpw)) {
+    for (auto recipe : prpll_recipes(type, p, options.length, options.bpw)) {
+        if (kind == PrpllPlanKind::Pm1 && options.prpll_uses.empty() && recipe.uses == "INPLACE=1")
+            recipe.uses = default_sm89_pm1_uses(device, type, recipe.fft);
         if (recipe.fft == options.prpll_fft && recipe.uses == options.prpll_uses) continue;
         try { return build(recipe); }
         catch (const std::exception& e) { error = e.what(); }
@@ -73,13 +90,36 @@ class PrpllLane {
     static constexpr unsigned max_slots = SlotCount + ecm_prpcf::fold_max_slots - ecm_prpcf::fold_base_slots;
     std::array<CUdeviceptr,max_slots> slots{};
     std::vector<CUdeviceptr> window_slots;
+    CUdeviceptr window_spec_binding = 0;
+    bool window_spectral = false;
+    std::unique_ptr<ecm_prpll::Graph> window_forward;
     std::map<unsigned,std::unique_ptr<ecm_prpll::Graph>> window_products;
     size_t extra_budget = SIZE_MAX;
     std::map<std::pair<Slot,Slot>,std::unique_ptr<ecm_prpll::Graph>> products;
     std::array<std::unique_ptr<ecm_prpll::Graph>,max_slots> loads,reads;
     std::map<unsigned,std::unique_ptr<ecm_prpll::Graph>> iterations;
-    std::unique_ptr<int64_t,decltype(&cuMemFreeHost)> transfer{nullptr,&cuMemFreeHost};
+    std::map<unsigned,std::unique_ptr<ecm_prpll::DynamicStepGraph>> dynamic_steps;
+    static constexpr unsigned pace_slots = 2;
+    std::array<CUevent, pace_slots> pace_events{};
+    unsigned pace_idx = 0;
+    const unsigned batch_lanes;
     const bool graph_iterations;
+    const bool chained_lead_width;
+    std::unique_ptr<int64_t,decltype(&cuMemFreeHost)> transfer{nullptr,&cuMemFreeHost};
+
+    static std::shared_ptr<ecm_prpll::PlanAssets> shared_assets(int device, const PrpllCandidate& candidate) {
+        if (candidate.type != prpll_3161) return {};
+        static std::mutex mutex;
+        static std::map<std::pair<int, std::string>, std::weak_ptr<ecm_prpll::PlanAssets>> pool;
+        std::lock_guard<std::mutex> lock(mutex);
+        auto& weak = pool[{device, candidate.directory.u8string()}];
+        auto ptr = weak.lock();
+        if (!ptr) {
+            ptr = std::make_shared<ecm_prpll::PlanAssets>();
+            weak = ptr;
+        }
+        return ptr;
+    }
 
     using Phase = ecm_prpll::Phase;
     const Phase* phase(const std::string& name) const { return &plan.phases.at(name); }
@@ -93,8 +133,14 @@ class PrpllLane {
 
 public:
     PrpllLane(int device, const PrpllCandidate& candidate, const ecm_stage1::Stage1NttOptions& options)
-        : plan(gpu,candidate.directory,device,true,true,options.prpll_l2,std::shared_ptr<ecm_prpll::PlanAssets>{},
-               std::max(1u,options.max_batch),candidate.type==prpll_323161), graph_iterations(options.window!=0) {
+        : plan(gpu,candidate.directory,device,true,true,options.prpll_l2,
+               shared_assets(device, candidate),
+               std::max(1u,options.max_batch),true),
+          batch_lanes(std::max(1u,options.max_batch)),
+          graph_iterations(options.window!=0),
+          chained_lead_width(plan.phases.count("first1") && plan.phases.count("first3") &&
+                             plan.phases.count("step1") && plan.phases.count("step3") &&
+                             plan.phases.count("last1") && plan.phases.count("last3")) {
         if (plan.type!=candidate.type || plan.geometry.p!=candidate.p || !plan.current.address || !plan.right.address)
             throw std::runtime_error("PRPLL plan identity does not match the P-1 task");
         slots[Current] = plan.current.address;
@@ -113,10 +159,15 @@ public:
         ecm_prpll::cuda(cuMemAllocHost(&host,plan.input.bytes+sizeof(uint64_t)+
                        plan.hybridFlags.size()*sizeof(uint32_t)), "allocate pinned PRPLL residue buffer");
         transfer.reset(static_cast<int64_t*>(host));
+        if (batch_lanes > 1) {
+            for (auto& ev : pace_events)
+                ecm_prpll::cuda(cuEventCreate(&ev, CU_EVENT_DISABLE_TIMING), "create PRPLL pacing event");
+        }
     }
 
     ~PrpllLane() {
         cuStreamSynchronize(gpu.stream);
+        for (auto& ev : pace_events) if (ev) cuEventDestroy(ev);
     }
 
     bool guarded() const { return !plan.hybridFlags.empty(); }
@@ -203,36 +254,65 @@ public:
     }
 
     // Allocate and precompute odd powers base^1, base^3, ..., base^(2^w - 1) in device memory,
-    // automatically stepping w down if free VRAM budget is tight.
+    // preferring pre-transformed LEAD_MIDDLE FFT spectra (windowForward/windowMul) when available
+    // so each window multiply skips the right-hand forward FFT.
     unsigned prepare_window_table(unsigned requested_w) {
         if (requested_w == 1) return 1;
         unsigned w = requested_w >= 2 ? std::min(requested_w, 8u) : 6u;
+        // Identify the read-only spectrum buffer (buf2) recorded as arg 0 of windowForward's fftP.
+        // Guard against old cached plans where buf1 (plan.hot) was used and aliases buf3 in INPLACE mode.
+        CUdeviceptr spec_addr = 0;
+        if (plan.phases.count("windowForward") && plan.phases.count("windowMul")) {
+            const auto& wf = plan.phases.at("windowForward");
+            if (!wf.empty() && !wf[0].args.empty() && (wf[0].bufferArgs & 1u)) {
+                const CUdeviceptr candidate_addr = wf[0].args[0];
+                if (candidate_addr && candidate_addr != plan.hot.address)
+                    spec_addr = candidate_addr;
+            }
+        }
+        const bool can_spectral = spec_addr && plan.hot.bytes;
+        const size_t slot_bytes = can_spectral ? plan.hot.bytes : plan.current.bytes;
         size_t free_mem = 0, total_mem = 0;
         ecm_prpll::cuda(cuMemGetInfo(&free_mem, &total_mem), "query PRPLL window table VRAM");
         const size_t max_table_bytes = std::min<size_t>(256ull * 1024 * 1024, free_mem / 4);
-        while (w > 2 && (size_t(1u << (w - 1)) * plan.current.bytes) > max_table_bytes)
+        while (w > 2 && (size_t(1u << (w - 1)) * slot_bytes) > max_table_bytes)
             --w;
         const unsigned table_size = 1u << (w - 1);
-        if (size_t(table_size) * plan.current.bytes > max_table_bytes)
+        if (size_t(table_size) * slot_bytes > max_table_bytes)
             return 1;
+        window_spectral = can_spectral;
+        window_spec_binding = spec_addr;
         window_slots.reserve(table_size);
         for (unsigned k = 0; k < table_size; ++k) {
-            ecm_prpll::Buffer b{0, plan.current.bytes};
+            ecm_prpll::Buffer b{0, slot_bytes};
             const auto st = cuMemAlloc(&b.address, b.bytes);
             if (st == CUDA_ERROR_OUT_OF_MEMORY) return 1;
             ecm_prpll::cuda(st, "allocate PRPLL sliding-window slot");
             gpu.buffers.push_back(b);
             window_slots.push_back(b.address);
         }
-        ecm_prpll::cuda(cuMemcpyDtoDAsync(window_slots[0], slots[PowerBase], plan.current.bytes, gpu.stream),
-                        "init PRPLL window T[0]");
+        auto store_window = [&](unsigned idx, Slot src) {
+            if (window_spectral) {
+                if (!window_forward) {
+                    graph(window_forward, {phase("windowForward")},
+                          {{plan.right.address, slots[BlockStart]}});
+                }
+                if (src != BlockStart) copy(BlockStart, src);
+                gpu.run(*window_forward);
+                ecm_prpll::cuda(cuMemcpyDtoDAsync(window_slots[idx], window_spec_binding, slot_bytes, gpu.stream),
+                                "store PRPLL window spectrum");
+            } else {
+                ecm_prpll::cuda(cuMemcpyDtoDAsync(window_slots[idx], slots[src], slot_bytes, gpu.stream),
+                                "store PRPLL window residue");
+            }
+        };
+        store_window(0, PowerBase);
         if (table_size > 1) {
             multiply(BlockEnd, PowerBase, PowerBase);
             copy(BlockStart, PowerBase);
             for (unsigned k = 1; k < table_size; ++k) {
                 multiply(BlockStart, BlockStart, BlockEnd);
-                ecm_prpll::cuda(cuMemcpyDtoDAsync(window_slots[k], slots[BlockStart], plan.current.bytes, gpu.stream),
-                                "store PRPLL window T[k]");
+                store_window(k, BlockStart);
             }
         }
         return w;
@@ -240,9 +320,17 @@ public:
 
     void multiply_window(unsigned idx) {
         auto& product = window_products[idx];
-        if (!product) graph(product, {phase("multiply")},
-                            {{plan.current.address, slots[Current]},
-                             {plan.right.address, window_slots[idx]}});
+        if (!product) {
+            if (window_spectral) {
+                graph(product, {phase("windowMul")},
+                      {{plan.current.address, slots[Current]},
+                       {window_spec_binding, window_slots[idx]}});
+            } else {
+                graph(product, {phase("multiply")},
+                      {{plan.current.address, slots[Current]},
+                       {plan.right.address, window_slots[idx]}});
+            }
+        }
         gpu.run(*product);
     }
 
@@ -255,33 +343,77 @@ public:
             return;
         }
         if (!graph_iterations) {
-            gpu.runDirect(*phase(pattern ? "single3" : "single1"));
+            while (width) {
+                const bool bit = (pattern >> --width) & 1u;
+                gpu.runDirect(*phase(bit ? "single3" : "single1"));
+            }
             return;
         }
-        if (plan.type!=prpll_323161 || (boundary.first && boundary.last)) {
-            gpu.run(iteration(pattern,width,{}));
+        if (!chained_lead_width || (boundary.first && boundary.last && width == 1)) {
+            while (width) {
+                const unsigned take = std::min(width, pm1_max_graph_bits);
+                const unsigned sub = (pattern >> (width - take)) & ((1u << take) - 1u);
+                gpu.run(iteration(sub, take, {}));
+                width -= take;
+            }
             return;
         }
-        // Keep the fused carry output in the FFT input buffers across graph launches.
-        // Share all interior graphs and add only two entry and two exit graphs.
+        // Keep the fused carry output in the FFT input buffers across graph launches
+        // for both Type 71 and Type 74. Share all interior graphs and use a single
+        // dynamically-patched CUgraphExec for widths > 4 (up to 32 steps per launch).
         if (boundary.first) {
             --width;
-            gpu.run(iteration(pattern >> width,1,{true,false}));
-            pattern &= (1u << width)-1;
+            gpu.run(iteration((pattern >> width) & 1u, 1, {true, false}));
+            pattern &= width >= 32 ? ~0u : ((1u << width) - 1u);
+        }
+        const unsigned interior = boundary.last ? (width > 1 ? width - 1 : 0) : width;
+        if (interior) {
+            const unsigned interior_pattern = boundary.last ? (pattern >> 1) : pattern;
+            if (interior > pm1_max_graph_bits) {
+                auto& dg = dynamic_steps[interior];
+                if (!dg) {
+                    auto fresh = std::make_unique<ecm_prpll::DynamicStepGraph>();
+                    if (gpu.prepareDynamic(*fresh, *phase("step1"), *phase("step3"), interior))
+                        dg = std::move(fresh);
+                }
+                if (dg) {
+                    if (batch_lanes > 1) {
+                        // Keep at most 2 in-flight step graphs per stream so concurrent lanes
+                        // interleave finely on the GPU (hiding carryFused spin & tail waves)
+                        // instead of one stream flooding the WDDM queue for hundreds of ms.
+                        CUevent ev = pace_events[pace_idx];
+                        pace_idx = (pace_idx + 1) % pace_slots;
+                        if (cuEventQuery(ev) == CUDA_ERROR_NOT_READY)
+                            ecm_prpll::cuda(cuEventSynchronize(ev), "pace PRPLL multi-lane stream");
+                        gpu.runDynamic(*dg, interior_pattern);
+                        ecm_prpll::cuda(cuEventRecord(ev, gpu.stream), "record PRPLL pacing event");
+                    } else {
+                        gpu.runDynamic(*dg, interior_pattern);
+                    }
+                } else {
+                    unsigned rem = interior;
+                    while (rem) {
+                        const unsigned take = std::min(rem, pm1_max_graph_bits);
+                        const unsigned sub = (interior_pattern >> (rem - take)) & ((1u << take) - 1u);
+                        gpu.run(iteration(sub, take, {false, false}));
+                        rem -= take;
+                    }
+                }
+            } else {
+                gpu.run(iteration(interior_pattern, interior, {false, false}));
+            }
         }
         if (boundary.last) {
-            if (width>1) gpu.run(iteration(pattern >> 1,width-1,{false,false}));
-            gpu.run(iteration(pattern&1u,1,{false,true}));
-        } else if (width) {
-            gpu.run(iteration(pattern,width,{false,false}));
+            gpu.run(iteration(pattern & 1u, 1, {false, true}));
         }
     }
 
     void prepare_iterations(unsigned window) {
-        for (unsigned bits=1; bits<=window; ++bits) {
+        const unsigned capped = std::min(window, pm1_max_graph_bits);
+        for (unsigned bits=1; bits<=capped; ++bits) {
             for (unsigned pattern=0; pattern<(1u<<bits); ++pattern) {
                 iteration(pattern,bits,{});
-                if (plan.type!=prpll_323161) continue;
+                if (!chained_lead_width) continue;
                 iteration(pattern,bits,{false,false});
                 if (bits==1) {
                     iteration(pattern,1,{true,false});
@@ -439,7 +571,7 @@ Run pm1_prpll_probe(int device,unsigned p,const ecm_stage1::Stage1NttOptions& op
     residue.front()&=~2u;
     lane.upload(Current,residue);
     const auto width = std::max(1u,plan.window), power = 1u << width;
-    if (plan.window && info.type==prpll_323161 && width>=2) {
+    if (plan.window && width>=2) {
         lane.step(1,1,false,{true,false});
         lane.step((power>>1)-1,width-1,false,{false,true});
     } else lane.step(power-1,width,false);
@@ -503,7 +635,10 @@ Pm1Progress pm1_prpll_stage1(int device,unsigned p,const std::vector<uint32_t>& 
             plan.source = guarded ? "prpll-guarded" : "prpll";
             ready(plan);
         }
-        const unsigned group_w = std::max(1u, graph_bits);
+        // Use 32-step dynamic graphs for single lane, and 16-step fine-grained dynamic graphs
+        // for multi-lane concurrency so 2-4 streams interleave cleanly with minimal pacing overhead.
+        const unsigned multi_batch = std::max(1u, options.max_batch);
+        const unsigned group_w = options.window < 0 ? (multi_batch > 1 ? 16u : 32u) : std::max(1u, graph_bits);
         if (extension_base) {
             const unsigned ext_w = lane.prepare_window_table(options.pm1_extension_window_bits);
             if (ext_w >= 2) {

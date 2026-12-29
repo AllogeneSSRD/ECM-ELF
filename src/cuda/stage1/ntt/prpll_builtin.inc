@@ -52,6 +52,15 @@ void Gpu::buildStage1Plan(GpuCommon shared, unsigned p, const std::filesystem::p
     }
     phase("decode", [&] { gpu->transpOut(aux, data, sum); });
     phase("multiply", [&] { gpu->modMul(data, gpu->bufCheck); });
+    // Pre-transformed sliding-window phases for P-1 Stage 1 extensions:
+    // Use buf2 (not buf1, which aliases buf3 in INPLACE mode) as the read-only LEAD_MIDDLE
+    // spectrum buffer, and flush Gpu::replay() so queued fftMidIn(buf2) lands in windowForward.
+    phase("windowForward", [&] {
+        gpu->fftP(gpu->buf2, gpu->bufCheck);
+        gpu->fftMidIn(gpu->buf2);
+        gpu->replay();
+    });
+    phase("windowMul", [&] { gpu->mul(data, gpu->buf2, gpu->buf1, false); });
 
     // Keep all loaded modules alive until the plan's image registry is flushed.
     std::vector<std::unique_ptr<Kernel>> optional_kernels;

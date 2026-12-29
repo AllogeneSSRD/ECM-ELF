@@ -175,7 +175,6 @@ inline std::shared_ptr<ConstantTable> shareConstant(CUcontext context, std::vect
     table->bytes=std::move(bytes);
     cuda(cuMemAlloc(&table->address,table->bytes.size()), "allocate shared PRPLL table");
     cuda(cuMemcpyHtoD(table->address,table->bytes.data(),table->bytes.size()), "load shared PRPLL table");
-    cuda(cuStreamSynchronize(nullptr), "publish shared PRPLL table");
     pool.emplace_back(context,table);
     return table;
 }
@@ -191,6 +190,19 @@ struct Graph {
     }
     Graph(const Graph&) = delete;
     Graph& operator=(const Graph&) = delete;
+};
+
+struct DynamicStepGraph {
+    struct PatchNode {
+        CUgraphNode node{};
+        unsigned step_idx = 0;
+        const Launch* launch0 = nullptr;
+        const Launch* launch1 = nullptr;
+        uint8_t current_bit = 0;
+    };
+    Graph graph;
+    unsigned width = 0;
+    std::vector<PatchNode> patches;
 };
 
 struct Session {
@@ -228,11 +240,18 @@ struct Session {
         const auto maxCache = attribute(CU_DEVICE_ATTRIBUTE_MAX_PERSISTING_L2_CACHE_SIZE);
         const auto maxWindow = attribute(CU_DEVICE_ATTRIBUTE_MAX_ACCESS_POLICY_WINDOW_SIZE);
         if (!maxCache || !maxWindow) return;
-        cuda(cuCtxSetLimit(CU_LIMIT_PERSISTING_L2_CACHE_SIZE, maxCache), "reserve persisting L2");
+        const size_t windowBytes = std::min<size_t>(hot.bytes, maxWindow);
+        const size_t totalHot = windowBytes * std::max(1u, lanes);
+        // Reserve at most 75% of persisting L2 when multiple lanes run concurrently so shared
+        // trig/weight tables are not evicted into streaming accesses on 24-32 MiB L2 GPUs.
+        const size_t targetLimit = lanes > 1
+            ? std::min<size_t>(maxCache, std::min(totalHot, size_t(maxCache) * 3 / 4))
+            : std::min<size_t>(maxCache, totalHot);
+        cuda(cuCtxSetLimit(CU_LIMIT_PERSISTING_L2_CACHE_SIZE, targetLimit), "reserve persisting L2");
         auto& window = l2.accessPolicyWindow;
         window.base_ptr = reinterpret_cast<void*>(hot.address);
-        window.num_bytes = std::min<size_t>(hot.bytes, maxWindow);
-        window.hitRatio = std::min(1.0f, float(maxCache) / (window.num_bytes * lanes));
+        window.num_bytes = windowBytes;
+        window.hitRatio = std::min(1.0f, float(targetLimit) / float(std::max<size_t>(1, totalHot)));
         window.hitProp = CU_ACCESS_PROPERTY_PERSISTING;
         window.missProp = CU_ACCESS_PROPERTY_STREAMING;
     }
@@ -273,6 +292,71 @@ struct Session {
     }
 
     void run(const Graph& graph) const { cuda(cuGraphLaunch(graph.executable, stream), "launch graph"); }
+
+    static bool launchesEqual(const Launch& a, const Launch& b) {
+        return a.params.func == b.params.func &&
+               a.params.gridDimX == b.params.gridDimX &&
+               a.params.gridDimY == b.params.gridDimY &&
+               a.params.gridDimZ == b.params.gridDimZ &&
+               a.params.blockDimX == b.params.blockDimX &&
+               a.params.blockDimY == b.params.blockDimY &&
+               a.params.blockDimZ == b.params.blockDimZ &&
+               a.params.sharedMemBytes == b.params.sharedMemBytes &&
+               a.args == b.args;
+    }
+
+    bool prepareDynamic(DynamicStepGraph& dg, const Phase& step0, const Phase& step1, unsigned width) const {
+        if (!width || width > 32 || step0.size() != step1.size()) return false;
+        dg.width = width;
+        dg.patches.clear();
+        CUgraphNode previous{};
+        for (unsigned s = 0; s < width; ++s) {
+            for (size_t j = 0; j < step0.size(); ++j) {
+                const auto& launch = step0[j];
+                auto params = launch.params;
+                auto values = launch.args;
+                std::vector<void*> pointers;
+                pointers.reserve(values.size());
+                for (size_t i = 0; i < values.size(); ++i) pointers.push_back(&values[i]);
+                params.kernelParams = pointers.data();
+                CUgraphNode node{};
+                cuda(cuGraphAddKernelNode(&node, dg.graph.graph, previous ? &previous : nullptr,
+                                         previous ? 1 : 0, &params), "append dynamic kernel node");
+                if (l2.accessPolicyWindow.num_bytes) {
+                    cuda(cuGraphKernelNodeSetAttribute(node, CU_KERNEL_NODE_ATTRIBUTE_ACCESS_POLICY_WINDOW, &l2),
+                         "set dynamic kernel L2 policy");
+                }
+                if (!launchesEqual(step0[j], step1[j])) {
+                    dg.patches.push_back({node, s, &step0[j], &step1[j], 0});
+                }
+                previous = node;
+            }
+        }
+#if CUDA_VERSION >= 12000
+        cuda(cuGraphInstantiate(&dg.graph.executable, dg.graph.graph, 0), "instantiate dynamic graph");
+#else
+        cuda(cuGraphInstantiate(&dg.graph.executable, dg.graph.graph, nullptr, nullptr, 0), "instantiate dynamic graph");
+#endif
+        cuda(cuGraphUpload(dg.graph.executable, stream), "upload dynamic graph");
+        return true;
+    }
+
+    void runDynamic(DynamicStepGraph& dg, uint32_t pattern) const {
+        for (auto& patch : dg.patches) {
+            const uint8_t bit = uint8_t((pattern >> (dg.width - 1 - patch.step_idx)) & 1u);
+            if (bit == patch.current_bit) continue;
+            const auto& launch = *(bit ? patch.launch1 : patch.launch0);
+            auto params = launch.params;
+            auto values = launch.args;
+            std::array<void*, 32> pointers{};
+            for (size_t i = 0; i < values.size(); ++i) pointers[i] = &values[i];
+            params.kernelParams = pointers.data();
+            cuda(cuGraphExecKernelNodeSetParams(dg.graph.executable, patch.node, &params),
+                 "update dynamic PRPLL step node");
+            patch.current_bit = bit;
+        }
+        cuda(cuGraphLaunch(dg.graph.executable, stream), "launch dynamic PRPLL graph");
+    }
 
     void runDirect(const Phase& phase) const {
         for (const auto& launch : phase) {
@@ -338,7 +422,7 @@ struct HybridRejected : std::runtime_error {
 struct Plan {
     Geometry geometry;
     unsigned type{};
-    Buffer input, checksum, current, right;
+    Buffer input, checksum, hot, current, right;
     std::map<std::string, Phase> phases;
     std::vector<CUdeviceptr> hybridFlags;
 
@@ -357,7 +441,6 @@ struct Plan {
         gpu.assets = assets;
         if (assets && assets->tables.empty()) assets->tables.resize(header.buffers);
         gpu.buffers.resize(header.buffers);
-        bool uploaded_tables = false;
         for (size_t index = 0; index < header.buffers; ++index) {
             auto& buffer = gpu.buffers[index];
             bool initialized{};
@@ -379,16 +462,15 @@ struct Plan {
             if (initialized && assets) assets->tables[index] = buffer;
             if (initialized) {
                 const auto bytes = readBytes(directory / ("buffer-" + std::to_string(index) + ".bin"), buffer.bytes);
-                cuda(cuMemcpyHtoD(buffer.address, bytes.data(), bytes.size()), "load constant table");
-                uploaded_tables = true;
+                cuda(cuMemcpyHtoDAsync(buffer.address, bytes.data(), bytes.size(), gpu.stream), "load constant table");
             } else {
                 cuda(cuMemsetD8Async(buffer.address, 0, buffer.bytes, gpu.stream), "clear plan buffer");
             }
         }
-        if (uploaded_tables) cuda(cuStreamSynchronize(nullptr), "finish loading PRPLL constant tables");
         cuda(cuStreamSynchronize(gpu.stream), "finish buffer initialization");
         input = gpu.buffers.at(header.input);
         checksum = gpu.buffers.at(header.checksum);
+        hot = gpu.buffers.at(header.hot);
         if (input.bytes != size_t(geometry.n) * sizeof(int64_t) || checksum.bytes != sizeof(uint64_t)) {
             throw std::runtime_error("invalid 3161 residue buffer bindings");
         }
@@ -448,7 +530,7 @@ struct Plan {
                     } else launch.args[i] = value;
                 }
             }
-            if (header.guardedMaxExp && phase!="load" && phase!="decode" && !checksQuotient)
+            if (header.guardedMaxExp && phase!="load" && phase!="decode" && phase!="windowForward" && !checksQuotient)
                 throw std::runtime_error("unguarded arithmetic phase in FFT323161 plan");
         }
         if (header.guardedMaxExp && hybridFlags.empty())
