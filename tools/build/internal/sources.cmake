@@ -78,6 +78,7 @@ set(ECM_STAGE1_CUDA_NTT_SOURCES
     src/cuda/stage1/ntt/ladder.cu
     src/cuda/stage1/ntt/crt_edwards.cu
     src/cuda/stage1/ntt/pm1_crt.cu
+    src/cuda/stage1/ntt/pm1_crt32.cu
     src/cuda/stage1/ntt/pm1_prpll.cpp
     src/cuda/stage1/ntt/prpll_cache.cpp
     src/cuda/stage1/ntt/edwards_prpll.cu

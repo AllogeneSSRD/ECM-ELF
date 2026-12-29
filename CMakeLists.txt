@@ -123,7 +123,7 @@ endif()
 include(${CMAKE_SOURCE_DIR}/tools/build/internal/sources.cmake)
 if(MSVC)
     # The CRT carry kernel uses CUB, whose MSVC headers require the conforming preprocessor.
-    set(_ecm_crt_cub_sources src/cuda/stage1/ntt/crt_edwards.cu src/cuda/stage2/device/type20_baby.cu)
+    set(_ecm_crt_cub_sources src/cuda/stage1/ntt/crt_edwards.cu src/cuda/stage1/ntt/pm1_crt32.cu src/cuda/stage2/device/type20_baby.cu)
     set_property(SOURCE ${_ecm_crt_cub_sources} APPEND PROPERTY COMPILE_OPTIONS "-Xcompiler=/Zc:preprocessor")
     if(CMAKE_CUDA_FLAGS MATCHES "(^| )--split-compile[= ]([02-9]|[0-9][0-9]+)( |$)")
         # CUDA 13.3 on Windows can fail in ptxas with parallel split compilation of the CRT variants.

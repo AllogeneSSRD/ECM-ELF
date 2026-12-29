@@ -110,7 +110,7 @@ inline constexpr TomlOptionMeta toml_options[]={
     {"stage1","ntt_pad_batch","int","[0|1]","stage1","ntt_pad_batch","",false},
     {"stage1","ntt_tight_weighted_bound","bool","[false|true|0|1]","stage1","ntt_tight_weighted_bound","",false},
     {"stage1","ntt_max_batch","int","[1,512]","stage1","ntt_max_batch","",false},
-    {"stage1","ntt_type_pm1","int","0|1|12|71|74","stage1","ntt_type_pm1","",false},
+    {"stage1","ntt_type_pm1","int","0|1|12|20|21|71|74","stage1","ntt_type_pm1","",false},
     {"stage1","ntt_max_batch_pm1","int","[0,512]","stage1","ntt_max_batch_pm1","",false},
     {"stage1","ntt_batch_policy","string","[target|throughput|balanced|latency]","stage1","ntt_batch_policy","",false},
     {"stage1","ntt_batch_penalty","double","[0,1]","stage1","ntt_batch_penalty","",false},

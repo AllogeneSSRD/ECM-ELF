@@ -60,23 +60,24 @@ inline void parse_ntt_tune_spec(std::string spec, NttTuneGrid& grid) {
             return TuneRange{first, last};
         };
         if (key == "type") {
-            if (grid.pm1) {
-                const auto type = number(value, 0, 74);
-                if (!is_prpll_type(type)) throw std::invalid_argument("P-1 tune type must be 71 or 74");
-                grid.prpll_type = type;
-            } else {
-                for (size_t start = 0;;) {
-                    const auto separator = value.find(':', start);
-                    const auto type = number(value.substr(start, separator - start), 0, 74);
+            for (size_t start = 0;;) {
+                const auto separator = value.find(':', start);
+                const auto type = number(value.substr(start, separator - start), 0, 74);
+                if (grid.pm1) {
+                    if (type != 0 && type != 1 && type != 12 && type != 20 && type != 21 && !is_prpll_type(type))
+                        throw std::invalid_argument("P-1 tune types are 0, 1, 12, 20, 21, 71 and 74");
+                } else {
                     if (type != 0 && type != 1 && type != 13 && type != 20 && type != 21 && !is_prpll_type(type))
                         throw std::invalid_argument("ECM tune types are 0, 1, 13, 20, 21, 71 and 74");
-                    if (!grid.types.empty() && grid.accepts_type(type))
-                        throw std::invalid_argument("duplicate ECM tune type");
-                    grid.types.push_back(type);
-                    if (separator == value.npos) break;
-                    start = separator + 1;
                 }
+                if (!grid.types.empty() && grid.accepts_type(type))
+                    throw std::invalid_argument(grid.pm1 ? "duplicate P-1 tune type" : "duplicate ECM tune type");
+                grid.types.push_back(type);
+                if (separator == value.npos) break;
+                start = separator + 1;
             }
+            if (grid.pm1 && grid.types.size() == 1 && is_prpll_type(grid.types.front()))
+                grid.prpll_type = grid.types.front();
         } else if (key == "find") grid.find_percent = number(value, 1, 99);
         else if (key == "policy") {
             if (!NttBatchPolicy::parse(value)) throw std::invalid_argument("invalid tune policy");
@@ -120,7 +121,7 @@ inline void parse_ntt_tune_spec(std::string spec, NttTuneGrid& grid) {
         if (end == spec.npos) break;
         pos = end + 1;
     } while (true);
-    if (!grid.pm1 && !grid.types.empty() && !grid.accepts_type(prpll_3161) && !grid.accepts_type(prpll_323161) &&
+    if (!grid.types.empty() && !grid.accepts_type(prpll_3161) && !grid.accepts_type(prpll_323161) &&
         (grid.exp.last > pm1_ntt_max_exponent || grid.length.last > pm1_ntt_max_length))
         throw std::invalid_argument("large Mersenne tune ranges require type 71 or 74");
     if (grid.penalty >= 0) {

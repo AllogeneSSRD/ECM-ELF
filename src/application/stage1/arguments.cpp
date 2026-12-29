@@ -43,7 +43,7 @@ void print_usage(const char* prog) {
               << "  echo '<N>' | " << name << " [options] B1 [B2]    Run Stage1 on stdin\n"
               << "  " << name << " -tune ntt,reselect     Compact GPU tables and rebuild Edwards NTT rows from local history.\n"
               << "  " << name << " -tune [ntt][,type=T[:T...]][,exp=P|,length=L][,naf=W][,batch=B][,time=N][,repeat=A:B][,find=N][,force]\n"
-              << "  " << name << " -tune pm1[,ntt][,type=71|74][,exp=P|,length=L][,batch=B][,time=N][,repeat=A:B][,find=N][,force]\n"
+              << "  " << name << " -tune pm1[,ntt][,type=T[:T...]][,exp=P|,length=L][,batch=B][,time=N][,repeat=A:B][,find=N][,force]\n"
               << "  " << name << " -tune cpu_stage1[,curve=e:m0][,exp=12511:32749][,b1=100000][,naf=8:9:10][,threads=1:4][,iter=4096:32768,segments=4 | ,mode=steady,time=1:5][,warmup=256][,repeat=3:7][,keep=2][,fft=all|nearby,fft_ms=100]\n"
               << "  " << name << " -tune cpu_polymult[,bits=17807][,threads=4][,b1=44000000,b2=100000000000-1000000000000,preview=1 | ,eds=102400x34560,tree=16384][,repeat=3][,memory_mib=4060]\n"
               << "  " << name << " -tune gwnum[,length=1152K:192K][,threads=1:2:4:8][,time=0.25][,repeat=2][,exp=P|A-B]\n"
@@ -123,7 +123,7 @@ GPU execution:
                        Honors -d, --param and --curve.
   --bits <P>          With --gpu-info, select one operand width (0 = all tiers).
                         With --tune ntt, focus the shape grid around one exponent width (0 = full grid).
-  -tune, --tune       Tune ECM (types 0, 1, 13, 20, 21, 71, 74), P-1 (pm1[,type=71|74]) or CPU FFTs (gwnum).
+  -tune, --tune       Tune ECM (types 0, 1, 13, 20, 21, 71, 74), P-1 (pm1[,type=0|1|12|20|21|71|74]) or CPU FFTs (gwnum).
                        OpenCL PARAM3: -tune "param3,bits=224:506,batch=1024:4096,wg=0:64,repeat=3" 2000
                        Colon lists specify modulus bits, curves and work-group sizes (0=auto, default 0:64). Add force to refresh.
                        PARAM3 batch=auto (default) races recipes at 4096 then sweeps 1..65536. Default B1=2000.

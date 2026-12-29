@@ -25,6 +25,13 @@ class ReferenceMetadata(unittest.TestCase):
                 self.assertEqual(gains, [f'{((c + 1) / c) ** beta - 1:.2%}' for c in (1, 2, 3)])
             self.assertTrue({0, option['default'], 1} <= examples)
 
+    def test_queue_order_default(self):
+        option=next(o for o in gen.public_options(gen.load_schema()) if o.get('toml_key')=='queue_order')
+        self.assertEqual(option['toml_conversion'].removeprefix('enum:').split('|')[option['default']], 'stage2_first')
+        self.assertEqual(gen.toml_literal(option), '["stage2"]')
+        reference=tomllib.loads((ROOT/'config/ecm.readme.toml').read_text(encoding='utf-8'))
+        self.assertEqual(reference['shared']['queue_order'], ['stage2'])
+
     def test_bilingual_option_blocks(self):
         text = (ROOT / "config/ecm.readme.toml").read_text(encoding="utf-8")
         blocks = {}

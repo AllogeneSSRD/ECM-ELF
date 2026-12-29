@@ -64,13 +64,13 @@ worktodo_file = "worktodo.txt"  # string: <path> | default="worktodo.txt"
 # 共用队列。ECM、ECM2 和 ECMSTAGE1 交给 Stage1，Pminus1 交给 CUDA P-1 Stage1，ECMSTAGE2、ECMSTAGE2N
 # 和 ECMSTAGE2PART 交给 Stage2。同一 worker 同时由一个进程消费队列。
 
-queue_order = "file_order"  # string|string_array: file_order | stage1_first | stage2_first | [prp, prpdc, pminus1, stage1, stage2] | default="file_order"
-# Keep file_order, stage1_first or stage2_first, or supply an ordered array such as ["prpdc", "prp",
-# "pminus1", "stage1", "stage2"]. In a list, stage1 means ECM Stage1. Ties and omitted types keep
-# file order. Each type may occur once.
-# 支持 file_order、stage1_first、stage2_first，也可按优先顺序填写字符串数组，如 ["prpdc", "prp",
-# "pminus1", "stage1", "stage2"]。数组中的 stage1 指 ECM Stage1。同类按文件顺序，未列出的任务按文件
-# 顺序排在末尾。类型不可重复。
+queue_order = ["stage2"]  # string|string_array: file_order | stage1_first | stage2_first | [prp, prpdc, pminus1, stage1, stage2] | default=["stage2"]
+# The default ["stage2"] gives Stage2 priority, including partial tasks. Other tasks follow in file
+# order. Presets are file_order, stage1_first and stage2_first. In an ordered array, stage1 means
+# ECM Stage1. Each type may occur once. Ties and omitted types keep file order.
+# 默认 ["stage2"] 优先处理 Stage2（含分段任务），其余任务按文件顺序执行。可选 file_order、
+# stage1_first、stage2_first，也可按优先顺序填写字符串数组。数组中的 stage1 指 ECM Stage1。每种类型
+# 只能出现一次，同类和未列出的任务各自保持文件顺序。
 
 queue_skip = "none"  # string: [none|stage1|stage2] | default="none"
 # none allows both stages. stage1 or stage2 leaves that stage's tasks in the queue.
@@ -561,13 +561,14 @@ ntt_max_batch = 512  # int: [1,512] | default=512
 # Stage1 NTT 调优和生产的批量上限，按 ECM 曲线数或兼容的队列任务数计算。ntt_max_batch_pm1 为 0 时，
 # Pminus1 和 PRP 继承此上限。实际批量还受可用任务数、显存和 ntt_batch_policy 限制。
 
-ntt_type_pm1 = 1  # int: 0|1|12|71|74 | default=1
+ntt_type_pm1 = 1  # int: 0|1|12|20|21|71|74 | default=1
 # P-1 Stage1 NTT type for CUDA and OpenCL. 0 and 1 select linear and weighted Goldilocks, 12 selects
-# weighted Goldilocks + M61 CRT, and 71 and 74 use native PRPLL FFT3161 and guarded FFT323161 plans.
-# Above 20971520 bits omit this option for automatic P-1 selection or choose 71 or 74.
+# weighted Goldilocks + M61 CRT, 20 and 21 select fused weighted 32-bit CRT (CUDA), and 71 and 74
+# use native PRPLL FFT3161 and guarded FFT323161 plans. Above 20971520 bits omit this option for
+# automatic P-1 selection or choose 71 or 74.
 # CUDA 和 OpenCL 的 P-1 Stage1 NTT 类型。0 和 1 分别选择线性、加权 Goldilocks，12 选择加权
-# Goldilocks + M61 CRT，71 和 74 分别使用原生 PRPLL FFT3161 与带数值保护的 FFT323161 计划。P-1 指数
-# 超过 20971520 时，省略此项自动选型，或指定 71 或 74。
+# Goldilocks + M61 CRT，20 和 21 选择 CUDA 融合加权 32 位 CRT，71 和 74 分别使用原生 PRPLL FFT3161
+# 与带数值保护的 FFT323161 计划。P-1 指数超过 20971520 时，省略此项自动选型，或指定 71 或 74。
 
 ntt_max_batch_pm1 = 0  # int: [0,512] | default=0
 # Override ntt_max_batch for Pminus1 tuning and queued Pminus1 or PRP tasks. 0 inherits the worker

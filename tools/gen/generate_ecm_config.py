@@ -347,6 +347,10 @@ def toml_literal(option, *, example=False):
             return json.dumps(value, ensure_ascii=False)
     value = option["default"]
     conversion = option.get("toml_conversion", "")
+    # The queue preset is numeric internally, but TOML and GUI editors
+    # expose its equivalent ordered array without quoting it as a string.
+    if option["parser"] == "queue_order" and isinstance(option.get("default_display"), list):
+        return json.dumps(option["default_display"])
     if conversion.startswith("enum:"):
         return json.dumps(conversion[5:].split("|")[value])
     if option["parser"] == "auto_integer" and value == 0:

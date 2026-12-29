@@ -63,6 +63,7 @@ static bool read_config_impl(std::istream& input, const std::string& path, Parse
                                 scratch.ntt_batch_target_percent <= ecm_config::limits::stage1_ntt_batch_target_percent_maximum;
                     else if (key == "ntt_type_pm1")
                         valid = scratch.ntt_type_pm1 == 0 || scratch.ntt_type_pm1 == 1 || scratch.ntt_type_pm1 == 12 ||
+                                scratch.ntt_type_pm1 == 20 || scratch.ntt_type_pm1 == 21 ||
                                 scratch.ntt_type_pm1 == 71 || scratch.ntt_type_pm1 == 74;
                     else if (key == "ntt_pad_batch")
                         valid = scratch.ntt_pad_batch == 0 || scratch.ntt_pad_batch == 1;

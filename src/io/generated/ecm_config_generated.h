@@ -210,7 +210,7 @@ struct Stage1Values {
     int auto_stage2=0;
     std::string auto_stage2_workers="";
     std::string auto_stage2_worktodo="";
-    QueueOrder worktodo_priority=0;
+    QueueOrder worktodo_priority=2;
     int worktodo_skip=0;
     std::string finished="worktodo.finished.txt";
     std::string log_file="screen.log";
@@ -508,7 +508,7 @@ struct Stage2Values {
     bool prp_cf_auto=false;
     std::string worktodo="worktodo.txt";
     uint64_t b2_ratio=0;
-    QueueOrder worktodo_priority=0;
+    QueueOrder worktodo_priority=2;
     int worktodo_skip=0;
     bool has_submission=false;
     bool has_finished=false;

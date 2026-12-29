@@ -379,7 +379,7 @@ Stage1 与 Stage2 共用 `ecm.toml` 和 `worktodo.txt`。新版 TOML 在首个�
 
 ### 队列优先级
 
-`queue_order` 设置下一个取出的任务。默认 `"file_order"` 按文件顺序，`"stage1_first"` 和 `"stage2_first"` 优先运行指定阶段，优先阶段无任务时运行另一阶段。若需要在同一阶段内区分任务，可写成字符串数组，越靠前优先级越高。
+`queue_order` 设置下一个取出的任务。默认 `["stage2"]` 与 `"stage2_first"` 等效，优先处理 Stage2（含 `ECMSTAGE2PART`），没有可取的 Stage2 任务时按文件顺序处理其余任务。要严格按文件顺序执行，显式设置 `queue_order = "file_order"`。`"stage1_first"` 优先处理第一阶段。自定义数组中越靠前的任务类型优先级越高。
 
 ```toml
 [shared]

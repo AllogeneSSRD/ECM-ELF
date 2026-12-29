@@ -961,6 +961,7 @@ struct Pm1Request {
     const Pm1Probe* probe = nullptr;
     const std::vector<uint32_t>* base = nullptr;
     const std::function<void(const Plan&)>* ready = nullptr;
+    bool verify = true;
 };
 
 static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector<uint32_t>& initial,
@@ -2021,20 +2022,22 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
         setup_guard.unlock();
         if (pm1->ready) (*pm1->ready)(pm1_plan);
         if (pm1->probe) {
-            // Check the maximum window multiplier against GMP before timing.
-            const auto width = std::max(window,1u);
-            const auto power = 1u << width;
-            advance(power-1,width,{});
-            ecm_edwards::Integer expected,modulus,actual;
-            mpz_import(expected.v,initial.size(),-1,4,0,0,initial.data());
-            mpz_setbit(modulus.v,p);
-            mpz_sub_ui(modulus.v,modulus.v,1);
-            mpz_powm_ui(expected.v,expected.v,power,modulus.v);
-            for (unsigned i = 1; i < power; ++i) mpz_mul_ui(expected.v,expected.v,3);
-            mpz_mod(expected.v,expected.v,modulus.v);
-            const auto check=read(Current);
-            mpz_import(actual.v,check.size(),-1,4,0,0,check.data());
-            if (mpz_cmp(actual.v,expected.v)!=0) throw std::runtime_error("P-1 tune residue mismatch");
+            if (pm1->verify) {
+                // Check the maximum window multiplier against GMP before timing.
+                const auto width = std::max(window,1u);
+                const auto power = 1u << width;
+                advance(power-1,width,{});
+                ecm_edwards::Integer expected,modulus,actual;
+                mpz_import(expected.v,initial.size(),-1,4,0,0,initial.data());
+                mpz_setbit(modulus.v,p);
+                mpz_sub_ui(modulus.v,modulus.v,1);
+                mpz_powm_ui(expected.v,expected.v,power,modulus.v);
+                for (unsigned i = 1; i < power; ++i) mpz_mul_ui(expected.v,expected.v,3);
+                mpz_mod(expected.v,expected.v,modulus.v);
+                const auto check=read(Current);
+                mpz_import(actual.v,check.size(),-1,4,0,0,check.data());
+                if (mpz_cmp(actual.v,expected.v)!=0) throw std::runtime_error("P-1 tune residue mismatch");
+            }
             (*pm1->probe)(q,advance);
         } else replay(pm1->exponent,pm1->progress,pm1->verified,std::max(window,1u),
                       advance,copy,product,read,restore);
@@ -2575,7 +2578,7 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
     return result;
 }
 Run pm1_probe_lane(int device, unsigned p, const ecm_stage1::Stage1NttOptions& options,
-                   Plan& plan, const Pm1Probe& probe) {
+                   Plan& plan, const Pm1Probe& probe, bool verify) {
     Pm1Progress initial;
     Control control;
     control.describe_only = !probe;
@@ -2592,7 +2595,7 @@ Run pm1_probe_lane(int device, unsigned p, const ecm_stage1::Stage1NttOptions& o
     }
     const std::vector<uint32_t> exponent;
     const std::function<bool(const Pm1Progress&)> verified;
-    const Pm1Request request{exponent,initial,verified,&probe};
+    const Pm1Request request{exponent,initial,verified,&probe,nullptr,nullptr,verify};
     return run_ladder(device,p,1,initial.residue,{},0,options,&control,1,nullptr,nullptr,&request);
 }
 

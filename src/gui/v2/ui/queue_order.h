@@ -17,7 +17,7 @@ inline void queue_order_editor(char *draft, size_t capacity, const char *convers
     const auto write = [&](const std::string &value) { std::snprintf(draft, capacity, "%s", value.c_str()); };
     const auto raw = ecm_config::trim(draft);
     const bool custom = !raw.empty() && raw.front() == '[';
-    const auto caption = custom ? tr("custom") : raw.empty() ? presets.front().c_str() : raw.c_str();
+    const auto caption = custom ? tr("custom") : raw.empty() ? tr("default") : raw.c_str();
     if (ImGui::BeginCombo(tr("queue.mode"), caption)) {
         for (const auto &preset : presets)
             if (ImGui::Selectable(preset.c_str(), raw == preset))

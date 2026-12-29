@@ -77,6 +77,12 @@ int main(int argc,char** argv) {
         };
         const std::string lines="ECM2=a\nECMSTAGE2PART=b\nPminus1=c\nPRP=d\nB1=100;PRPDC=e\nPRPDC=f\n"
                                 "[Worker #2]\nPRP=x\nECMSTAGE2N=y\n";
+        const auto default_entries=ecm_config::preview_entries(loaded.lines(),1);
+        const auto default_s1=ecm_config::read_stage1(default_entries).worktodo_priority;
+        const auto default_s2=ecm_config::read_stage2(default_entries).worktodo_priority;
+        require(default_s1.ranks==receiver_order.ranks && default_s2.ranks==receiver_order.ranks &&
+                pick(lines,default_s1)==2 && pick("PRP=a\nECM2=b\n",default_s2)==1 &&
+                pick(lines,default_s1,1,2)==1,"missing queue_order must default to [\"stage2\"] and retain fallback");
         require(pick(lines,shared_order)==5 && pick(lines,receiver_order,2)==9 &&
                 pick(lines,shared_order,1,1)==2 && pick(lines,receiver_order,2,2)==8 &&
                 pick(lines,shared_order,1,0,WorktodoStage::Stage2)==0 &&
@@ -113,6 +119,8 @@ int main(int argc,char** argv) {
         {std::ofstream f(mixed);f<<original;}
         if(!loaded.load(mixed.u8string(),error))throw std::runtime_error(error);
         require(read_text(mixed) == original, "loading v4 rewrote the file");
+        require(pick(lines,ecm_config::read_stage2(ecm_config::preview_entries(loaded.lines(),1)).worktodo_priority)==1,
+                "explicit file_order must override the Stage2-first default");
         require(loaded.display_value("shared","priority") == "file_order" &&
                 loaded.binding_value("shared","priority","stage1_first") == "1",
                 "GUI enum edit did not round-trip through stable bindings");

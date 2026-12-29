@@ -5,7 +5,7 @@
 namespace ecm_mersenne_ntt {
 struct Plan;
 inline constexpr unsigned pm1_max_graph_bits = 4;
-inline constexpr unsigned pm1_grouped_graph_min_length = 16384;
+inline constexpr unsigned pm1_grouped_graph_min_length = 4096;
 inline constexpr unsigned pm1_scaled_min_digit_bits = 11;
 inline constexpr unsigned pm1_wide_cubic_min_length = 393216;
 

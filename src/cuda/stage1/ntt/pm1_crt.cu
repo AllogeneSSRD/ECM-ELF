@@ -311,6 +311,11 @@ __global__ void gather_crt_limbs(const U* gold,const Pair* prime,const U* gold_i
     }
 }
 
+static std::mutex& pm1_crt_setup_mutex() {
+    static std::mutex mutex;
+    return mutex;
+}
+
 class CrtLane {
     static constexpr unsigned coefficient_bits = 128;
     Shape s;
@@ -381,8 +386,6 @@ public:
                                  int(options.outer_max ? options.outer_max : 4),
                                  options.warp_tail != 0};
         {
-            static std::mutex setup;
-            const std::lock_guard lock(setup);
             fuse_init(gold_plan,width,log_width,omega,omega_inverse,true,&plan);
             ntt_fuse_cache_tables(gold_plan,omega,omega_inverse);
             CK(cudaStreamSynchronize(nullptr));
@@ -527,6 +530,17 @@ std::string pass_layout(const FuseCtx& ctx,bool inverse,bool cubic) {
 } // namespace
 
 namespace ecm_mersenne_ntt {
+unsigned pm1_crt_max_exp(unsigned length, unsigned bpw) {
+    using namespace ecm_stage1;
+    if (length < 4 || length > pm1_ntt_max_length ||
+        !(stage1_ntt_power_of_two(length) || stage1_ntt_radix3(length))) return 0;
+    const unsigned ceil_log_length = stage1_ntt_length_log(length - 1) + 1;
+    if (ceil_log_length >= 123) return 0;
+    const unsigned max_bpw = (123 - ceil_log_length) / 2;
+    const unsigned effective_bpw = bpw ? std::min(bpw, max_bpw) : max_bpw;
+    return std::min(pm1_ntt_max_exponent, length * effective_bpw);
+}
+
 unsigned pm1_crt_length(unsigned p,const ecm_stage1::Stage1NttOptions& options) {
     using namespace ecm_stage1;
     if (p < 128 || p > pm1_ntt_max_exponent)
@@ -551,6 +565,116 @@ unsigned pm1_crt_length(unsigned p,const ecm_stage1::Stage1NttOptions& options) 
     throw std::invalid_argument("no P-1 NTT type 12 length meets the packing limits");
 }
 
+static size_t pm1_crt_estimate_bytes(unsigned p, unsigned length) {
+    const unsigned words = (p + 31) / 32;
+    const bool cubic = ecm_stage1::stage1_ntt_radix3(length);
+    const unsigned width = cubic ? length / 3 : length;
+    const unsigned half = width / 2;
+    const unsigned segments = stage1_segment_count(words);
+    const bool fused_carry = p / length < 4;
+    return size_t(words) * pm1_detail::SlotCount * sizeof(uint32_t) +
+           size_t(length) * sizeof(Digit) +
+           size_t(length) * 4 * sizeof(U) +
+           (fused_carry ? 0 : size_t(words) * sizeof(U)) +
+           (size_t(length) / 2 * 3 + size_t(half)) * sizeof(Pair) +
+           size_t(words) * sizeof(uint2) +
+           (4 + size_t(segments)) * sizeof(unsigned);
+}
+
+Run pm1_crt_probe(int device, unsigned p, const ecm_stage1::Stage1NttOptions& options,
+                  Plan& plan, const Pm1Probe& probe, bool verify) {
+    using namespace pm1_detail;
+    const unsigned length = pm1_crt_length(p, options);
+    if (options.tile > 12)
+        throw std::invalid_argument("P-1 NTT type 12 supports Goldilocks tiles up to 12 bits");
+    if (options.window > int(pm1_max_graph_bits))
+        throw std::invalid_argument("P-1 NTT type 12 supports at most four graph bits");
+    const unsigned graph_bits = options.window < 0 ? pm1_max_graph_bits : unsigned(options.window);
+    const bool cubic = ecm_stage1::stage1_ntt_radix3(length);
+    const unsigned width = cubic ? length / 3 : length;
+    const unsigned log_width = ecm_stage1::stage1_ntt_length_log(width);
+    plan = {};
+    plan.length = plan.digits = length;
+    plan.bpw = (p + length - 1) / length;
+    plan.tile = std::min(log_width, options.tile ? options.tile : 12u);
+    plan.outer_max = options.outer_max ? options.outer_max : 4u;
+    plan.window = graph_bits;
+    plan.warp_tail = options.warp_tail != 0;
+    plan.weighted = true;
+    plan.source = "crt";
+    plan.carry_bits = 128;
+    plan.pm1_type = pm1_goldilocks_m61;
+    plan.max_exp = pm1_crt_max_exp(length, options.bpw);
+    Run result{};
+    result.length = length;
+    result.digit_bits = plan.bpw;
+    result.tile = plan.tile;
+    result.owned_bytes = pm1_crt_estimate_bytes(p, length);
+    if (!probe) return result;
+
+    CK(cudaSetDevice(device));
+    std::unique_lock<std::mutex> setup_lock(pm1_crt_setup_mutex());
+    CrtLane lane(p, length, options);
+    const auto& ctx = lane.gold_layout();
+    plan.tile = ctx.t;
+    plan.outer_max = ctx.m_max;
+    plan.passes = unsigned(ctx.passes_fwd);
+    plan.warp_tail = ctx.warp_tail;
+    plan.forward = pass_layout(ctx, false, cubic);
+    plan.inverse = pass_layout(ctx, true, cubic);
+
+    const auto stream = lane.stream();
+    const auto emit = [&](unsigned pattern, unsigned step_width) {
+        unsigned scale = 1;
+        for (unsigned i = 0; i < pattern; ++i) scale *= 3;
+        for (unsigned i = 1; i < step_width; ++i) lane.convolve(Current, Current, Current);
+        lane.convolve(Current, Current, Current, scale);
+    };
+    IterationGraph groups[1u << pm1_max_graph_bits];
+    if (graph_bits) {
+        for (unsigned pattern = 0; pattern < (1u << graph_bits); ++pattern)
+            capture(groups[pattern], stream, [&] { emit(pattern, graph_bits); });
+        CK(cudaStreamSynchronize(stream));
+    }
+    setup_lock.unlock();
+    const auto advance = [&](unsigned pattern, unsigned step_width, Pm1Boundary) {
+        if (graph_bits && step_width == graph_bits) CK(cudaGraphLaunch(groups[pattern].exec, stream));
+        else emit(pattern, step_width);
+    };
+
+    std::vector<uint32_t> initial((p + 31) / 32);
+    uint32_t word = 0x85ebca6bu;
+    for (auto& limb : initial) {
+        word ^= word << 13; word ^= word >> 17; word ^= word << 5;
+        limb = word;
+    }
+    if (p % 32) initial.back() &= (1u << (p % 32)) - 1;
+    initial.front() &= ~2u;
+
+    if (verify) {
+        const unsigned check_bits = std::max(1u, graph_bits);
+        const unsigned power = 1u << check_bits;
+        lane.upload(Current, initial);
+        advance(power - 1, check_bits, {});
+        const auto check = lane.download(Current);
+        ecm_edwards::Integer expected, modulus, actual;
+        mpz_import(expected.v, initial.size(), -1, 4, 0, 0, initial.data());
+        mpz_setbit(modulus.v, p);
+        mpz_sub_ui(modulus.v, modulus.v, 1);
+        mpz_powm_ui(expected.v, expected.v, power, modulus.v);
+        for (unsigned i = 1; i < power; ++i) mpz_mul_ui(expected.v, expected.v, 3);
+        mpz_mod(expected.v, expected.v, modulus.v);
+        mpz_import(actual.v, check.size(), -1, 4, 0, 0, check.data());
+        if (mpz_cmp(actual.v, expected.v) != 0)
+            throw std::runtime_error("P-1 type 12 tune residue mismatch");
+    }
+
+    lane.upload(Current, initial);
+    probe(stream, advance);
+    CK(cudaStreamSynchronize(stream));
+    return result;
+}
+
 Pm1Progress pm1_crt_stage1(int device,unsigned p,const std::vector<uint32_t>& exponent,
                            Pm1Progress start,const ecm_stage1::Stage1NttOptions& options,
                            const std::function<bool(const Pm1Progress&)>& verified,
@@ -569,6 +693,7 @@ Pm1Progress pm1_crt_stage1(int device,unsigned p,const std::vector<uint32_t>& ex
         throw std::invalid_argument("P-1 NTT type 12 supports at most four graph bits");
 
     CK(cudaSetDevice(device));
+    std::unique_lock<std::mutex> setup_lock(pm1_crt_setup_mutex());
     CrtLane lane(p,length,options);
     const auto stream = lane.stream();
     auto base = extension_base ? *extension_base : std::vector<uint32_t>(words);
@@ -597,6 +722,7 @@ Pm1Progress pm1_crt_stage1(int device,unsigned p,const std::vector<uint32_t>& ex
             capture(groups[pattern],stream,[&] { emit(pattern,graph_bits); });
         CK(cudaStreamSynchronize(stream));
     }
+    setup_lock.unlock();
     if (ready) {
         const auto& ctx = lane.gold_layout();
         Plan plan{};

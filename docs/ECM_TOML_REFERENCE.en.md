@@ -95,12 +95,12 @@ Rotate the shared run log after its size exceeds this limit. 1 KB is 1000 bytes.
 ### queue_order
 
 ```toml
-queue_order = "file_order"
+queue_order = ["stage2"]
 ```
 
 Type `string|string_array` · Range `file_order | stage1_first | stage2_first | [prp, prpdc, pminus1, stage1, stage2]` · Worker override `[worker.N] queue_order` · Level `core`.
 
-Keep file_order, stage1_first or stage2_first, or supply an ordered array such as ["prpdc", "prp", "pminus1", "stage1", "stage2"]. In a list, stage1 means ECM Stage1. Ties and omitted types keep file order. Each type may occur once.
+The default ["stage2"] gives Stage2 priority, including partial tasks. Other tasks follow in file order. Presets are file_order, stage1_first and stage2_first. In an ordered array, stage1 means ECM Stage1. Each type may occur once. Ties and omitted types keep file order.
 
 <a id="skip"></a>
 
@@ -691,9 +691,9 @@ Fused tile width in radix-2 layers. Zero uses the profile.
 ntt_type_pm1 = 1
 ```
 
-Type `int` · Range `0|1|12|71|74` · Worker override `[worker.N] ntt_type_pm1` · Level `advanced`.
+Type `int` · Range `0|1|12|20|21|71|74` · Worker override `[worker.N] ntt_type_pm1` · Level `advanced`.
 
-P-1 Stage1 NTT type for CUDA and OpenCL. 0 and 1 select linear and weighted Goldilocks, 12 selects weighted Goldilocks + M61 CRT, and 71 and 74 use native PRPLL FFT3161 and guarded FFT323161 plans. Above 20971520 bits omit this option for automatic P-1 selection or choose 71 or 74.
+P-1 Stage1 NTT type for CUDA and OpenCL. 0 and 1 select linear and weighted Goldilocks, 12 selects weighted Goldilocks + M61 CRT, 20 and 21 select fused weighted 32-bit CRT (CUDA), and 71 and 74 use native PRPLL FFT3161 and guarded FFT323161 plans. Above 20971520 bits omit this option for automatic P-1 selection or choose 71 or 74.
 
 ### ntt_warp_tail
 

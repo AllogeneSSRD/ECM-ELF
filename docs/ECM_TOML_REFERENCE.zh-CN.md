@@ -95,12 +95,12 @@ log_file_max_kb = 10000
 ### queue_order
 
 ```toml
-queue_order = "file_order"
+queue_order = ["stage2"]
 ```
 
 类型 `string|string_array` · 范围 `file_order | stage1_first | stage2_first | [prp, prpdc, pminus1, stage1, stage2]` · Worker 覆盖 `[worker.N] queue_order` · 级别 `常用`。
 
-支持 file_order、stage1_first、stage2_first，也可按优先顺序填写字符串数组，如 ["prpdc", "prp", "pminus1", "stage1", "stage2"]。数组中的 stage1 指 ECM Stage1。同类按文件顺序，未列出的任务按文件顺序排在末尾。类型不可重复。
+默认 ["stage2"] 优先处理 Stage2（含分段任务），其余任务按文件顺序执行。可选 file_order、stage1_first、stage2_first，也可按优先顺序填写字符串数组。数组中的 stage1 指 ECM Stage1。每种类型只能出现一次，同类和未列出的任务各自保持文件顺序。
 
 <a id="skip"></a>
 
@@ -691,9 +691,9 @@ ntt_tile = 0
 ntt_type_pm1 = 1
 ```
 
-类型 `int` · 范围 `0|1|12|71|74` · Worker 覆盖 `[worker.N] ntt_type_pm1` · 级别 `高级`。
+类型 `int` · 范围 `0|1|12|20|21|71|74` · Worker 覆盖 `[worker.N] ntt_type_pm1` · 级别 `高级`。
 
-CUDA 和 OpenCL 的 P-1 Stage1 NTT 类型。0 和 1 分别选择线性、加权 Goldilocks，12 选择加权 Goldilocks + M61 CRT，71 和 74 分别使用原生 PRPLL FFT3161 与带数值保护的 FFT323161 计划。P-1 指数超过 20971520 时，省略此项自动选型，或指定 71 或 74。
+CUDA 和 OpenCL 的 P-1 Stage1 NTT 类型。0 和 1 分别选择线性、加权 Goldilocks，12 选择加权 Goldilocks + M61 CRT，20 和 21 选择 CUDA 融合加权 32 位 CRT，71 和 74 分别使用原生 PRPLL FFT3161 与带数值保护的 FFT323161 计划。P-1 指数超过 20971520 时，省略此项自动选型，或指定 71 或 74。
 
 ### ntt_warp_tail
 

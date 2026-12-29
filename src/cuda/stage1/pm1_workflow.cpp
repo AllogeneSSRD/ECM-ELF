@@ -3,6 +3,7 @@
 #include "opencl/stage1/ntt/pm1.h"
 #else
 #include "ntt/pm1_crt.h"
+#include "ntt/pm1_crt32.h"
 #include "ntt/pm1_prpll.h"
 #include "ntt/tune.h"
 #include "ntt/ladder.h"
@@ -31,7 +32,7 @@ std::vector<Pm1Task> batch_prefix(const std::string& path, size_t source_line, P
                                   const ecm_stage1::Stage1NttOptions& options) {
     std::vector<Pm1Task> tasks{std::move(first)};
     const auto limit = options.pm1_batch_limit();
-    if (limit<=1 || options.tune_file.empty()) return tasks;
+    if (limit<=1 || (options.tune_file.empty() && options.max_batch_pm1 <= 1)) return tasks;
     std::ifstream in(path);
     std::string raw;
     for (size_t n=0;n<source_line;++n)
@@ -342,6 +343,7 @@ Pm1Progress advance(Phase& phase, const Pm1Task& task, uint64_t b2,
         using namespace ecm_mersenne_ntt;
         const auto type = options.execution.ntt.type_pm1;
         const auto run = is_prpll_type(type) ? pm1_prpll_stage1 :
+                         is_pm1_crt32_type(type) ? pm1_crt32_stage1 :
                          type==pm1_goldilocks_m61 ? pm1_crt_stage1 : pm1_stage1;
         state = run(options.execution.device_index, task.p, phase.exponent, std::move(state),
                     options.execution.ntt, verified, phase.extension ? &phase.extension->base : nullptr, ready);
