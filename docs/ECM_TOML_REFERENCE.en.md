@@ -512,7 +512,7 @@ ntt_batch_max_latency_factor = 0
 
 Type `double` · Range `<x:R,finite,x=0 or x>=1>` · Worker override `[worker.N] ntt_batch_max_latency_factor` · Level `advanced`.
 
-Limit measured batch time per step relative to one lane. 0 disables the limit. Values of 1 or more apply before selection. A missing single-lane sample forces batch 1.
+All four policies apply this filter before scoring. 0 disables it. For a limit L ≥ 1, keep a batch of C lanes only if C × P(1) / P(C) ≤ L, where P(1) is the single-lane rate and P(C) is total iter/s. L = 1.5 allows up to 50% more time per step. Without a single-lane sample, an enabled limit forces one lane (missing_single).
 
 ### ntt_batch_penalty
 
@@ -522,7 +522,19 @@ ntt_batch_penalty = 0.1
 
 Type `double` · Range `[0,1]` · Worker override `[worker.N] ntt_batch_penalty` · Level `advanced`.
 
-Batch exponent for balanced selection. 0 favors throughput and 1 favors latency. At 0.1, doubling the batch requires about 7.18% more throughput.
+Only balanced uses β (default 0.1). It maximizes P(C) / C^β for C lanes with total throughput P(C). β = 0 maximizes throughput. β = 1 minimizes step time. Larger values require more throughput gain to justify more lanes.
+For a change from A to B lanes (B > A), scores tie at P(B) / P(A) = (B / A)^β. The table shows the break-even gain ((B / A)^β - 1) × 100%, rounded to two decimals.
+
+|    β | 1 → 2 lanes | 2 → 3 lanes | 3 → 4 lanes |
+|-----:|------------:|------------:|------------:|
+|    0 |       0.00% |       0.00% |       0.00% |
+| 0.05 |       3.53% |       2.05% |       1.45% |
+|  0.1 |       7.18% |       4.14% |       2.92% |
+|  0.2 |      14.87% |       8.45% |       5.92% |
+|  0.5 |      41.42% |      22.47% |      15.47% |
+|    1 |     100.00% |      50.00% |      33.33% |
+
+Example with β = 0.1. Going from 3 to 4 lanes needs about 2.92% more total throughput to break even. A rise from 21,000 to 21,400 iter/s is only 1.90%, so 3 lanes score higher.
 
 ### ntt_batch_policy
 
@@ -532,7 +544,12 @@ ntt_batch_policy = "target"
 
 Type `string` · Range `[target|throughput|balanced|latency]` · Worker override `[worker.N] ntt_batch_policy` · Level `advanced`.
 
-Stage1 batch selection for NTT (ECM and Pminus1) and OpenCL PARAM3. target keeps the throughput threshold and full-batch preference, throughput maximizes aggregate iter/s, balanced maximizes iter/s divided by batch^penalty, latency minimizes batch time per step.
+Choose a measured batch for Stage1 NTT, GPU PRP queues or OpenCL PARAM3. Filter by task, device, memory and ntt_batch_max_latency_factor first. C is the lane count and P(C) is total iter/s across all C lanes. One step across the batch takes C / P(C) seconds.
+
+- target (default) prefers the full production batch if it meets ntt_batch_target_percent. When splitting, take the smallest qualifying measured batch.
+- throughput maximizes P(C). Equal rates favor fewer lanes.
+- balanced maximizes P(C) / C^β, where β = ntt_batch_penalty.
+- latency minimizes C / P(C). Equal step times favor higher total throughput. This measures one step, not queue wait time.
 
 ### ntt_batch_target_percent
 
@@ -542,7 +559,7 @@ ntt_batch_target_percent = 95
 
 Type `int` · Range `[1,100]` · Worker override `[worker.N] ntt_batch_target_percent` · Level `advanced`.
 
-For target only. Throughput threshold as a percentage of the eligible Stage1 peak for NTT or OpenCL PARAM3. Prefer the full requested batch when it qualifies. When splitting, select the smallest measured batch meeting the threshold relative to the eligible sub-batch peak.
+Only target uses this percentage. The threshold is the highest eligible total iter/s × ntt_batch_target_percent / 100. Equality qualifies. A peak of 21600 iter/s and 95% give 20520 iter/s. Prefer the full production batch if it qualifies. When splitting, recompute the threshold from eligible sub-batches and take the smallest qualifying measured batch.
 
 <a id="ntt_bpw"></a>
 
@@ -594,7 +611,7 @@ ntt_max_batch = 512
 
 Type `int` · Range `[1,512]` · Worker override `[worker.N] ntt_max_batch` · Level `advanced`.
 
-Maximum ECM curves or consecutive same-length Pminus1 tasks per Stage1 NTT batch in tuning and production. Available memory can lower this limit.
+Upper bound on Stage1 NTT batch size in tuning and production. Count ECM curves or compatible queued tasks. Pminus1 and PRP inherit this limit when ntt_max_batch_pm1 is 0. The actual batch can be smaller because of available work, memory or ntt_batch_policy.
 
 ### ntt_max_batch_pm1
 
@@ -604,7 +621,7 @@ ntt_max_batch_pm1 = 0
 
 Type `int` · Range `[0,512]` · Worker override `[worker.N] ntt_max_batch_pm1` · Level `advanced`.
 
-Batch limit for Pminus1 tuning and Pminus1 or PRP queue tasks. Zero inherits the worker's ntt_max_batch. One disables parallel tasks.
+Override ntt_max_batch for Pminus1 tuning and queued Pminus1 or PRP tasks. 0 inherits the worker limit, 1 disables parallel tasks, and 2–512 set a ceiling. For example, 3 allows up to three tasks at once. It does not force three lanes.
 
 ### ntt_naf_gpu_min_bits
 

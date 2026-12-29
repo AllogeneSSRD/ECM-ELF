@@ -1977,8 +1977,8 @@
       "minimum": 1,
       "maximum": 512,
       "description": [
-        "Maximum ECM curves or consecutive same-length Pminus1 tasks per Stage1 NTT batch in tuning and production. Available memory can lower this limit.",
-        "Stage1 NTT 调优和生产的批量上限，按 ECM 曲线数或相同 NTT 长度的连续 Pminus1 任务数计算。实际容量还受显存预算限制。"
+        "Upper bound on Stage1 NTT batch size in tuning and production. Count ECM curves or compatible queued tasks. Pminus1 and PRP inherit this limit when ntt_max_batch_pm1 is 0. The actual batch can be smaller because of available work, memory or ntt_batch_policy.",
+        "Stage1 NTT 调优和生产的批量上限，按 ECM 曲线数或兼容的队列任务数计算。ntt_max_batch_pm1 为 0 时，Pminus1 和 PRP 继承此上限。实际批量还受可用任务数、显存和 ntt_batch_policy 限制。"
       ]
     },
     {
@@ -2007,8 +2007,8 @@
       "minimum": 0,
       "maximum": 512,
       "description": [
-        "Batch limit for Pminus1 tuning and Pminus1 or PRP queue tasks. Zero inherits the worker's ntt_max_batch. One disables parallel tasks.",
-        "Pminus1 调优及 Pminus1、PRP 队列的批量上限。0 继承当前 worker 的 ntt_max_batch，1 禁用任务并行。"
+        "Override ntt_max_batch for Pminus1 tuning and queued Pminus1 or PRP tasks. 0 inherits the worker limit, 1 disables parallel tasks, and 2–512 set a ceiling. For example, 3 allows up to three tasks at once. It does not force three lanes.",
+        "覆盖 Pminus1 调优及 Pminus1、PRP 队列的并行上限。0 继承当前 Worker 的 ntt_max_batch，1 禁用任务并行，2–512 指定上限。例如设为 3 时，最多同时执行 3 个任务，实际也可能只运行 1 或 2 个。"
       ]
     },
     {
@@ -2021,8 +2021,8 @@
       "parser": "enum",
       "values": ["target", "throughput", "balanced", "latency"],
       "description": [
-        "Stage1 batch selection for NTT (ECM and Pminus1) and OpenCL PARAM3. target keeps the throughput threshold and full-batch preference, throughput maximizes aggregate iter/s, balanced maximizes iter/s divided by batch^penalty, latency minimizes batch time per step.",
-        "Stage1 NTT（ECM 与 Pminus1）和 OpenCL PARAM3 共用的选批策略。target 达标时优先整批，throughput 取总吞吐峰值，balanced 最大化总吞吐除以批量的 penalty 次方，latency 最小化整批每步用时。"
+        "Choose a measured batch for Stage1 NTT, GPU PRP queues or OpenCL PARAM3. Filter by task, device, memory and ntt_batch_max_latency_factor first. C is the lane count and P(C) is total iter/s across all C lanes. One step across the batch takes C / P(C) seconds.\n\n- target (default) prefers the full production batch if it meets ntt_batch_target_percent. When splitting, take the smallest qualifying measured batch.\n- throughput maximizes P(C). Equal rates favor fewer lanes.\n- balanced maximizes P(C) / C^β, where β = ntt_batch_penalty.\n- latency minimizes C / P(C). Equal step times favor higher total throughput. This measures one step, not queue wait time.",
+        "Stage1 NTT、GPU PRP 队列和 OpenCL PARAM3 从实测记录中选批。先按任务、设备、显存和 ntt_batch_max_latency_factor 筛选。C 为并行路数，P(C) 为 C 路合计吞吐（iter/s），整批各路前进一步耗时 C / P(C) 秒。\n\n- target（默认）按 ntt_batch_target_percent 判断是否达标。生产中整批达标时优先整批，拆批时取达标的最小实测批量。\n- throughput 取 P(C) 最大的批量。总吞吐相同时取较小批量。\n- balanced 取 P(C) / C^β 最大的批量，β 为 ntt_batch_penalty。\n- latency 取 C / P(C) 最小的批量。每步耗时相同时取总吞吐较高的批量。这里的延迟不含排队时间。"
       ]
     },
     {
@@ -2036,8 +2036,8 @@
       "minimum": 0,
       "maximum": 1,
       "description": [
-        "Batch exponent for balanced selection. 0 favors throughput and 1 favors latency. At 0.1, doubling the batch requires about 7.18% more throughput.",
-        "balanced 联合评分的批量指数。0 偏向最高吞吐，1 偏向最低延迟。取 0.1 时，批量翻倍需要约 7.18% 的吞吐增益。"
+        "Only balanced uses β (default 0.1). It maximizes P(C) / C^β for C lanes with total throughput P(C). β = 0 maximizes throughput. β = 1 minimizes step time. Larger values require more throughput gain to justify more lanes.\nFor a change from A to B lanes (B > A), scores tie at P(B) / P(A) = (B / A)^β. The table shows the break-even gain ((B / A)^β - 1) × 100%, rounded to two decimals.\n\n|    β | 1 → 2 lanes | 2 → 3 lanes | 3 → 4 lanes |\n|-----:|------------:|------------:|------------:|\n|    0 |       0.00% |       0.00% |       0.00% |\n| 0.05 |       3.53% |       2.05% |       1.45% |\n|  0.1 |       7.18% |       4.14% |       2.92% |\n|  0.2 |      14.87% |       8.45% |       5.92% |\n|  0.5 |      41.42% |      22.47% |      15.47% |\n|    1 |     100.00% |      50.00% |      33.33% |\n\nExample with β = 0.1. Going from 3 to 4 lanes needs about 2.92% more total throughput to break even. A rise from 21,000 to 21,400 iter/s is only 1.90%, so 3 lanes score higher.",
+        "仅 balanced 使用，β 默认 0.1。C 为并行路数，P(C) 为总吞吐，取评分 P(C) / C^β 最高的批量。β = 0 追求最高总吞吐，β = 1 追求最低单步延迟。β 越大，增加并行路数所需的吞吐收益越高。\n从 A 路增加到 B 路（B > A）时，两档评分相等的条件是 P(B) / P(A) = (B / A)^β。下表列出此时的总吞吐增幅 ((B / A)^β - 1) × 100%，保留两位小数。\n\n|    β | 1 → 2 路 | 2 → 3 路 | 3 → 4 路 |\n|-----:|---------:|---------:|---------:|\n|    0 |    0.00% |    0.00% |    0.00% |\n| 0.05 |    3.53% |    2.05% |    1.45% |\n|  0.1 |    7.18% |    4.14% |    2.92% |\n|  0.2 |   14.87% |    8.45% |    5.92% |\n|  0.5 |   41.42% |   22.47% |   15.47% |\n|    1 |  100.00% |   50.00% |   33.33% |\n\n例如 β = 0.1 时，从 3 路增加到 4 路，总吞吐需提高约 2.92% 才能追平评分。假设吞吐从 21000 增至 21400 iter/s，增幅仅 1.90%，因此 3 路评分更高。"
       ]
     },
     {
@@ -2051,8 +2051,8 @@
       "minimum_nonzero": 1,
       "minimum": 0,
       "description": [
-        "Limit measured batch time per step relative to one lane. 0 disables the limit. Values of 1 or more apply before selection. A missing single-lane sample forces batch 1.",
-        "整批每步用时相对单曲线或单任务的倍数上限。0 关闭，启用时须至少为 1。先过滤再评分，缺少单路基准时回退到批量 1。"
+        "All four policies apply this filter before scoring. 0 disables it. For a limit L ≥ 1, keep a batch of C lanes only if C × P(1) / P(C) ≤ L, where P(1) is the single-lane rate and P(C) is total iter/s. L = 1.5 allows up to 50% more time per step. Without a single-lane sample, an enabled limit forces one lane (missing_single).",
+        "四种策略均先应用此限制，再选批。0 关闭限制。上限 L ≥ 1 时，只保留 C × P(1) / P(C) ≤ L 的批量。C 为并行路数，P(1) 为单路吞吐，P(C) 为 C 路总吞吐。L = 1.5 表示每步耗时最多比单路增加 50%。启用后若缺少单路实测记录，则回退到 1 路（missing_single）。"
       ]
     },
     {
@@ -2067,8 +2067,8 @@
       "minimum": 1,
       "maximum": 100,
       "description": [
-        "For target only. Throughput threshold as a percentage of the eligible Stage1 peak for NTT or OpenCL PARAM3. Prefer the full requested batch when it qualifies. When splitting, select the smallest measured batch meeting the threshold relative to the eligible sub-batch peak.",
-        "仅 target 使用。Stage1 NTT 和 OpenCL PARAM3 共用的选批门槛，以可行吞吐峰值的百分比表示。请求批量达标时优先整批执行。拆批时选择达到可行子批峰值该比例的最小实测批量。"
+        "Only target uses this percentage. The threshold is the highest eligible total iter/s × ntt_batch_target_percent / 100. Equality qualifies. A peak of 21600 iter/s and 95% give 20520 iter/s. Prefer the full production batch if it qualifies. When splitting, recompute the threshold from eligible sub-batches and take the smallest qualifying measured batch.",
+        "仅 target 使用。达标门槛 = 筛选后的总吞吐峰值 × ntt_batch_target_percent / 100，等于门槛也达标。例如峰值为 21600 iter/s，设为 95 时门槛为 20520 iter/s。生产中整批达标时优先整批。需要拆批时，按可用子批的峰值重新计算门槛，取达标的最小实测批量。"
       ]
     },
     {

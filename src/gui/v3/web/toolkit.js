@@ -84,8 +84,15 @@ function toolActions(){
     ${name?`<span class="tool-file" title="${esc(name)}">${esc(name)}</span>`:''}
     <div class="inline-stats">${kitStats()}</div>`;
 }
+function queueSource(){
+  if(!flowReady()||!hasHostTools())return '';
+  if(!canUseTools())return button('login',t('tools.authorize'),'lock',t('nav.authorize')+' · Worktodo');
+  return `<select id="kitWorker" aria-label="${t('common.worker')}" title="${t('tools.queue_source')}" ${kit.busy?'disabled':''}>
+    ${workers().map(w=>`<option value="${w.id}" ${kit.scope===w.id?'selected':''}>${workerNo(w)} · ${esc(deviceName(w))}</option>`).join('')}</select>
+    ${button('kit:refresh',t('tools.queue_source'),'refresh',t('tools.from_workflow'),'',null,kit.busy||!workers().length)}`;
+}
 function kitToolbar(){
-  const k=kitSection(),a=kit[k]||kitTable(),local=canUseTools()&&flowReady();
+  const k=kitSection(),a=kit[k]||kitTable();
   if(k==='ui')return `${search('kitQuery',a.query,t('tools.find_icon'))}
     ${group('kit:size',[16,20,24,32,48].map(n=>[n,n+' px']),kit.size)}
     <div class="spacer"></div>${button('theme',t('tools.switch_theme'),'style',t('tools.theme'))}`;
@@ -101,8 +108,7 @@ function kitToolbar(){
       <span class="workspace-note">ECM · PRP · P-1 / Pfactor</span>`;
     const opts=a.options||(a.options=[...new Set(a.rows.map(r=>r.tag).filter(Boolean))].sort());
     return `${modeSwitch}
-      ${local?`<select id="kitWorker" aria-label="${t('common.worker')}" ${kit.busy?'disabled':''}>${workers().map(w=>`<option value="${w.id}" ${kit.scope===w.id?'selected':''}>${workerNo(w)} · ${esc(deviceName(w))}</option>`).join('')}</select>`:''}
-      ${local?button('kit:refresh',t('tools.read_queue'),'refresh',t('tools.read_queue'),'',null,kit.busy):''}
+      ${queueSource()}
       ${button('kit:open',t('tools.open_file'),'open',t('tools.open'),'ink-button')}
       ${button('kit:paste',t('tools.paste_text'),'copy',t('tools.paste'))}
       ${opts.length?`<select id="kitFilter" aria-label="${t('tools.filter')}"><option value="">${t('tools.all_types')}</option>
@@ -112,6 +118,7 @@ function kitToolbar(){
       ${button('kit:clear',t('tools.clear_view'),'close','','',null,!a.name&&!a.error)}`;
   }
   return `${button('kit:open',t('tools.open_file'),'open',t('tools.open'),'ink-button')}
+    ${window.showOpenFilePicker?button('kit:linkReport',t('tools.report_link_hint'),'refresh',t('tools.report_link')):''}
     ${button('kit:paste',t('tools.paste_text'),'copy',t('tools.paste'))}
     ${a.source&&!a.phase&&!a.error?button('kit:reverse',a.desc?t('tools.forward_rows'):t('tools.reverse_rows'),'sort',a.desc?t('tools.forward_rows'):t('tools.reverse_rows'),'',a.desc):''}
     <div class="spacer"></div>${a.indexing?'':search('kitQuery',a.query,t('tools.find_in_rows'))}
@@ -156,6 +163,7 @@ function primeTable(data,host){
 }
 
 function kitCell(a,i,value){
+  if(a.structured&&i===4)return reportLevelName(value);
   if(a===kit.queue&&i===4)return taskSummary(value);
   if(a===kit.reports&&/^B[12]$/i.test(a.headers[i].trim()))return boundText(value);
   return value;
@@ -164,7 +172,7 @@ function kitRows(a){
   if(a.source)return a.rows;
   if(a.matches)return a.matches;
   const q=a.query.trim().toLowerCase();
-  const rows=a.rows.filter(r=>(!a.filter||a.filter===r.tag)&&(!q||r.cells.some((c,i)=>c.toLowerCase().includes(q)||kitCell(a,i,c).toLowerCase().includes(q))));
+  const rows=a.rows.filter(r=>(!a.filter||a.filter===r.tag)&&reportMatch(a,r.cells,q));
   if(a.sort>=0){
     const compare=new Intl.Collator(undefined,{numeric:true});
     rows.sort((r,s)=>(a.desc?-1:1)*compare.compare(r.cells[a.sort]||'',s.cells[a.sort]||''));
@@ -180,27 +188,33 @@ function kitTableBody(tab){
   const notes={
     queue:t('tools.inspect_file_hint'),
     net:t('tools.inspect_status_hint'),
-    reports:t('tools.report_hint')
+    reports:a.name?t('tools.report_hint'):t('tools.report_local')
   };
   const pageSize=kitPageSize,pages=Math.max(1,Math.ceil(reportCount(a)/pageSize));
   a.page=clamp(a.page,0,pages-1);
   const start=a.source?0:a.page*pageSize;
+  const columns=a.structured?a.headers.slice(0,-1):a.headers;
   return `<section class="kit-view" data-key="tool-${tab}">
-    <div class="kit-strip">${tab==='reports'?reportFormat(a):''}${a.summary.map(([key,val])=>`<span>${esc(key)}<b>${esc(val)}</b></span>`).join('')}
-    <small>${a.source?t('tools.search_note'):esc(notes[tab])}</small></div>
+    ${tab==='reports'?reportSources(a):''}
+    <div class="kit-strip">${tab==='reports'?reportFormat(a):''}
+    ${tab==='queue'&&a.origin==='host'?`<span class="kit-source" title="${esc(a.name)}">${t('tools.from_workflow')}<b>W${pad(a.scope)} · ${esc(a.name)}</b></span>`:''}
+    ${a.summary.map(([key,val])=>`<span>${esc(key)}<b>${esc(val)}</b></span>`).join('')}
+    ${tab==='reports'&&a.resume?reportControls(a):`<small>${a.source?t('tools.search_note'):esc(notes[tab])}</small>`}</div>
+    ${a.structured&&!a.indexing?reportFilters(a):''}
     ${a.error?`<p class="kit-alert" role="alert">${esc(a.error)}</p>`:''}
     ${a.phase?`<div class="read-progress" role="status"><span>${a.phase}</span><strong>${a.percent}%</strong>${progress(a.percent/100)}
       ${a.job===reportPage?'':button('kit:cancelReport',t('pn.cancel'),'close',t('pn.cancel'))}</div>`:
+      !a.name&&tab==='reports'?reportLanding():
       !a.name?`<div class="kit-landing">${icon(kitPage()[1])}<small>${tab==='net'?'06':'05'}　/　${kitPage()[3]}</small>
-      <h2>${kitPage()[2]}</h2><p>${t('tools.drop_file_hint')}　${tab==='reports'?t('tools.report_local'):'UTF-8 · ≤ 4 MiB'}</p>
+      <h2>${kitPage()[2]}</h2><p>${t('tools.drop_file_hint')}　UTF-8 · ≤ 4 MiB</p>
       <div>${local&&tab==='queue'?button('gen:mode:generate',t('tools.open_worktodo_generator'),'play',t('generator')):''}
-      ${local&&tab!=='reports'?button('kit:refresh',t('tools.from_workflow'),'refresh',t('tools.from_workflow')):''}
+      ${local?button('kit:refresh',t('tools.from_workflow'),'refresh',t('tools.from_workflow'),'',null,kit.busy):''}
       ${button('kit:open',t('tools.open'),'open',t('tools.open'),'ink-button')}</div></div>`:
       a.error?'':!rows.length?empty(t('tools.no_matching_rows')):
-      `<div class="kit-grid" data-key="table-${a.page}"><table class="kt-${tab}"><thead><tr>
-        ${a.headers.map((h,i)=>`<th>${a.source?`<span>${esc(h)}</span>`:button('kit:sort:'+i,h,'',esc(tab==='queue'&&i===4?t('tools.task_summary'):h)+(a.sort===i?(a.desc?' ↓':' ↑'):''))}</th>`).join('')}
-        </tr></thead><tbody>${rows.slice(start,start+pageSize).map((r,n)=>`<tr class="${r.warn?'kt-warn':''}">
-        ${a.headers.map((_,i)=>kitCellPreview(a,i,r.cells[i],n+start)).join('')}</tr>`).join('')}</tbody></table></div>
+      `<div class="kit-grid" data-key="table-${a.page}"><table class="kt-${tab}${a.structured?' kt-events':''}"><thead><tr>
+        ${columns.map((h,i)=>`<th>${a.source?`<span>${esc(h)}</span>`:button('kit:sort:'+i,h,'',esc(tab==='queue'&&i===4?t('tools.task_summary'):h)+(a.sort===i?(a.desc?' ↓':' ↑'):''))}</th>`).join('')}
+        </tr></thead><tbody>${rows.slice(start,start+pageSize).map((r,n)=>`<tr class="${r.warn?'kt-warn':''}"${a.structured?` data-level="${r.cells[4]}"`:''}>
+        ${columns.map((_,i)=>kitCellPreview(a,i,r.cells[i],n+start)).join('')}</tr>`).join('')}</tbody></table></div>
         ${tab==='reports'?reportPager(a,pages):`<div class="page-controls">${button('kit:prev',t('archive.previous'),'prev','','',null,!a.page)}
         <b>${a.page+1} / ${pages}</b>${button('kit:next',t('archive.next'),'next','','',null,a.page+1>=pages)}</div>`}`}
     </section>`;
@@ -348,7 +362,7 @@ function validateKitText(text){
 }
 function kitAccept(a,name,origin){
   const k=kitSection(),prev=kit[k];
-  if(prev.name===name&&prev.origin===origin){
+  if(prev.name===name&&prev.origin===origin&&prev.scope===a.scope){
     for(const field of ['query','page','desc'])a[field]=prev[field];
     if(prev.sort<a.headers.length)a.sort=prev.sort;
     if(a.rows.some(r=>r.tag===prev.filter))a.filter=prev.filter;
@@ -364,6 +378,20 @@ function kitImport(text,name){
   text=validateKitText(text);
   const table=k==='queue'?queueTable(text):primeTable(JSON.parse(text),false);
   kitAccept(table,name,'file');
+}
+function pickKitFile(k){
+  // Keep the input connected across live redraws, including while WebView2
+  // is waiting for the native picker. Open it in the original click gesture.
+  const picker=id('kitFileInput'),owner=kit,mode=genState.mode;
+  picker.accept=k==='net'?'.json':k==='reports'?'.log,.txt,.jsonl,.csv,.tsv,.ini':'.txt,.ini,.worktodo,.csv,.tsv,.log,.jsonl';
+  picker.value='';
+  picker.onchange=()=>{
+    const file=picker.files[0];
+    picker.value='';
+    if(kit===owner&&kitSection()===k&&(k!=='queue'||mode===genState.mode))kitFile(file);
+  };
+  if(picker.showPicker)picker.showPicker();
+  else picker.click();
 }
 async function kitFile(file){
   const owner=kit,k=kitSection();
@@ -386,7 +414,8 @@ async function kitRead(action='',body={}){
   const passive=k==='gpu'&&(!action||action==='list');
   if(passive&&owner.readingClocks)return;
   const ticket=k==='gpu'?++owner.clockRequest:0;
-  const same=()=>kit===owner&&(k==='gpu'?ui.clocks&&ticket===owner.clockRequest:kitSection()===k&&kit.scope===scope);
+  const queue=owner.queue;
+  const same=()=>kit===owner&&(k==='gpu'?ui.clocks&&ticket===owner.clockRequest:kitSection()===k&&kit.scope===scope&&kit.queue===queue);
   if(passive)owner.readingClocks=true;
   else owner.busy=true;
   if(k==='queue'||action&&action!=='list')draw();
@@ -400,7 +429,11 @@ async function kitRead(action='',body={}){
       if(action==='save')toast(t('tools.saved_to_workflow_toml'));
     }else if(k==='queue'){
       const file=await toolCall('queue-file','GET',{worker:scope});
-      if(same())kitAccept(queueTable(validateKitText(file.text)),file.name,'host');
+      if(same()){
+        const table=queueTable(validateKitText(file.text));
+        table.scope=scope;
+        kitAccept(table,file.name,'host');
+      }
     }
   }catch(e){
     if(same()){
@@ -439,11 +472,7 @@ async function kitAction(action,key){
       kit.tab=key;id('sheet').scrollTop=0;enterKit();
     }
   }
-  if(action==='open'){
-    const picker=document.createElement('input');
-    picker.type='file';picker.accept=k==='net'?'.json':'.txt,.ini,.csv,.tsv,.log,.jsonl';
-    picker.onchange=()=>kitFile(picker.files[0]);picker.click();return;
-  }
+  if(action==='open')return pickKitFile(k);
   if(action==='paste'){
     modal('kitPaste',t('tools.paste_text'),`<div class="kit-paste"><textarea id="kitPaste" spellcheck="false" ${k==='reports'?'':'maxlength="4194304"'} aria-label="${t('common.text')}"></textarea>
       <p class="work-error"></p>${button('kit:parse',t('worker.read_label'),'check',t('worker.read_label'),'ink-button')}</div>`);
@@ -461,6 +490,17 @@ async function kitAction(action,key){
   }
   if(action==='clear'){kit[k]=kitTable();if(k==='net')kit.auto=false;if(k==='net'&&canUseTools()&&flowReady())await loadPrimeNetState(true)}
   if(k==='reports'){
+    if(action==='linkReport')return linkReport();
+    if(action==='refreshReport')return refreshReport(a);
+    if(action==='autoReport'){a.auto=!a.auto;draw();return}
+    if(action==='followReport'){
+      ++a.ticket;a.follow=!a.follow;
+      if(a.follow)return followReport(a);
+      draw();return;
+    }
+    if(action==='sort'){a.follow=false;++a.ticket}
+    if(action==='report')return readConfiguredReport(key);
+    if(action==='resetFilters'){a.filters={};a.query='';return filterReport(a)}
     if(action==='cancelReport')return cancelReport(a);
     if(action==='reverse'){a.desc=!a.desc;return jumpReport(a,0)}
     if(action==='export'&&a.source)return reportJob(a,t('tools.exporting'),exportReport);
@@ -475,7 +515,7 @@ async function kitAction(action,key){
     modal('kitRecord',esc(a.name),`<div class="kit-record">${a.headers.map((h,i)=>`<div><b>${esc(h)}</b><span>${esc(row.cells[i]||'—')}</span></div>`).join('')}
       ${k==='queue'?historyLink(taskSummary(row.cells[4])):''}
       ${button('kit:copy',t('archive.copy_row'),'copy',t('archive.copy_row'),'ink-button')}</div>`);
-    popup.querySelector('[data-action="kit:copy"]').onclick=e=>{e.stopPropagation();copyLines(row.cells.join('\t'))};return;
+    popup.querySelector('[data-action="kit:copy"]').onclick=e=>{e.stopPropagation();copyLines(a.structured?row.cells.at(-1):row.cells.join('\t'))};return;
   }
   if(action==='export'){
     const text=[a.headers,...kitRows(a).map(r=>r.cells)].map(tsvLine).join('\n');
@@ -508,7 +548,9 @@ document.addEventListener('input',e=>{
   if(!['tools','primenet'].includes(ui.zone))return;
   const el=e.target,a=kit[kitSection()];
   if(el.id==='kitQuery'&&a){
-    a.query=el.value;a.matches=null;a.page=0;
+    a.query=el.value;
+    if(a===kit.reports)return filterReport(a);
+    a.matches=null;a.page=0;
     if(a.source)reportJob(a,t('tools.searching'),searchReport);else draw();
   }
   if(el.id==='kitProgress'){kit.percent=Number(el.value);draw()}
@@ -516,10 +558,19 @@ document.addEventListener('input',e=>{
 document.addEventListener('change',e=>{
   if(ui.zone!=='tools'&&!ui.clocks)return;
   const el=e.target,a=kit[kit.tab];
-  if(el.id==='reportFormat'&&a.file&&!a.phase)openReport(a.file,a.name,el.value);
+  if(el.id==='reportRate'&&reportRates.includes(+el.value)){
+    reportRate=+el.value;save('reportRate',reportRate);scheduledReport=null;syncReportPolling();
+  }
+  if(el.id==='reportFormat'&&!a.phase){
+    if(a.file)openReport(a.file,a.name,el.value,a.preset);
+    else a.format=el.value;
+  }
   if(el.id==='reportJump')jumpReport(a,Number(el.value)-1);
   if(el.id==='kitFilter'&&a){a.filter=el.value;a.matches=null;a.page=0;draw()}
   if(el.id==='kitWorker'){kit.scope=+el.value;kit.queue=kitTable();draw();kitRead()}
+  if(el.id==='reportWorker')kit.reportScope=Number(el.value);
+  if(el.id==='reportKind')kit.reportKind=el.value;
+  if(el.dataset.reportFilter&&a.structured){a.filters[el.dataset.reportFilter]=el.value;filterReport(a)}
   if(el.id==='kitClockAuto'){
     const g=kit.gpu.find(d=>d.index===kit.index);
     if(g?.uuid){kit.autoDrafts.set(g.uuid,el.checked);draw()}

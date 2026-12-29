@@ -65,6 +65,8 @@ private:
     Reply request(HWND owner, const std::string& method, const std::string& path, const Value& payload,
                   DraftConflict conflict);
     Reply web_tool_request(const std::string& method, const std::string& path, const Value& payload);
+    Reply queue_file(int worker);
+    Reply report_file(const Value& payload);
     void workflow_event(Event event, int index) override;
     void sync_launch_settings(DraftConflict drafts);
     unsigned long long external_revision_ = 0;

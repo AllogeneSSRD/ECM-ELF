@@ -1,4 +1,5 @@
 #include "station.h"
+#include "../shared/config_preview.h"
 #include "../shared/task_display.h"
 #include "io/worktodo_selection.h"
 #include <sstream>
@@ -7,6 +8,8 @@
 #include <charconv>
 #include <commdlg.h>
 #include <fstream>
+#include <functional>
+#include <memory>
 
 namespace ecmgui_v3 {
 namespace fs = std::filesystem;
@@ -413,6 +416,114 @@ void Station::refresh_archive(bool force) {
 
 // Only structured labels from the controller and display-safe queue fields
 // cross the bridge. File order is not the scheduler's execution order.
+Station::Reply Station::queue_file(int worker) {
+    const auto file = fs::u8path(controller.workers().at(worker - 1).worktodo);
+    Value out; out.type = 'o';
+    out.set("name", Value::string(file.filename().u8string()));
+    out.set("text", Value::string(inspect_text(file)));
+    return {200, out.dump()};
+}
+
+// Only workflow-owned files are accessible. The caller selects a role, never a path.
+Station::Reply Station::report_file(const Value& payload) {
+    const int worker = integer(payload.get("worker").text(), 1, workflow_worker_count);
+    const auto kind = payload.get("kind").text();
+    fs::path file;
+    if (kind == "log") {
+        file = fs::u8path(controller.workers().at(worker - 1).log_file);
+    } else {
+        const auto entries = ecm_config::preview_entries(config.lines(), worker);
+        std::string name;
+        if (kind == "stage1" || kind == "submit1") {
+            const auto first = ecmgui::preview_stage1(entries);
+            if (kind == "stage1")
+                name = first.has_results ? first.results : ecm_config::worker_file(first.results, worker);
+            else
+                name = first.has_submission ? first.submission : ecm_config::worker_file(first.submission, worker);
+        } else if (kind == "stage2" || kind == "submit2") {
+            const auto second = ecmgui::preview_stage2(entries);
+            if (kind == "stage2") name = second.results;
+            else name = second.has_submission ? second.submission : ecm_config::worker_file(second.submission, worker);
+        } else return {400};
+        if (!name.empty()) file = fs::u8path(config_path).parent_path() / fs::u8path(name);
+    }
+    if (file.empty()) return {200, R"({"error":"unset"})"};
+    Value out; out.type = 'o';
+    out.set("name", Value::string(file.filename().u8string()));
+    auto fail = [&](const char* code) {
+        out.set("error", Value::string(code));
+        return Reply{200, out.dump()};
+    };
+    std::error_code ec;
+    if (!fs::is_regular_file(file, ec)) return fail("missing");
+    // Open a fresh, shareable handle per poll. Never pin a rotated log.
+    const HANDLE handle = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE |
+        FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) return fail("missing");
+    std::unique_ptr<void, decltype(&CloseHandle)> guard(handle, &CloseHandle);
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (GetFileType(handle) != FILE_TYPE_DISK || !GetFileInformationByHandle(handle, &info)) return fail("missing");
+    const auto pair64 = [](DWORD hi, DWORD lo) { return (std::uint64_t(hi) << 32) | lo; };
+    const auto length = pair64(info.nFileSizeHigh, info.nFileSizeLow);
+    const auto identity = std::to_string(pair64(info.nFileIndexHigh, info.nFileIndexLow)) + "-" +
+        std::to_string(pair64(info.ftCreationTime.dwHighDateTime, info.ftCreationTime.dwLowDateTime));
+    const auto modified = std::to_string(pair64(info.ftLastWriteTime.dwHighDateTime, info.ftLastWriteTime.dwLowDateTime));
+    const auto position = [&](const char* key, std::uintmax_t fallback) {
+        if (!payload.has(key)) return fallback;
+        const auto text = payload.get(key).text();
+        std::uintmax_t n = 0;
+        const auto end = text.data() + text.size();
+        const auto result = std::from_chars(text.data(), end, n);
+        if (result.ec != std::errc{} || result.ptr != end) throw std::runtime_error("Invalid report offset.");
+        return n;
+    };
+    // Freeze the end at the first read. Appending new log lines never extends
+    // an in-flight import. Stop if the file shrinks underneath it.
+    const auto size = position("size", length), offset = position("offset", 0);
+    if (size > length || offset > size || (payload.has("identity") && payload.get("identity").text() != identity) ||
+        (offset == length && payload.has("modified") && payload.get("modified").text() != modified))
+        return fail("changed");
+    // Check the last bytes of the old range as well: copy/truncate can regrow
+    // beyond the cursor without changing the file ID between polls.
+    constexpr size_t chunk = 512 * 1024, overlap = 128;
+    const auto prefix = static_cast<size_t>(std::min<std::uintmax_t>(offset, overlap));
+    LARGE_INTEGER pos{};
+    pos.QuadPart = static_cast<LONGLONG>(offset - prefix);
+    if (!SetFilePointerEx(handle, pos, nullptr, FILE_BEGIN)) return fail("changed");
+    std::string data(prefix + static_cast<size_t>(std::min<std::uintmax_t>(chunk, size - offset)), '\0');
+    DWORD read = 0;
+    if (!ReadFile(handle, data.data(), static_cast<DWORD>(data.size()), &read, nullptr) || read != data.size())
+        return fail("changed");
+    const auto marker = [&](size_t end) {
+        const auto count = std::min(end, overlap);
+        return std::to_string(std::hash<std::string_view>{}(std::string_view(data).substr(end - count, count)));
+    };
+    if (payload.has("marker") && marker(prefix) != payload.get("marker").text()) return fail("changed");
+    // Leave an unfinished UTF-8 sequence for the next block or poll.
+    auto end = data.size();
+    if (end > prefix) {
+        size_t lead = end - 1;
+        while (lead > prefix && (data[lead] & 0xc0) == 0x80) --lead;
+        const auto c = static_cast<unsigned char>(data[lead]);
+        const unsigned needed = c >= 0xf0 && c <= 0xf4 ? 4 : c >= 0xe0 && c < 0xf0 ? 3 : c >= 0xc2 && c < 0xe0 ? 2 : 1;
+        if (end - lead < needed) end = lead;
+    }
+    const auto next = offset + end - prefix;
+    const auto snapshot = offset + data.size() - prefix == size ? next : size;
+    out.set("identity", Value::string(identity));
+    out.set("modified", Value::string(modified));
+    out.set("marker", Value::string(marker(end)));
+    data.resize(end);
+    data.erase(0, prefix);
+    if (data.find('\0') != std::string::npos || (!data.empty() && !MultiByteToWideChar(
+            CP_UTF8, MB_ERR_INVALID_CHARS, data.data(), static_cast<int>(data.size()), nullptr, 0)))
+        return fail("encoding");
+    out.set("size", Value::string(std::to_string(snapshot)));
+    out.set("next", Value::string(std::to_string(next)));
+    out.set("text", Value::string(data));
+    return {200, out.dump()};
+}
+
 Station::Reply Station::task_board(const Value& payload) {
     const auto mode = payload.get("mode").text();
     Value rows; rows.type = 'a';
@@ -623,13 +734,10 @@ Station::Reply Station::request(HWND owner, const std::string& method, const std
             return primenet_request(method, path, payload);
         if (path == "/local/queue-file" || path == "/local/primenet-status") {
             if (payload.get("epoch").text() != snapshots_.epoch) return {409};
+            if (path == "/local/queue-file")
+                return queue_file(integer(payload.get("worker").text(), 1, workflow_worker_count));
             Value out; out.type = 'o';
-            if (path == "/local/queue-file") {
-                const auto index = integer(payload.get("worker").text(), 1, workflow_worker_count);
-                const auto file = fs::u8path(controller.workers().at(index - 1).worktodo);
-                out.set("name", Value::string(file.filename().u8string()));
-                out.set("text", Value::string(inspect_text(file)));
-            } else {
+            {
                 const bool live = config.get("primenet", "transport") == "https";
                 const auto file = primenet::state_dir(config_path, live) / "status.json";
                 out.set("transport", Value::string(live ? "HTTPS" : "SIMULATION"));
@@ -703,6 +811,7 @@ Station::Reply Station::request(HWND owner, const std::string& method, const std
     }
     if (path == "/local/task-board" && ready) return task_board(payload);
     if (path == "/local/history" && ready) return history(payload, true);
+    if (path == "/local/report-file" && ready) return report_file(payload);
     if (path == "/local/clocks") return clock_request(payload);
     if (path.rfind("/local/probability/", 0) == 0) return probability_request(method, path, payload);
     if (path.rfind("/local/group-order/", 0) == 0) return group_order_request(owner, method, path, payload);

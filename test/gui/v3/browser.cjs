@@ -245,9 +245,14 @@ async function service(browser,port,url){
     (JSON.stringify({...entry,status:'NF',exponent:31})+'\n').repeat(2001));
   const token=randomBytes(16).toString('hex');
   const name='V3-'+randomBytes(5).toString('hex');
+  const logHeader='[Worker #2] [2026-11-04 10:41:00] START: PRP=1,2,31,-1\n';
+  fs.writeFileSync(file('review.log'),logHeader+' '.repeat(512*1024-1-logHeader.length)+'中\n'+
+    '[Worker #2] [2026-11-04 10:41:01] WARNING: sample warning\n');
+  fs.writeFileSync(file('internal-2.jsonl'),JSON.stringify({...entry,status:'NF','stage2-engine':{worker:2,record:7}})+'\n');
   fs.writeFileSync(file('ecm.toml'),`config_version=4
 [shared]
 worktodo_file='worktodo.txt'
+log_file='review.log'
 worker_count=2
 [stage1]
 target='cpu'
@@ -267,6 +272,7 @@ extra_args='--scenario v3-cpu-work'
 [worker.2]
 name='${name}-B'
 autostart=false
+stage2_results_file='internal-2.jsonl'
 extra_args='--scenario v2-stage2-paired'
 `);
   fs.writeFileSync(file('worktodo.txt'),'[Worker #1]\nECM2=1,2,18049,-1,44000000,0,128\n'+
@@ -290,6 +296,7 @@ extra_args='--scenario v2-stage2-paired'
     await smoke();
     assert.equal((await fetch(url+'classic')).status,404);
     assert.equal((await fetch(url+'api/archive')).status,401);
+    assert.equal((await fetch(url+'api/tools/queue-file?worker=1')).status,401);
     assert.match(await fetch(url+'gui.js').then(r=>r.text()),/\/api\/workers/);
     assert.match(await fetch(url+'gui.css').then(r=>r.text()),/@font-face/);
     assert.match((await fetch(url+'saira.ttf')).headers.get('content-type'),/font\/ttf/);
@@ -383,6 +390,31 @@ extra_args='--scenario v2-stage2-paired'
     assert(await p.locator('[data-option="shared.workflow_worker_count"]').isDisabled());
     assert.equal(await button(p,'edit:save').count(),0);
     assert.equal((await fetch(url+'local/settings')).status,404);
+    await click(p,'zone:tools');
+    await click(p,'gen:mode:inspect');
+    const readQueue=p.waitForResponse(r=>r.url().endsWith('/api/tools/queue-file?worker=2'));
+    await p.locator('#kitWorker').selectOption('2');
+    assert((await readQueue).ok());
+    await p.locator('.kit-source').filter({hasText:'W02 · worktodo.txt'}).waitFor();
+    assert.match(await p.locator('.kt-queue tbody').innerText(),/W01/);
+    await click(p,'kit:tab:reports');
+    await p.locator('#reportWorker').selectOption('2');
+    await click(p,'kit:report:log');
+    await p.locator('.kt-events tr[data-level=WARN]').filter({hasText:'sample warning'}).waitFor();
+    assert.match(await p.locator('.report-sources').innerText(),/W02 · review\.log/);
+    assert.match(await p.locator('.kt-events tr[data-level=WARN]').innerText(),/PRP/);
+    await checkConfiguredRefresh(p,file('review.log'));
+    await p.locator('#reportWorker').selectOption('1');
+    await click(p,'kit:report:result');
+    await p.locator('.kt-events tr[data-level=HIT]').filter({hasText:'233'}).waitFor();
+    await shot(p,'configured-results');
+    await p.locator('#reportKind').selectOption('stage2');
+    await click(p,'kit:report:result');
+    await p.locator('.kit-alert').waitFor();
+    await p.locator('#reportWorker').selectOption('2');
+    await click(p,'kit:report:result');
+    await p.locator('.kt-events tbody tr').filter({hasText:'record=7'}).waitFor();
+    assert.match(await p.locator('.kt-events tbody').innerText(),/W02.*ECM S2/s);
     await click(p,'zone:archive');
     await p.locator('.record-data').first().waitFor();
     assert.equal(await p.locator('[data-action="archive:import"],[data-action^="archive:export"]').count(),0);
@@ -601,9 +633,15 @@ async function workflowPage(p,url,webview){
     assert.equal(await button(p,'gen:mode:generate').getAttribute('aria-pressed'),'true');
     await p.locator('#genInput').waitFor();
     await act('gen:mode:inspect');
+    await chooseKitFile(p,'.kit-landing','local.txt','[Worker #9]\nNote=local');
+    await p.locator('.kt-queue tbody').filter({hasText:'W09'}).waitFor();
     await button(p,'kit:refresh').first().click();
+    await p.locator('.kit-source').filter({hasText:'W01 · worktodo.txt'}).waitFor();
     await p.locator('.kt-queue tbody tr').first().waitFor();
     assert.match(await p.locator('.kt-queue tbody').innerText(),/W01/);
+    await act('kit:tab:reports');await act('kit:report:result');
+    await p.locator('.kt-events tr[data-level=HIT]').filter({hasText:'M29'}).waitFor();
+    await act('kit:tab:queue');
     await act('gen:mode:generate');
     await p.locator('#genInput').fill('ECM2=1,2,18049,-1,110e6,0,64');
     await act('gen:preview');
@@ -659,9 +697,12 @@ async function workflowPage(p,url,webview){
     await act('kit:devices');await act('zone:workers');
     assert.equal(await button(p,'login').count(),0);
     await act('settings');await act('settingsTab:general');
+    // Let the native write finish before opening station.json on Windows.
     await act('closeMode:tray');
+    await p.locator('[data-action="closeMode:tray"][aria-pressed=true]').waitFor();
     await until(()=>persisted().close==='tray','save close policy');
     await act('closeMode:busy');
+    await p.locator('[data-action="closeMode:busy"][aria-pressed=true]').waitFor();
     await until(()=>persisted().close==='busy','restore close policy');
     await p.keyboard.press('Escape');
     await p.locator('#popup').waitFor({state:'hidden'});
@@ -1787,6 +1828,7 @@ async function checkAppearance(browser,url){
   console.log('Appearance profiles, live settings, keyboard, motion, palette and legacy migration OK');
 }
 async function preview(browser,url){
+  await checkKitFiles(browser,url);
   await checkMenuBar(browser,url);
   await checkAppearance(browser,url);
   await checkWorkbench(browser,url);
@@ -1996,8 +2038,11 @@ async function preview(browser,url){
   assert.equal(await p.locator('[data-worker="10"] .cpu-work').count(),0);
   assert.match(await p.locator('[data-worker="10"] .runtime-fields').innerText(),/AVX-512\/IBDWT[\s\S]*640, 5x128[\s\S]*17,520 bit/);
   assert.equal(await p.locator('[data-worker="10"] .cpu-batch:visible').count(),1);
-  await p.locator('[data-worker="10"] .expanded>.lane-toggle').click();
+  const cpuExpanded=p.locator('[data-worker="10"] .expanded');
+  await checkLaneToggle(cpuExpanded);
+  await cpuExpanded.locator('.lane-toggle').click();
   assert.equal(await p.locator('[data-worker="10"] .cpu-batch:visible').count(),2);
+  await checkLaneToggle(cpuExpanded);
   await act('inspect:10');
   const cpuWork=p.locator('#inspector .cpu-work');
   const fields=await cpuWork.locator('.pair b').allInnerTexts();
@@ -2338,12 +2383,165 @@ async function preview(browser,url){
   await layout(browser,url);
   console.log('Preview, charts, panels, preferences and layout OK');
 }
+async function chooseKitFile(p,container,name,contents){
+  const pending=p.waitForEvent('filechooser');
+  await p.locator(container+' [data-action="kit:open"]').click();
+  const chooser=await pending;
+  assert(await chooser.element().evaluate(el=>el.isConnected&&el===document.getElementById('kitFileInput')));
+  await chooser.setFiles({name,buffer:Buffer.from(contents),mimeType:'text/plain'});
+}
+async function checkConfiguredRefresh(p,path){
+  const act=k=>click(p,k),rows=p.locator('.kt-events tbody tr');
+  const later='[Worker #2] [2026-11-04 10:41:02] WARNING: sample ';
+  const read=async()=>{
+    const response=p.waitForResponse(r=>r.url().endsWith('/api/tools/report-file'));
+    await act('kit:refreshReport');
+    const r=await response;
+    return {body:await r.json(),request:r.request().postDataJSON()};
+  };
+  const offset=fs.statSync(path).size;
+  const idle=await read();
+  assert.equal(idle.request.offset,offset);
+  assert.equal(idle.body.text,'');
+  await p.locator('[data-report-filter="4"]').selectOption('WARN');
+  await p.locator('#kitQuery').fill('sample');
+  const part=Buffer.from(later+'中文\n');
+  fs.appendFileSync(path,part.subarray(0,part.length-5));
+  const split=await read();
+  assert.equal(split.request.offset,offset);
+  assert.equal(split.body.text,later);
+  fs.appendFileSync(path,part.subarray(part.length-5));
+  const finish=await read();
+  assert.equal(finish.body.text,'中文\n');
+  await rows.nth(1).filter({hasText:'中文'}).waitFor();
+  assert.equal(await rows.count(),2);
+  assert.match(await rows.nth(1).innerText(),/PRP/);
+  fs.appendFileSync(path,(later+'more\n').repeat(57));
+  await read();
+  await rows.nth(58).waitFor();
+  const grid=p.locator('.kit-view .kit-grid');
+  const top=await grid.evaluate(el=>el.scrollTop=140);
+  fs.appendFileSync(path,later+'preserve\n');
+  await act('kit:report:log');
+  await rows.last().filter({hasText:'preserve'}).waitFor();
+  assert.equal(await grid.evaluate(el=>el.scrollTop),top);
+  assert.equal(await p.locator('#kitQuery').inputValue(),'sample');
+  assert.equal(await p.locator('[data-report-filter="4"]').inputValue(),'WARN');
+  await p.locator('#reportRate').selectOption('1');
+  await act('kit:followReport');await act('kit:autoReport');
+  fs.appendFileSync(path,later+'newest\n[Worker #1] [2026-11-04 10:41:03] ERROR: sample ignored\n');
+  await rows.last().filter({hasText:'newest'}).waitFor();
+  assert.equal(await p.locator('#reportJump').inputValue(),'2');
+  await act('kit:autoReport');
+  await act('kit:prev');
+  assert.equal(await button(p,'kit:followReport').getAttribute('aria-pressed'),'false');
+  fs.renameSync(path,path+'.previous');
+  fs.writeFileSync(path,later+'rotated\n');
+  await read();
+  await rows.first().filter({hasText:'rotated'}).waitFor();
+  assert.equal(await rows.count(),1);
+  assert.equal(await p.locator('#kitQuery').inputValue(),'sample');
+}
+async function checkKitFiles(browser,url){
+  const p=await openPage(browser,url,null,{viewport:{width:1707,height:960}});
+  const act=k=>click(p,k);
+  await act('zone:tools');await act('gen:mode:inspect');
+  await chooseKitFile(p,'.kit-landing','queues.txt','[Worker #3]\nNote=alpha');
+  await p.locator('.kt-queue tbody').filter({hasText:'W03'}).waitFor();
+  await chooseKitFile(p,'#tools','queues.txt','[Worker #3]\nNote=beta');
+  await p.locator('.kt-queue tbody').filter({hasText:'beta'}).waitFor();
+  await act('kit:tab:reports');
+  assert.equal(await p.locator('.report-guide dt').count(),4);
+  await shot(p,'report-formats');
+  await p.setViewportSize({width:900,height:660});
+  await act('kit:toggle');
+  await chooseKitFile(p,'.report-guide','events.jsonl','{"a":1,"b":2}\n\n{"a":3,"b":4}');
+  const rows=p.locator('.kt-reports tbody tr');
+  await rows.nth(1).waitFor();
+  assert.deepEqual(await rows.nth(1).locator('td').allInnerTexts(),['3','{"a":3,"b":4}']);
+  await act('kit:clear');
+  await p.locator('#reportFormat').selectOption('text');
+  await chooseKitFile(p,'.report-guide','example.csv','a,b\nc,d');
+  await rows.nth(1).waitFor();
+  assert.match(await rows.first().innerText(),/a,b/);
+  await p.locator('#reportFormat').selectOption('csv');
+  await rows.first().filter({hasText:'c'}).waitFor();
+  assert.equal(await rows.count(),1);
+  await act('kit:clear');
+  await p.setViewportSize({width:1707,height:960});
+  await chooseKitFile(p,'.report-guide','ecm.log',[
+    '[Worker #1] [2026-11-04 10:41:00] START: ECM2=1,2,18049,-1,1000,0,2',
+    '[Worker #2] [2026-11-04 10:41:01] START: PRP=1,2,31,-1',
+    '[Worker #1] [2026-11-04 10:41:02] WARNING: retry',
+    '[Worker #2] [2026-11-04 10:41:03] ERROR: test',
+    '[Worker #1] [2026-11-04 10:41:04] WARNING: last warning',
+    '[Worker #1] [2026-11-04 10:41:05] DONE: completed',
+    'unmatched log line'
+  ].join('\n'));
+  await rows.nth(6).waitFor();
+  const filter=key=>p.locator('[data-report-filter="'+key+'"]');
+  await filter(2).selectOption('W01');
+  await filter(3).selectOption('ECM S1');
+  await filter(4).selectOption('WARN');
+  assert.equal(await rows.count(),2);
+  await filter('from').fill('2026-11-04T10:41:03');
+  await filter('to').fill('2026-11-04T10:41:04');
+  assert.equal(await rows.count(),1);
+  assert.match(await rows.first().innerText(),/M18049.*last warning/s);
+  await act('kit:resetFilters');
+  assert.equal(await rows.count(),7);
+  assert.equal(await filter('from').inputValue(),'');
+  assert.equal(await filter('to').inputValue(),'');
+  await shot(p,'events-by-worker');
+  const result='{"status":"F","exponent":29,"worktype":"ECM","timestamp":"2026-11-04 10:41:00","stage2-engine":{"worker":2},"factors":[12345678901234567890]}';
+  await chooseKitFile(p,'#tools','results.json.txt',result+'\n{bad\n{"worktype":"PRP-3","status":"C","exponent":31}');
+  await rows.filter({hasText:'M29'}).waitFor();
+  assert.match(await rows.first().innerText(),/W02.*ECM S2.*12345678901234567890/s);
+  assert.equal(await rows.nth(2).locator('td').nth(2).innerText(),'—');
+  await filter(4).selectOption('RAW');
+  assert.match(await rows.first().innerText(),/bad/);
+  await act('kit:resetFilters');
+  await rows.first().locator('button').first().click();
+  assert((await p.locator('.kit-record').innerText()).includes(result));
+  await p.keyboard.press('Escape');
+  await chooseKitFile(p,'#tools','long.jsonl',result+'\n'+('{"status":"NF","worktype":"ECM","exponent":31}\n').repeat(50001)+result);
+  await p.locator('.kt-events tbody tr').first().waitFor();
+  await filter(2).selectOption('W02');
+  await rows.nth(1).filter({hasText:'M29'}).waitFor();
+  assert.equal(await rows.count(),2);
+  // Model a user-approved local handle. Each getFile call returns an
+  // immutable snapshot, matching the File System Access API.
+  await p.evaluate(first=>{
+    window.liveResult=first;
+    window.showOpenFilePicker=async()=>[{name:'linked.jsonl',getFile:async()=>
+      new File([window.liveResult],'linked.jsonl',{lastModified:window.liveResult.length})}];
+  },result);
+  await act('kit:clear');
+  await act('kit:linkReport');
+  await rows.first().filter({hasText:'M29'}).waitFor();
+  await filter(2).selectOption('W02');
+  await act('kit:followReport');
+  await p.evaluate(first=>{
+    window.liveResult+='\n'+('{"worktype":"ECM","status":"NF","exponent":31}\n').repeat(50001)+
+      first.replace('"exponent":29','"exponent":37')+'\n';
+  },result);
+  await act('kit:refreshReport');
+  await rows.nth(1).filter({hasText:'M37'}).waitFor();
+  assert.equal(await rows.count(),2);
+  await act('kit:reverse');
+  await rows.first().filter({hasText:'M37'}).waitFor();
+  await act('kit:followReport');
+  await p.evaluate(first=>{window.liveResult+=first.replace('"exponent":29','"exponent":41')+'\n'},result);
+  await act('kit:refreshReport');
+  await rows.first().filter({hasText:'M41'}).waitFor();
+  assert.equal(await rows.count(),3);
+  await shot(p,'live-report');
+  await p.close();
+}
 async function checkLargeReports(p){
   const act=key=>click(p,key);
   const open=async(name,contents)=>{
-    const picker=p.waitForEvent('filechooser');
-    await p.locator('#tools [data-action="kit:open"]').click();
-    await (await picker).setFiles({name,buffer:Buffer.from(contents),mimeType:'text/plain'});
+    await chooseKitFile(p,'#tools',name,contents);
     await p.locator('.kt-reports tbody tr').first().waitFor();
   };
   const rows=p.locator('.kt-reports tbody tr');
@@ -2476,6 +2674,14 @@ async function layout(browser,url){
   }
   fs.writeFileSync(file('layout.json'),JSON.stringify(faults,null,2));
   if(faults.length)throw Error(faults.length+' layout issues '+JSON.stringify(faults.slice(0,6)));
+}
+async function checkLaneToggle(block){
+  const toggle=block.locator('.lane-toggle');
+  assert.equal(await toggle.count(),1);
+  const label=block.locator('.run-lanes .batch>b:first-child,.run-lanes .channel-id').first();
+  const arrow=await toggle.boundingBox(),key=await label.boundingBox();
+  assert(arrow.x+arrow.width<=key.x+1&&Math.abs(arrow.y+arrow.height/2-key.y-key.height/2)<2,
+    'Toggle must sit left of the first batch, curve or channel label');
 }
 async function checkFirstClock(block){
   const clock=block.locator('.first-line:first-child > .elapsed');
@@ -2689,6 +2895,43 @@ async function transport(browser,url,assets=null){
   await p.locator('.sensor').first().waitFor();
   assert.equal(await p.locator('.worker-row').count(),2);
   assert.equal(await p.locator('.sensor').count(),4);
+  // Small fleets used to get an unclosable panel on first load. Selection,
+  // inline expansion and new snapshots must not opt the user back in.
+  const bottom=p.locator('#sheet .watch-board');
+  const toggleBottom=async checked=>{
+    await p.locator('[data-menu="view"]').click();
+    const item=p.locator('#appMenus [data-action="watchBoard"]');
+    assert.equal(await item.getAttribute('aria-checked'),String(checked));
+    await item.click();
+  };
+  assert.equal(await bottom.count(),0);
+  await act('expandOne:1');
+  await act('inspect:2');
+  await p.locator('#inspector [data-key="details-2"]').waitFor();
+  assert.equal(await bottom.count(),0);
+  await act('dismiss');
+  await toggleBottom(false);
+  await bottom.waitFor();
+  await bottom.locator('[data-action="watchBoard:close"]').click();
+  await act('inspect:1');
+  await act('dismiss');
+  await p.waitForResponse(res=>res.url().endsWith('/api/workers')&&res.ok());
+  assert.equal(await bottom.count(),0);
+  assert.equal(await p.locator('[data-worker="1"] .expanded').count(),1);
+  await toggleBottom(false);
+  await act('inspect:2');
+  await p.keyboard.press('Escape');
+  await p.locator('#inspector').waitFor({state:'hidden'});
+  assert(await bottom.isVisible());
+  await p.keyboard.press('Escape');
+  assert.equal(await bottom.count(),0);
+  await toggleBottom(false);
+  await toggleBottom(true);
+  assert.equal(await bottom.count(),0);
+  await toggleBottom(false);
+  await p.reload();
+  await p.locator('.worker-row').first().waitFor();
+  assert.equal(await bottom.count(),0);
   // Reuse the live HTTP fixture so updates exercise the same keyed DOM as WebView2.
   const original=source[0],row=p.locator('[data-worker="1"]'),expanded=row.locator('.expanded');
   if(await row.locator('.engine').getAttribute('aria-expanded')!=='true')await act('expandOne:1');
@@ -2697,12 +2940,34 @@ async function transport(browser,url,assets=null){
     await until(async()=> (await expanded.innerText()).includes(needle),'template '+needle);
     assert.doesNotMatch(await expanded.innerText(),/Edwards|Montgomery|σ|NAF|PRAC/);
   };
+  const cpuParts=['97–104','105–112','113–120','121–128'].map((curves,i)=>({
+    label:'#'+curves,curves,fraction:.72-i*.11,eta_s:32+i*15
+  }));
+  source[0]={...original,device:'CPU / HX370 E-Core',name:'HX370 E-Core',target:'cpu',task:'ECM M17579',
+    rate_unit:'s/curve',speed:'74.5',lanes:[],batches:[{label:'#97–128',parts:cpuParts}],
+    details:{type:'ECM',number:'M17579',has_factors:true,requested:'512',curve:'ed',B1:'44000000',
+      backend:'cpu',cpu_impl:'simd_ibdwt',ibdwt_isa:'AVX-512',fft_length:'896',threads:4,elapsed_s:85}};
+  const beforeBatches=p.viewportSize();
+  await p.setViewportSize({width:1707,height:960});
+  await expanded.locator('.cpu-batch').first().waitFor();
+  await checkLaneToggle(expanded);
+  await expanded.locator('.lane-toggle').click();
+  assert.equal(await expanded.locator('.cpu-batch').count(),4);
+  await checkLaneToggle(expanded);
+  await row.screenshot({path:file('first-batch-toggle.png'),animations:'disabled'});
+  await p.setViewportSize({width:760,height:870});
+  await checkLaneToggle(expanded);
+  await expanded.locator('.lane-toggle').click();
+  assert.equal(await expanded.locator('.cpu-batch').count(),1);
+  await p.setViewportSize(beforeBatches);
   const gw={number:'M123',type:'ECM',backend:'gwpoly',fft_length:'4096',fft_description:'AVX-512 FFT length 4K',
     polymult_isa:'AVX-512',current:'7',sigma:'17',D:'30',P:'5'};
   const eds={...gw,backend:'eds-gw',fft_description:'FMA3 FFT length 4K',current:'8',sigma:'29',P:undefined};
   source[0]={...original,stage:'stage2',target:'cpu',lanes:[],details:gw,batches:[gw,eds].map(details=>({details,label:'#'+details.current,fraction:.5}))};
   const toggle=n=>act('toggleLanes:'+n+':row');
+  await expanded.locator('.run-lanes .algorithm').first().waitFor();
   await expanded.locator('.lane-toggle[aria-expanded=false]').waitFor();
+  await checkLaneToggle(expanded);
   await toggle(1);
   await until(async()=> (await expanded.innerText()).includes('FMA3/GWEDS'),'independent CPU layouts');
   assert.deepEqual(await expanded.locator('.run-lanes .algorithm b').allTextContents(),['AVX-512/GWPoly','FMA3/GWEDS']);
@@ -2749,9 +3014,7 @@ async function transport(browser,url,assets=null){
   const list=p.locator('.worker-list');
   await list.evaluate(el=>el.scrollIntoView({block:'start'}));
   for(const block of [row,other]){
-    const arrow=await block.locator('.expanded>.lane-toggle').boundingBox();
-    const key=await block.locator('.first-line .line-key').boundingBox();
-    assert(arrow.x+arrow.width<=key.x+1 && Math.abs(arrow.y-key.y)<5,'Toggle must sit left of the first line');
+    await checkLaneToggle(block.locator('.expanded'));
     assert.equal(await block.locator('.row-meter button').count(),0);
   }
   await list.screenshot({path:file('parallel-stage2.png'),animations:'disabled'});
@@ -2812,7 +3075,7 @@ async function transport(browser,url,assets=null){
   assert.equal(await expanded.locator('.parallel-layout').count(),0);
   assert.equal(await channels(1).count(),1);
   assert.equal(await p.locator('.row-meter .lane-toggle').count(),0);
-  assert.equal(await expanded.locator(':scope > .lane-toggle').innerText(),'');
+  assert.equal(await expanded.locator('.run-lanes .lane-toggle').innerText(),'');
   if(await p.locator('[data-worker="2"] .expanded').count()===0)await act('expandOne:2');
   await toggle(1);
   await toggle(2);
@@ -2820,6 +3083,7 @@ async function transport(browser,url,assets=null){
     assert.equal(await channels(n).count(),count);
     const group=p.locator('[data-worker="'+n+'"] .expanded');
     await checkFirstClock(group);
+    await checkLaneToggle(group);
     assert.equal(await group.locator('.run-lanes .elapsed').count(),0);
     const bounds=await channels(n).evaluateAll(rows=>rows.map(el=>{
       const geometry=k=>{const b=el.querySelector(k).getBoundingClientRect();return [b.left,b.right,b.top,b.bottom]};

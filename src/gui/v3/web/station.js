@@ -251,6 +251,7 @@ function drawSensors(){
 }
 function draw(){
   if(!ui.ready)return;
+  syncReportPolling();
   root.lang=activeLanguage?.code||(pref.lang==='zh'?'zh-CN':'en');
   root.dataset.titleFont=pref.titleFont;
   root.dataset.infoFont=pref.infoFont;

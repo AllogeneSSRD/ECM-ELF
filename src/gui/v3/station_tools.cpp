@@ -1333,15 +1333,11 @@ Station::Reply Station::web_tool_request(const std::string& method, const std::s
     if (method == "POST" && payload.get("epoch").text() != snapshots_.epoch) return {409};
     if (mapped == "/local/task-board" && method == "POST") return task_board(payload);
     if (mapped == "/local/history" && method == "POST") return history(payload, false);
+    if (mapped == "/local/report-file" && method == "POST") return report_file(payload);
     if (mapped == "/local/queue-file" && method == "GET") {
         std::string worker_str = payload.get("worker").text();
         if (worker_str.empty() && query.rfind("worker=", 0) == 0) worker_str = query.substr(7);
-        const int index = parse_int(worker_str, 1, workflow_worker_count, 1, false);
-        const auto file = fs::u8path(controller.workers().at(index - 1).worktodo);
-        Value out; out.type = 'o';
-        out.set("name", Value::string(file.filename().u8string()));
-        out.set("text", Value::string(ecm_io::read_file(file)));
-        return {200, out.dump()};
+        return queue_file(parse_int(worker_str, 1, workflow_worker_count, 1, false));
     }
     if (mapped == "/local/clocks" && method == "POST") return clock_request(payload);
     if (mapped.rfind("/local/generator/", 0) == 0) return generator_request(method, mapped, payload);

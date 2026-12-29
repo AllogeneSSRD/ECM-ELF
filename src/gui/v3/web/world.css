@@ -405,10 +405,12 @@
 .expanded .first-line .elapsed{padding-left:var(--sp);border-left:1px solid var(--rule);flex-wrap:nowrap}
 .expanded{padding-left:27px}
 .parallel-detail{position:relative;min-width:0;padding-left:24px}
-.expanded>.lane-toggle,.parallel-detail>.lane-toggle{
- position:absolute;left:1px;top:5px;display:inline-grid;place-items:center;
+.run-lanes :is(.channel-id,.lane){position:relative}
+.run-lanes .lane-toggle,.parallel-detail>.lane-toggle{
+ position:absolute;display:inline-grid;place-items:center;
  width:24px;height:max(22px,1.65em);min-width:0;min-height:0;padding:0;
  border:0;background:transparent;color:var(--on);font-size:var(--font)}
+.run-lanes .lane-toggle{left:-26px;top:50%;transform:translateY(-50%)}
 .parallel-detail>.lane-toggle{top:0;left:0}
 .lane-toggle svg{width:16px;height:16px}
 .lane-toggle:is(:hover,:focus-visible){background:var(--raised);color:var(--ink)}

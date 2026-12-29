@@ -12,6 +12,19 @@ gen=importlib.util.module_from_spec(spec);spec.loader.exec_module(gen)
 
 
 class ReferenceMetadata(unittest.TestCase):
+    def test_batch_penalty_examples(self):
+        option = next(o for o in gen.load_schema()['options'] if o['key'] == 'ntt_batch_penalty')
+        for description in option['description']:
+            rows = [line for line in description.splitlines() if line.startswith('|')]
+            self.assertEqual(list(gen.wrap_toml_comment('\n'.join(rows))), ['# ' + row for row in rows])
+            examples = set()
+            for row in rows[2:]:
+                exponent, *gains = (cell.strip() for cell in row.strip('|').split('|'))
+                beta = float(exponent)
+                examples.add(beta)
+                self.assertEqual(gains, [f'{((c + 1) / c) ** beta - 1:.2%}' for c in (1, 2, 3)])
+            self.assertTrue({0, option['default'], 1} <= examples)
+
     def test_bilingual_option_blocks(self):
         text = (ROOT / "config/ecm.readme.toml").read_text(encoding="utf-8")
         blocks = {}

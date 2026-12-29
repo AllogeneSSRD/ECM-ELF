@@ -376,7 +376,14 @@ def toml_assignment(option, value):
 def wrap_toml_comment(description, width=100):
     # Count display columns, keeping words and trailing Chinese punctuation together.
     tokens = r"\s+|[（【《「『]*(?:[^\s\u3000-\u9fff，；：！？（）]+|\S)[，。；：！？、）】》」』]*"
+    def columns_used(text):
+        return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
+
     for paragraph in description.splitlines():
+        # Preserve column padding in short Markdown tables embedded in TOML comments.
+        if paragraph.startswith("|") and paragraph.endswith("|") and columns_used(paragraph) + 2 <= width:
+            yield "# " + paragraph
+            continue
         line = ""
         columns = 2  # '# '
         space = ""
@@ -384,7 +391,7 @@ def wrap_toml_comment(description, width=100):
             if token.isspace():
                 space = " "
                 continue
-            length = sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in token)
+            length = columns_used(token)
             if line and columns + len(space) + length > width:
                 yield "# " + line
                 line, columns, space = "", 2, ""

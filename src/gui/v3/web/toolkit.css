@@ -10,6 +10,7 @@
 .kit-strip span{font-size:var(--small);color:var(--muted);white-space:nowrap}
 .kit-strip b{font:600 14px var(--num);color:var(--ink);margin-left:10px;font-variant-numeric:tabular-nums}
 .kit-strip small{margin-left:auto;font-size:var(--small);color:var(--muted)}
+.kit-strip .kit-source{max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .kit-landing{display:flex;flex:1;align-items:center;justify-content:center;flex-direction:column;gap:12px;text-align:center;padding:24px 10px;
  background:radial-gradient(circle,var(--line) 1px,transparent 1px) 0 0/18px 18px,var(--pale)}
 .kit-landing>div,.kit-states,.kit-progress{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
@@ -406,6 +407,44 @@
 
 
 /* Large local reports keep the table scrollable without moving its controls. */
+.report-watch{margin-left:auto;display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+.report-watch :is(button,select){min-height:26px;padding:3px 8px;border:1px solid var(--rule);font-size:var(--small)}
+.report-watch select{color:var(--ink);background:var(--panel);font-variant-numeric:tabular-nums}
+.report-watch button[aria-pressed=true]{color:var(--on);border-color:currentColor;background:color-mix(in srgb,var(--on) 10%,var(--panel))}
+.report-watch span{font-variant-numeric:tabular-nums}
+.kit-strip .report-watch [role=alert]{color:var(--warning);white-space:normal;overflow-wrap:anywhere}
+.report-sources,.report-filters{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;
+ padding:7px 14px;background:var(--panel);border-bottom:1px solid var(--rule)}
+.report-sources strong,.report-filters label{display:flex;align-items:center;gap:6px;font-size:var(--small);color:var(--muted)}
+.report-sources strong{color:var(--on);font-weight:600}
+.report-sources select,.report-filters :is(select,input){min-width:0;max-width:220px;color:var(--ink);background:var(--pale);
+ border:1px solid var(--rule);padding:4px 6px;font:inherit;font-variant-numeric:tabular-nums}
+.report-sources button,.report-filters button{border:1px solid var(--rule);padding:4px 10px;min-height:28px}
+.report-sources button[aria-pressed=true]{color:var(--on);border-color:currentColor}
+.report-sources span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;color:var(--muted);margin-left:auto;font-family:var(--reading)}
+.report-filters [role=alert]{color:var(--warning)}
+.kit-grid .kt-events :is(td,th) button{padding-inline:9px}
+.kit-grid .kt-events:has(th:nth-child(3)) td:last-child{width:100%;max-width:240px}
+.kt-events td:nth-child(2){color:var(--muted);font-variant-numeric:tabular-nums}
+.kt-events td:nth-child(5) button{color:var(--on);font:600 var(--small) var(--ui-text);border-left:2px solid currentColor;background:color-mix(in srgb,currentColor 6%,transparent)}
+.kt-events tr:is([data-level=INFO],[data-level=RAW]) td:nth-child(5) button{color:var(--muted)}
+.kt-events tr[data-level=WARN] td:nth-child(5) button{color:var(--warning)}
+.kt-events tr[data-level=ERROR] td:nth-child(5) button{color:color-mix(in srgb,#ef4658 78%,var(--ink))}
+.kt-events tr[data-level=HIT] td:nth-child(5) button{color:color-mix(in srgb,#00b880 72%,var(--ink))}
+.report-landing{padding:clamp(10px,3vw,40px);text-align:left}
+.report-guide{display:grid;grid-template-columns:1fr auto;align-items:center;gap:16px;width:min(100%,740px);
+ background:var(--panel);border:1px solid var(--rule);border-top:3px solid var(--on);padding:clamp(14px,2vw,28px)}
+.report-guide h2{margin:5px 0}
+.report-actions{display:flex;flex-wrap:wrap;gap:8px}
+.report-guide dl{grid-column:1/-1;margin:0}
+.report-guide dl>div{display:grid;grid-template-columns:18ch 1fr;gap:10px;align-items:baseline;padding:11px 0;border-top:1px solid var(--rule)}
+.report-guide dl>div:last-child{padding-bottom:0}
+.report-guide dt{font:600 var(--font) var(--reading);color:var(--on)}
+.report-guide dd{margin:0;line-height:1.55;color:var(--ink)}
+@media(max-width:960px){
+ .report-guide{grid-template-columns:1fr;gap:12px}
+ .report-guide dl>div{grid-template-columns:1fr;gap:4px;padding:8px 0}
+}
 .report-format{display:inline-flex;align-items:center;gap:6px;font-size:var(--small);color:var(--muted)}
 .report-format select{padding:3px 7px;color:var(--ink);border:1px solid var(--rule);background:var(--panel)}
 .kt-reports th>span{display:block;color:var(--muted);font:600 var(--small)/32px var(--ui-text);padding-inline:12px;text-align:left;overflow:hidden;text-overflow:ellipsis}

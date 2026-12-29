@@ -280,7 +280,7 @@ function receive(data,performanceData){
   if(changed){
     clearTimeout(hitTimer);hitWorker=null;
     ui.profile=profile;ui.controlNote=null;
-    ui.selection=null;ui.expanded.clear();ui.expandedLanes.clear();ui.drawer=false;ui.returnTo=null;
+    ui.selection=null;ui.expanded.clear();ui.expandedLanes.clear();ui.drawer=false;ui.watchBoard=false;ui.returnTo=null;
     ui.history.clear();ui.devices=[];ui.lastMetric=null;ui.lastRevision=null;ui.authorized=false;ui.metricSequence=0;
     sensorVisible=null;previewSensors.length=0;
     ui.noSensors=false;ui.device='all';ui.clocks=false;ui.logical=null;ui.logMax=false;ui.savedWorker=null;ui.logScope=false;

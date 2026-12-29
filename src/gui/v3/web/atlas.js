@@ -555,11 +555,11 @@ function laneToggle(w,overview){
   return `<button type="button" data-action="toggleLanes:${w.id}:${overview?'row':'detail'}" class="lane-toggle"
     aria-expanded="${open}" title="${esc(hint)}" aria-label="${workerNo(w)} · ${esc(hint)}">${icon(open?'up':'down')}</button>`;
 }
-function iterationRows(w){
+function iterationRows(w,toggle=''){
   const d=w.details,items=d.iterations?.length?d.iterations:d.iteration?[d.iteration]:[];
   const parallel=laneCount(w)>1,group=iterationSummary(d);
   if(!items.length)return visibleRows(w,w.lanes.length?w.lanes:w.batches.map(b=>b.label))
-    .map(v=>`<div class="lane">${esc(v)}</div>`).join('');
+    .map((v,i)=>`<div class="lane">${i===0?toggle:''}${esc(v)}</div>`).join('');
   const phases={prepare:t('worker.prepare'),fold:t('worker.fold'),verify:t('worker.verify'),complete:t('worker.complete')};
   const rows=visibleRows(w,items).map((p,i)=>{
     const label=parallel?t('worker.lane')+show(p.lane??i+1):p.proof_phase?t('worker.proof'):t('worker.iteration');
@@ -586,7 +586,7 @@ function iterationRows(w){
       .find(([seconds])=>finite(seconds)&&seconds>=0):null;
     const speed=sampled&&finite(p.iter_s)&&p.iter_s>=0?integer(Math.round(p.iter_s))+' iter/s':dash;
     return `<div class="channel-row" data-key="channel-${esc(p.lane??i+1)}">
-      <b class="channel-id">${label}</b><span class="channel-task">${group?.type?'':show(p.type||d.type)+' '}${show(p.number)}</span>
+      <b class="channel-id">${i===0?toggle:''}${label}</b><span class="channel-task">${group?.type?'':show(p.type||d.type)+' '}${show(p.number)}</span>
       <span class="channel-bound">${bound}</span><span class="channel-count">${sampled&&count?count:dash}</span>
       <span class="channel-rate">${speed}</span>${progress(fraction)}<strong>${pc(fraction)}</strong>
       <span class="channel-eta">${eta?eta[1]+duration(eta[0]):dash}</span>
@@ -643,9 +643,11 @@ function batchRange(b){
   return b.first+(String(b.count)==='1'?'':'–'+String(BigInt(b.first)+BigInt(b.count)-1n));
 }
 function batchRows(w,d){
-  if(iterationTask(d)||laneCount(w)>1)return iterationRows(w);
+  const toggle=laneToggle(w,true);
+  if(iterationTask(d)||laneCount(w)>1)return iterationRows(w,toggle);
   const second=stage(w)===2;
   const rows=visibleBatches(w).map((b,i)=>{
+    const title=(i===0?toggle:'')+(second?t('worker.curve'):t('batch'));
     const v=b.details||{};
     if(second){
       const phase=phaseName(v);
@@ -666,14 +668,14 @@ function batchRows(w,d){
       const phases=Array.isArray(b.phases)?b.phases.filter(x=>finite(x?.weight)&&x.weight>=0&&x.weight<=1).slice(0,32):[];
       const eta=finite(v.phase_eta_s)&&v.phase_eta_s>=0?t('worker.phase_eta')+duration(v.phase_eta_s):'';
       return (fields?`<div class="runtime-fields"><span class="line-key">#${integer(v.current??i+1)}</span>${fields}</div>`:'')+
-        subProgress(t('worker.curve'),scope,b.fraction,eta,notes.join('　'),phases);
+        subProgress(title,scope,b.fraction,eta,notes.join('　'),phases);
     }
     const range=esc(batchRange(b)||b.curves);
     const eta=finite(b.eta_s)&&b.eta_s>=0?t('worker.batch_eta')+duration(b.eta_s):'';
     const scope=range?t('worker.curves_label')+range:esc(b.label);
     return !range&&String(b.label).includes('%')?
-      `<div class="batch"><b>${t('batch')}</b><span>${scope}</span>${progress(b.fraction)}</div>`:
-      subProgress(t('batch'),scope,b.fraction,eta,'',[],b.cpuPart?' cpu-batch':'');
+      `<div class="batch"><b>${title}</b><span>${scope}</span>${progress(b.fraction)}</div>`:
+      subProgress(title,scope,b.fraction,eta,'',[],b.cpuPart?' cpu-batch':'');
   });
   if(w.lanes.length)rows.push(...visibleRows(w,w.lanes).map(v=>`<div class="lane">${esc(v)}</div>`));
   return rows.join('');
@@ -717,9 +719,9 @@ function expanded(w){
     else if(!info&&totalTime)info+=line(t('status'),esc(stateName(w)));
     if(lanes)info+=`<div class="run-lanes">${lanes}</div>`;
   }
-  return `<div class="expanded">${info||line(t('status'),esc(stateName(w)))}${live?laneToggle(w,true):''}${button('detail:'+w.id,t('worker.full_details'),'open','','link')}</div>`;
+  return `<div class="expanded">${info||line(t('status'),esc(stateName(w)))}${button('detail:'+w.id,t('worker.full_details'),'open','','link')}</div>`;
 }
-const showFocus=()=>ui.view==='overview'&&workers().length<=4&&selected()&&!workerFiltered();
+const showFocus=()=>ui.watchBoard&&ui.view==='overview'&&!!selected()&&!workerFiltered();
 function focusBoard(w){
   const d=w.details;
   const [last,min,avg,max,count]=stats(w);
@@ -727,7 +729,8 @@ function focusBoard(w){
   return `<section class="watch-board s${stage(w)}" data-key="watch-${w.id}">
     <div class="watch-bar">${icon('clock')}<strong>${t('worker.selected_worker')}</strong>
       <b>${workerNo(w)}</b><span>${esc(taskName(w))}</span><div class="spacer"></div>
-      ${sampleOptions()}${scaleButton()}${button('detail:'+w.id,details,'open',details,'link')}</div>
+      ${sampleOptions()}${scaleButton()}${button('detail:'+w.id,details,'open',details,'link')}
+      ${button('watchBoard:close',t('window.close')+' · '+t('worker.bottom_panel'),'close')}</div>
     <div class="watch-grid">
       <div class="watch-trace">
         <div class="chart-note"><span>${t('worker.history')}　/　${count||0}</span>

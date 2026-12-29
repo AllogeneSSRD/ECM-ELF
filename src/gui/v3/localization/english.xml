@@ -1434,7 +1434,7 @@
       <Item id="tools.import_queue" name="Import queue" />
       <Item id="tools.indexing" name="Indexing records" />
       <Item id="tools.inspect" name="Inspect" />
-      <Item id="tools.inspect_file_hint" name="Inspect the queue file read-only, or switch to Generator to create and append tasks." />
+      <Item id="tools.inspect_file_hint" name="Read the entire file and flag duplicates within each Worker section. Choose a Worker to read its configured file." />
       <Item id="tools.inspect_status_hint" name="Inspect a local PrimeNet status.json snapshot." />
       <Item id="tools.invalid_clock_ranges" name="Existing gui.gpu_clock_ranges in TOML is invalid." />
       <Item id="tools.invalid_limits" name="Invalid limits" />
@@ -1476,6 +1476,7 @@
       <Item id="tools.queue_text" name="Queue text" />
       <Item id="tools.read_at" name="Local read" />
       <Item id="tools.read_only_snapshot" name="Read-only snapshot" />
+      <Item id="tools.queue_source" name="Open Inspect and read the entire worktodo_file configured for the selected Worker" />
       <Item id="tools.read_queue" name="Read queue" />
       <Item id="tools.reading_page" name="Reading page" />
       <Item id="tools.ready" name="Ready" />
@@ -1488,8 +1489,38 @@
       <Item id="tools.reopen_file" name="The file changed or is no longer readable. Open it again." />
       <Item id="tools.repeated_in_section" name="Repeated in section" />
       <Item id="tools.report_auto" name="Auto" />
+      <Item id="tools.report_refresh" name="Refresh now" />
+      <Item id="tools.report_auto_refresh" name="Auto-refresh" />
+      <Item id="tools.report_interval" name="Refresh interval" />
+      <Item id="tools.report_follow" name="Follow latest" />
+      <Item id="tools.report_link" name="Link file" />
+      <Item id="tools.report_link_hint" name="Select a local log or result file for live updates" />
       <Item id="tools.report_format" name="Format" />
-      <Item id="tools.report_hint" name="LOG, JSONL and text · CSV and TSV use the first row as column names" />
+      <Item id="tools.report_hint" name="Change format to reparse. Click a row for details or export the matches." />
+      <Item id="tools.report_reader" name="Parsed as" />
+      <Item id="tools.report_lines" name="ECM-ELF log events with local time, Worker, task type, target and severity." />
+      <Item id="tools.report_json_lines" name="Submission and per-curve results with UTC time, status, exponent and parameters. Unrecognized rows retain their original text." />
+      <Item id="tools.report_raw" name="Unparsed" />
+      <Item id="tools.report_type" name="Task type" />
+      <Item id="tools.report_level" name="Level" />
+      <Item id="tools.report_target" name="Target" />
+      <Item id="tools.report_event" name="Event / result" />
+      <Item id="tools.report_auth" name="Authorize to read workflow logs and results." />
+      <Item id="tools.report_submission" name="Submission" />
+      <Item id="tools.report_curves" name="Per curve" />
+      <Item id="tools.report_scope" name="Source Worker for the whole file" />
+      <Item id="tools.report_load_log" name="Read log" />
+      <Item id="tools.report_load_result" name="Read results" />
+      <Item id="tools.report_result_kind" name="Result file type" />
+      <Item id="tools.report_unset" name="This output file is not configured." />
+      <Item id="tools.report_missing" name="File missing or unreadable" />
+      <Item id="tools.report_from" name="From" />
+      <Item id="tools.report_to" name="To" />
+      <Item id="tools.report_range" name="Start time is after end time" />
+      <Item id="tools.report_local_time" name="Time (local)" />
+      <Item id="tools.report_utc_time" name="Time (UTC)" />
+      <Item id="tools.report_table" name="Comma or tab separated, with headers in the first row. Quoted line breaks and up to 96 columns are supported." />
+      <Item id="tools.report_guess" name="Text and pasted data use the first line to detect columns. Choose Plain text for logs without headers." />
       <Item id="tools.report_local" name="UTF-8 · read locally in blocks" />
       <Item id="tools.report_plain" name="Plain text" />
       <Item id="tools.report_text" name="Report text" />
@@ -1565,6 +1596,7 @@
       <Item id="worker.batch" name="Batch" />
       <Item id="worker.batch_eta" name="Batch ETA " />
       <Item id="worker.batches_and_lanes" name="Batches and lanes" />
+      <Item id="worker.bottom_panel" name="Bottom Worker Details" />
       <Item id="worker.budget" name="Budget" />
       <Item id="worker.candidates" name="candidates " />
       <Item id="worker.changing" name="Changing" />

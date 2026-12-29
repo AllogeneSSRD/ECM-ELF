@@ -512,7 +512,7 @@ ntt_batch_max_latency_factor = 0
 
 类型 `double` · 范围 `<x:R,finite,x=0 or x>=1>` · Worker 覆盖 `[worker.N] ntt_batch_max_latency_factor` · 级别 `高级`。
 
-整批每步用时相对单曲线或单任务的倍数上限。0 关闭，启用时须至少为 1。先过滤再评分，缺少单路基准时回退到批量 1。
+四种策略均先应用此限制，再选批。0 关闭限制。上限 L ≥ 1 时，只保留 C × P(1) / P(C) ≤ L 的批量。C 为并行路数，P(1) 为单路吞吐，P(C) 为 C 路总吞吐。L = 1.5 表示每步耗时最多比单路增加 50%。启用后若缺少单路实测记录，则回退到 1 路（missing_single）。
 
 ### ntt_batch_penalty
 
@@ -522,7 +522,19 @@ ntt_batch_penalty = 0.1
 
 类型 `double` · 范围 `[0,1]` · Worker 覆盖 `[worker.N] ntt_batch_penalty` · 级别 `高级`。
 
-balanced 联合评分的批量指数。0 偏向最高吞吐，1 偏向最低延迟。取 0.1 时，批量翻倍需要约 7.18% 的吞吐增益。
+仅 balanced 使用，β 默认 0.1。C 为并行路数，P(C) 为总吞吐，取评分 P(C) / C^β 最高的批量。β = 0 追求最高总吞吐，β = 1 追求最低单步延迟。β 越大，增加并行路数所需的吞吐收益越高。
+从 A 路增加到 B 路（B > A）时，两档评分相等的条件是 P(B) / P(A) = (B / A)^β。下表列出此时的总吞吐增幅 ((B / A)^β - 1) × 100%，保留两位小数。
+
+|    β | 1 → 2 路 | 2 → 3 路 | 3 → 4 路 |
+|-----:|---------:|---------:|---------:|
+|    0 |    0.00% |    0.00% |    0.00% |
+| 0.05 |    3.53% |    2.05% |    1.45% |
+|  0.1 |    7.18% |    4.14% |    2.92% |
+|  0.2 |   14.87% |    8.45% |    5.92% |
+|  0.5 |   41.42% |   22.47% |   15.47% |
+|    1 |  100.00% |   50.00% |   33.33% |
+
+例如 β = 0.1 时，从 3 路增加到 4 路，总吞吐需提高约 2.92% 才能追平评分。假设吞吐从 21000 增至 21400 iter/s，增幅仅 1.90%，因此 3 路评分更高。
 
 ### ntt_batch_policy
 
@@ -532,7 +544,12 @@ ntt_batch_policy = "target"
 
 类型 `string` · 范围 `[target|throughput|balanced|latency]` · Worker 覆盖 `[worker.N] ntt_batch_policy` · 级别 `高级`。
 
-Stage1 NTT（ECM 与 Pminus1）和 OpenCL PARAM3 共用的选批策略。target 达标时优先整批，throughput 取总吞吐峰值，balanced 最大化总吞吐除以批量的 penalty 次方，latency 最小化整批每步用时。
+Stage1 NTT、GPU PRP 队列和 OpenCL PARAM3 从实测记录中选批。先按任务、设备、显存和 ntt_batch_max_latency_factor 筛选。C 为并行路数，P(C) 为 C 路合计吞吐（iter/s），整批各路前进一步耗时 C / P(C) 秒。
+
+- target（默认）按 ntt_batch_target_percent 判断是否达标。生产中整批达标时优先整批，拆批时取达标的最小实测批量。
+- throughput 取 P(C) 最大的批量。总吞吐相同时取较小批量。
+- balanced 取 P(C) / C^β 最大的批量，β 为 ntt_batch_penalty。
+- latency 取 C / P(C) 最小的批量。每步耗时相同时取总吞吐较高的批量。这里的延迟不含排队时间。
 
 ### ntt_batch_target_percent
 
@@ -542,7 +559,7 @@ ntt_batch_target_percent = 95
 
 类型 `int` · 范围 `[1,100]` · Worker 覆盖 `[worker.N] ntt_batch_target_percent` · 级别 `高级`。
 
-仅 target 使用。Stage1 NTT 和 OpenCL PARAM3 共用的选批门槛，以可行吞吐峰值的百分比表示。请求批量达标时优先整批执行。拆批时选择达到可行子批峰值该比例的最小实测批量。
+仅 target 使用。达标门槛 = 筛选后的总吞吐峰值 × ntt_batch_target_percent / 100，等于门槛也达标。例如峰值为 21600 iter/s，设为 95 时门槛为 20520 iter/s。生产中整批达标时优先整批。需要拆批时，按可用子批的峰值重新计算门槛，取达标的最小实测批量。
 
 <a id="ntt_bpw"></a>
 
@@ -594,7 +611,7 @@ ntt_max_batch = 512
 
 类型 `int` · 范围 `[1,512]` · Worker 覆盖 `[worker.N] ntt_max_batch` · 级别 `高级`。
 
-Stage1 NTT 调优和生产的批量上限，按 ECM 曲线数或相同 NTT 长度的连续 Pminus1 任务数计算。实际容量还受显存预算限制。
+Stage1 NTT 调优和生产的批量上限，按 ECM 曲线数或兼容的队列任务数计算。ntt_max_batch_pm1 为 0 时，Pminus1 和 PRP 继承此上限。实际批量还受可用任务数、显存和 ntt_batch_policy 限制。
 
 ### ntt_max_batch_pm1
 
@@ -604,7 +621,7 @@ ntt_max_batch_pm1 = 0
 
 类型 `int` · 范围 `[0,512]` · Worker 覆盖 `[worker.N] ntt_max_batch_pm1` · 级别 `高级`。
 
-Pminus1 调优及 Pminus1、PRP 队列的批量上限。0 继承当前 worker 的 ntt_max_batch，1 禁用任务并行。
+覆盖 Pminus1 调优及 Pminus1、PRP 队列的并行上限。0 继承当前 Worker 的 ntt_max_batch，1 禁用任务并行，2–512 指定上限。例如设为 3 时，最多同时执行 3 个任务，实际也可能只运行 1 或 2 个。
 
 ### ntt_naf_gpu_min_bits
 

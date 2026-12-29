@@ -1434,7 +1434,7 @@
       <Item id="tools.import_queue" name="从队列导入" />
       <Item id="tools.indexing" name="正在建立行索引" />
       <Item id="tools.inspect" name="队列检查" />
-      <Item id="tools.inspect_file_hint" name="读取整个队列文件，按 Worker 分区标记重复行。可切换到「Worktodo 生成」生成并追加新任务。" />
+      <Item id="tools.inspect_file_hint" name="只读查看整个文件，按 Worker 分区标记重复行。选择 Worker 可切换配置中的队列文件。" />
       <Item id="tools.inspect_status_hint" name="读取 PrimeNet 本地 status.json 快照。" />
       <Item id="tools.invalid_clock_ranges" name="配置中现有的 gui.gpu_clock_ranges 格式无效，请修正后重新加载。" />
       <Item id="tools.invalid_limits" name="频率范围无效" />
@@ -1476,6 +1476,7 @@
       <Item id="tools.queue_text" name="队列原文" />
       <Item id="tools.read_at" name="本机读取" />
       <Item id="tools.read_only_snapshot" name="只读快照" />
+      <Item id="tools.queue_source" name="按所选 Worker 的 worktodo_file 打开队列检查，读取完整文件" />
       <Item id="tools.read_queue" name="读取队列" />
       <Item id="tools.reading_page" name="正在读取页面" />
       <Item id="tools.ready" name="待提交" />
@@ -1488,8 +1489,38 @@
       <Item id="tools.reopen_file" name="文件已改变或无法读取，请重新打开。" />
       <Item id="tools.repeated_in_section" name="同分区重复行" />
       <Item id="tools.report_auto" name="自动识别" />
+      <Item id="tools.report_refresh" name="立即刷新" />
+      <Item id="tools.report_auto_refresh" name="自动刷新" />
+      <Item id="tools.report_interval" name="刷新间隔" />
+      <Item id="tools.report_follow" name="跟随最新" />
+      <Item id="tools.report_link" name="关联文件" />
+      <Item id="tools.report_link_hint" name="选择可持续读取的本地日志或结果文件" />
       <Item id="tools.report_format" name="格式" />
-      <Item id="tools.report_hint" name="支持文本日志、JSONL、CSV 和 TSV。表格文件首行作为列名。" />
+      <Item id="tools.report_hint" name="切换格式可重新解析。点击行查看原文，导出当前匹配项。" />
+      <Item id="tools.report_reader" name="实际解析" />
+      <Item id="tools.report_lines" name="读取 ECM-ELF 运行日志，提取本地时间、Worker、任务类型、目标和事件等级。" />
+      <Item id="tools.report_json_lines" name="读取提交或逐曲线结果，提取 UTC 时间、状态、指数和参数。未识别行保留原文。" />
+      <Item id="tools.report_raw" name="未解析" />
+      <Item id="tools.report_type" name="任务类型" />
+      <Item id="tools.report_level" name="等级" />
+      <Item id="tools.report_target" name="目标" />
+      <Item id="tools.report_event" name="事件 / 结果" />
+      <Item id="tools.report_auth" name="授权后可从当前工作流读取日志和结果。" />
+      <Item id="tools.report_submission" name="提交结果" />
+      <Item id="tools.report_curves" name="逐曲线结果" />
+      <Item id="tools.report_scope" name="文件来源 Worker，读取整个文件" />
+      <Item id="tools.report_load_log" name="读取日志" />
+      <Item id="tools.report_load_result" name="读取结果" />
+      <Item id="tools.report_result_kind" name="结果文件类型" />
+      <Item id="tools.report_unset" name="此工作流未配置该输出文件。" />
+      <Item id="tools.report_missing" name="文件不存在或无法读取" />
+      <Item id="tools.report_from" name="从" />
+      <Item id="tools.report_to" name="至" />
+      <Item id="tools.report_range" name="开始时间晚于结束时间" />
+      <Item id="tools.report_local_time" name="时间（本地）" />
+      <Item id="tools.report_utc_time" name="时间（UTC）" />
+      <Item id="tools.report_table" name="逗号或制表符分列，首行作表头。支持引号内换行，最多 96 列。" />
+      <Item id="tools.report_guess" name="文本或粘贴内容按首行尝试分列。无表头的日志请选择「纯文本」。" />
       <Item id="tools.report_local" name="UTF-8 · 本地分块读取" />
       <Item id="tools.report_plain" name="纯文本" />
       <Item id="tools.report_text" name="原始报告" />
@@ -1565,6 +1596,7 @@
       <Item id="worker.batch" name="批量" />
       <Item id="worker.batch_eta" name="批次剩余 " />
       <Item id="worker.batches_and_lanes" name="批次与并行任务" />
+      <Item id="worker.bottom_panel" name="底部 Worker 详情" />
       <Item id="worker.budget" name="预算" />
       <Item id="worker.candidates" name="候选 " />
       <Item id="worker.changing" name="切换中" />

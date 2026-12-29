@@ -337,6 +337,7 @@ function back(){
   if(ui.zone==='archive'||ui.zone==='workflow'){workspaceBack();return}
   if(ui.drawer){ui.drawer=false;draw();return}
   if(ui.logMax){ui.logMax=false;draw();return}
+  if(showFocus()){ui.watchBoard=false;draw();return}
   if(ui.view==='detail'&&ui.returnTo){
     const previous=ui.returnTo;
     ui.view=previous.view;ui.drawer=previous.drawer;ui.logMax=previous.logMax;ui.returnTo=null;
@@ -454,6 +455,11 @@ function dispatch(action,trigger){
         }
       }
       break;
+    case 'watchBoard':
+      ui.watchBoard=value!=='close'&&!ui.watchBoard;
+      draw();
+      if(showFocus())$('.watch-board')?.scrollIntoView({block:'nearest'});
+      return;
     case 'dismiss':ui.drawer=false;break;
     case 'move':navigateWorker(Number(value));return;
     case 'pin':pref.pin=!pref.pin;if(pref.pin&&pref.rail!=='auto')pref.rail='wide';remember();break;
@@ -508,6 +514,7 @@ function dispatch(action,trigger){
     case 'resetAppearance':resetAppearance();break;
     case 'resetLayout':
       resetNavigationOrder();
+      ui.watchBoard=false;
       for(const k of ['workbench','statusBar','navStyle','referenceWidth','showReference','workerStyle','titleFont','infoFont','nav','rail','railBeforeHide','pin','layout','railWidth','detailWidth','density','dock','dockHeight'])pref[k]=defaults[k];
       remember();openPopup('settings');break;
   }
@@ -516,7 +523,8 @@ function dispatch(action,trigger){
 function valueRail(value){choosePref('rail',value)}
 document.addEventListener('click',e=>{
   if(ui.zone==='tools'&&floatingTools()&&kit.expanded&&e.target.closest('#columns main')&&!popup.open){
-    kit.expanded=false;draw();return;
+    kit.expanded=false;draw();
+    if(!e.target.closest('[data-action]'))return;
   }
   const plot=e.target.closest('[data-chart]');
   if(plot){if(cursor?.locked)clearCursor();else trackCursor(plot,e,true);return}
@@ -649,6 +657,7 @@ window.addEventListener('resize',()=>{
   resizeFrame=requestAnimationFrame(()=>{clearCursor();draw();positionSettings()});
 });
 function visibilityChanged(){
+  syncReportPolling();
   clearTimeout(pollTimer);requestSensors();schedulePnPoll();clearCursor();root.dataset.silent=String(pageHidden()||ui.paused);
   if(ui.ready&&!pageHidden()&&!ui.preview&&performance.now()-ui.revisedAt>4500){
     ui.stale=true;

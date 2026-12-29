@@ -196,6 +196,7 @@ function menuItems(key){
       ...(!ui.monitor?[row('navToggle',navigationToggleLabel(),pref.nav,'Ctrl+B')]:[]),
       ...(ui.zone==='workers'?[
         row('rail',t('nav.sensors'),'panel','',innerWidth<880||ui.drawer&&innerWidth<1050,effectiveRail()!=='hidden'),
+        ...(ui.view==='overview'?[row('watchBoard',t('worker.bottom_panel'),'detail','',ui.logMax||!w||workerFiltered(),ui.watchBoard)]:[]),
         row('journal',t('notice.events'),'events','',false,ui.logMax||ui.view!=='detail'&&pref.dock)]:[]),
       row('bar:status',t('bar.bottom'),'overview','',false,pref.statusBar),null,
       ...(native?[sub('zoom',t('bar.zoom'),'search')]:[]),
