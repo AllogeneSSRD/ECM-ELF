@@ -300,7 +300,7 @@ __device__ __forceinline__ uint2 crt_tile_pair(uint2 value) {
     return threadIdx.x & 1 ? Dual::sub(peer,value) : Dual::add(value,peer);
 }
 
-template<class F, unsigned SwizzleQuarter = 0, class Load>
+template<class F, unsigned SwizzleQuarter = 0, bool Odd = false, class Load>
 __device__ void radix4_forward_butterfly(typename F::value* shared, unsigned width, unsigned quarter,
                                         unsigned i, const typename F::value* twiddle, Load load) {
     const unsigned j = i & (quarter - 1), lo = 4 * (i - j) + j;
@@ -308,11 +308,11 @@ __device__ void radix4_forward_butterfly(typename F::value* shared, unsigned wid
     const auto c = load(lo+2*quarter), d = load(lo+3*quarter);
     const auto u = F::add(a,c), v = F::add(b,d);
     const auto x = F::sub(a,c), y = F::mul(F::sub(b,d),twiddle[2]);
-    // At quarter 16 we change the layout within each 16-lane group.
-    // All four operands must be read before any lane overwrites a peer.
-    if constexpr (SwizzleQuarter == 16) __syncwarp();
+    // At the boundary quarter (16 for even, 32 for odd) we change the layout
+    // within each warp's group. All four operands must be read before any lane overwrites a peer.
+    if constexpr (SwizzleQuarter == (Odd ? 32u : 16u)) __syncwarp();
     const auto slot = [=](unsigned pos) {
-        if constexpr (SwizzleQuarter) return crt_tile_slot<false>(pos);
+        if constexpr (SwizzleQuarter) return crt_tile_slot<Odd>(pos);
         else return pos;
     };
     shared[slot(lo)] = F::add(u,v);
@@ -356,7 +356,7 @@ __device__ void radix4_inverse_butterfly(unsigned width, unsigned quarter, unsig
     });
 }
 
-template<unsigned Length, unsigned BlockThreads>
+template<unsigned Length, unsigned BlockThreads, class F = Dual>
 struct CrtTile {
     static constexpr bool cubic = Length % 3 == 0;
     static constexpr unsigned width = cubic ? Length / 3 : Length;
@@ -383,11 +383,11 @@ struct CrtTile {
                 const auto a = load(0);
                 auto v = load(Quarter), x = load(2*Quarter), y = load(3*Quarter);
                 if constexpr (Quarter != 1) {
-                    v = Dual::mul(v,twiddle[Quarter-1+j]);
-                    x = Dual::mul(x,twiddle[2*Quarter-1+j]);
-                    y = Dual::mul(y,twiddle[width+Quarter-1+j]);
+                    v = F::mul(v,twiddle[Quarter-1+j]);
+                    x = F::mul(x,twiddle[2*Quarter-1+j]);
+                    y = F::mul(y,twiddle[width+Quarter-1+j]);
                 }
-                radix4_inverse_outputs<Dual,Quarter == boundary>(a,v,x,y,twiddle[2],Quarter,
+                radix4_inverse_outputs<F,Quarter == boundary>(a,v,x,y,twiddle[2],Quarter,
                     [&](unsigned offset, uint2 value) {
                         if constexpr (Quarter < boundary)
                             shared[input ^ crt_tile_slot<odd>(offset)] = value;
@@ -398,7 +398,7 @@ struct CrtTile {
                 const auto load = [=](unsigned index) {
                     return shared[Quarter < boundary ? crt_tile_slot<odd>(index) : index];
                 };
-                radix4_forward_butterfly<Dual,Quarter <= boundary ? Quarter : 0>(
+                radix4_forward_butterfly<F,Quarter <= boundary ? Quarter : 0,odd>(
                     shared,width,Quarter,i,twiddle,load);
             }
         }

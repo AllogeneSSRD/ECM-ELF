@@ -47,6 +47,18 @@ int device_max_optin_smem(int device) {
     return limit;
 }
 
+int device_sm_count(int device) {
+    static std::mutex mutex;
+    static std::map<int, int> cache;
+    std::lock_guard<std::mutex> lock(mutex);
+    if (const auto it = cache.find(device); it != cache.end()) return it->second;
+    int sms = 0;
+    check(cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, device));
+    sms = std::max(sms, 1);
+    cache.emplace(device, sms);
+    return sms;
+}
+
 size_t required_smem_bytes(unsigned p, unsigned length) {
     const unsigned words = (p + 31) / 32;
     return size_t(length) * sizeof(uint2) + size_t(words) * sizeof(U);
@@ -107,11 +119,11 @@ struct Event {
     Event(const Event&) = delete;
 };
 
-template<unsigned MaxLimbs, class Raw>
+template<unsigned BlockThreads, unsigned MaxLimbs, class Raw>
 __device__ __forceinline__ void store_cyclic_carry(uint32_t* out, layout::Shape shape, Raw load) {
-    using Scan = cub::BlockScan<unsigned, block_threads>;
+    using Scan = cub::BlockScan<unsigned, BlockThreads>;
     __shared__ typename Scan::TempStorage scan;
-    const unsigned stride = (shape.words + block_threads - 1) / block_threads;
+    const unsigned stride = (shape.words + BlockThreads - 1) / BlockThreads;
     const unsigned begin = min(threadIdx.x * stride, shape.words);
     const unsigned end = min(begin + stride, shape.words);
     uint32_t raw[MaxLimbs];
@@ -162,7 +174,7 @@ __device__ __forceinline__ void forward_into_shared(typename F::value* shared, c
     }
 }
 
-template<class F, bool Cubic, unsigned MaxLimbs>
+template<class F, bool Cubic, unsigned BlockThreads, unsigned MaxLimbs>
 __device__ __forceinline__ void inverse_and_carry(uint32_t* dest, U* arena, layout::Shape shape,
                                                   const kernels::Tables<F>& tables, uint32_t scale) {
     using V = typename F::value;
@@ -199,12 +211,94 @@ __device__ __forceinline__ void inverse_and_carry(uint32_t* dest, U* arena, layo
     const uint32_t wrap_lo = uint32_t(wrap);
     const uint32_t wrap_hi = uint32_t(wrap >> 32);
 
-    store_cyclic_carry<MaxLimbs>(dest, shape, [=](unsigned i, uint32_t mask) -> U {
+    store_cyclic_carry<BlockThreads, MaxLimbs>(dest, shape, [=](unsigned i, uint32_t mask) -> U {
         if (i == 0) return (sums[0] & mask) + U(wrap_lo);
         if (i == 1) return (sums[1] & mask) + (sums[0] >> 32) + U(wrap_hi);
         if (i == last) return tail & last_mask;
         return (sums[i] & mask) + (sums[i - 1] >> 32);
     });
+}
+
+// Specialized CrtTile squaring step for length in {512, 768, 1024, 1536, 2048}:
+// uses warp-local XOR-swizzled radix-4 stages (__syncwarp instead of __syncthreads),
+// and for odd widths (512, 1536, 2048) fuses forward unpaired radix-2 + square + inverse
+// unpaired radix-2 in registers to eliminate 2 full-block barriers and 2 smem round-trips.
+template<class F, unsigned TileLength, unsigned BlockThreads, unsigned MaxLimbs>
+__device__ __forceinline__ void square_step_tile(uint32_t* state_smem, U* arena,
+                                                 layout::Shape shape,
+                                                 const kernels::Tables<F>& tables,
+                                                 uint32_t scale) {
+    using V = typename F::value;
+    using Tile = kernels::CrtTile<TileLength, BlockThreads, F>;
+    auto* shared = reinterpret_cast<V*>(arena);
+    auto* coefficients = arena;
+    auto* sums = arena + TileLength;
+
+    const auto pack = [&](unsigned j) {
+        return F::mul(F::input(kernels::read_digit(state_smem, tables.digits[j])), tables.forward_weight[j]);
+    };
+    if constexpr (Tile::cubic) {
+        kernels::radix3<false, F>(Tile::width, tables.forward_cubic, pack,
+                                  [=](unsigned j, V v) { shared[j] = v; });
+    } else {
+        constexpr unsigned quarter = Tile::width / 4;
+        for (unsigned j = threadIdx.x; j < quarter; j += BlockThreads)
+            kernels::radix4_forward_butterfly<F>(shared, Tile::width, quarter, j, tables.forward_twiddle, pack);
+        __syncthreads();
+    }
+    Tile::template transform<false>(shared, tables.forward_twiddle);
+
+    if constexpr (Tile::odd) {
+        for (unsigned i = threadIdx.x; i < TileLength / 2; i += BlockThreads) {
+            const unsigned lo = 2 * i;
+            const auto a = shared[lo], b = shared[lo + 1];
+            const auto x = F::add(a, b), y = F::sub(a, b);
+            const auto x2 = F::mul(x, x), y2 = F::mul(y, y);
+            shared[lo] = F::add(x2, y2);
+            shared[lo + 1] = F::sub(x2, y2);
+        }
+    } else {
+        for (unsigned j = threadIdx.x; j < TileLength; j += BlockThreads)
+            shared[j] = F::mul(shared[j], shared[j]);
+    }
+    __syncthreads();
+
+    Tile::template transform<true>(shared, tables.inverse_twiddle);
+    const auto reconstruct = [=](unsigned j, V v) {
+        coefficients[j] = F::coefficient(F::mul(v, tables.inverse_weight[j]));
+    };
+    const auto load = [=](unsigned j) { return shared[j]; };
+    if constexpr (Tile::cubic) {
+        kernels::radix3<true, F>(Tile::width, tables.inverse_cubic, load, reconstruct);
+    } else {
+        constexpr unsigned quarter = Tile::width / 4;
+        for (unsigned j = threadIdx.x; j < quarter; j += BlockThreads)
+            kernels::radix4_inverse_butterfly<F>(Tile::width, quarter, j, tables.inverse_twiddle, load, reconstruct);
+        __syncthreads();
+    }
+
+    for (unsigned i = threadIdx.x; i < shape.words; i += BlockThreads) {
+        sums[i] = layout::gather_carry_limb<0>(tables.carry, shape, i, [=](unsigned j) {
+            return coefficients[j];
+        }) * U(scale);
+    }
+    __syncthreads();
+
+    const unsigned last = shape.words - 1;
+    const unsigned tail_bits = shape.p - 32 * last;
+    const uint32_t last_mask = layout::limb_mask(shape, last);
+    const U tail = (sums[last] & last_mask) + (sums[last - 1] >> 32);
+    const U wrap = (sums[last] >> tail_bits) + (tail >> tail_bits);
+    const uint32_t wrap_lo = uint32_t(wrap);
+    const uint32_t wrap_hi = uint32_t(wrap >> 32);
+
+    store_cyclic_carry<BlockThreads, MaxLimbs>(state_smem, shape, [=](unsigned i, uint32_t mask) -> U {
+        if (i == 0) return (sums[0] & mask) + U(wrap_lo);
+        if (i == 1) return (sums[1] & mask) + (sums[0] >> 32) + U(wrap_hi);
+        if (i == last) return tail & last_mask;
+        return (sums[i] & mask) + (sums[i - 1] >> 32);
+    });
+    __syncthreads();
 }
 
 template<class F>
@@ -252,7 +346,7 @@ void pm1_crt32_steps_batch_kernel(const LaneStepDesc<F>* __restrict__ descs) {
             for (unsigned j = threadIdx.x; j < length; j += blockDim.x)
                 shared[j] = F::mul(shared[j], d_smem.scratch[j]);
             __syncthreads();
-            inverse_and_carry<F, Cubic, MaxLimbs>(d_smem.product, arena, d_smem.shape, d_smem.tables, 1u);
+            inverse_and_carry<F, Cubic, block_threads, MaxLimbs>(d_smem.product, arena, d_smem.shape, d_smem.tables, 1u);
             __syncthreads();
         }
     }
@@ -278,7 +372,7 @@ void pm1_crt32_steps_batch_kernel(const LaneStepDesc<F>* __restrict__ descs) {
             for (unsigned j = threadIdx.x; j < length; j += blockDim.x)
                 shared[j] = F::mul(shared[j], shared[j]);
             __syncthreads();
-            inverse_and_carry<F, Cubic, MaxLimbs>(state_smem, arena, d_smem.shape, d_smem.tables, scale);
+            inverse_and_carry<F, Cubic, block_threads, MaxLimbs>(state_smem, arena, d_smem.shape, d_smem.tables, scale);
             __syncthreads();
         }
         done += step_bits;
@@ -286,6 +380,62 @@ void pm1_crt32_steps_batch_kernel(const LaneStepDesc<F>* __restrict__ descs) {
 
     // Store final residue once back to global memory.
     for (unsigned i = threadIdx.x; i < words; i += blockDim.x)
+        global_state[i] = state_smem[i];
+}
+
+template<class F, unsigned TileLength, unsigned BlockThreads, unsigned MaxLimbs, bool HasProduct>
+__global__ __launch_bounds__(BlockThreads, BlockThreads == 512 ? 2 : 4)
+void pm1_crt32_steps_tile_kernel(const LaneStepDesc<F>* __restrict__ descs) {
+    using V = typename F::value;
+    constexpr bool Cubic = (TileLength % 3 == 0);
+    extern __shared__ U arena[];
+    __shared__ LaneStepDesc<F> d_smem;
+    if (threadIdx.x == 0) d_smem = descs[blockIdx.x];
+    __syncthreads();
+
+    const unsigned words = d_smem.shape.words;
+    uint32_t* const global_state = d_smem.state;
+    auto* shared = reinterpret_cast<V*>(arena);
+    auto* state_smem = reinterpret_cast<uint32_t*>(arena + TileLength);
+
+    if constexpr (HasProduct) {
+        if (d_smem.product) {
+            forward_into_shared<F, Cubic>(shared, global_state, d_smem.tables);
+            for (unsigned j = threadIdx.x; j < TileLength; j += BlockThreads)
+                d_smem.scratch[j] = shared[j];
+            __syncthreads();
+            forward_into_shared<F, Cubic>(shared, d_smem.product, d_smem.tables);
+            for (unsigned j = threadIdx.x; j < TileLength; j += BlockThreads)
+                shared[j] = F::mul(shared[j], d_smem.scratch[j]);
+            __syncthreads();
+            inverse_and_carry<F, Cubic, BlockThreads, MaxLimbs>(d_smem.product, arena, d_smem.shape, d_smem.tables, 1u);
+            __syncthreads();
+        }
+    }
+
+    for (unsigned i = threadIdx.x; i < words; i += BlockThreads)
+        state_smem[i] = global_state[i];
+    __syncthreads();
+
+    const unsigned total_width = d_smem.width;
+    unsigned done = 0;
+    while (done < total_width) {
+        const unsigned step_bits = min(4u, total_width - done);
+        unsigned nib = 0;
+        for (unsigned i = 0; i < step_bits; ++i) {
+            const unsigned pos = done + i;
+            nib = (nib << 1) | ((d_smem.bits[pos >> 5] >> (pos & 31)) & 1u);
+        }
+        const uint32_t final_scale = kPow3[nib];
+        for (unsigned sub = 0; sub < step_bits; ++sub) {
+            const uint32_t scale = (sub + 1 == step_bits) ? final_scale : 1u;
+            square_step_tile<F, TileLength, BlockThreads, MaxLimbs>(
+                state_smem, arena, d_smem.shape, d_smem.tables, scale);
+        }
+        done += step_bits;
+    }
+
+    for (unsigned i = threadIdx.x; i < words; i += BlockThreads)
         global_state[i] = state_smem[i];
 }
 
@@ -303,7 +453,7 @@ __global__ void pm1_crt32_mul_kernel(uint32_t* dest, const uint32_t* left, const
     for (unsigned j = threadIdx.x; j < shape.length; j += blockDim.x)
         shared[j] = F::mul(shared[j], scratch_spectrum[j]);
     __syncthreads();
-    inverse_and_carry<F, Cubic, MaxLimbs>(dest, arena, shape, tables, 1u);
+    inverse_and_carry<F, Cubic, block_threads, MaxLimbs>(dest, arena, shape, tables, 1u);
 }
 
 template<class F, bool Cubic>
@@ -336,7 +486,7 @@ __global__ void pm1_crt32_window_step_kernel(uint32_t* state, const typename F::
         for (unsigned j = threadIdx.x; j < shape.length; j += blockDim.x)
             shared[j] = F::mul(shared[j], shared[j]);
         __syncthreads();
-        inverse_and_carry<F, Cubic, MaxLimbs>(state_smem, arena, shape, tables, 1u);
+        inverse_and_carry<F, Cubic, block_threads, MaxLimbs>(state_smem, arena, shape, tables, 1u);
         __syncthreads();
     }
     if (spectrum_k) {
@@ -344,16 +494,72 @@ __global__ void pm1_crt32_window_step_kernel(uint32_t* state, const typename F::
         for (unsigned j = threadIdx.x; j < shape.length; j += blockDim.x)
             shared[j] = F::mul(shared[j], spectrum_k[j]);
         __syncthreads();
-        inverse_and_carry<F, Cubic, MaxLimbs>(state_smem, arena, shape, tables, 1u);
+        inverse_and_carry<F, Cubic, block_threads, MaxLimbs>(state_smem, arena, shape, tables, 1u);
         __syncthreads();
     }
     for (unsigned i = threadIdx.x; i < shape.words; i += blockDim.x)
         state[i] = state_smem[i];
 }
 
+template<class F, unsigned TileLength, unsigned BlockThreads, unsigned MaxLimbs>
+void launch_tile_kernel(cudaStream_t stream, const LaneStepDesc<F>* dev_descs, unsigned count,
+                        size_t max_smem, bool has_product) {
+    const auto go = [&](auto has_prod_tag) {
+        constexpr bool HasProduct = decltype(has_prod_tag)::value;
+        auto* kernel = pm1_crt32_steps_tile_kernel<F, TileLength, BlockThreads, MaxLimbs, HasProduct>;
+        if (max_smem > 48 * 1024) {
+            check(cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, int(max_smem)));
+            check(cudaFuncSetAttribute(kernel, cudaFuncAttributePreferredSharedMemoryCarveout, 100));
+        }
+        kernel<<<count, BlockThreads, max_smem, stream>>>(dev_descs);
+        check(cudaGetLastError());
+    };
+    if (has_product) go(std::true_type{});
+    else go(std::false_type{});
+}
+
 template<class F, bool Cubic>
 void launch_steps_batch(cudaStream_t stream, const LaneStepDesc<F>* dev_descs, unsigned count,
-                        unsigned max_words, size_t max_smem, bool has_product = false) {
+                        unsigned length, unsigned max_words, size_t max_smem, int sm_count,
+                        bool has_product = false) {
+    // The 512-thread tile kernel runs at 2 blocks/SM (__launch_bounds__(512, 2)), so it fits
+    // in a single wave for count <= 2 * sm_count; above that, 256-thread (4 blocks/SM) wins.
+    const bool use_512 = (count <= unsigned(std::max(sm_count, 1)) * 2u);
+    if constexpr (Cubic) {
+        if (length == 768 && max_words <= 3 * 256) {
+            launch_tile_kernel<F, 768, 256, 3>(stream, dev_descs, count, max_smem, has_product);
+            return;
+        }
+        if (length == 1536) {
+            if (use_512 && max_words <= 3 * 512) {
+                launch_tile_kernel<F, 1536, 512, 3>(stream, dev_descs, count, max_smem, has_product);
+                return;
+            }
+            if (max_words <= 6 * 256) {
+                launch_tile_kernel<F, 1536, 256, 6>(stream, dev_descs, count, max_smem, has_product);
+                return;
+            }
+        }
+    } else {
+        if (length == 512 && max_words <= 2 * 256) {
+            launch_tile_kernel<F, 512, 256, 2>(stream, dev_descs, count, max_smem, has_product);
+            return;
+        }
+        if (length == 1024 && max_words <= 4 * 256) {
+            launch_tile_kernel<F, 1024, 256, 4>(stream, dev_descs, count, max_smem, has_product);
+            return;
+        }
+        if (length == 2048) {
+            if (use_512 && max_words <= 4 * 512) {
+                launch_tile_kernel<F, 2048, 512, 4>(stream, dev_descs, count, max_smem, has_product);
+                return;
+            }
+            if (max_words <= 8 * 256) {
+                launch_tile_kernel<F, 2048, 256, 8>(stream, dev_descs, count, max_smem, has_product);
+                return;
+            }
+        }
+    }
     const unsigned limbs = (max_words + block_threads - 1) / block_threads;
     const auto launch = [&](auto max_limbs_tag, auto has_prod_tag) {
         constexpr unsigned MaxLimbs = decltype(max_limbs_tag)::value;
@@ -435,6 +641,8 @@ void configure_and_launch_window_step(cudaStream_t stream, uint32_t* state,
 template<class F>
 class BatchDispatcher {
     int device_;
+    int sm_count_;
+    unsigned length_;
     bool cubic_;
     Stream stream_;
     LaneStepDesc<F>* host_ring_[ring_slots]{};
@@ -471,8 +679,8 @@ class BatchDispatcher {
             std::lock_guard<std::mutex> stream_lock(stream_mutex_);
             check(cudaMemcpyAsync(dev_ring_[s], host_ring_[s], count * sizeof(LaneStepDesc<F>),
                                   cudaMemcpyHostToDevice, stream_.value));
-            if (cubic_) launch_steps_batch<F, true>(stream_.value, dev_ring_[s], count, max_words, max_smem, has_product);
-            else launch_steps_batch<F, false>(stream_.value, dev_ring_[s], count, max_words, max_smem, has_product);
+            if (cubic_) launch_steps_batch<F, true>(stream_.value, dev_ring_[s], count, length_, max_words, max_smem, sm_count_, has_product);
+            else launch_steps_batch<F, false>(stream_.value, dev_ring_[s], count, length_, max_words, max_smem, sm_count_, has_product);
             check(cudaEventRecord(done_ring_[s], stream_.value));
         }
         pending_.clear();
@@ -484,7 +692,8 @@ class BatchDispatcher {
     std::mutex stream_mutex_;
 
 public:
-    BatchDispatcher(int device, bool cubic) : device_(device), cubic_(cubic) {
+    BatchDispatcher(int device, unsigned length)
+        : device_(device), sm_count_(device_sm_count(device)), length_(length), cubic_(length % 3 == 0) {
         check(cudaSetDevice(device_));
         for (unsigned i = 0; i < ring_slots; ++i) {
             check(cudaMallocHost(&host_ring_[i], max_batch_lanes * sizeof(LaneStepDesc<F>)));
@@ -501,6 +710,7 @@ public:
         }
     }
 
+    int sm_count() const { return sm_count_; }
     cudaStream_t stream() const { return stream_.value; }
     std::mutex& stream_mutex() { return stream_mutex_; }
 
@@ -555,7 +765,7 @@ public:
         auto& weak = registry[{device, length}];
         auto ptr = weak.lock();
         if (!ptr) {
-            ptr = std::make_shared<BatchDispatcher<F>>(device, length % 3 == 0);
+            ptr = std::make_shared<BatchDispatcher<F>>(device, length);
             weak = ptr;
         }
         return ptr;
@@ -785,8 +995,8 @@ public:
         *aux_host_ring_[s] = desc;
         check(cudaMemcpyAsync(aux_dev_ring_[s], aux_host_ring_[s], sizeof(LaneStepDesc<F>),
                               cudaMemcpyHostToDevice, aux_stream_.value));
-        if (cubic_) launch_steps_batch<F, true>(aux_stream_.value, aux_dev_ring_[s], 1, shape_.words, smem_, fuse_mul_product);
-        else launch_steps_batch<F, false>(aux_stream_.value, aux_dev_ring_[s], 1, shape_.words, smem_, fuse_mul_product);
+        if (cubic_) launch_steps_batch<F, true>(aux_stream_.value, aux_dev_ring_[s], 1, shape_.length, shape_.words, smem_, dispatcher_->sm_count(), fuse_mul_product);
+        else launch_steps_batch<F, false>(aux_stream_.value, aux_dev_ring_[s], 1, shape_.length, shape_.words, smem_, dispatcher_->sm_count(), fuse_mul_product);
         check(cudaEventRecord(aux_done_ring_[s], aux_stream_.value));
     }
 
@@ -1032,6 +1242,7 @@ Pm1Crt32BatchSample run_probe_batch_impl(int device, unsigned type, unsigned p, 
         check(cudaEventCreateWithFlags(&done_ring[i], cudaEventDisableTiming));
     }
 
+    const int sm_count = device_sm_count(device);
     unsigned ring_idx = 0;
     const auto launch_descs = [&](unsigned count) {
         const unsigned s = ring_idx;
@@ -1040,8 +1251,8 @@ Pm1Crt32BatchSample run_probe_batch_impl(int device, unsigned type, unsigned p, 
             check(cudaEventSynchronize(done_ring[s]));
         check(cudaMemcpyAsync(dev_ring[s], host_ring[s], size_t(count) * sizeof(LaneStepDesc<F>),
                               cudaMemcpyHostToDevice, stream.value));
-        if (cubic) launch_steps_batch<F, true>(stream.value, dev_ring[s], count, shape.words, smem);
-        else launch_steps_batch<F, false>(stream.value, dev_ring[s], count, shape.words, smem);
+        if (cubic) launch_steps_batch<F, true>(stream.value, dev_ring[s], count, length, shape.words, smem, sm_count);
+        else launch_steps_batch<F, false>(stream.value, dev_ring[s], count, length, shape.words, smem, sm_count);
         check(cudaEventRecord(done_ring[s], stream.value));
     };
 
@@ -1104,8 +1315,8 @@ Pm1Crt32BatchSample run_probe_batch_impl(int device, unsigned type, unsigned p, 
             }
             check(cudaMemcpyAsync(dev_ring[s], host_ring[s], size_t(batch) * sizeof(LaneStepDesc<F>),
                                   cudaMemcpyHostToDevice, stream.value));
-            if (cubic) launch_steps_batch<F, true>(stream.value, dev_ring[s], batch, shape.words, smem);
-            else launch_steps_batch<F, false>(stream.value, dev_ring[s], batch, shape.words, smem);
+            if (cubic) launch_steps_batch<F, true>(stream.value, dev_ring[s], batch, length, shape.words, smem, sm_count);
+            else launch_steps_batch<F, false>(stream.value, dev_ring[s], batch, length, shape.words, smem, sm_count);
             check(cudaEventRecord(done_ring[s], stream.value));
             remaining -= step_w;
         }
