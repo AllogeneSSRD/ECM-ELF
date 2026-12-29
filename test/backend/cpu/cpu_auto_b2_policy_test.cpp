@@ -86,9 +86,14 @@ void test_cpu_stage1_runtime_roundtrip() {
     }
 
     ecm_cpu_stage1_runtime::Row r1;
-    r1.cpu = "12th Gen Intel(R) Core(TM) i7";
+    r1.cpu = "12th Gen Intel(R) Core(TM) i7   ";
     r1.impl = "simd_ibdwt";
+    r1.isa = "AVX2";
     r1.curve = "edwards";
+    r1.fft_length = 768;
+    r1.fft_shape = "3x256";
+    r1.min_exp = 11500;
+    r1.max_exp = 13500;
     r1.reference_bits = 12000;
     r1.arithmetic_bits = 12409;
     r1.b1 = 44000000;
@@ -98,30 +103,56 @@ void test_cpu_stage1_runtime_roundtrip() {
     r1.curves = 4;
     ecm_cpu_stage1_runtime::record(tune, r1);
 
-    // Record second batch of same key with 1700.0s across 4 curves -> weighted average 1650.0s, curves=8
-    r1.seconds_per_curve = 1700.0;
+    // Record second batch of same FFT bucket at a DIFFERENT exponent & B1 -> must merge into 1 row!
+    r1.reference_bits = 12500;
+    r1.arithmetic_bits = 12829;
+    r1.b1 = 11000000;
+    r1.seconds_per_curve = 425.0; // ~1700s equivalent at B1=44M
     ecm_cpu_stage1_runtime::record(tune, r1);
 
     const auto bytes = ecm_io::read_tune_file(tune).value_or("");
     require(bytes.find("# foreign section preserved") != std::string::npos, "foreign section preserved");
     require(bytes.find("[cpu_stage1_runtime]") != std::string::npos, "cpu_stage1_runtime section written");
+    require(bytes.find("format = 2") != std::string::npos, "cpu_stage1_runtime writes format = 2");
+    require(bytes.find("cpu = \"12th Gen Intel(R) Core(TM) i7\"") != std::string::npos, "trimmed section cpu");
+    require(bytes.find("\"min_exp\"") < bytes.find("\"fft_length\"") &&
+            bytes.find("\"fft_length\"") < bytes.find("\"steps_per_sec\"") &&
+            bytes.find("\"steps_per_sec\"") < bytes.find("\"threads\"") &&
+            bytes.find("\"threads\"") < bytes.find("\"last_b1\""),
+            "format 2 column ordering matches [ntt] grouping");
+
+    const auto parsed = ecm_cpu_stage1_runtime::parse_profile(bytes);
+    require(parsed.rows.size() == 1 && parsed.rows[0].curves == 8 &&
+            parsed.rows[0].tested_min == 12409 && parsed.rows[0].tested_max == 12829,
+            "different exponents and B1 values in same FFT bucket merge into 1 row");
 
     // Portable tune parser must preserve [cpu_stage1_runtime] without throwing.
     const auto portable = ecm_stage2::tune::portable::Profile::parse(bytes, true, tune);
     require(portable.cpu_stage2_tables.find("[cpu_stage1_runtime]") != std::string::npos,
             "portable tune parser retains cpu_stage1_runtime");
 
-    // Exact lookup
+    // Exact FFT range lookup at another exponent (12959) and B1=44M -> reuses merged bucket!
     const auto exact = ecm_cpu_stage1_runtime::estimate_seconds(
-        bytes, "12th Gen Intel(R) Core(TM) i7", "edwards", 12000, 12409, 44000000);
-    require(exact.exact && std::abs(exact.seconds - 1650.0) < 1e-6 && exact.curves == 8,
-            "exact weighted mean lookup");
+        bytes, "12th Gen Intel(R) Core(TM) i7", "edwards", 12900, 12959, 44000000, 768);
+    require(exact.seconds > 1600.0 && exact.seconds < 1700.0 && exact.curves == 8 && exact.threads == 1,
+            "merged FFT bucket lookup returns robust seconds and stage1 threads");
 
     // Cross-B1 projection (B1 = 11M -> ~1/4 of 44M)
     const auto scaled_b1 = ecm_cpu_stage1_runtime::estimate_seconds(
-        bytes, "12th Gen Intel(R) Core(TM) i7", "edwards", 12000, 12409, 11000000);
-    require(!scaled_b1.exact && scaled_b1.seconds > 400.0 && scaled_b1.seconds < 425.0,
-            "cross-B1 projection scales linearly");
+        bytes, "12th Gen Intel(R) Core(TM) i7", "edwards", 12000, 12409, 11000000, 768);
+    require(scaled_b1.seconds > 400.0 && scaled_b1.seconds < 430.0,
+            "cross-B1 projection scales linearly via steps_per_sec");
+
+    // Backward compatibility: parse legacy format = 1 table with trailing spaces in CPU name.
+    const std::string legacy_v1 =
+        "[cpu_stage1_runtime]\nformat = 1\nmatrix = [\n"
+        "  [\"cpu\", \"impl\", \"curve\", \"reference_bits\", \"arithmetic_bits\", \"b1\", \"threads\", \"lanes\", \"seconds_per_curve\", \"curves\", \"updated_at\"],\n"
+        "  [\"AMD EPYC 7R32 48-Core Processor                \", \"simd_ibdwt\", \"edwards\", 12543, 12829, 44000000, 1, 4, 736.16, 100, \"2026-12-28T19:57:18Z\"],\n"
+        "]\n";
+    const auto v1_est = ecm_cpu_stage1_runtime::estimate_seconds(
+        legacy_v1, "AMD EPYC 7R32 48-Core Processor", "edwards", 12543, 12829, 44000000);
+    require(v1_est.exact && std::abs(v1_est.seconds - 736.16) < 0.05 && v1_est.threads == 1,
+            "legacy format 1 compatibility with trimmed CPU name");
 
     // Non-Mersenne target (exponent=0) must NOT reuse FFT/IBDWT row.
     const auto non_mersenne = ecm_cpu_stage1_runtime::estimate_seconds(

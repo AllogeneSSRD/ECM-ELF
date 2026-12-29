@@ -159,6 +159,9 @@ struct DwtScalarPlan {
 std::optional<SimdDwtShape> select_dwt_shape(uint32_t p, float safety_margin = 0.0f,
                                              size_t larger_fft_steps = 0);
 
+// Return the supported [min_exp, max_exp] range for a given FFT length on the DWT ladder.
+std::pair<uint32_t, uint32_t> dwt_shape_exp_range(size_t fft_len, float safety_margin = 0.0f);
+
 // Estimate worker-side memory footprint in bytes for Edwards Stage 1 batching.
 uint64_t estimate_edwards_worker_bytes(uint32_t p, int window, uint32_t lanes,
                                        float safety_margin = 0.0f, size_t larger_fft_steps = 0);

@@ -154,7 +154,7 @@ EDS-GW 缺少精确计时时，优先从同模数位宽、CPU/线程布局、系
 
 CPU Auto B2 首先比较已启用后端的合格实测端点。端点须通过当前预检，且达到 `cpu_tune_repeat_min` 条合格无因子曲线，默认 3 条。已有可用端点时跳过组件短测和网格。缺少合格端点时才启动网格。后续在曲线之间复查共享 tune，按同一份快照比较当前端点与新实测候选。其他 worker 也能触发复选。`tune_runtime_enabled = false` 允许只读复用。
 
-CPU 按 `(T1 + w × T2) / Pr` 排名。`w` 是 [CPU Stage2 成本权重](../usage/EDWARDS_CPU_STAGE2.md#cpu-auto-b2)，`Pr` 按实际 B2 计算。日志中的 ET 表示加权成本。时间范围约束使用未加权的 `T2/T1`。完整曲线取合格记录的 `best_seconds`，均值和标准差仅用于统计。相同执行方式在当前规划内存小于或等于记录值时可复用，仍须通过当前预算和 FFT 安全检查。
+CPU 按 `(T1 + w_eff × T2) / Pr` 排名。当 Stage 1 与 Stage 2 同在 CPU 执行时，自动按核·秒（Core-Seconds）折算：`w_eff = w × (stage2_threads / stage1_threads)`（异构 GPU Stage 1 + CPU Stage 2 保持 `w_eff = w`），`w` 是 [CPU Stage2 成本权重](../usage/EDWARDS_CPU_STAGE2.md#cpu-auto-b2)，`Pr` 按实际 B2 计算。日志中的 ET 表示加权成本，`stage1_threads` 与 `effective_cost_weight` 记录实际核·秒折算。完整曲线优先取合格记录的稳健均值 `mean_seconds`（单样本时取 `best_seconds`），避免多核共享主机上的偶发极小值永久污染选型；样本达到 `cpu_tune_repeat_max` 后改用抗离群限幅 EMA（$\alpha = 0.2$）持续追踪负载漂移并允许继续触发 Auto B2 重新判断。相同执行方式在当前规划内存小于或等于记录值时可复用，仍须通过当前预算和 FFT 安全检查。
 
 领先的待验证方案可用正常曲线补足最低重复数。当前方案和最佳备选的 ET 差距低于 `cpu_tune_time_gap` 时，优先补测样本较少的一方，直到差距拉开或两者均达到 `cpu_tune_repeat_max`。试跑只用于当前曲线，队列最后一条使用已选端点。确认切换要求 ET 降幅超过当前值的 1%。
 
@@ -205,7 +205,7 @@ CPU Auto B2 对冷启动未实测候选（既无精确整曲线样本，也无�
 
 当领先的 EDS-GW 计划缺少实测时间且搜索区间有宽度时，再试它附近最多两个整块端点。每个点都受搜索上下限约束，重新选择 D、卷积长度、递推路数和谱缓存并检查预算。此步骤不改变手动 B2 或整块取整开关。预测误差见[固定端点实测](../performance/STAGE2.md#cpu-eds-gw-中等位宽实测)。大 B2 可能跨过卷积的分遍、线程分工和内存门限，短测外推仍有偏差。参见[生产区间](../performance/STAGE2.md#cpu-eds-gw-生产区间)。
 
-两端共用同一目标因子和 Stage 1 时间。Stage 1 耗时按以下顺序获取：先查已配置的 GPU Edwards Stage 1 吞吐；其次读取共享 `tune.toml` 中的 `[cpu_stage1_runtime]` 实测表（CPU Edwards Stage 1 的 `simd_ibdwt` 每完成一个无中断、无提前命中因子的完整新鲜批次即自动记录实际 `seconds_per_curve`；其余后端在无中断、无提前命中因子、非断点恢复的完整任务结束后记录，支持按标量步数跨 B1 与 ±25% 位宽缩放，实现见 [CPU Stage 1 运行时记录](../../src/common/tune/cpu_stage1_runtime.h)）；若仍无记录且目标为梅森数或已验证梅森余因子，则复用 GWNUM 组件探测的 `serial_mul`/`stream_mul` 按 Prime95 系数（`21.95×B1` 次变换 ≈ `10.975×B1` 次乘法）估算同源 `gwnum-fft-ref` 耗时；仅在普通非梅森模数且无记录时回退到 CPU Edwards 标量短测（或模乘/模平方短测）。Stage 2 计时不可用时仍可按各自的概率增益和规划工作量挑出候选，此时跨后端优先使用有秒级估算的计划。逐档表显示胜出计划的 B2 与 ET，`CPU Auto B2` 摘要另列参与比较的后端及其端点和加权 ET。RAM 与速度比仍按表中同一个 B2 比较。CUDA 的命令行 Auto B2 区间与比例约束用于上半部。
+两端共用同一目标因子和 Stage 1 时间。Stage 1 耗时按以下顺序获取：先查已配置的 GPU Edwards Stage 1 吞吐；其次读取共享 `tune.toml` 中的 `[cpu_stage1_runtime]` 实测表（`format = 2`，将 `cpu` 提升至节级并自动去除尾随空格，按 `[ntt]` 分组顺序依次记录支持指数 `min_exp/max_exp`、FFT 与实现 `fft_length/fft_shape/impl/isa/curve`、性能 `steps_per_sec/mean_seconds/best_seconds/stddev_seconds`、拓扑 `threads/lanes` 及元数据 `last_b1/curves/tested_min/tested_max/updated_at`；**不按 B1 分行**，同一 FFT/位宽桶合并为一行，借助归一化步速 `steps_per_sec` 跨指数、跨 B1 复用并带回 `stage1_threads`，向下兼容读入 `format = 1`，实现见 [CPU Stage 1 运行时记录](../../src/common/tune/cpu_stage1_runtime.h)）；若仍无记录且目标为梅森数或已验证梅森余因子，则复用 GWNUM 组件探测的 `serial_mul`/`stream_mul` 按 Prime95 系数（`21.95×B1` 次变换 ≈ `10.975×B1` 次乘法）估算同源 `gwnum-fft-ref` 耗时；仅在普通非梅森模数且无记录时回退到 CPU Edwards 标量短测（或模乘/模平方短测）。Stage 2 计时不可用时仍可按各自的概率增益和规划工作量挑出候选，此时跨后端优先使用有秒级估算的计划。逐档表显示胜出计划的 B2 与 ET，`CPU Auto B2` 摘要另列参与比较的后端及其端点和加权 ET。RAM 与速度比仍按表中同一个 B2 比较。CUDA 的命令行 Auto B2 区间与比例约束用于上半部。
 
 Edwards Stage1 预览优先用与设备、B1 和位宽均匹配的完整曲线吞吐。投影仅复用目标位宽或同进位分段区间内最多宽 25%、且已有预算与打包覆盖目标的样本。按 `48·lcm(1…B1)` 的标量长度估算 NAF 列数，完整样本保留非负固定开销，短测样本按目标与源列数之比缩放。Stage1 预算由独立设备的总显存和显式配置上限决定，Stage2 继续按选择设备的实际空闲显存准入。外部 EDS GPU 计时只在实际 N、GPU UUID、曲线族和保障区间一致时参加单曲线比较。入口和观测格式见 [预规划使用](../usage/STAGE2.md#曲线开始前预规划)。
 

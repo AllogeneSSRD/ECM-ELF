@@ -599,11 +599,17 @@ std::optional<VerifiedPlan> refresh_plan(const Row& row, uint64_t memory_mib, in
 } // namespace
 
 namespace {
+double rank_seconds(const Row& r) {
+    // Use the robust mean when multiple observations exist so a single
+    // unloaded dip (outlier best_seconds) cannot bias Auto B2 or topology ranking.
+    return r.repeats >= 2 ? r.mean_seconds : r.best_seconds;
+}
+
 const Row* matching_observation(const Profile& profile, Key key, const Candidate& candidate, uint64_t minimum) {
     key.b2 = candidate.actual_b2;
     const Row* best = nullptr;
     const auto rank=[minimum](const Row& r) {
-        return std::pair{r.repeats<minimum,r.best_seconds};
+        return std::pair{r.repeats<minimum,rank_seconds(r)};
     };
     for (const auto& row : profile.rows)
         if (candidate.fft_exponent <= row.plan.max_exponent && matches(row, key, candidate) &&
@@ -615,7 +621,7 @@ const Row* matching_observation(const Profile& profile, Key key, const Candidate
 MeasuredTiming measured_timing(const Row& row) {
     auto plan=row.plan;
     plan.actual_b2=row.key.b2;
-    return {std::move(plan),row.best_seconds,row.repeats};
+    return {std::move(plan),rank_seconds(row),row.repeats};
 }
 }
 
@@ -641,7 +647,7 @@ AutoTimingProfile parse_auto_timings(const std::string& bytes,uint64_t repeat_mi
         if(candidate.planned_mib>budget_mib)return result;
         const auto* exact=matching_observation(*profile,key,candidate,repeat_min);
         if(exact) {
-            result.exact=exact->best_seconds;
+            result.exact=rank_seconds(*exact);
             result.repeats=exact->repeats;
         }
         if(result.repeats>=repeat_min || candidate.backend!=Backend::eds_gw)return result;
@@ -664,7 +670,7 @@ AutoTimingProfile parse_auto_timings(const std::string& bytes,uint64_t repeat_mi
             if(std::max({b2_distance,wheel_distance,degree_distance,length_distance})>1.)continue;
             const double distance=b2_distance+wheel_distance+degree_distance+length_distance;
             auto& side=result.nearby[row.key.b2>candidate.actual_b2];
-            side.push_back({p,row.best_seconds,distance});
+            side.push_back({p,rank_seconds(row),distance});
             side.back().plan.actual_b2=row.key.b2;
         }
         for(auto& side:result.nearby)
@@ -712,8 +718,8 @@ std::optional<std::size_t> select(const fs::path& path, const Key& key, const st
             fewest=repeats;
             trial=i;
         }
-        if(repeats>=policy.repeat_min && row->best_seconds<fastest) {
-            fastest=row->best_seconds;
+        if(repeats>=policy.repeat_min && rank_seconds(*row)<fastest) {
+            fastest=rank_seconds(*row);
             winner = i;
         }
     }
@@ -722,7 +728,7 @@ std::optional<std::size_t> select(const fs::path& path, const Key& key, const st
         fewest=policy.repeat_max;
         bool competitive=false;
         for(std::size_t i=0;i<measured.size();++i) {
-            if(i==*winner || !measured[i] || !policy.close(fastest,measured[i]->best_seconds))continue;
+            if(i==*winner || !measured[i] || !policy.close(fastest,rank_seconds(*measured[i])))continue;
             competitive=true;
             if(measured[i]->repeats<fewest) {
                 fewest=measured[i]->repeats;
@@ -773,6 +779,17 @@ void observe(const fs::path& path, const Key& key, const Candidate& plan, double
         update.plan.max_exponent = std::max(old.plan.max_exponent, plan.max_exponent);
         old = std::move(update);
     } else {
+        // After reaching sample_limit, keep tracking production load drift via
+        // outlier-clamped EMA (alpha=0.2) so Auto B2 and topology selection can
+        // re-evaluate when host contention changes instead of freezing forever.
+        const double old_mean = found->mean_seconds;
+        const double clamped = std::clamp(seconds, old_mean * 0.4, old_mean * 2.5);
+        constexpr double alpha = 0.2;
+        const double new_mean = (1.0 - alpha) * old_mean + alpha * clamped;
+        const double diff = clamped - old_mean;
+        const double new_var = (1.0 - alpha) * (found->stddev_seconds * found->stddev_seconds) +
+                               alpha * diff * (clamped - new_mean);
+        const bool mean_shifted = std::abs(new_mean - old_mean) > old_mean * 0.005;
         const bool faster = real_literal(seconds) != real_literal(found->best_seconds) && seconds < found->best_seconds;
         const bool changed = real_literal(found->plan.planned_mib) != real_literal(plan.planned_mib);
         const auto ceiling = std::max(found->plan.max_exponent,plan.max_exponent);
@@ -782,13 +799,19 @@ void observe(const fs::path& path, const Key& key, const Candidate& plan, double
         const bool range_changed = tested != std::pair{found->tested_min, found->tested_max};
         found->plan.planned_mib = plan.planned_mib;
         found->plan.max_exponent=ceiling;
+        if(mean_shifted) {
+            found->mean_seconds = new_mean;
+            found->stddev_seconds = std::sqrt(std::max(0.0, new_var));
+            found->version = update.version;
+            found->updated_at = update.updated_at;
+        }
         if(faster) {
             found->best_seconds=seconds;
             found->slot_seconds=std::min(found->slot_seconds, actual_slot);
             found->version=std::move(update.version);
             found->updated_at=std::move(update.updated_at);
         }
-        if (!merged && !faster && !changed && !refresh_ceiling && !range_changed &&
+        if (!merged && !faster && !mean_shifted && !changed && !refresh_ceiling && !range_changed &&
             profile.source_format == format && !profile.legacy_v5_order) return;
     }
     write_profile(writer, std::move(bytes), profile);
@@ -815,7 +838,7 @@ std::vector<TopologyTiming> query_topologies(const fs::path& path, const Key& ke
         uint64_t max_any_repeats = 0;
         const Row* best_fitting = nullptr;
         const auto rank = [repeat_min](const Row& r) {
-            return std::pair{r.repeats < repeat_min, r.best_seconds};
+            return std::pair{r.repeats < repeat_min, rank_seconds(r)};
         };
         for (const auto& row : profile.rows) {
             if (row.key.curve_workers != qkey.curve_workers ||
@@ -827,7 +850,7 @@ std::vector<TopologyTiming> query_topologies(const fs::path& path, const Key& ke
             if (!best_fitting || rank(row) < rank(*best_fitting)) best_fitting = &row;
         }
         if (const auto* exact = matching_observation(profile, qkey, q.plan, repeat_min)) {
-            result.push_back({qkey.curve_workers, exact->best_seconds, exact->slot_seconds,
+            result.push_back({qkey.curve_workers, rank_seconds(*exact), exact->slot_seconds,
                               exact->repeats, std::max(max_any_repeats, exact->repeats)});
             continue;
         }
@@ -838,7 +861,7 @@ std::vector<TopologyTiming> query_topologies(const fs::path& path, const Key& ke
             continue;
         }
         if (best_fitting) {
-            result.push_back({qkey.curve_workers, best_fitting->best_seconds, best_fitting->slot_seconds,
+            result.push_back({qkey.curve_workers, rank_seconds(*best_fitting), best_fitting->slot_seconds,
                               best_fitting->repeats, max_any_repeats});
         }
     }

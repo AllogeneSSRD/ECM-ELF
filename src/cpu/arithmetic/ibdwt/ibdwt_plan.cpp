@@ -113,6 +113,34 @@ std::optional<SimdDwtShape> select_dwt_shape(uint32_t p, float safety_margin,
     return std::nullopt;
 }
 
+std::pair<uint32_t, uint32_t> dwt_shape_exp_range(size_t fft_len, float safety_margin) {
+    const auto max_for = [&](size_t n) -> uint32_t {
+        const uint32_t start = std::max<uint32_t>(kMinExponent, static_cast<uint32_t>(n));
+        if (start > kMaxExponent || !shape_eligible(start, n, safety_margin)) return 0;
+        uint32_t lo = start, hi = kMaxExponent;
+        while (lo < hi) {
+            const uint32_t mid = lo + (hi - lo + 1) / 2;
+            if (shape_eligible(mid, n, safety_margin)) lo = mid;
+            else hi = mid - 1;
+        }
+        return lo;
+    };
+    const auto& ladder = dwt_ladder();
+    const uint32_t max_exp = max_for(fft_len);
+    if (!max_exp) return {0, 0};
+    uint32_t min_exp = kMinExponent;
+    for (size_t i = 0; i < ladder.size(); ++i) {
+        if (ladder[i].n == fft_len) {
+            if (i > 0) {
+                const uint32_t prev_max = max_for(ladder[i - 1].n);
+                if (prev_max >= kMinExponent && prev_max < max_exp) min_exp = prev_max + 1;
+            }
+            break;
+        }
+    }
+    return {min_exp, max_exp};
+}
+
 uint64_t estimate_edwards_worker_bytes(uint32_t p, int window, uint32_t lanes,
                                        float safety_margin, size_t larger_fft_steps) {
     const auto shape = select_dwt_shape(p, safety_margin, larger_fft_steps);

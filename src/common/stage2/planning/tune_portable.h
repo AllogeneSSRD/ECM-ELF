@@ -985,8 +985,11 @@ struct Profile {
 
     const Fields& update_pm1(Fields sample, double* previous_best=nullptr) {
         const auto type=optional_uint(sample,"pm1_type",1);
+        const char* expected_ntt_type = type==0 ? linear_ntt_type :
+                                        type==20 ? crt20_ntt_type :
+                                        type==21 ? crt21_ntt_type : weighted_ntt_type;
         if (!conditions.count(uint(sample,"condition")) ||
-            text(sample,"ntt_type")!=(type==0 ? linear_ntt_type : weighted_ntt_type) ||
+            text(sample,"ntt_type")!=expected_ntt_type ||
             sample.count("naf_window") || sample.count("curve") || sample.count("naf_memory_bytes"))
             throw std::runtime_error("invalid P-1 tuning condition or arithmetic");
         if (type==71 || type==74) {
@@ -1018,6 +1021,44 @@ struct Profile {
                     old=std::move(sample);
                     return old;
                 }
+            }
+            pm1_stage1.push_back(std::move(sample));
+            return pm1_stage1.back();
+        }
+        if (type==12 || type==20 || type==21) {
+            validate_provenance(sample);
+            const auto bits=uint(sample,"reference_bits"), cap=uint(sample,"max_exp");
+            const auto bound=uint(sample,"b1"), peak=uint(sample,"peak_bytes");
+            const auto mem=uint(sample,"ntt_memory_bytes");
+            const auto batch=uint(sample,"batch"), length=uint(sample,"length");
+            const auto repeats=uint(sample,"repeats");
+            if (!length || length>ecm_stage1::pm1_ntt_max_length || !bits || bits>cap ||
+                cap>ecm_stage1::pm1_ntt_max_exponent ||
+                !batch || batch>ecm_stage1::stage1_ntt_max_curves || uint(sample,"graph_bits")>64 ||
+                bound<2 || bound>5000000000ull || !mem || peak<mem ||
+                !repeats || repeats>ecm_stage1::ntt_max_repeats || !(real(sample,"iter_per_s")>0))
+                throw std::runtime_error("invalid CRT P-1 tune row");
+            if(sample.count("tested_groups")) group_coverage(sample);
+            if(previous_best) *previous_best=0;
+            for(auto& old:pm1_stage1) {
+                if(optional_uint(old,"pm1_type",1)!=type ||
+                   uint(old,"condition")!=uint(sample,"condition") ||
+                   uint(old,"length")!=length || uint(old,"batch")!=batch ||
+                   uint(old,"graph_bits")!=uint(sample,"graph_bits") ||
+                   optional_uint(old,"tile")!=optional_uint(sample,"tile") ||
+                   optional_uint(old,"max_radix_bits")!=optional_uint(sample,"max_radix_bits") ||
+                   optional_uint(old,"dataflow")!=optional_uint(sample,"dataflow")) continue;
+                const auto old_rate=real(old,"iter_per_s"), rate=real(sample,"iter_per_s");
+                if(previous_best) *previous_best=old_rate;
+                const bool same_work=uint(old,"reference_bits")==bits && uint(old,"b1")==bound;
+                const bool fine_old=optional_uint(old,"sample_phase",2)==2;
+                const bool fine_sample=optional_uint(sample,"sample_phase",2)==2;
+                const bool prefer=fine_old!=fine_sample ? fine_sample :
+                    rate>old_rate || (rate==old_rate && peak<uint(old,"peak_bytes"));
+                if(prefer) old.swap(sample);
+                if(same_work && old.count("tested_groups") && sample.count("tested_groups"))
+                    merge_stage1_history(old,sample,false);
+                return old;
             }
             pm1_stage1.push_back(std::move(sample));
             return pm1_stage1.back();
@@ -1354,7 +1395,7 @@ private:
             if(!rows && (is_cpu_tune_section(trimmed) || has_tune_header(trimmed,gwnum_fft_section) ||
                          has_tune_header(trimmed,polymult_section) ||
                          has_tune_header(trimmed,cpu_stage1_section) ||
-                         has_tune_header(trimmed,cpu_stage1_runtime_section) ||
+                         is_cpu_stage1_runtime_section(trimmed) ||
                          has_tune_header(trimmed,opencl_stage1_section) ||
                          has_tune_header(trimmed,opencl_param3_section))) {
                 finish();
@@ -1406,7 +1447,10 @@ private:
                     auto& kind=kind_it->second;
                     if (pm1_table) {
                         const auto type = optional_uint(record,"pm1_type",1);
-                        if (kind == std::to_string(type)) kind = quoted(type==0 ? linear_ntt_type : weighted_ntt_type);
+                        if (kind == std::to_string(type))
+                            kind = quoted(type==0 ? linear_ntt_type :
+                                          type==20 ? crt20_ntt_type :
+                                          type==21 ? crt21_ntt_type : weighted_ntt_type);
                     } else {
                         for (const auto& [number,name] : stage1_ntt_types)
                             if (kind==number) kind=quoted(name);

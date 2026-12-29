@@ -1065,12 +1065,21 @@ static int edwards_run_batch_ibdwt_impl(ecm_stage1_checkpoint::Context& checkpoi
             ecm_cpu_stage1_runtime::Row row;
             row.cpu = get_cpu_name();
             row.impl = "simd_ibdwt";
+            row.isa = run_info.isa ? run_info.isa : ibdwt_edwards_isa_name();
             row.curve = "edwards";
+            row.fft_length = run_info.fft_len;
+            if (run_info.fft_len && run_info.odd_m && run_info.fft_len % run_info.odd_m == 0) {
+                row.fft_shape = std::to_string(run_info.odd_m) + "x" +
+                                std::to_string(run_info.fft_len / run_info.odd_m);
+            }
+            const auto [min_e, max_e] = ecm_cpu::ibdwt::dwt_shape_exp_range(run_info.fft_len);
+            row.min_exp = min_e;
+            row.max_exp = max_e;
             row.reference_bits = mpz_sizeinbase(N, 2);
             row.arithmetic_bits = exponent ? uint64_t(exponent) : row.reference_bits;
             row.b1 = uint64_t(B1);
             row.threads = 1u;
-            row.lanes = lanes;
+            row.lanes = run_info.lanes ? run_info.lanes : lanes;
             row.seconds_per_curve = elapsed_s / double(active_count);
             row.curves = active_count;
             try {
@@ -1854,6 +1863,7 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
             ecm_cpu_stage1_runtime::Row row;
             row.cpu = get_cpu_name();
             row.impl = use_ibdwt ? "simd_ibdwt" : use_simd ? "ifma" : use_gwnum ? "gwnum" : "scalar";
+            row.isa = use_simd ? "AVX-512IFMA" : "";
             row.curve = "edwards";
             row.reference_bits = modulus_bits;
             row.arithmetic_bits = use_ibdwt ? (ibdwt_exponent ? uint64_t(ibdwt_exponent) : modulus_bits)

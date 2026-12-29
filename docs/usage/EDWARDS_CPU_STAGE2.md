@@ -178,7 +178,7 @@ tune_runtime_enabled = true
 
 紧凑整块计划按各阶段同时存活的系数行计算峰值。每个 GW 系数槽为 8–10 MiB 且 P≤120 时，工作区按每线程 32 个槽计算，至少为 64 个槽。射影路径在完整块足够多且预算容许时预转置 F 和倒数多项式。整块折叠复用预转置结果，短尾使用原系数。日志 `gwpoly-fold-preprocess` 记录启用及准备耗时，`planned_mib` 包含预转置副本和跨块点链占用。[宽位对照与内存实测](../performance/CPU_GWPOLY_STAGE2.md#1956m-位原生梅森模数4t--8-gib)
 
-CPU 与 CUDA 可以共用同一个 `tune.toml`。CPU 使用 `[cpu_stage2]` 的 `format = 5`（向下兼容 `format = 2/3/4`），附加主机表为 `[cpu_stage2.host.N]`。两种后端均记录等效每曲线最佳耗时 `best_seconds`、单槽墙钟 `slot_seconds`、并发槽数 `curve_workers` 及汇总统计。EDS 的长度、路数和缓存列保留在匹配键中。EDS-GW 行的 `p` 为 $\varphi(D)$，`f_tree_splits` 为 0。计时包含 GW 初始化及清理，排除调优预检、读写文件和结果发布。
+CPU 与 CUDA 可以共用同一个 `tune.toml`。CPU Stage 2 使用 `[cpu_stage2]` 的 `format = 5`（向下兼容 `format = 2/3/4`），附加主机表为 `[cpu_stage2.host.N]`；两种后端均记录等效每曲线最佳耗时 `best_seconds`、单槽墙钟 `slot_seconds`、并发槽数 `curve_workers` 及稳健均值 `mean_seconds` / `stddev_seconds`，Auto B2 与跨拓扑排名默认采信 `mean_seconds`（满 `repeat_max` 后通过抗离群限幅 EMA 持续更新并支持继续重判），同机 CPU Stage 1 + Stage 2 自动按核·秒折算成本。CPU Stage 1 运行时实测记录在 `[cpu_stage1_runtime]` `format = 2`（向下兼容 `format = 1`），按 FFT 档位与支持指数范围合并且不按 B1 分行，供 Auto B2 跨指数、跨 B1 复用。EDS 的长度、路数和缓存列保留在匹配键中。EDS-GW 行的 `p` 为 $\varphi(D)$，`f_tree_splits` 为 0。计时包含 GW 初始化及清理，排除调优预检、读写文件和结果发布。
 
 默认每个物理核只分配一个逻辑 CPU，先选 Windows 报告的性能核，再选能效核。相同的两组双 P 核都记为 `threads = [2, 0]`。显式 `cpu_affinity` 列表用完其中的独立物理核后，才会使用列表内的 SMT 兄弟线程。出现这类样本时，矩阵在末尾增加 `smt_extra` 列。CPU Stage2 设置 `cpu_affinity = "none"` 时由系统调度，暂停调优读写。
 

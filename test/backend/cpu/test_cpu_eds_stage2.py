@@ -217,7 +217,7 @@ def check_neighboring_eds_timing(entry, root, n):
         row[columns.index("planned_mib")] = 120
     write_cpu_timing_matrix(case / "cpu.toml", table, [columns, *rows])
     before = (case / "cpu.toml").read_bytes()
-    best = min(r[columns.index("best_seconds")] for r in rows)
+    best = min(r[columns.index("mean_seconds")] for r in rows)
     for label, upper, enabled, weight in (("fixed", 1000000, 0, 0), ("explicit", 1000000, 0, 0.25),
                                           ("auto", 1000000, 1, 0), ("neighbor", 1020000, 0, 0)):
         extra = f"cpu_stage2_cost_weight = {weight}\n" if weight else ""
@@ -359,7 +359,7 @@ def check_auto_b2_sampling(entry, root, n):
         '[stage2]\nstage2_save_dir = "."\nstage2_results_file = "results.jsonl"\n'
         'cpu_backend = "gwpoly"\nb2_round_chain = false\n'
         'auto_min_b2 = 900000\nauto_max_b2 = 1133371\necm_stage2_adjust = 0\n'
-        'cpu_tune_repeat_max = 5\ncpu_tune_time_gap = 0.1\n'
+        'cpu_tune_repeat_max = 5\ncpu_tune_time_gap = 0.25\n'
         '[worker.3]\ndevice = "cpu"\nstage2_cpu_threads = 1\ncpu_memory_mib = 96\n', encoding="ascii")
     base = [*entry, "--config", config, "--worker", "3", "--gui-events", "--cpu-tune-candidates", "1"]
     for bound in (initial, other):
@@ -372,7 +372,7 @@ def check_auto_b2_sampling(entry, root, n):
     b2, best, mean, repeats = map(columns.index, ("b2", "best_seconds", "mean_seconds", "repeats"))
     for row in samples:
         incumbent = row[b2] == initial
-        row[best], row[mean], row[repeats] = (.00015 if incumbent else .00014), .05, (3 if incumbent else 2)
+        row[best], row[mean], row[repeats] = (.00015 if incumbent else .00014), (.065 if incumbent else .054), (3 if incumbent else 2)
     write_cpu_timing_matrix(profile, table, (columns, *samples))
 
     save.write_bytes(save.read_bytes() * 7)
