@@ -133,6 +133,28 @@ void BatchProgress::ready(size_t index, std::string ntt) {
     if (index==head_) ecm_ts_fprintf(stdout,"%s\n",lane.ntt.c_str());
 }
 
+void BatchProgress::segment(size_t index, ecm_log::IterationSegment interval) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto& lane=lanes_.at(index);
+    lane.segment=interval;
+    lane.phase=nullptr; // A pool update during preparation must not repeat the previous segment.
+    lane.cursor=lane.total=0;
+}
+
+static std::string segment_status(ecm_log::IterationSegment segment, uint64_t done=0,
+                                  uint64_t total=0, double eta=-1, double rate=0, bool preparing=true) {
+    if (!segment.count) return {};
+    segment.estimate(done,total,eta,rate,preparing);
+    char remaining[64]="--";
+    if (segment.eta>=0 && segment.eta<=INT32_MAX)
+        std::snprintf(remaining,sizeof(remaining),"%.1fs",segment.eta);
+    return std::string(segment.from ? " stage=1" : " stage=0")+
+        " segment="+std::to_string(segment.index)+"/"+std::to_string(segment.count)+
+        " segment_B1="+std::to_string(segment.from)+"/"+std::to_string(segment.to)+
+        " full_B1="+std::to_string(segment.target)+" overall_pct="+std::to_string(segment.percent)+
+        " overall_ETA="+remaining;
+}
+
 void BatchProgress::start(size_t index, uint64_t done, uint64_t total, uint64_t old_b1,
                           uint64_t target_b1, const char* phase) {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -142,7 +164,7 @@ void BatchProgress::start(size_t index, uint64_t done, uint64_t total, uint64_t 
     lane.total=total;
     lane.old_b1=old_b1;
     lane.target_b1=target_b1;
-    lane.phase=phase;
+    lane.phase=lane.segment.count ? (lane.segment.from ? "extend" : "stage0") : phase;
     lane.speed=ecm_stage1_gpu_progress::SpeedWindow{};
     report(index,true);
 }
@@ -186,10 +208,10 @@ void BatchProgress::b1_update(size_t index, uint64_t done, uint64_t total) {
     else if (eta>=0) std::snprintf(remaining,sizeof(remaining),"%.1fs",eta);
     ecm_ts_fprintf(stdout,
         "pm1_b1_progress: done=%llu/%llu %.2f%% elapsed=%.1fs ETA=%s"
-        " old_B1=%llu target_B1=%llu lane=%zu batch=%zu p=%u\n",
+        " old_B1=%llu target_B1=%llu lane=%zu batch=%zu p=%u%s\n",
         (unsigned long long)done,(unsigned long long)total,total?100.*done/total:100.,
         elapsed,remaining,(unsigned long long)lane.b1_old,(unsigned long long)lane.b1_target,
-        index+1,lanes_.size(),lane.p);
+        index+1,lanes_.size(),lane.p,segment_status(lane.segment).c_str());
     lane.b1_last=now;
     lane.b1_reported=true;
 }
@@ -209,15 +231,16 @@ void BatchProgress::report(size_t index, bool force) {
             throughput+=1000.*other.speed.speed();
     const double seconds_per_task=throughput>0 ? total/throughput : 0;
     char remaining[64]="--";
-    if (done==total || iter_per_s>0)
-        std::snprintf(remaining,sizeof(remaining),"%.1fs",done==total ? 0. : lane.speed.remaining(total,done));
+    const double eta=done==total ? 0. : iter_per_s>0 ? lane.speed.remaining(total,done) : -1.;
+    if (eta>=0 && eta<=INT32_MAX) std::snprintf(remaining,sizeof(remaining),"%.1fs",eta);
     ecm_ts_fprintf(stdout,"pm1_stage1_progress: iter=%llu/%llu %.2f%% iter_per_s=%.3f elapsed=%.1fs ETA=%s"
                    " first_iter=%llu old_B1=%llu target_B1=%llu phase=%s s_per_curve=%.6f"
-                   " batch=%zu p=%u lane=%zu throughput=%.3f\n",
+                   " batch=%zu p=%u lane=%zu throughput=%.3f%s\n",
                    (unsigned long long)done,(unsigned long long)total,total ? 100.*done/total : 100.,
                    iter_per_s,elapsed,remaining,(unsigned long long)total,
                    (unsigned long long)lane.old_b1,(unsigned long long)lane.target_b1,lane.phase,seconds_per_task,
-                   lanes_.size(),lane.p,index+1,throughput);
+                   lanes_.size(),lane.p,index+1,throughput,
+                   segment_status(lane.segment,done,total,eta,iter_per_s,false).c_str());
     lane.last=now;
 }
 
@@ -706,6 +729,14 @@ Outcome run(const Pm1Task& task, uint64_t b2, const ecm_stage1::Stage1Options& o
                        (unsigned long long)task.b1);
         progress.start(lane, 0, 0, 0, task.b1, "completed");
     } else if (needs_two_stage) {
+        // Count the actual intervals including a short first/last extension.
+        // An imported endpoint represents one previously completed interval.
+        const uint64_t first=start_b1 ? start_b1 : stage0_max;
+        const uint64_t next=next_stage1_batch_bound(first,task.b1,batch_span);
+        uint64_t part=1;
+        if (stage0_max && first>stage0_max && first%batch_span==0)
+            part+=first/batch_span-stage0_max/batch_span;
+        const uint64_t parts=part+1+(task.b1-next)/batch_span+((task.b1-next)%batch_span!=0);
         uint64_t cur_b1 = 0;
         std::vector<uint32_t> cur_residue;
         if (prior) {
@@ -713,6 +744,7 @@ Outcome run(const Pm1Task& task, uint64_t b2, const ecm_stage1::Stage1Options& o
                 prior_lease.acquire(prior->root / owner);
                 if (!load_phase(*prior, task.p)) throw std::runtime_error("P-1 checkpoint disappeared");
             }
+            progress.segment(lane,{part,parts,prior->extension ? prior->extension->from : 0,first,task.b1});
             if (!prepare(*prior, task, options, progress, lane)) return {};
             const auto saved_b2 = prior->owl ? prior->owl->b2 : b2;
             const auto remaining = prior->bits - prior->cursor();
@@ -741,6 +773,7 @@ Outcome run(const Pm1Task& task, uint64_t b2, const ecm_stage1::Stage1Options& o
             if (stage0.owl && stage0.owl->k == 1) stage0.owl.reset();
             ecm_ts_fprintf(stdout, "P-1 Stage0 M%u [1 -> %llu] target_B1=%llu lane=%zu\n",
                            task.p, (unsigned long long)stage0_max, (unsigned long long)task.b1, lane + 1);
+            progress.segment(lane,{part,parts,0,stage0_max,task.b1});
             if (!prepare(stage0, task, options, progress, lane)) return {};
             state = advance(stage0, task, b2, options, progress, lane, 0, 0, 0);
             if (state.k != stage0.bits)
@@ -771,6 +804,7 @@ Outcome run(const Pm1Task& task, uint64_t b2, const ecm_stage1::Stage1Options& o
             ecm_ts_fprintf(stdout, "P-1 Stage1 batch M%u [%llu -> %llu] target_B1=%llu lane=%zu\n",
                            task.p, (unsigned long long)cur_b1, (unsigned long long)next_hi,
                            (unsigned long long)task.b1, lane + 1);
+            progress.segment(lane,{++part,parts,cur_b1,next_hi,task.b1});
             if (!prepare(batch, task, options, progress, lane)) return {};
             state = advance(batch, task, b2, options, progress, lane, 0, 0, cur_b1);
             if (state.k != batch.bits)
@@ -786,6 +820,13 @@ Outcome run(const Pm1Task& task, uint64_t b2, const ecm_stage1::Stage1Options& o
         }
         state.residue = std::move(cur_residue);
     } else {
+        // The last interval may be resumed directly from a saved endpoint.
+        if (!prior && !display && current.extension && stage0_max && task.b1>stage0_max &&
+            current.extension->from>=stage0_max && current.extension->from<task.b1) {
+            const auto from=current.extension->from;
+            const auto parts=2+from/batch_span-stage0_max/batch_span;
+            progress.segment(lane,{parts,parts,from,task.b1,task.b1});
+        }
         if (!prepare(current, task, options, progress, lane)) return {};
         const uint64_t old_b1 = current.extension ? current.extension->from : 0;
         uint64_t offset = display && display->from == old_b1 ? display->old_iterations : 0;

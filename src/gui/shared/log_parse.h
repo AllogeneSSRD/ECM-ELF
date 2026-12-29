@@ -1,4 +1,5 @@
 #pragma once
+#include "ecm/stage1/progress.h"
 #include <optional>
 
 // Parsing of the driver's stdout/stderr into the pieces the UI needs
@@ -66,6 +67,8 @@ struct ProgressInfo {
     bool pm1_first_known = false;
     unsigned long long pm1_first_total = 0, pm1_old_b1 = 0, pm1_target_b1 = 0;
     std::string pm1_phase;
+    ecm_log::IterationSegment pm1_segment;
+    double pm1_segment_eta=-1;
 };
 
 // In admission order. A P-1 refill may reuse a slot before its neighbours

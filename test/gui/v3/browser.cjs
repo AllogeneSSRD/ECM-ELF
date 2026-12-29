@@ -3119,8 +3119,26 @@ async function transport(browser,url,assets=null){
   await act('expandOne:1');
   await toggle(1);await checkLanes(1,3);
   const prior=p.viewportSize();
-  for(const width of [1707,1090,390]){
+  // The shared progress slot is empty for parallel work. Large totals may
+  // use it, but the speed and ETA columns must not shift as digits change.
+  const rateLayout=()=>row.locator('.worker-row').evaluate(el=>{
+    const wide=el.querySelector('.iterations').offsetWidth>0;
+    const value=el.querySelector(wide?'.iterations':'.speed');
+    const header=document.querySelector('.row-header').children[wide?6:7];
+    return {text:value.innerText,clipped:value.scrollWidth>value.clientWidth+1,
+      aligned:!header.offsetWidth||Math.abs(header.getBoundingClientRect().right-value.getBoundingClientRect().right)<1,
+      edges:['.task-label','.speed','.eta','.totals'].map(s=>el.querySelector(s).getBoundingClientRect().right)};
+  });
+  await p.setViewportSize({width:1707,height:960});
+  const initialRate=await rateLayout();
+  samples[0].rate='1053642';
+  await until(async()=> (await rateLayout()).text.includes('1,053,642'),'million-iteration rate');
+  assert.deepEqual((await rateLayout()).edges,initialRate.edges);
+  for(const width of [1707,1344,1090,768,390]){
     await p.setViewportSize({width,height:960});
+    const reading=await rateLayout();
+    assert.match(reading.text,/1,053,642/);
+    assert(!reading.clipped&&reading.aligned,'Clipped or shifted iteration rate at '+width);
     await checkLanes(1,3);await checkLanes(2,2);
     if(width===1707){
       await list.evaluate(el=>el.scrollIntoView({block:'start'}));
@@ -3128,6 +3146,41 @@ async function transport(browser,url,assets=null){
     }
   }
   await p.setViewportSize(prior);
+  const standard=samples[0].details.iterations;
+  const split=Array.from({length:16},(_,i)=>{
+    const done=i===0?190775296:i===1?168427520:720896;
+    return {...standard[0],lane:i+1,number:'M'+(33013+i),target_b1:'20000000000',
+      total:'2885371572',done:String(done),iter_s:40202-i,pm1_phase:'stage1',
+      segment:'1',segments:'37',segment_from:'0',segment_to:'2000000000',
+      segment_fraction:done/2885371572,segment_eta_s:67026,fraction:done/28853715720,eta_s:712345};
+  });
+  samples[0].details.iterations=split;
+  await until(async()=>await expanded.locator('.segmented').count()===16,'16 split lanes');
+  assert.match(await expanded.innerText(),/Stage0.*1\/37.*2,000,000,000/);
+  assert.equal(await channels(1).first().locator('.local .channel-eta').innerText(),'18:37:06');
+  assert.equal(await channels(1).first().locator('.whole .channel-eta').innerText(),'197:52:25');
+  for(const width of [1707,1090,390]){
+    await p.setViewportSize({width,height:960});
+    await checkLaneToggle(expanded);
+    const layout=await channels(1).evaluateAll(rows=>rows.map(r=>{
+      const count=r.querySelector('.channel-count');
+      return {height:r.getBoundingClientRect().height,wrap:count.offsetHeight>parseFloat(getComputedStyle(count).lineHeight)+1,
+        overflow:r.scrollWidth>r.clientWidth+1,meters:[...r.querySelectorAll('.meter')].map(b=>[b.offsetLeft,b.offsetWidth])};
+    }));
+    for(const item of layout){
+      assert(!item.overflow,'Split lane overflow at '+width);
+      if(width>390)assert(!item.wrap,'Long counter wrapped at '+width);
+      assert.deepEqual(item,layout[0],'Uneven split lanes at '+width);
+      assert(item.meters.length===2&&item.meters.every(([,size])=>size>0));
+    }
+    if(width===1707||width===390)await expanded.screenshot({path:file(width===1707?'pm1-segments.png':'pm1-segments-mobile.png'),animations:'disabled'});
+  }
+  await p.setViewportSize(prior);
+  split[1]={...split[1],segment:'2',segment_from:'2000000000',segment_to:'2500000000',pm1_phase:'extend',old_b1:'2000000000'};
+  await until(async()=> (await channels(1).nth(1).innerText()).includes('S1·2/37'),'asynchronous segment change');
+  assert.match(await channels(1).nth(1).locator('.channel-task small').getAttribute('title'),/2,500,000,000/);
+  samples[0].details.iterations=standard;
+  await until(async()=>await channels(1).count()===3,'restore classic P-1 lanes');
   samples[0].details.iterations[1].target_b1='3000000';
   await until(async()=>await channels(1).locator('.channel-bound:visible').count()===3,'individual P-1 bounds');
   assert.deepEqual(await channels(1).locator('.channel-bound').allInnerTexts(),['B1 2,000,000','B1 3,000,000','B1 2,000,000']);

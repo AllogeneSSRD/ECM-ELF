@@ -345,7 +345,9 @@
 :root :is(.sheet-title h1,.popup-top h2,.editor-head h3,.reference h2,.drawer-head h2,.detail-body h3){font-family:var(--heading)}
 :root :is(.detail-body .pair b,.detail-body .batch,.detail-body .lane,.detail-body .task-desc,.task-board tbody,.task-log,.log-line,.archive-line .record-data,.field-hint,.doc-value b){font-family:var(--reading);font-variant-numeric:tabular-nums}
 .worker-block,.row-header{
- font-variant-numeric:tabular-nums;--reading-size:calc(var(--font) + 1px)}
+ font-variant-numeric:tabular-nums;--reading-size:calc(var(--font) + 1px);
+ /* Reserve 123,456,789 in the reading font, even on the smaller header. */
+ --iter-width:calc(6.7 * var(--reading-size) + 16px)}
 .worker-row{font-family:var(--reading);font-weight:400}
 .worker-row .iterations{color:var(--ink);font-size:inherit;font-weight:500}
 .worker-row :is(.actions,.life,.stage),.expanded .line-key{font-family:var(--ui-text)}
@@ -360,7 +362,7 @@
 .worker-row .previous{grid-column:1/-1;font-size:var(--font);color:var(--muted)}
 .worker-row .row-meter,.worker-row .eta,.worker-row .speed,.worker-row .iterations{font-variant-numeric:tabular-nums}
 @container work (min-width:951px) and (max-width:1270px){
- .data-grid{grid-template-columns:51px 68px minmax(145px,1.65fr) 76px minmax(136px,1.32fr) minmax(142px,1.7fr) 72px 68px 79px 74px minmax(32px,.6fr)}
+ .data-grid{grid-template-columns:51px 68px minmax(145px,1.65fr) 76px minmax(136px,1.32fr) minmax(142px,1.7fr) var(--iter-width) 68px 79px 74px minmax(32px,.6fr)}
  .data-grid>*{padding-inline:5px}
  .data-grid .engine small{display:none}
  .worker-row .row-meter{grid-template-columns:clamp(71px,38%,95px) minmax(25px,1fr) 47px;gap:4px}
@@ -405,30 +407,30 @@
 .expanded .first-line .elapsed{padding-left:var(--sp);border-left:1px solid var(--rule);flex-wrap:nowrap}
 .expanded{padding-left:27px}
 .parallel-detail{position:relative;min-width:0;padding-left:24px}
-.run-lanes :is(.channel-id,.lane){position:relative}
-.run-lanes .lane-toggle,.parallel-detail>.lane-toggle{
+.run-lanes :is(.channel-id,.lane),.parallel-detail .channel-id{position:relative}
+.run-lanes .lane-toggle,.parallel-detail .lane-toggle{
  position:absolute;display:inline-grid;place-items:center;
  width:24px;height:max(22px,1.65em);min-width:0;min-height:0;padding:0;
  border:0;background:transparent;color:var(--on);font-size:var(--font)}
-.run-lanes .lane-toggle{left:-26px;top:50%;transform:translateY(-50%)}
+.run-lanes .lane-toggle,.parallel-detail .channel-id .lane-toggle{left:-26px;top:50%;transform:translateY(-50%)}
 .parallel-detail>.lane-toggle{top:0;left:0}
 .lane-toggle svg{width:16px;height:16px}
 .lane-toggle:is(:hover,:focus-visible){background:var(--raised);color:var(--ink)}
 .channels{container:lanes / inline-size;width:100%;min-width:0;font:400 var(--font)/1.55 var(--reading);font-variant-numeric:tabular-nums}
 /* Keep iteration counts, rates and meters aligned across both lane formats. */
-.channel-grid{--id:calc(var(--key,4.3em) - .6em)}
+.channel-grid{--id:max(4.55em,8ch,calc(var(--key,4.3em) - .6em))}
 .parallel-layout b,.active-slots b,.parallel-count b{white-space:nowrap}
 .channel-row{display:grid;align-items:center;min-height:1.76em;column-gap:.6em;overflow-wrap:anywhere;
- grid-template-columns:var(--id) 14.7em 17.5em 7.3em minmax(0,1fr) 4.3em 8.4em;
+ grid-template-columns:var(--id) 10.4em 36ch 14ch minmax(0,1fr) 4.3em 8.4em;
  grid-template-areas:"idx task count rate bar pct eta" ". note note note note note note"}
 .with-bounds .channel-row{
- grid-template-columns:var(--id) 8.3em 7.4em 15.9em 7.3em minmax(0,1fr) 4.3em 8.4em;
+ grid-template-columns:var(--id) 7em 7.4em 36ch 14ch minmax(0,1fr) 4.3em 8.4em;
  grid-template-areas:"idx task bound count rate bar pct eta" ". note note note note note note note"}
 .channel-id{grid-area:idx;color:var(--on);font-weight:500}
 .channel-task{grid-area:task;font-weight:500}
 .channel-bound{grid-area:bound}
 .channel-grid:not(.with-bounds) .channel-bound{display:none}
-.channel-count{grid-area:count;text-align:right}
+.channel-count{grid-area:count;text-align:right;text-wrap:balance}
 .channel-rate{grid-area:rate;text-align:right}
 .channel-row .meter{grid-area:bar;width:100%;min-width:0}
 .channel-row strong{grid-area:pct;text-align:right;font-weight:500}
@@ -453,6 +455,46 @@
  .channel-row,.with-bounds .channel-row{grid-template-columns:minmax(0,1fr) 4em 8.3em;
    grid-template-areas:"idx task task" "count count count" "rate bound bound" "bar pct eta" "note note note"}
  .channel-task,.channel-rate{text-align:left}
+}
+/* A segment's meter and the projected full B1 share the same clock columns. */
+.channel-grid .channel-row.segmented,.segment-heading{
+ display:grid;column-gap:.55em;align-items:center;
+ grid-template-columns:var(--id) var(--subject,6.6em) 31ch 14ch repeat(2,minmax(0,1fr));
+ grid-template-areas:"idx task count rate local whole" ". note note note note note"}
+.segment-heading{color:var(--muted);border-bottom:1px solid var(--line);padding-block:.18em}
+.segment-heading>span{grid-column:1/5;overflow-wrap:anywhere}
+.segment-heading>b{font-size:var(--small);font-weight:500;text-align:right}
+.segment-reading{display:grid;align-items:center;column-gap:.45em;grid-area:local;
+ grid-template-columns:minmax(0,1fr) 7ch 10ch;grid-template-areas:"bar pct eta"}
+.segment-reading.whole{grid-area:whole;--phase:var(--second);padding-left:.6em;border-left:1px solid var(--line)}
+.mixed-segments{--subject:11em}
+.segmented .channel-task small{margin-left:.55em;color:var(--on);font-size:var(--small)}
+.segment-reading small{display:none;color:var(--muted)}
+.segment-reading .channel-eta{white-space:nowrap}
+.segmented .channel-count{white-space:nowrap}
+@container lanes (max-width:72em){
+ .channel-grid .channel-row.segmented{
+   grid-template-columns:var(--id) minmax(6em,1fr) minmax(0,3fr) 14ch;
+   grid-template-areas:"idx task count rate" ". local local local" ". whole whole whole" ". note note note";
+   padding-block:.18em}
+ .segment-heading{display:block}
+ .segment-heading>b{display:none}
+ .segment-reading{grid-template-columns:11em minmax(0,1fr) 7ch 10ch;grid-template-areas:"legend bar pct eta"}
+ .segment-reading small{display:block;grid-area:legend}
+ .segment-reading.whole{padding:0;border:0}
+ .segmented+.segmented{border-top:0;box-shadow:inset 0 1px var(--line)}
+}
+@container lanes (max-width:46em){
+ .channel-grid .channel-row.segmented{
+   grid-template-columns:var(--id) minmax(0,1fr) 14ch;
+   grid-template-areas:"idx task rate" "count count count" "local local local" "whole whole whole" "note note note"}
+ .segmented .channel-count{text-align:left;white-space:normal}
+ .segment-reading{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) 7ch 10ch}
+}
+@container lanes (max-width:26em){
+ .channel-grid .channel-row.segmented{grid-template-columns:minmax(0,1fr) 14ch;
+   grid-template-areas:"idx task" "count count" "rate rate" "local local" "whole whole" "note note"}
+ .segment-reading{grid-template-columns:minmax(0,1fr) 7ch 10ch;grid-template-areas:"legend pct eta" "bar bar bar";row-gap:.15em}
 }
 @container work (max-width:590px){
  .expanded .first-line{grid-template-columns:1fr;grid-template-rows:auto auto}
@@ -618,20 +660,22 @@ button.state.life:hover:not(:disabled){background:var(--tint);color:var(--tone);
 }
 @container work (min-width:641px){
  :root:not([data-worker-style=classic]) .data-grid{--engine:minmax(0,1.6fr);--identity:var(--engine) 90px;
-  grid-template-columns:46px 78px var(--identity) minmax(130px,1.2fr) minmax(145px,1.8fr) minmax(70px,.65fr) minmax(68px,.65fr) minmax(79px,.8fr) minmax(74px,.75fr) minmax(42px,.7fr)}
+  grid-template-columns:46px 78px var(--identity) minmax(130px,1.2fr) minmax(145px,1.8fr) minmax(var(--iter-width),.65fr) minmax(68px,.65fr) minmax(79px,.8fr) minmax(74px,.75fr) minmax(42px,.7fr)}
  :root[data-worker-style=console] .data-grid{--identity:90px var(--engine)}
  [data-worker-style=console] .data-grid>:nth-child(3){grid-column:4;grid-row:1}
  [data-worker-style=console] .data-grid>:nth-child(4){grid-column:3;grid-row:1}
 }
 /* Leave room for a full GPU name and task counts before adding the sparkline. */
 @container work (min-width:951px) and (max-width:1130px){
+ .data-grid{--iter-width:calc(6.7 * var(--reading-size) + 8px)}
  :root:not([data-worker-style=classic]) .data-grid{
-  --engine:minmax(0,1.5fr);--trend: minmax(42px,.69fr);
-  grid-template-columns:42px 76px var(--identity) minmax(126px,1.2fr) minmax(163px,1.6fr) 68px 64px 75px 71px var(--trend)}
+  --engine:minmax(0,1.5fr);--trend:minmax(32px,.4fr);
+  grid-template-columns:42px 76px var(--identity) minmax(126px,1.2fr) minmax(163px,1.6fr) var(--iter-width) 64px 75px 71px var(--trend)}
  .data-grid>*{padding-inline:4px}
  .data-grid .trend,.row-header>:nth-child(11){padding-left:5px}
 }
 @container work (min-width:951px) and (max-width:1000px){
+ :root[data-worker-style=classic] .data-grid{--iter-width:72px}
  :root:not([data-worker-style=classic]) .data-grid{--trend:0px}
  :root:not([data-worker-style=classic]) .data-grid>:nth-child(11){display:none}
 }
@@ -648,6 +692,22 @@ button.state.life:hover:not(:disabled){background:var(--tint);color:var(--tone);
 @container work (max-width:479px){
  .data-grid .state.life{font-size:12px;width:74px}
  :root:not([data-worker-style=classic]) .worker-row .actions .control{width:62px;font-size:12px}
+}
+/* Parallel iterations have no shared task meter. Let the visible rate extend
+   left into that space, with its right edge still aligned to the column. */
+.worker-row.parallel-rate .row-meter{display:none}
+@container work (width > 950px){
+ .worker-row.parallel-rate .iterations{grid-column:span 2}
+}
+@container work (640px < width <= 950px){
+ .worker-row.parallel-rate .speed{grid-column:span 2}
+}
+@container work (max-width:640px){
+ .worker-row.parallel-rate .eta{display:none}
+ .worker-row.parallel-rate .speed{grid-area:2/3/3/-1}
+}
+@container work (min-width:480px) and (max-width:640px){
+ .worker-row.parallel-rate .speed{grid-column:4/-1}
 }
 
 #popup[data-page=help]{width:min(960px,95vw)}

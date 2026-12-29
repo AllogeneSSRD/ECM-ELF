@@ -3,6 +3,26 @@
 #include <deque>
 #include <string>
 
+namespace ecm_log {
+// A display interval, never a checkpoint or a count of completed iterations.
+struct IterationSegment {
+    uint64_t index=0, count=0, from=0, to=0, target=0;
+    double percent=0, eta=-1;
+
+    // A build sample describes preparation only. Do not advance the task
+    // until the segment starts, or charge resumed work to this session.
+    void estimate(uint64_t done, uint64_t total, double seconds_left, double rate, bool preparing) {
+        const double fraction=preparing ? 0. : total ? double(done)/double(total) : 1.;
+        percent=100.*(double(from)+fraction*double(to-from))/double(target);
+        eta=-1;
+        if (preparing || seconds_left<0) return;
+        if (to==target) eta=seconds_left;
+        else if (rate>0 && total)
+            eta=seconds_left+(double(total)/rate)*(double(target-to)/double(to-from));
+    }
+};
+}
+
 namespace ecm_stage1_gpu_progress {
 // Shared Stage1 stdout protocol. Percent is clamped to [0,100].
 std::string line(double pct,uint64_t done,uint64_t delta,const char *unit,

@@ -88,6 +88,8 @@ function taskName(w){
 }
 function workProgress(w){
   const d=w.details;
+  const item=d.iterations?.[0]||d.iteration;
+  if(item?.segment&&laneCount(w)===1)return 'B1';
   return present(d.completed)&&present(d.total)?integer(d.completed)+' / '+integer(d.total):
     present(w.progress)&&w.progress!==pc(w.fraction)?esc(w.progress):dash;
 }
@@ -265,6 +267,7 @@ function workerRow(w){
   const d=w.details, iter=w.rate_unit==='iter/s'||iterationTask(d);
   const classic=pref.workerStyle==='classic',code=lifecycle(w);
   const live=activeReading(w),empty=w.state_code==='empty',parallel=laneCount(w)>1;
+  const iterations=live?integer(iter?w.rate:w.iterations):'';
   const name=empty?(w.last_completed?t('worker.last')+w.last_completed:''):
     d.iterations?.[0]?.number||taskName(w);
   const previous=!live&&!empty&&finite(w.fraction)&&['stopped','paused','error'].includes(code);
@@ -276,7 +279,7 @@ function workerRow(w){
   const eta=finite(cpu?.active_eta_s)?t('worker.task_eta')+(w.eta||dash)+'　/　'+
     t('worker.active_batches')+fmt(cpu.active_eta_s,1)+' s':'';
   return `<div class="worker-block s${stage(w)} ${picked?'selected':''} ${hitWorker===w.id?'just-hit':''}" data-key="row-${w.id}" data-worker="${w.id}" data-life="${code}">
-    <div class="worker-row data-grid" data-action="select:${w.id}">
+    <div class="worker-row data-grid${live&&parallel&&iter?' parallel-rate':''}" data-action="select:${w.id}">
       <button data-action="expandOne:${w.id}" aria-expanded="${open}" aria-label="${toggle}" class="row-id">${icon(open?'down':'next')}${w.id}</button>
       <div class="actions">${toggleRun(w)}${classic?button('inspect:'+w.id,desc,'open','','inspect',ui.drawer&&picked):''}</div>
       <button class="engine" data-action="expandOne:${w.id}" aria-expanded="${open}" title="${esc(device+'　'+backend)}">
@@ -284,9 +287,9 @@ function workerRow(w){
       ${status(w,true)}
       <${classic?'span':'button'} class="task-label" ${classic?'':'data-action="inspect:'+w.id+'" aria-label="'+esc(desc)+'"'} title="${esc(empty?name:w.task||name)}">${empty?'':tag(w)}<b>${parallel&&live?integer(laneCount(w))+t('worker.parallel'):esc(name||dash)}</b></${classic?'span':'button'}>
       <div class="row-meter" title="${live?esc((w.progress||'')+equivalent):''}">${reading}</div>
-      <span class="iterations">${live?integer(iter?w.rate:w.iterations):''}</span>
+      <span class="iterations" title="${iterations&&iterations!==dash?iterations+' iter/s':''}">${iterations}</span>
       <span class="speed" title="${live?esc(rate(w)+' '+w.rate_unit):''}">${live?`<span class="wide-rate">${iter?dash:show(w.speed??w.rate)}</span>
-        <span class="short-rate">${show(rate(w))}<small>${iter?' i/s':' s/c'}</small></span>`:''}</span>
+        <span class="short-rate">${iter&&parallel?iterations:show(rate(w))}<small>${iter?' i/s':' s/c'}</small></span>`:''}</span>
       <span class="eta" title="${live?esc(eta):''}">${live&&!parallel?show(w.eta):''}</span>
       <span class="totals">${integer(w.done)} / <b class="${w.hits?'hit':''}">${integer(w.hits)}</b></span>
       <div class="trend" title="${esc(w.rate_unit)}">${live||classic?spark(w):''}</div>
@@ -311,7 +314,7 @@ function iterationSummary(d){
   const first=lanes[0],type=first.type||d.type;
   const sameType=lanes.every(p=>(p.type||d.type)===type);
   const sharedBound=present(first.target_b1)&&lanes.every(p=>p.valid!==false&&
-    String(p.target_b1)===String(first.target_b1)&&String(p.old_b1??'')===String(first.old_b1??''));
+    String(p.target_b1)===String(first.target_b1)&&String(p.segment?'':p.old_b1??'')===String(first.segment?'':first.old_b1??''));
   return {type:sameType?type:null,bound:sharedBound?first:null};
 }
 function setupFields(d,compact=false){
@@ -335,7 +338,7 @@ function setupFields(d,compact=false){
   }
   if(!type?.startsWith('PRP')){
     const target=it?.target_b1??(group?null:d.B1);
-    if(present(target))field('B1',(it?.old_b1?integer(it.old_b1)+' → ':'')+integer(target));
+    if(present(target))field('B1',(it?.old_b1&&!it.segment?integer(it.old_b1)+' → ':'')+integer(target));
     if(present(d.B2)&&(!compact||String(d.B2)!=='0'))field('B2',workerB2(target,d.B2),'bound-b2');
   }
   if((compact||group)&&type?.startsWith('PRP'))field(t('pn.target'),type.includes('CF')?t('worker.cofactor'):t('worker.full_number'));
@@ -499,7 +502,9 @@ function phaseBreakdown(phases,d,identity){
 }
 function batches(w,detailed=false){
   const toggle=laneToggle(w,false);
-  const body=iterationTask(w.details)||laneCount(w)>1?iterationRows(w):batchDetails(w,detailed);
+  if(toggle&&w.details.iterations?.some(p=>p.segment))
+    return `<div class="parallel-detail">${iterationRows(w,toggle,detailed)}</div>`;
+  const body=iterationTask(w.details)||laneCount(w)>1?iterationRows(w,'',detailed):batchDetails(w,detailed);
   return toggle?`<div class="parallel-detail">${toggle}${body}</div>`:body;
 }
 function batchDetails(w,detailed){
@@ -555,15 +560,48 @@ function laneToggle(w,overview){
   return `<button type="button" data-action="toggleLanes:${w.id}:${overview?'row':'detail'}" class="lane-toggle"
     aria-expanded="${open}" title="${esc(hint)}" aria-label="${workerNo(w)} · ${esc(hint)}">${icon(open?'up':'down')}</button>`;
 }
-function iterationRows(w,toggle=''){
+function segmentRange(p){
+  return (p.segment_from==='0'?'Stage0':'Stage1')+' · '+t('worker.segment')+' '+integer(p.segment)+'/'+integer(p.segments)+
+    '　B1 '+integer(p.segment_from||0)+' → '+integer(p.segment_to);
+}
+function segmentReading(p,whole){
+  const fraction=whole?p.fraction:p.segment_fraction,eta=whole?p.eta_s:p.segment_eta_s;
+  const key=whole?'worker.overall_estimate':p.pm1_phase==='b1'?'worker.build_b1':'worker.current_segment';
+  const percent=fraction>0&&fraction<.0001?'&lt;0.01%':fraction>0&&fraction<.01?fmt(fraction*100,2)+'%':
+    fraction<1&&fraction>.9995?'&gt;99.9%':pc(fraction);
+  return `<span class="segment-reading ${whole?'whole':'local'}" title="${t(key)} · ETA ${duration(eta)}">
+    <small>${t(key)}</small>${progress(fraction)}<strong>${percent}</strong><span class="channel-eta">${duration(eta)}</span></span>`;
+}
+function iterationRows(w,toggle='',detailed=false){
   const d=w.details,items=d.iterations?.length?d.iterations:d.iteration?[d.iteration]:[];
   const parallel=laneCount(w)>1,group=iterationSummary(d);
   if(!items.length)return visibleRows(w,w.lanes.length?w.lanes:w.batches.map(b=>b.label))
     .map((v,i)=>`<div class="lane">${i===0?toggle:''}${esc(v)}</div>`).join('');
   const phases={prepare:t('worker.prepare'),fold:t('worker.fold'),verify:t('worker.verify'),complete:t('worker.complete')};
-  const rows=visibleRows(w,items).map((p,i)=>{
+  const shown=visibleRows(w,items);
+  const segmented=shown.filter(p=>p.segment);
+  const common=segmented.length&&segmented.length===shown.length&&shown.every(p=>p.segment_from===shown[0].segment_from&&
+    p.segment_to===shown[0].segment_to&&p.segment===shown[0].segment&&p.segments===shown[0].segments&&p.pm1_phase===shown[0].pm1_phase);
+  const header=segmented.length?`<div class="segment-heading">
+    <span>${common?segmentRange(shown[0]):t('worker.segment')} · iter</span>
+    <b>${t(common&&shown[0].pm1_phase==='b1'?'worker.build_b1':'worker.current_segment')} · ETA</b>
+    <b>${t('worker.overall_estimate')} · ETA</b></div>`:'';
+  const rows=shown.map((p,i)=>{
     const label=parallel?t('worker.lane')+show(p.lane??i+1):p.proof_phase?t('worker.proof'):t('worker.iteration');
     const parts=[];
+    if(p.segment){
+      const build=p.pm1_phase==='b1';
+      const range=common?'':segmentRange(p)+(build?' · '+t('worker.build_b1'):'');
+      const tag=!range||detailed?'':`<small title="${range}">S${p.segment_from==='0'?0:1}·${integer(p.segment)}/${integer(p.segments)}</small>`;
+      const target=parallel&&!group?.bound?'B1 '+integer(p.target_b1):'';
+      const note=[detailed?range:'',target].filter(Boolean).join('　');
+      return `<div class="channel-row segmented" data-key="channel-${esc(p.lane??i+1)}">
+        <b class="channel-id">${i===0?toggle:''}${label}</b><span class="channel-task">${show(p.number)}${tag}</span>
+        <span class="channel-count">${build?t('worker.build_b1'):integer(p.done)+' / '+integer(p.total)}</span>
+        <span class="channel-rate">${!build&&finite(p.iter_s)?integer(Math.round(p.iter_s))+' iter/s':dash}</span>
+        ${segmentReading(p,false)}${segmentReading(p,true)}
+        ${note?`<small class="channel-note">${note}</small>`:''}</div>`;
+    }
     if(p.valid===false)parts.push(t('worker.awaiting_sample'));
     if(p.pm1_phase){
       if(p.pm1_phase==='b1')parts.push(t('worker.build_b1'));
@@ -596,9 +634,9 @@ function iterationRows(w,toggle=''){
       <span class="channel-eta">${eta?eta[1]+duration(eta[0]):dash}</span>
       ${parts.length?`<small class="channel-note">${parts.join('　')}</small>`:''}</div>`;
   }).join('');
-  if(!parallel)return rows;
-  const bounds=!group?.bound&&items.some(p=>p.target_b1);
-  return `<div class="channels"><div class="channel-grid${bounds?' with-bounds':''}">${rows}</div></div>`;
+  if(!parallel&&!segmented.length)return rows;
+  const bounds=!group?.bound&&items.some(p=>!p.segment&&p.target_b1);
+  return `<div class="channels"><div class="channel-grid${bounds?' with-bounds':''}${segmented.length&&!common&&!detailed?' mixed-segments':''}">${header}${rows}</div></div>`;
 }
 const transformKeys=['backend','fft_length','fft_description','polymult_isa','ntt_length'];
 const memoryKeys=['memory_scope','used_bytes','budget_bytes'];

@@ -1654,6 +1654,9 @@
       <Item id="worker.expand_running_only" name="Expand running only" />
       <Item id="worker.extend_b1" name="Extend B1" />
       <Item id="worker.build_b1" name="Generating B1" />
+      <Item id="worker.segment" name="Segment" />
+      <Item id="worker.current_segment" name="Current segment" />
+      <Item id="worker.overall_estimate" name="Overall B1 (est.)" />
       <Item id="worker.f_tree" name="F tree" />
       <Item id="worker.f_tree_label" name="F tree" />
       <Item id="worker.factor" name="Factor" />

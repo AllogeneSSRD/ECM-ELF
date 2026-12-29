@@ -1,15 +1,34 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "ecm/platform/log_scan.h"
+#include "ecm/stage1/progress.h"
 #include <optional>
 
 namespace ecm_log {
+inline bool read_segment(Row& row, IterationSegment& s) {
+    if (row.empty()) return true; // Older workers.
+    unsigned stage=0;
+    if (!row.read("stage",stage) || !pair(row.value("segment"),s.index,s.count) ||
+        !s.index || s.index>s.count || !pair(row.value("segment_B1"),s.from,s.to) ||
+        !row.read("full_B1",s.target) || s.from>=s.to || s.to>s.target ||
+        stage!=(s.from ? 1u : 0u) || (s.index==s.count)!=(s.to==s.target) ||
+        !row.read("overall_pct",s.percent) || s.percent<0 || s.percent>100) return false;
+    auto eta=row.value("overall_ETA");
+    if (eta!="--") {
+        if (eta.empty() || eta.back()!='s') return false;
+        eta.remove_suffix(1);
+        if (!number(eta,s.eta) || s.eta<0) return false;
+    }
+    return row.empty();
+}
+
 struct IterationProgress {
     bool prp = false, first_known = false;
     uint64_t done = 0, total = 0, first = 0, old_b1 = 0, target_b1 = 0;
     unsigned batch = 0, p = 0, lane = 0;
     double rate = 0, elapsed = 0, eta = -1, throughput = 0, seconds_per_curve = 0;
     View phase; // Borrows the input line until the GUI copies the phase.
+    IterationSegment segment;
 };
 
 inline bool seconds(View text, double& value, bool allow_unit) {
@@ -61,6 +80,8 @@ inline std::optional<IterationProgress> iteration_progress(View line) {
     if (!row.read("lane", v.lane) || !v.lane || v.lane > v.batch || (v.prp && v.total != v.p) ||
         !row.optional("throughput", v.throughput) || v.throughput < 0) return {};
     if (v.prp && (!row.optional("s_per_curve", v.seconds_per_curve) || v.seconds_per_curve < 0)) return {};
+    if (!v.prp && (!read_segment(row,v.segment) ||
+        (v.segment.count && v.segment.target!=v.target_b1))) return {};
     if (!row.empty()) return {};
     return v;
 }

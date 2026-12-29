@@ -10,6 +10,7 @@
 #include "common/stage2/console.h"
 #include "ecm/platform/calendar_time.h"
 #include "ecm/stage1/prp_proof_progress.h"
+#include "ecm/stage1/iteration_progress.h"
 
 #include <cstdio>
 #include <string>
@@ -102,6 +103,32 @@ int main() {
                                    "batch=2 p=29 lane=1 throughput=0").progress;
         check(pm.valid && pm.pm1 && pm.eta_s == -1 && pm.pct == 100 && pm.pm1_first_known,
               "zero-length P-1 and unknown ETA");
+        ecm_log::IterationSegment interval{1,3,0,100,300};
+        interval.estimate(75,100,5.,5.,false);
+        check(interval.percent==25 && interval.eta==45,"segment ETA and projected overall ETA");
+        interval.estimate(75,100,-1,0,false);
+        check(interval.percent==25 && interval.eta==-1,"resume does not assume a rate");
+        interval.estimate(100,100,0.,5.,false);
+        check(interval.percent<34 && interval.eta==40,"end of first segment is not task completion");
+        interval={2,3,100,200,300};
+        interval.estimate(100,100,0.,0.,true);
+        check(interval.percent>33 && interval.percent<34 && interval.eta==-1,"build holds previous boundary");
+        interval={3,3,200,300,300};
+        interval.estimate(100,100,0.,0.,false);
+        check(interval.percent==100 && interval.eta==0,"last segment reaches full completion");
+        const std::string sample="pm1_stage1_progress: iter=75/100 75% iter_per_s=5 elapsed=15s ETA=5s "
+            "target_B1=300 phase=stage1 batch=16 p=33013 lane=1 throughput=60 ";
+        const auto split=parse_line(sample+"stage=0 segment=1/3 segment_B1=0/100 full_B1=300 overall_pct=25 overall_ETA=45s").progress;
+        check(split.valid && split.pct==25 && split.eta_s==45 && split.pm1_segment_eta==5 &&
+              split.pm1_segment.count==3 && split.pm1_done==75 && split.pm1_total==100,"two P-1 progress scopes");
+        const auto build=parse_line("pm1_b1_progress: done=3/4 75% elapsed=3s ETA=1s old_B1=100 target_B1=200 "
+            "lane=2 batch=16 p=33023 stage=1 segment=2/3 segment_B1=100/200 full_B1=300 overall_pct=33.333333 overall_ETA=--").progress;
+        check(build.valid && build.pm1_target_b1==300 && build.pm1_segment.to==200 && build.eta_s==-1 &&
+              build.pm1_segment_eta==1 && build.pct<34,"preparation and complete target are distinct");
+        check(!parse_line(sample+"stage=0 segment=4/3 segment_B1=0/100 full_B1=300 overall_pct=25 overall_ETA=45s").progress.valid &&
+              !parse_line(sample+"stage=0 segment=1/3 segment_B1=0/100 full_B1=300 overall_pct=25 overall_ETA=45ss").progress.valid &&
+              !parse_line(sample+"stage=1 segment=1/3 segment_B1=100/50 full_B1=300 overall_pct=25 overall_ETA=--").progress.valid,
+              "invalid segment index, range or ETA");
         check(!parse_line("pm1_stage1_progress: iter=0/1 iter_per_s=1 ETA=5ss").progress.valid &&
               !parse_line("pm1_stage1_progress: iter=0/1 101% iter_per_s=1 ETA=--").progress.valid,
               "P-1 unit and percent bounds");

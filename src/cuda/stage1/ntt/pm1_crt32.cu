@@ -25,7 +25,8 @@ constexpr unsigned block_threads = kernels::threads;
 constexpr unsigned default_fused_window = 32;
 constexpr unsigned max_chunk_bits = 256;
 constexpr unsigned max_batch_lanes = 512;
-constexpr unsigned ring_slots = 16;
+constexpr unsigned ring_slots = 3;
+constexpr unsigned aux_ring_slots = 4;
 
 void check(cudaError_t err) {
     if (err != cudaSuccess) throw std::runtime_error(cudaGetErrorString(err));
@@ -217,46 +218,75 @@ struct LaneStepDesc {
     unsigned width;
 };
 
-template<class F, bool Cubic, unsigned MaxLimbs>
-__global__ void pm1_crt32_steps_batch_kernel(const LaneStepDesc<F>* __restrict__ descs) {
+__device__ __constant__ uint32_t kPow3[16] = {
+    1u, 3u, 9u, 27u, 81u, 243u, 729u, 2187u,
+    6561u, 19683u, 59049u, 177147u, 531441u, 1594323u, 4782969u, 14348907u
+};
+
+template<class F, bool Cubic, unsigned MaxLimbs, bool HasProduct>
+__global__ __launch_bounds__(block_threads, MaxLimbs <= 7 ? 4 : 2)
+void pm1_crt32_steps_batch_kernel(const LaneStepDesc<F>* __restrict__ descs) {
     using V = typename F::value;
     extern __shared__ U arena[];
+    __shared__ LaneStepDesc<F> d_smem;
+    if (threadIdx.x == 0) d_smem = descs[blockIdx.x];
+    __syncthreads();
+
+    const unsigned length = d_smem.shape.length;
+    const unsigned words = d_smem.shape.words;
+    uint32_t* const global_state = d_smem.state;
     auto* shared = reinterpret_cast<V*>(arena);
-    const LaneStepDesc<F>& d = descs[blockIdx.x];
-    if (d.product) {
-        forward_into_shared<F, Cubic>(shared, d.state, d.tables);
-        for (unsigned j = threadIdx.x; j < d.shape.length; j += blockDim.x)
-            d.scratch[j] = shared[j];
-        __syncthreads();
-        forward_into_shared<F, Cubic>(shared, d.product, d.tables);
-        for (unsigned j = threadIdx.x; j < d.shape.length; j += blockDim.x)
-            shared[j] = F::mul(shared[j], d.scratch[j]);
-        __syncthreads();
-        inverse_and_carry<F, Cubic, MaxLimbs>(d.product, arena, d.shape, d.tables, 1u);
-        __syncthreads();
+    // Reuse arena + length (sums[] region) to keep the active residue in shared memory
+    // across all squarings. store_cyclic_carry reads all sums[] into registers before BlockScan
+    // (which synchronizes the block), so writing uint32_t words back to state_smem is race-free
+    // and adds zero dynamic shared memory overhead.
+    auto* state_smem = reinterpret_cast<uint32_t*>(arena + length);
+
+    if constexpr (HasProduct) {
+        if (d_smem.product) {
+            forward_into_shared<F, Cubic>(shared, global_state, d_smem.tables);
+            for (unsigned j = threadIdx.x; j < length; j += blockDim.x)
+                d_smem.scratch[j] = shared[j];
+            __syncthreads();
+            forward_into_shared<F, Cubic>(shared, d_smem.product, d_smem.tables);
+            for (unsigned j = threadIdx.x; j < length; j += blockDim.x)
+                shared[j] = F::mul(shared[j], d_smem.scratch[j]);
+            __syncthreads();
+            inverse_and_carry<F, Cubic, MaxLimbs>(d_smem.product, arena, d_smem.shape, d_smem.tables, 1u);
+            __syncthreads();
+        }
     }
-    const unsigned total_width = d.width;
+
+    // Load residue once from global memory into shared memory.
+    for (unsigned i = threadIdx.x; i < words; i += blockDim.x)
+        state_smem[i] = global_state[i];
+    __syncthreads();
+
+    const unsigned total_width = d_smem.width;
     unsigned done = 0;
     while (done < total_width) {
         const unsigned step_bits = min(4u, total_width - done);
         unsigned nib = 0;
         for (unsigned i = 0; i < step_bits; ++i) {
             const unsigned pos = done + i;
-            nib = (nib << 1) | ((d.bits[pos >> 5] >> (pos & 31)) & 1u);
+            nib = (nib << 1) | ((d_smem.bits[pos >> 5] >> (pos & 31)) & 1u);
         }
-        uint32_t final_scale = 1;
-        for (unsigned i = 0; i < nib; ++i) final_scale *= 3u;
+        const uint32_t final_scale = kPow3[nib];
         for (unsigned sub = 0; sub < step_bits; ++sub) {
             const uint32_t scale = (sub + 1 == step_bits) ? final_scale : 1u;
-            forward_into_shared<F, Cubic>(shared, d.state, d.tables);
-            for (unsigned j = threadIdx.x; j < d.shape.length; j += blockDim.x)
+            forward_into_shared<F, Cubic>(shared, state_smem, d_smem.tables);
+            for (unsigned j = threadIdx.x; j < length; j += blockDim.x)
                 shared[j] = F::mul(shared[j], shared[j]);
             __syncthreads();
-            inverse_and_carry<F, Cubic, MaxLimbs>(d.state, arena, d.shape, d.tables, scale);
+            inverse_and_carry<F, Cubic, MaxLimbs>(state_smem, arena, d_smem.shape, d_smem.tables, scale);
             __syncthreads();
         }
         done += step_bits;
     }
+
+    // Store final residue once back to global memory.
+    for (unsigned i = threadIdx.x; i < words; i += blockDim.x)
+        global_state[i] = state_smem[i];
 }
 
 template<class F, bool Cubic, unsigned MaxLimbs>
@@ -297,30 +327,38 @@ __global__ void pm1_crt32_window_step_kernel(uint32_t* state, const typename F::
     using V = typename F::value;
     extern __shared__ U arena[];
     auto* shared = reinterpret_cast<V*>(arena);
+    auto* state_smem = reinterpret_cast<uint32_t*>(arena + shape.length);
+    for (unsigned i = threadIdx.x; i < shape.words; i += blockDim.x)
+        state_smem[i] = state[i];
+    __syncthreads();
     for (unsigned s = 0; s < squares; ++s) {
-        forward_into_shared<F, Cubic>(shared, state, tables);
+        forward_into_shared<F, Cubic>(shared, state_smem, tables);
         for (unsigned j = threadIdx.x; j < shape.length; j += blockDim.x)
             shared[j] = F::mul(shared[j], shared[j]);
         __syncthreads();
-        inverse_and_carry<F, Cubic, MaxLimbs>(state, arena, shape, tables, 1u);
+        inverse_and_carry<F, Cubic, MaxLimbs>(state_smem, arena, shape, tables, 1u);
         __syncthreads();
     }
     if (spectrum_k) {
-        forward_into_shared<F, Cubic>(shared, state, tables);
+        forward_into_shared<F, Cubic>(shared, state_smem, tables);
         for (unsigned j = threadIdx.x; j < shape.length; j += blockDim.x)
             shared[j] = F::mul(shared[j], spectrum_k[j]);
         __syncthreads();
-        inverse_and_carry<F, Cubic, MaxLimbs>(state, arena, shape, tables, 1u);
+        inverse_and_carry<F, Cubic, MaxLimbs>(state_smem, arena, shape, tables, 1u);
+        __syncthreads();
     }
+    for (unsigned i = threadIdx.x; i < shape.words; i += blockDim.x)
+        state[i] = state_smem[i];
 }
 
 template<class F, bool Cubic>
 void launch_steps_batch(cudaStream_t stream, const LaneStepDesc<F>* dev_descs, unsigned count,
-                        unsigned max_words, size_t max_smem) {
+                        unsigned max_words, size_t max_smem, bool has_product = false) {
     const unsigned limbs = (max_words + block_threads - 1) / block_threads;
-    const auto launch = [&](auto max_limbs_tag) {
+    const auto launch = [&](auto max_limbs_tag, auto has_prod_tag) {
         constexpr unsigned MaxLimbs = decltype(max_limbs_tag)::value;
-        auto* kernel = pm1_crt32_steps_batch_kernel<F, Cubic, MaxLimbs>;
+        constexpr bool HasProduct = decltype(has_prod_tag)::value;
+        auto* kernel = pm1_crt32_steps_batch_kernel<F, Cubic, MaxLimbs, HasProduct>;
         if (max_smem > 48 * 1024) {
             check(cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, int(max_smem)));
             check(cudaFuncSetAttribute(kernel, cudaFuncAttributePreferredSharedMemoryCarveout, 100));
@@ -328,9 +366,13 @@ void launch_steps_batch(cudaStream_t stream, const LaneStepDesc<F>* dev_descs, u
         kernel<<<count, block_threads, max_smem, stream>>>(dev_descs);
         check(cudaGetLastError());
     };
-    if (limbs <= 7) launch(std::integral_constant<unsigned, 7>{});
-    else if (limbs <= 13) launch(std::integral_constant<unsigned, 13>{});
-    else launch(std::integral_constant<unsigned, 19>{});
+    const auto dispatch = [&](auto has_prod_tag) {
+        if (limbs <= 7) launch(std::integral_constant<unsigned, 7>{}, has_prod_tag);
+        else if (limbs <= 13) launch(std::integral_constant<unsigned, 13>{}, has_prod_tag);
+        else launch(std::integral_constant<unsigned, 19>{}, has_prod_tag);
+    };
+    if (has_product) dispatch(std::true_type{});
+    else dispatch(std::false_type{});
 }
 
 template<class F, bool Cubic>
@@ -402,6 +444,7 @@ class BatchDispatcher {
 
     std::mutex mutex_;
     std::condition_variable cv_;
+    unsigned registered_lanes_ = 0;
     unsigned active_stepping_ = 0;
     uint64_t generation_ = 0;
     std::vector<LaneStepDesc<F>> pending_;
@@ -412,9 +455,11 @@ class BatchDispatcher {
         const unsigned count = unsigned(pending_.size());
         unsigned max_words = 0;
         size_t max_smem = 0;
+        bool has_product = false;
         for (size_t i = 0; i < count; ++i) {
             max_words = std::max(max_words, pending_[i].shape.words);
             max_smem = std::max(max_smem, pending_smem_[i]);
+            if (pending_[i].product) has_product = true;
         }
         const unsigned s = slot_;
         slot_ = (slot_ + 1) % ring_slots;
@@ -426,8 +471,8 @@ class BatchDispatcher {
             std::lock_guard<std::mutex> stream_lock(stream_mutex_);
             check(cudaMemcpyAsync(dev_ring_[s], host_ring_[s], count * sizeof(LaneStepDesc<F>),
                                   cudaMemcpyHostToDevice, stream_.value));
-            if (cubic_) launch_steps_batch<F, true>(stream_.value, dev_ring_[s], count, max_words, max_smem);
-            else launch_steps_batch<F, false>(stream_.value, dev_ring_[s], count, max_words, max_smem);
+            if (cubic_) launch_steps_batch<F, true>(stream_.value, dev_ring_[s], count, max_words, max_smem, has_product);
+            else launch_steps_batch<F, false>(stream_.value, dev_ring_[s], count, max_words, max_smem, has_product);
             check(cudaEventRecord(done_ring_[s], stream_.value));
         }
         pending_.clear();
@@ -459,6 +504,18 @@ public:
     cudaStream_t stream() const { return stream_.value; }
     std::mutex& stream_mutex() { return stream_mutex_; }
 
+    void register_lane() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        ++registered_lanes_;
+    }
+
+    void unregister_lane() {
+        std::unique_lock<std::mutex> lock(mutex_);
+        if (registered_lanes_) --registered_lanes_;
+        if (!pending_.empty() && pending_.size() >= std::max(1u, registered_lanes_))
+            flush_locked();
+    }
+
     void enter_stepping() {
         std::lock_guard<std::mutex> lock(mutex_);
         ++active_stepping_;
@@ -467,7 +524,7 @@ public:
     void leave_stepping() {
         std::unique_lock<std::mutex> lock(mutex_);
         if (active_stepping_) --active_stepping_;
-        if (!pending_.empty() && pending_.size() >= active_stepping_) flush_locked();
+        if (!pending_.empty() && active_stepping_ == 0) flush_locked();
     }
 
     void submit_step(const LaneStepDesc<F>& desc, size_t smem) {
@@ -475,12 +532,19 @@ public:
         const uint64_t my_gen = generation_;
         pending_.push_back(desc);
         pending_smem_.push_back(smem);
-        const unsigned target = std::max(1u, active_stepping_);
-        if (pending_.size() >= target || pending_.size() >= max_batch_lanes) {
+        const unsigned full_target = std::max(1u, registered_lanes_);
+        if (pending_.size() >= full_target || pending_.size() >= max_batch_lanes) {
             flush_locked();
             return;
         }
-        cv_.wait_for(lock, std::chrono::microseconds(200), [&] { return generation_ != my_gen; });
+        // If some registered lanes are briefly away in Gerbicz verify, wait up to 2ms
+        // (hidden behind the in-flight GPU ring slots) so they rejoin as a full batch
+        // instead of permanently splitting into N-1 + 1 waves.
+        const unsigned active_target = std::max(1u, active_stepping_);
+        const auto wait_us = (pending_.size() >= active_target && full_target > active_target)
+            ? std::chrono::microseconds(2000)
+            : std::chrono::microseconds(500);
+        cv_.wait_for(lock, wait_us, [&] { return generation_ != my_gen; });
         if (generation_ == my_gen && !pending_.empty()) flush_locked();
     }
 
@@ -506,6 +570,17 @@ struct SteppingGuard {
     }
     ~SteppingGuard() {
         if (dispatcher) dispatcher->leave_stepping();
+    }
+};
+
+template<class F>
+struct RegisteredLaneGuard {
+    std::shared_ptr<BatchDispatcher<F>> dispatcher;
+    explicit RegisteredLaneGuard(std::shared_ptr<BatchDispatcher<F>> d) : dispatcher(std::move(d)) {
+        if (dispatcher) dispatcher->register_lane();
+    }
+    ~RegisteredLaneGuard() {
+        if (dispatcher) dispatcher->unregister_lane();
     }
 };
 
@@ -557,7 +632,34 @@ class Crt32Lane {
     V* window_spectra_ = nullptr;
     unsigned window_table_size_ = 0;
     kernels::Tables<F> tables_{};
+    Stream aux_stream_;
     Event io_done_{cudaEventDisableTiming};
+    Event main_done_{cudaEventDisableTiming};
+    Event aux_done_{cudaEventDisableTiming};
+    LaneStepDesc<F>* aux_host_ring_[aux_ring_slots]{};
+    LaneStepDesc<F>* aux_dev_ring_[aux_ring_slots]{};
+    cudaEvent_t aux_done_ring_[aux_ring_slots]{};
+    mutable unsigned aux_slot_ = 0;
+    mutable bool on_aux_ = true;
+
+    void enter_aux() const {
+        if (on_aux_) return;
+        {
+            std::lock_guard<std::mutex> sl(dispatcher_->stream_mutex());
+            check(cudaEventRecord(main_done_.value, dispatcher_->stream()));
+        }
+        check(cudaStreamWaitEvent(aux_stream_.value, main_done_.value, 0));
+        on_aux_ = true;
+    }
+
+    void enter_main() const {
+        if (!on_aux_) return;
+        // Wait ONLY on this lane's CPU thread for its own aux_stream_ (microseconds for D2D copy/upload),
+        // NEVER inserting cudaStreamWaitEvent onto the shared dispatcher stream.
+        check(cudaEventRecord(aux_done_.value, aux_stream_.value));
+        check(cudaEventSynchronize(aux_done_.value));
+        on_aux_ = false;
+    }
 
 public:
     Crt32Lane(int device, unsigned p, unsigned length, const WeightedTables& geom)
@@ -587,6 +689,11 @@ public:
         check(err);
         const size_t host_bytes = std::max(init_bytes, size_t(shape_.words) * sizeof(uint32_t));
         check(cudaMallocHost(&pinned_host_, host_bytes));
+        for (unsigned i = 0; i < aux_ring_slots; ++i) {
+            check(cudaMallocHost(&aux_host_ring_[i], sizeof(LaneStepDesc<F>)));
+            check(cudaMalloc(&aux_dev_ring_[i], sizeof(LaneStepDesc<F>)));
+            check(cudaEventCreateWithFlags(&aux_done_ring_[i], cudaEventDisableTiming));
+        }
 
         state_ = reinterpret_cast<uint32_t*>(slab_);
         scratch_spectrum_ = reinterpret_cast<V*>(slab_ + state_bytes);
@@ -600,12 +707,10 @@ public:
         std::memcpy(pinned_host_ + fwd_bytes, inv_w.data(), inv_w.size() * sizeof(V));
         std::memcpy(pinned_host_ + fwd_bytes + inv_bytes, geom.digits.data(), geom.digits.size() * sizeof(WeightedDigit));
         std::memcpy(pinned_host_ + fwd_bytes + inv_bytes + digits_bytes, geom.limbs.data(), geom.limbs.size() * sizeof(WeightedLimb));
-        {
-            std::lock_guard<std::mutex> sl(dispatcher_->stream_mutex());
-            check(cudaMemcpyAsync(dev_tables, pinned_host_, init_bytes, cudaMemcpyHostToDevice, stream()));
-            check(cudaEventRecord(io_done_.value, stream()));
-        }
+        check(cudaMemcpyAsync(dev_tables, pinned_host_, init_bytes, cudaMemcpyHostToDevice, aux_stream_.value));
+        check(cudaEventRecord(io_done_.value, aux_stream_.value));
         check(cudaEventSynchronize(io_done_.value));
+        on_aux_ = true;
 
         tables_ = {
             dev_fwd, dev_inv,
@@ -618,6 +723,12 @@ public:
     }
 
     ~Crt32Lane() {
+        cudaStreamSynchronize(aux_stream_.value);
+        for (unsigned i = 0; i < aux_ring_slots; ++i) {
+            if (aux_done_ring_[i]) cudaEventDestroy(aux_done_ring_[i]);
+            if (aux_dev_ring_[i]) cudaFree(aux_dev_ring_[i]);
+            if (aux_host_ring_[i]) cudaFreeHost(aux_host_ring_[i]);
+        }
         if (window_spectra_) cudaFree(window_spectra_);
         if (pinned_host_) cudaFreeHost(pinned_host_);
         if (slab_) cudaFree(slab_);
@@ -630,22 +741,19 @@ public:
     uint32_t* slot(unsigned index) const { return state_ + size_t(index) * shape_.words; }
 
     void upload(unsigned index, const std::vector<uint32_t>& host) const {
+        enter_aux();
         const size_t bytes = host.size() * sizeof(uint32_t);
         check(cudaEventSynchronize(io_done_.value));
         std::memcpy(pinned_host_, host.data(), bytes);
-        std::lock_guard<std::mutex> sl(dispatcher_->stream_mutex());
-        check(cudaMemcpyAsync(slot(index), pinned_host_, bytes, cudaMemcpyHostToDevice, stream()));
-        check(cudaEventRecord(io_done_.value, stream()));
+        check(cudaMemcpyAsync(slot(index), pinned_host_, bytes, cudaMemcpyHostToDevice, aux_stream_.value));
+        check(cudaEventRecord(io_done_.value, aux_stream_.value));
     }
 
     std::vector<uint32_t> download(unsigned index) const {
+        enter_aux();
         const size_t bytes = size_t(shape_.words) * sizeof(uint32_t);
-        {
-            std::lock_guard<std::mutex> sl(dispatcher_->stream_mutex());
-            check(cudaMemcpyAsync(pinned_host_, slot(index), bytes, cudaMemcpyDeviceToHost, stream()));
-            check(cudaEventRecord(io_done_.value, stream()));
-        }
-        // Synchronize only this lane's readback event, never the entire shared stream.
+        check(cudaMemcpyAsync(pinned_host_, slot(index), bytes, cudaMemcpyDeviceToHost, aux_stream_.value));
+        check(cudaEventRecord(io_done_.value, aux_stream_.value));
         check(cudaEventSynchronize(io_done_.value));
         std::vector<uint32_t> out(shape_.words);
         std::memcpy(out.data(), pinned_host_, bytes);
@@ -654,13 +762,36 @@ public:
 
     void copy(unsigned dest, unsigned src) const {
         if (dest != src) {
-            std::lock_guard<std::mutex> sl(dispatcher_->stream_mutex());
+            enter_aux();
             check(cudaMemcpyAsync(slot(dest), slot(src), size_t(shape_.words) * sizeof(uint32_t),
-                                  cudaMemcpyDeviceToDevice, stream()));
+                                  cudaMemcpyDeviceToDevice, aux_stream_.value));
         }
     }
 
+    void steps_chunk_aux(const pm1_detail::ChunkBits& chunk, bool fuse_mul_product = false) const {
+        enter_aux();
+        const unsigned s = aux_slot_;
+        aux_slot_ = (aux_slot_ + 1) % aux_ring_slots;
+        if (cudaEventQuery(aux_done_ring_[s]) == cudaErrorNotReady)
+            check(cudaEventSynchronize(aux_done_ring_[s]));
+        LaneStepDesc<F> desc{};
+        desc.state = slot(pm1_detail::Current);
+        desc.product = fuse_mul_product ? slot(pm1_detail::Product) : nullptr;
+        desc.scratch = scratch_spectrum_;
+        desc.shape = shape_;
+        desc.tables = tables_;
+        std::memcpy(desc.bits, chunk.words, sizeof(desc.bits));
+        desc.width = chunk.count;
+        *aux_host_ring_[s] = desc;
+        check(cudaMemcpyAsync(aux_dev_ring_[s], aux_host_ring_[s], sizeof(LaneStepDesc<F>),
+                              cudaMemcpyHostToDevice, aux_stream_.value));
+        if (cubic_) launch_steps_batch<F, true>(aux_stream_.value, aux_dev_ring_[s], 1, shape_.words, smem_, fuse_mul_product);
+        else launch_steps_batch<F, false>(aux_stream_.value, aux_dev_ring_[s], 1, shape_.words, smem_, fuse_mul_product);
+        check(cudaEventRecord(aux_done_ring_[s], aux_stream_.value));
+    }
+
     void steps_chunk(const pm1_detail::ChunkBits& chunk, bool fuse_mul_product) const {
+        enter_main();
         LaneStepDesc<F> desc{};
         desc.state = slot(pm1_detail::Current);
         desc.product = fuse_mul_product ? slot(pm1_detail::Product) : nullptr;
@@ -680,21 +811,18 @@ public:
     }
 
     void multiply(unsigned dest, unsigned left, unsigned right) const {
-        if (left == right && dest == left) {
-            steps(0u, 1u);
-            return;
-        }
-        std::lock_guard<std::mutex> sl(dispatcher_->stream_mutex());
+        enter_aux();
         if (cubic_)
-            configure_and_launch_mul<F, true>(stream(), slot(dest), slot(left), slot(right),
+            configure_and_launch_mul<F, true>(aux_stream_.value, slot(dest), slot(left), slot(right),
                                               scratch_spectrum_, shape_, tables_, smem_);
         else
-            configure_and_launch_mul<F, false>(stream(), slot(dest), slot(left), slot(right),
+            configure_and_launch_mul<F, false>(aux_stream_.value, slot(dest), slot(left), slot(right),
                                                scratch_spectrum_, shape_, tables_, smem_);
     }
 
     // Precompute odd-power NTT spectra base^1, base^3, ..., base^(2^w - 1) in device memory.
     void prepare_window_spectra(unsigned window_bits) {
+        enter_aux();
         if (window_spectra_) { cudaFree(window_spectra_); window_spectra_ = nullptr; window_table_size_ = 0; }
         const unsigned table_size = 1u << (window_bits - 1);
         const size_t bytes = size_t(table_size) * size_t(shape_.length) * sizeof(V);
@@ -704,12 +832,11 @@ public:
         window_table_size_ = table_size;
 
         auto forward_slot = [&](unsigned idx, unsigned src_slot) {
-            std::lock_guard<std::mutex> sl(dispatcher_->stream_mutex());
             V* dst = window_spectra_ + size_t(idx) * shape_.length;
             if (cubic_)
-                configure_and_launch_forward<F, true>(stream(), dst, slot(src_slot), shape_, tables_, smem_);
+                configure_and_launch_forward<F, true>(aux_stream_.value, dst, slot(src_slot), shape_, tables_, smem_);
             else
-                configure_and_launch_forward<F, false>(stream(), dst, slot(src_slot), shape_, tables_, smem_);
+                configure_and_launch_forward<F, false>(aux_stream_.value, dst, slot(src_slot), shape_, tables_, smem_);
         };
 
         // T[0] = PowerBase; Scratch = PowerBase^2; BlockEnd holds running T[k] = T[k-1] * base^2.
@@ -725,13 +852,13 @@ public:
     }
 
     void window_step(unsigned squares, int table_idx) const {
+        enter_aux();
         const V* spec = (table_idx >= 0) ? (window_spectra_ + size_t(table_idx) * shape_.length) : nullptr;
-        std::lock_guard<std::mutex> sl(dispatcher_->stream_mutex());
         if (cubic_)
-            configure_and_launch_window_step<F, true>(stream(), slot(pm1_detail::Current), spec,
+            configure_and_launch_window_step<F, true>(aux_stream_.value, slot(pm1_detail::Current), spec,
                                                       squares, shape_, tables_, smem_);
         else
-            configure_and_launch_window_step<F, false>(stream(), slot(pm1_detail::Current), spec,
+            configure_and_launch_window_step<F, false>(aux_stream_.value, slot(pm1_detail::Current), spec,
                                                        squares, shape_, tables_, smem_);
     }
 };
@@ -1069,70 +1196,106 @@ Pm1Progress run_stage1_impl(int device, unsigned type, unsigned p, unsigned leng
         return out;
     };
 
-    {
-        SteppingGuard<F> guard(lane.dispatcher());
-        if (extension_base) {
-            const unsigned ext_w = options.pm1_extension_window_bits == 1
-                ? 1u
-                : (options.pm1_extension_window_bits >= 2 ? std::min(options.pm1_extension_window_bits, 8u) : 6u);
-            if (ext_w >= 2) {
-                lane.prepare_window_spectra(ext_w);
-                unsigned pending_sq = 0;
-                replay_windowed(
-                    exponent, start, on_verified, ext_w,
-                    [&](unsigned m) {
-                        // Defer pure squares so they fuse with the next window multiply when possible,
-                        // or flush directly on trailing zeros.
-                        pending_sq += m;
-                        if (pending_sq >= 32u) {
-                            lane.window_step(pending_sq, -1);
-                            pending_sq = 0;
-                        }
-                    },
-                    [&](unsigned idx) {
-                        lane.window_step(pending_sq, int(idx));
+    if (extension_base) {
+        const unsigned ext_w = options.pm1_extension_window_bits == 1
+            ? 1u
+            : (options.pm1_extension_window_bits >= 2 ? std::min(options.pm1_extension_window_bits, 8u) : 6u);
+        if (ext_w >= 2) {
+            lane.prepare_window_spectra(ext_w);
+            unsigned pending_sq = 0;
+            replay_windowed(
+                exponent, start, verified, ext_w,
+                [&](unsigned m) {
+                    // Defer pure squares so they fuse with the next window multiply when possible,
+                    // or flush directly on trailing zeros.
+                    pending_sq += m;
+                    if (pending_sq >= 32u) {
+                        lane.window_step(pending_sq, -1);
                         pending_sq = 0;
-                    },
-                    [&](Slot dest, Slot src) {
-                        if (pending_sq) { lane.window_step(pending_sq, -1); pending_sq = 0; }
-                        lane.copy(dest, src);
-                    },
-                    [&](Slot dest, Slot a, Slot b) {
-                        if (pending_sq) { lane.window_step(pending_sq, -1); pending_sq = 0; }
-                        lane.multiply(dest, a, b);
-                    },
-                    [&](Slot src) {
-                        if (pending_sq) { lane.window_step(pending_sq, -1); pending_sq = 0; }
-                        return on_read(src);
-                    },
-                    [&](const auto& residue) {
-                        pending_sq = 0;
-                        lane.upload(Current, residue);
-                    });
-                if (pending_sq) lane.window_step(pending_sq, -1);
-            } else {
-                replay(exponent, start, on_verified, 1u,
-                       [&](unsigned pattern, unsigned width, Pm1Boundary) {
-                           while (width) {
-                               lane.steps(0u, 1u);
-                               if ((pattern >> --width) & 1u) lane.multiply(Current, Current, PowerBase);
-                           }
-                       },
-                       [&](Slot dest, Slot src) { lane.copy(dest, src); },
-                       [&](Slot dest, Slot a, Slot b) { lane.multiply(dest, a, b); },
-                       on_read,
-                       [&](const auto& residue) { lane.upload(Current, residue); });
-            }
+                    }
+                },
+                [&](unsigned idx) {
+                    lane.window_step(pending_sq, int(idx));
+                    pending_sq = 0;
+                },
+                [&](Slot dest, Slot src) {
+                    if (pending_sq) { lane.window_step(pending_sq, -1); pending_sq = 0; }
+                    lane.copy(dest, src);
+                },
+                [&](Slot dest, Slot a, Slot b) {
+                    if (pending_sq) { lane.window_step(pending_sq, -1); pending_sq = 0; }
+                    lane.multiply(dest, a, b);
+                },
+                [&](Slot src) {
+                    if (pending_sq) { lane.window_step(pending_sq, -1); pending_sq = 0; }
+                    return lane.download(src);
+                },
+                [&](const auto& residue) {
+                    pending_sq = 0;
+                    lane.upload(Current, residue);
+                });
+            if (pending_sq) lane.window_step(pending_sq, -1);
         } else {
-            replay_chunks(exponent, start, on_verified,
-                          [&](const ChunkBits& chunk, bool fuse_mul_product) {
-                              lane.steps_chunk(chunk, fuse_mul_product);
-                          },
-                          [&](Slot dest, Slot src) { lane.copy(dest, src); },
-                          [&](Slot dest, Slot a, Slot b) { lane.multiply(dest, a, b); },
-                          on_read,
-                          [&](const auto& residue) { lane.upload(Current, residue); });
+            RegisteredLaneGuard<F> reg_guard(lane.dispatcher());
+            SteppingGuard<F> guard(lane.dispatcher());
+            replay(exponent, start, on_verified, 1u,
+                   [&](unsigned pattern, unsigned width, Pm1Boundary) {
+                       while (width) {
+                           lane.steps(0u, 1u);
+                           if ((pattern >> --width) & 1u) lane.multiply(Current, Current, PowerBase);
+                       }
+                   },
+                   [&](Slot dest, Slot src) { lane.copy(dest, src); },
+                   [&](Slot dest, Slot a, Slot b) { lane.multiply(dest, a, b); },
+                   on_read,
+                   [&](const auto& residue) { lane.upload(Current, residue); });
         }
+    } else {
+        // Register with BatchDispatcher for the full Stage 0 run, and leave stepping during
+        // Gerbicz verification so verify steps/muls/downloads execute on this lane's private
+        // aux_stream_ concurrently with peer lanes' full batches.
+        RegisteredLaneGuard<F> reg_guard(lane.dispatcher());
+        bool in_verify = true;
+        bool stepping_active = false;
+        const auto enter_step = [&]() {
+            if (!stepping_active) {
+                lane.dispatcher()->enter_stepping();
+                stepping_active = true;
+            }
+        };
+        const auto leave_step = [&]() {
+            if (stepping_active) {
+                lane.dispatcher()->leave_stepping();
+                stepping_active = false;
+            }
+        };
+        struct ScopeLeave {
+            const decltype(leave_step)& fn;
+            ~ScopeLeave() { fn(); }
+        } scope_leave{leave_step};
+
+        replay_chunks(exponent, start, verified,
+                      [&](const ChunkBits& chunk, bool fuse_mul_product) {
+                          if (in_verify) {
+                              lane.steps_chunk_aux(chunk, false);
+                          } else {
+                              enter_step();
+                              lane.steps_chunk(chunk, fuse_mul_product);
+                          }
+                      },
+                      [&](Slot dest, Slot src) {
+                          if (dest == BlockEnd && src == Current) {
+                              leave_step();
+                              in_verify = true;
+                          }
+                          lane.copy(dest, src);
+                          if (dest == Product && src == Current) {
+                              in_verify = false;
+                          }
+                      },
+                      [&](Slot dest, Slot a, Slot b) { lane.multiply(dest, a, b); },
+                      [&](Slot src) { return lane.download(src); },
+                      [&](const auto& residue) { lane.upload(Current, residue); });
     }
     return start;
 }

@@ -151,6 +151,14 @@ inline Value iteration_fields(const ProgressInfo& p) {
     };
     if (p.pm1_old_b1) count("old_b1",p.pm1_old_b1);
     if (p.pm1_target_b1) count("target_b1",p.pm1_target_b1);
+    if (const auto& segment=p.pm1_segment; segment.count) {
+        count("segment",segment.index);
+        count("segments",segment.count);
+        count("segment_from",segment.from);
+        count("segment_to",segment.to);
+        item.set("segment_fraction",number(p.pm1_total ? double(p.pm1_done)/double(p.pm1_total) : 1.));
+        if (p.pm1_segment_eta>=0) item.set("segment_eta_s",number(p.pm1_segment_eta));
+    }
     if (p.pm1_first_known) count("first_total",p.pm1_first_total);
     if (!p.pm1_phase.empty()) item.set("pm1_phase",Value::string(p.pm1_phase));
     if (!p.proof_phase.empty()) {

@@ -34,7 +34,9 @@ CUDA 和 OpenCL 的 `ntt_type_pm1 = 71` 和 `74` 分别使用内建 PRPLL FFT316
 
 批内每条任务完成后即可写入 `finished` 并尝试交接。同批其他任务仍在计算或因安全停止留下断点时，已完成的任务仍会提交。交接受阻的任务各自保留回执，重启后重试。
 
-运行中，`pm1_stage1_progress` 按 `p` 和 `lane` 分别记录每条任务的已验证 iter、目标 iter、百分比、iter/s 和 ETA。`throughput` 为当前总吞吐量，`s_per_curve` 为当前任务的总迭代量除以吞吐量。每条任务的开始、断点、结果及交接另有日志。续算和多任务 ETA 的口径见 [P−1 进度显示](GUI_V2.md#pm1-progress)。
+运行中，`pm1_stage1_progress` 按 `p` 和 `lane` 分别记录迭代计数、百分比、iter/s 和 ETA。`throughput` 为当前总吞吐量，`s_per_curve` 为当前进度行的目标迭代量除以吞吐量。每条任务的开始、断点、结果及交接另有日志。续算和多任务 ETA 的口径见 [P−1 进度显示](GUI_V2.md#pm1-progress)。
+
+分段任务的 `iter`、百分比和 `ETA` 对应当前段。`stage` 标识 Stage0 或 Stage1，`segment` 是段号和总段数，`segment_B1` 是该段起止边界，`full_B1` 是完整目标。Stage0 从 0 起算。界面按 B1 区间长度加权，用当前段的实际迭代比例估算 `overall_pct`。`overall_ETA` 为当前段剩余时间加上后续区间按本通道当前速度和本段迭代密度推算的时间。阶段切换后估算会更新，不含后续构建、交接或外部 Stage2。样本不足时显示 `--`。这些估算只用于显示。
 
 大 B1 的指数在进入 Stage1 前按区间生成。同一进程内同一区间的多曲线 lane 只由一条线程构建，其他 lane 等待并复用结果；构建期间输出 `pm1_b1_progress`，按区间报告进度、百分比、已用时间和 ETA。该行不计入 `pm1_stage1_progress` 的 GPU 迭代吞吐。
 

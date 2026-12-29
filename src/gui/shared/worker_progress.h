@@ -130,6 +130,17 @@ inline std::string iteration_detail(const ecmgui::ProgressInfo& p,ProgressLangua
     if (p.prp_dc) line+=" DC";
     line+=" M"+std::to_string(p.proof_exponent);
     if (!p.valid) return line+"  |  "+lang("waiting_for_progress")+"  |  ETA --";
+    if (const auto& s=p.pm1_segment; s.count) {
+        line+=std::string(s.from?"  Stage1 ":"  Stage0 ")+std::to_string(s.index)+"/"+std::to_string(s.count)+
+            "  B1="+ecmgui::format_bound(s.from)+" → "+ecmgui::format_bound(s.to);
+        if (p.pm1_phase=="b1") line+="  "+std::string(lang("pm1.build_b1"));
+        else line+="  "+std::to_string(p.pm1_done)+"/"+std::to_string(p.pm1_total)+" iter";
+        char reading[64];
+        std::snprintf(reading,sizeof(reading),"  %.2f%%",p.pm1_total?100.*p.pm1_done/p.pm1_total:100.);
+        line+=reading+std::string("  ETA ")+eta_text(p.pm1_segment_eta,true);
+        std::snprintf(reading,sizeof(reading),"  %.2f%%",p.pct);
+        return line+"  |  B1="+ecmgui::format_bound(s.target)+reading+"  ETA "+task_eta(p,true,lang);
+    }
     if (p.pm1 && p.pm1_phase=="b1") {
         line+="  B1=";
         if (p.pm1_old_b1) line+=ecmgui::format_bound(p.pm1_old_b1)+" → ";

@@ -33,6 +33,7 @@ class BatchProgress {
         Clock::time_point last{}, b1_begin{}, b1_last{};
         bool active=false;
         bool b1_reported=false;
+        ecm_log::IterationSegment segment;
         std::string ntt;
     };
     std::vector<Lane> lanes_;
@@ -46,6 +47,7 @@ public:
     void retire(size_t lane);
     void pool(size_t active, size_t head, const Pm1Task* focus, uint64_t b2);
     void ready(size_t lane, std::string ntt);
+    void segment(size_t lane, ecm_log::IterationSegment interval);
     void start(size_t lane, uint64_t done, uint64_t total, uint64_t old_b1, uint64_t target_b1,
                const char* phase);
     void update(size_t lane, uint64_t done, double block_ms);

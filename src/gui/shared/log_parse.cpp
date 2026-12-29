@@ -982,9 +982,11 @@ ParsedLine parse_line(const std::string &line) {
         unsigned long long old_b1=0,target_b1=0;
         if (!row.optional("old_B1",old_b1) || !row.optional("target_B1",target_b1)) return out;
         unsigned lane=0,batch=0,exponent=0;
+        ecm_log::IterationSegment segment;
         if (!row.read("lane",lane) || !row.read("batch",batch) || !batch || batch>512 ||
             !lane || lane>batch || !row.read("p",exponent) || exponent<3 || exponent>INT32_MAX ||
-            !row.empty()) return out;
+            !ecm_log::read_segment(row,segment) ||
+            (segment.count && (segment.from!=old_b1 || segment.to!=target_b1))) return out;
         auto& pr=out.progress;
         pr.valid=pr.gpu=pr.pm1=true;
         pr.pm1_done=done;
@@ -995,6 +997,13 @@ ParsedLine parse_line(const std::string &line) {
         pr.pm1_phase="b1";
         pr.elapsed_s=elapsed;
         pr.eta_s=eta;
+        if (segment.count) {
+            pr.pm1_segment=segment;
+            pr.pm1_segment_eta=eta;
+            pr.pm1_target_b1=segment.target;
+            pr.pct=segment.percent;
+            pr.eta_s=segment.eta;
+        }
         pr.lane=lane;
         pr.batch=batch;
         pr.proof_exponent=exponent;
@@ -1024,6 +1033,12 @@ ParsedLine parse_line(const std::string &line) {
         pr.throughput = sample->throughput;
         pr.elapsed_s = sample->elapsed;
         pr.eta_s = sample->eta;
+        if (sample->segment.count) {
+            pr.pm1_segment=sample->segment;
+            pr.pm1_segment_eta=sample->eta;
+            pr.pct=sample->segment.percent;
+            pr.eta_s=sample->segment.eta;
+        }
         out.kind=LogKind::Progress;
         return out;
     }

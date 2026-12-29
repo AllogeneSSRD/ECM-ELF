@@ -1654,6 +1654,9 @@
       <Item id="worker.expand_running_only" name="仅展开运行中" />
       <Item id="worker.extend_b1" name="扩展 B1" />
       <Item id="worker.build_b1" name="生成 B1" />
+      <Item id="worker.segment" name="分段" />
+      <Item id="worker.current_segment" name="当前段" />
+      <Item id="worker.overall_estimate" name="B1 总进度（估算）" />
       <Item id="worker.f_tree" name="Baby 步 F 树" />
       <Item id="worker.f_tree_label" name="F 树" />
       <Item id="worker.factor" name="因子分解" />
