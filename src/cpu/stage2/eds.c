@@ -3985,6 +3985,10 @@ eds_plan (eds_plan_t *pl, mpmod_t modulus, mpz_t B2min, mpz_t B2, long Dopt,
    y^2 = x^3 + a x + b (b implied).  Covers every unit in [B2min, B2].
    Dopt = 1 for automatic D, else D itself.  Returns ECM_NO_FACTOR_FOUND,
    ECM_FACTOR_FOUND_STEP2 (factor in f) or ECM_ERROR. */
+#ifndef ECM_EDS_GW_CORE
+static mpz_ptr g_eds_ref_product_out = NULL;
+#endif
+
 static int
 eds_stage2 (mpz_t f, curve *P, mpmod_t modulus, mpz_t B2min, mpz_t B2,
             long Dopt, double maxmem, unsigned threads, int (*stop)(void),
@@ -4191,6 +4195,10 @@ check:
   if (E->status == EDS_OK)
     {
       eds_progress (E, ECM_GW_GCD, 0, 0);
+#ifndef ECM_EDS_GW_CORE
+      if (g_eds_ref_product_out != NULL && E->dead->n == 0)
+        mpres_get_z (g_eds_ref_product_out, acc, modulus);
+#endif
       /* factor = (primes revealed by inversions) * gcd (product, cofactor):
          see inv_robust */
       residue_gcd (E, f, acc, E->dead->R);
@@ -4311,5 +4319,295 @@ ecm_eds_run (mpz_ptr factor, mpz_srcptr n, mpz_srcptr u, mpz_srcptr a24,
 {
   return ecm_eds_run_progress (factor, n, u, a24, lower, upper, d, memory_mib, threads,
                                stop, stats, NULL, NULL);
+}
+
+static int
+eds_ref_init_ctx (eds_t *E, mpmod_t modulus, mpz_srcptr n,
+                  mpz_srcptr x, mpz_srcptr y, mpz_srcptr a)
+{
+  mpres_t rx, ry, ra;
+  ECM_STDOUT = stdout;
+  ECM_STDERR = stderr;
+  if (mpmod_init (modulus, n, ECM_MOD_MPZ))
+    return -1;
+  mpres_init (rx, modulus);
+  mpres_init (ry, modulus);
+  mpres_init (ra, modulus);
+  mpres_set_z (rx, x, modulus);
+  mpres_set_z (ry, y, modulus);
+  mpres_set_z (ra, a, modulus);
+  eds_init (E, modulus, rx, ry, ra);
+  mpres_clear (rx, modulus);
+  mpres_clear (ry, modulus);
+  mpres_clear (ra, modulus);
+  workers_init (E, 1);
+  return 0;
+}
+
+static int
+eds_ref_finish_status (eds_t *E, mpz_ptr factor)
+{
+  if (E->status == EDS_OK && E->dead->n == 0)
+    return 0;
+  if (factor != NULL)
+    {
+      if (E->status == EDS_FOUND)
+        mpz_set (factor, E->f);
+      else if (E->dead->n > 0)
+        mpz_set (factor, E->dead->found);
+    }
+  return (E->status == EDS_FOUND || E->dead->n > 0) ? 1 : -1;
+}
+
+int
+ecm_eds_ref_mont_to_weierstrass (mpz_ptr factor, mpz_ptr wx, mpz_ptr wy, mpz_ptr wa,
+                                 mpz_srcptr n, mpz_srcptr u, mpz_srcptr a24)
+{
+  mpmod_t modulus;
+  mpz_t a;
+  mpres_t rx, ry, ra;
+  int r;
+  if (factor != NULL)
+    mpz_set_ui (factor, 0);
+  if (mpmod_init (modulus, n, ECM_MOD_MPZ))
+    return -1;
+  mpz_init (a);
+  mpz_mul_ui (a, a24, 4);
+  mpz_sub_ui (a, a, 2);
+  mpz_mod (a, a, n);
+  mpres_init (rx, modulus);
+  mpres_init (ry, modulus);
+  mpres_init (ra, modulus);
+  mpres_set_z (rx, u, modulus);
+  mpres_set_ui (ry, 1, modulus);
+  mpres_set_z (ra, a, modulus);
+  r = montgomery_to_weierstrass (factor, rx, ry, ra, modulus);
+  if (r == ECM_NO_FACTOR_FOUND)
+    {
+      mpres_get_z (wx, rx, modulus);
+      mpres_get_z (wy, ry, modulus);
+      mpres_get_z (wa, ra, modulus);
+    }
+  mpres_clear (rx, modulus);
+  mpres_clear (ry, modulus);
+  mpres_clear (ra, modulus);
+  mpz_clear (a);
+  mpmod_clear (modulus);
+  if (r == ECM_NO_FACTOR_FOUND)
+    return 0;
+  return r > 0 ? 1 : -1;
+}
+
+int
+ecm_eds_ref_setup (mpz_ptr factor, mpz_ptr b, mpz_ptr p2, mpz_ptr p3,
+                   mpz_ptr p4, mpz_ptr p5, mpz_ptr ip2,
+                   mpz_srcptr n, mpz_srcptr x, mpz_srcptr y, mpz_srcptr a)
+{
+  mpmod_t modulus;
+  eds_t E[1];
+  int st;
+  if (factor != NULL)
+    mpz_set_ui (factor, 0);
+  if (eds_ref_init_ctx (E, modulus, n, x, y, a) != 0)
+    return -1;
+  if (eds_curve_setup (E) == EDS_OK && E->dead->n == 0)
+    {
+      mpres_get_z (b, E->b, modulus);
+      mpres_get_z (p2, E->p2, modulus);
+      mpres_get_z (p3, E->p3, modulus);
+      mpres_get_z (p4, E->p4, modulus);
+      mpres_get_z (p5, E->p5, modulus);
+      mpres_get_z (ip2, E->ip2, modulus);
+    }
+  st = eds_ref_finish_status (E, factor);
+  workers_clear (E);
+  eds_clear (E);
+  mpmod_clear (modulus);
+  return st;
+}
+
+int
+ecm_eds_ref_psi (mpz_ptr factor, mpz_t *out, mpz_srcptr n,
+                 mpz_srcptr x, mpz_srcptr y, mpz_srcptr a,
+                 const int64_t *ks, size_t nk)
+{
+  mpmod_t modulus;
+  eds_t E[1];
+  mpres_t r;
+  size_t i;
+  int st;
+  if (factor != NULL)
+    mpz_set_ui (factor, 0);
+  if (eds_ref_init_ctx (E, modulus, n, x, y, a) != 0)
+    return -1;
+  if (eds_curve_setup (E) == EDS_OK && E->dead->n == 0)
+    {
+      mpres_init (r, modulus);
+      for (i = 0; i < nk; i++)
+        {
+          psi_single (E, r, ks[i]);
+          mpres_get_z (out[i], r, modulus);
+        }
+      mpres_clear (r, modulus);
+    }
+  st = eds_ref_finish_status (E, factor);
+  workers_clear (E);
+  eds_clear (E);
+  mpmod_clear (modulus);
+  return st;
+}
+
+int
+ecm_eds_ref_prog (mpz_ptr factor, mpz_t *out, mpz_t *inv, mpz_srcptr n,
+                  mpz_srcptr x, mpz_srcptr y, mpz_srcptr a,
+                  int64_t e, int64_t step, size_t len)
+{
+  mpmod_t modulus;
+  eds_t E[1];
+  mpres_t *vo = NULL, *vi = NULL;
+  size_t i;
+  int st;
+  if (factor != NULL)
+    mpz_set_ui (factor, 0);
+  if (eds_ref_init_ctx (E, modulus, n, x, y, a) != 0)
+    return -1;
+  if (eds_curve_setup (E) == EDS_OK && E->dead->n == 0)
+    {
+      vo = vec_init (len, E);
+      if (inv != NULL)
+        vi = vec_init (len, E);
+      if (prog (E, vo, vi, e, step, len) == EDS_OK && E->dead->n == 0)
+        {
+          for (i = 0; i < len; i++)
+            {
+              mpres_get_z (out[i], vo[i], modulus);
+              if (inv != NULL)
+                mpres_get_z (inv[i], vi[i], modulus);
+            }
+        }
+      vec_clear (vo, len, E);
+      if (vi != NULL)
+        vec_clear (vi, len, E);
+    }
+  st = eds_ref_finish_status (E, factor);
+  workers_clear (E);
+  eds_clear (E);
+  mpmod_clear (modulus);
+  return st;
+}
+
+int
+ecm_eds_ref_IF (mpz_ptr factor, mpz_t *out, mpz_srcptr n,
+                mpz_srcptr x, mpz_srcptr y, mpz_srcptr a,
+                int64_t D, size_t nmax)
+{
+  mpmod_t modulus;
+  eds_t E[1];
+  size_t i;
+  int st;
+  if (factor != NULL)
+    mpz_set_ui (factor, 0);
+  if (eds_ref_init_ctx (E, modulus, n, x, y, a) != 0)
+    return -1;
+  E->D = D;
+  if (eds_curve_setup (E) == EDS_OK && E->dead->n == 0)
+    {
+      if (make_IF (E, nmax) == EDS_OK && E->dead->n == 0)
+        for (i = 0; i < nmax; i++)
+          mpres_get_z (out[i], E->IF[i], modulus);
+    }
+  st = eds_ref_finish_status (E, factor);
+  workers_clear (E);
+  eds_clear (E);
+  mpmod_clear (modulus);
+  return st;
+}
+
+int
+ecm_eds_ref_shift (mpz_ptr factor, mpz_t *out, mpz_srcptr n,
+                   mpz_srcptr x, mpz_srcptr y, mpz_srcptr a,
+                   int64_t D, const mpz_t *T, size_t n1,
+                   int64_t v0, int64_t w0, size_t M)
+{
+  mpmod_t modulus;
+  eds_t E[1];
+  mpres_t *vT = NULL, *vo = NULL;
+  size_t i;
+  int st;
+  if (factor != NULL)
+    mpz_set_ui (factor, 0);
+  if (eds_ref_init_ctx (E, modulus, n, x, y, a) != 0)
+    return -1;
+  E->D = D;
+  if (eds_curve_setup (E) == EDS_OK && E->dead->n == 0 && make_IF (E, n1) == EDS_OK && E->dead->n == 0)
+    {
+      middle_source source = {NULL, NULL, 0};
+      vT = vec_init (n1, E);
+      vo = vec_init (M, E);
+      for (i = 0; i < n1; i++)
+        mpres_set_z (vT[i], T[i], modulus);
+      if (shift (E, vo, vT, n1, v0, w0, M, &source) == EDS_OK && E->dead->n == 0)
+        for (i = 0; i < M; i++)
+          mpres_get_z (out[i], vo[i], modulus);
+      if (source.coeff != NULL)
+        vec_clear (source.coeff, n1, E);
+      middle_clear (E, &source);
+      vec_clear (vT, n1, E);
+      vec_clear (vo, M, E);
+    }
+  st = eds_ref_finish_status (E, factor);
+  workers_clear (E);
+  eds_clear (E);
+  mpmod_clear (modulus);
+  return st;
+}
+
+enum ecm_eds_result
+ecm_eds_ref_stage2_product (mpz_ptr out_product, mpz_ptr factor,
+                            mpz_srcptr n, mpz_srcptr u, mpz_srcptr a24,
+                            uint64_t lower, uint64_t upper, uint64_t d,
+                            uint64_t memory_mib, ecm_eds_stats *stats)
+{
+  mpmod_t modulus;
+  mpz_t lo, hi, a;
+  curve point;
+  int result;
+  memset (stats, 0, sizeof (*stats));
+  mpz_set_ui (factor, 0);
+  if (out_product != NULL)
+    mpz_set_ui (out_product, 0);
+  ECM_STDOUT = stdout;
+  ECM_STDERR = stderr;
+  set_verbose (OUTPUT_NORMAL);
+  if (mpmod_init (modulus, n, ECM_MOD_MPZ))
+    return ECM_EDS_ERROR;
+  mpz_inits (lo, hi, a, NULL);
+  set_u64 (lo, lower);
+  set_u64 (hi, upper);
+  mpz_mul_ui (a, a24, 4);
+  mpz_sub_ui (a, a, 2);
+  mpz_mod (a, a, n);
+  mpres_init (point.x, modulus);
+  mpres_init (point.y, modulus);
+  mpres_init (point.A, modulus);
+  mpres_set_z (point.x, u, modulus);
+  mpres_set_ui (point.y, 1, modulus);
+  mpres_set_z (point.A, a, modulus);
+  result = montgomery_to_weierstrass (factor, point.x, point.y, point.A, modulus);
+  if (result == ECM_NO_FACTOR_FOUND)
+    {
+      g_eds_ref_product_out = out_product;
+      result = eds_stage2 (factor, &point, modulus, lo, hi, d ? (long) d : 1,
+                           (double) memory_mib * 1048576.0, 1, NULL, stats, 0., NULL, NULL);
+      g_eds_ref_product_out = NULL;
+    }
+  mpres_clear (point.x, modulus);
+  mpres_clear (point.y, modulus);
+  mpres_clear (point.A, modulus);
+  mpz_clears (lo, hi, a, NULL);
+  mpmod_clear (modulus);
+  if (result > 0)
+    return ECM_EDS_FACTOR;
+  return result == ECM_NO_FACTOR_FOUND ? ECM_EDS_COMPLETE : ECM_EDS_ERROR;
 }
 #endif

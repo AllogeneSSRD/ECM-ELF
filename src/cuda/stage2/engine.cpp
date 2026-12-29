@@ -12,6 +12,7 @@
 #include "scale_plain.cuh"
 #include "s4_pack_state.h"
 #include "phase_gate.h"
+#include "eds/eds_engine.h"
 
 int run_real(
     const char *n_str,
@@ -1006,6 +1007,244 @@ int run_real(
     return 0;
 }
 
+namespace {
+
+// Returns:
+//   0  = EDS completed (tail populated)
+//  -2  = not eligible / fallback to poly run_real (only in Auto mode)
+//  >0  = error code
+int run_eds_stage2(
+    const char *n_hex,
+    const char *x_hex,
+    uint64_t sigma,
+    uint64_t b1,
+    uint64_t b2,
+    uint64_t d,
+    int device,
+    unsigned carrier_exponent,
+    const char *a24_hex,
+    const EcmStage2GpuHandoff *handoff,
+    uint64_t b2_min,
+    const EcmStage2RunPlanHook *run_plan,
+    bool force_eds,
+    Stage2Tail &tail)
+{
+    if (g_relocation_enabled) {
+        if (!force_eds) return -2;
+        std::fprintf(stderr, "%s: CUDA EDS does not support --relocation 1\n", NTT_PROBE_NAME);
+        return 2;
+    }
+
+    mpz_t target_n, qx, a24, ax, az, product, factor;
+    mpz_inits(target_n, qx, a24, ax, az, product, factor, nullptr);
+    auto cleanup = [&]() { mpz_clears(target_n, qx, a24, ax, az, product, factor, nullptr); };
+
+    if (mpz_set_str(target_n, n_hex, 16) != 0 || mpz_cmp_ui(target_n, 3) < 0 || mpz_even_p(target_n)) {
+        cleanup();
+        return 2;
+    }
+    if (carrier_exponent > 0) {
+        mpz_t two, rem;
+        mpz_inits(two, rem, nullptr);
+        mpz_set_ui(two, 2);
+        mpz_powm_ui(rem, two, carrier_exponent, target_n);
+        const bool ok = (mpz_cmp_ui(rem, 1) == 0);
+        mpz_clears(two, rem, nullptr);
+        if (!ok) {
+            cleanup();
+            return 2;
+        }
+    }
+
+    const size_t arith_bits = carrier_exponent ? static_cast<size_t>(carrier_exponent)
+                                               : mpz_sizeinbase(target_n, 2);
+    if (arith_bits > 16384) {
+        cleanup();
+        if (!force_eds) return -2;
+        std::fprintf(stderr, "%s: CUDA EDS currently supports arithmetic width <= 16384 bits (got %zu)\n",
+                     NTT_PROBE_NAME, arith_bits);
+        return 2;
+    }
+    if (!force_eds) {
+        // Auto mode: currently enable EDS on Mersenne carrier <= 16384 bits with B2 >= 1e9.
+        if (carrier_exponent == 0 || b2 < 1000000000ull) {
+            cleanup();
+            return -2;
+        }
+    }
+
+    if (cudaSetDevice(device) != cudaSuccess) {
+        cleanup();
+        return 2;
+    }
+    size_t freeb = 0, totalb = 0;
+    if (cudaMemGetInfo(&freeb, &totalb) != cudaSuccess) {
+        cleanup();
+        return 2;
+    }
+    size_t mem_budget = (freeb > (512ull << 20)) ? (freeb - (256ull << 20)) : (freeb / 2);
+    if (const char *envh = std::getenv("NTT_ARENA_CAP_KB"); envh && *envh) {
+        const size_t cap = static_cast<size_t>(std::strtoull(envh, nullptr, 10)) << 10;
+        if (cap > 0 && cap < mem_budget) mem_budget = cap;
+    }
+
+    const uint64_t b2min_eff = (b2_min > 0) ? b2_min : b1;
+    int64_t D_eds = static_cast<int64_t>(d);
+    if (D_eds != 0) {
+        if (!ecm_cuda_eds::is_valid_eds_wheel_D(D_eds)) {
+            cleanup();
+            if (!force_eds) return -2;
+            std::fprintf(stderr, "%s: CUDA EDS requires D = 2 * (odd squarefree > 1), got %llu\n",
+                         NTT_PROBE_NAME, static_cast<unsigned long long>(d));
+            return 2;
+        }
+    } else {
+        D_eds = ecm_cuda_eds::select_gpu_eds_wheel_D(arith_bits, b2min_eff, b2, mem_budget);
+        if (D_eds <= 0) {
+            cleanup();
+            if (!force_eds) return -2;
+            std::fprintf(stderr, "%s: CUDA EDS could not select a wheel D within %zu MiB budget\n",
+                         NTT_PROBE_NAME, mem_budget >> 20);
+            return 2;
+        }
+    }
+
+    if (mpz_set_str(qx, x_hex, 16) != 0 || mpz_sgn(qx) < 0 || mpz_cmp(qx, target_n) >= 0) {
+        cleanup();
+        return 2;
+    }
+    if (a24_hex) {
+        if (mpz_set_str(a24, a24_hex, 16) != 0 || mpz_sgn(a24) < 0 || mpz_cmp(a24, target_n) >= 0) {
+            cleanup();
+            return 2;
+        }
+    } else if (suyama_curve(a24, ax, az, sigma, target_n) != 0) {
+        cleanup();
+        return 2;
+    }
+
+    // Compute phi(D) and giant-step range for run_plan reporting.
+    uint64_t phi = static_cast<uint64_t>(D_eds);
+    {
+        uint64_t rem = static_cast<uint64_t>(D_eds);
+        for (uint64_t p = 2; p * p <= rem; ++p) {
+            if (rem % p == 0) {
+                phi -= phi / p;
+                while (rem % p == 0) rem /= p;
+            }
+        }
+        if (rem > 1) phi -= phi / rem;
+    }
+    const int64_t halfD = D_eds / 2;
+    int64_t m0 = static_cast<int64_t>((b2min_eff + static_cast<uint64_t>(halfD) - 1) / static_cast<uint64_t>(D_eds));
+    if (m0 < 1) m0 = 1;
+    int64_t m1 = static_cast<int64_t>((b2 + static_cast<uint64_t>(halfD)) / static_cast<uint64_t>(D_eds));
+    if (m1 < m0) m1 = m0;
+    const uint64_t giant_points = static_cast<uint64_t>(m1 - m0 + 1);
+
+    if (run_plan && run_plan->report) {
+        run_plan->report({static_cast<uint64_t>(D_eds), phi, giant_points,
+                          static_cast<uint64_t>(arith_bits), 0, mem_budget, freeb},
+                         run_plan->context);
+    }
+
+    stage2_log::print(stage2_log::phases,
+                      "eds_gpu_shape: D=%lld phi=%llu giant_points=%llu B1=%llu B2min=%llu B2=%llu arith_bits=%zu carrier=%u\n",
+                      static_cast<long long>(D_eds), static_cast<unsigned long long>(phi),
+                      static_cast<unsigned long long>(giant_points),
+                      static_cast<unsigned long long>(b1), static_cast<unsigned long long>(b2min_eff),
+                      static_cast<unsigned long long>(b2), arith_bits, carrier_exponent);
+
+    ecm_cuda_eds::GpuEdsStats stats{};
+    const double t_begin = now_s();
+    const int rc = ecm_cuda_eds::gpu_eds_stage2_montgomery(
+        product, factor, target_n, carrier_exponent, qx, a24,
+        b2min_eff, b2, D_eds, mem_budget, &stats);
+    const double wall_s = now_s() - t_begin;
+
+    if (handoff && handoff->ready) handoff->ready(handoff->context);
+
+    if (rc < 0) {
+        cleanup();
+        if (!force_eds) {
+            stage2_log::print(stage2_log::phases, "eds_gpu: fallback to poly engine (rc=%d)\n", rc);
+            return -2;
+        }
+        return 1;
+    }
+
+    // Check factor or degenerate product == 0 mod N.
+    bool found = false;
+    if (rc == 1) {
+        if (mpz_cmp_ui(factor, 1) > 0 && mpz_cmp(factor, target_n) < 0 && mpz_divisible_p(target_n, factor)) {
+            found = true;
+        } else {
+            tail.bad_factors = 1;
+            cleanup();
+            return 1;
+        }
+    } else {
+        mpz_gcd(factor, product, target_n);
+        if (mpz_cmp(factor, target_n) == 0) {
+            // Product vanished mod N (multiple factors hit simultaneously); fall back to poly engine
+            // so per-point naming can isolate individual factors cleanly.
+            cleanup();
+            stage2_log::print(stage2_log::phases, "eds_gpu: product == 0 mod N, falling back to poly engine for factor isolation\n");
+            return -2;
+        }
+        if (mpz_cmp_ui(factor, 1) > 0 && mpz_cmp(factor, target_n) < 0) {
+            if (mpz_divisible_p(target_n, factor)) {
+                found = true;
+            } else {
+                tail.bad_factors = 1;
+                cleanup();
+                return 1;
+            }
+        }
+    }
+
+    if (found) {
+        char *fstr = mpz_get_str(nullptr, 10, factor);
+        tail.factors.push_back(fstr);
+        void (*ff)(void *, size_t) = nullptr;
+        mp_get_memory_functions(nullptr, nullptr, &ff);
+        ff(fstr, std::strlen(fstr) + 1);
+        tail.hits = 1;
+    }
+
+    auto &m = tail.metrics;
+    m.d = static_cast<uint64_t>(D_eds);
+    m.p = phi;
+    m.giant_points = giant_points;
+    m.giant_first = static_cast<uint64_t>(m0);
+    m.giant_last = static_cast<uint64_t>(m1);
+    m.init_seconds = (stats.setup_ms + stats.if_ms + stats.home_ms) * 1e-3;
+    m.main_seconds = stats.final_ms * 1e-3;
+    m.total_seconds = wall_s;
+    m.clean = true;
+
+    std::string fs;
+    for (size_t i = 0; i < tail.factors.size(); ++i) {
+        if (i) fs += ',';
+        fs += tail.factors[i];
+    }
+    stage2_log::print(stage2_log::curve,
+                      "stage2: algorithm=eds_gpu curves=1 hits=%llu bad_factors=%llu factors=%s hit_primes= elapsed=%.2f\n",
+                      tail.hits, tail.bad_factors, fs.c_str(), wall_s);
+    stage2_log::print(stage2_log::curve,
+                      "stage2_full_wall: curve=1 shape=0.000000 init=%.6f main=%.6f total=%.6f fixture=0.000000 clean=1 "
+                      "(eds_gpu: setup=%.3fs if=%.3fs home=%.3fs final=%.3fs psi=%.3fs rec=%.3fs inv=%.3fs ntt=%llu)\n",
+                      m.init_seconds, m.main_seconds, wall_s,
+                      stats.setup_ms * 1e-3, stats.if_ms * 1e-3, stats.home_ms * 1e-3, stats.final_ms * 1e-3,
+                      stats.psi_ms * 1e-3, stats.rec_ms * 1e-3, stats.inv_ms * 1e-3,
+                      static_cast<unsigned long long>(stats.ntt_calls));
+
+    cleanup();
+    return 0;
+}
+
+}  // namespace
+
 int ecm_gpu_stage2_run(
     const char *n_hex,
     const char *x_hex,
@@ -1038,8 +1277,18 @@ int ecm_gpu_stage2_run(
         ~ReadbackHook(){ntt_before_readback=previous;}
     } readback_hook;
     Stage2Tail tail;
-    const int code = run_real(n_hex, true, sigma, b1, b2, d, d == 0,
-                              x_hex, &tail,carrier_exponent,a24_hex,handoff,b2_min,run_plan);
+    int code = -2;
+    const EcmStage2GpuAlgorithm algo = effective_gpu_algorithm();
+    if (algo == EcmStage2GpuAlgorithm::Eds || algo == EcmStage2GpuAlgorithm::Auto) {
+        code = run_eds_stage2(n_hex, x_hex, sigma, b1, b2, d, device,
+                              carrier_exponent, a24_hex, handoff, b2_min, run_plan,
+                              algo == EcmStage2GpuAlgorithm::Eds, tail);
+    }
+    if (code == -2) {
+        tail = Stage2Tail{};
+        code = run_real(n_hex, true, sigma, b1, b2, d, d == 0,
+                        x_hex, &tail,carrier_exponent,a24_hex,handoff,b2_min,run_plan);
+    }
     stage2_wait::report();
     if (code || tail.bad_factors) return code ? code : 1;
     if(metrics)*metrics=tail.metrics;

@@ -86,6 +86,14 @@ Options arguments(int argc, char **argv) {
             if(o.gpu_backend!="auto" && o.gpu_backend!="cuda" && o.gpu_backend!="opencl")
                 throw std::runtime_error("--gpu-backend requires auto|cuda|opencl");
         }
+        else if (a == "--gpu-algorithm") {
+            const auto alg = ecm_config::lower(value());
+            if (alg == "auto") o.gpu_algorithm = EcmStage2GpuAlgorithm::Auto;
+            else if (alg == "poly") o.gpu_algorithm = EcmStage2GpuAlgorithm::Poly;
+            else if (alg == "eds") o.gpu_algorithm = EcmStage2GpuAlgorithm::Eds;
+            else throw std::runtime_error("--gpu-algorithm requires auto|poly|eds");
+            o.portable_cli.insert(a);
+        }
         else if (a == "--config") o.ini = value();
         else if (a == "--save") o.save = value();
         else if (a == "--worktodo") o.worktodo = value();
@@ -389,6 +397,7 @@ void help() {
         "         --submission results.json.txt --exponent P --known-factor F (repeatable)\n"
         "         --ntt-counts 0|1 (per-curve NTT length table; TOML ntt_length_counts)\n"
         "         --relocation 0|1 (optional conservative suffix, original-range replay on hits/nonunits)\n"
+        "         --gpu-algorithm auto|poly|eds (CUDA Stage2 algorithm: auto, polynomial tree, or EDS-BGS)\n"
         "         --carrier-exponent p (experimental: arithmetic modulo 2^p-1, factors still target saved N; 0=off)\n"
         "         --giant-tail-balance 0|1 --b2-round-chain 0|1 --giant-chain 64|32|auto\n"
         "         --groot-layout auto|true|false (numeric aliases: 0|1)\n"

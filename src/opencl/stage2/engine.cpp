@@ -418,6 +418,7 @@ int ecm_gpu_stage2_default_log_level(){return stage2_log::batches;}
 int ecm_gpu_stage2_set_log_level(int level){if(level<0||level>4)return 2;stage2_log::level=level;return 0;}
 int ecm_gpu_stage2_set_ntt_counts(bool on){counts_enabled=on;return 0;}
 int ecm_gpu_stage2_set_relocation(bool on){return on?2:0;}
+int ecm_gpu_stage2_set_algorithm(EcmStage2GpuAlgorithm alg){return alg==EcmStage2GpuAlgorithm::Eds?2:0;}
 int ecm_gpu_stage2_check_configuration(){return 0;}
 int ecm_gpu_stage2_set_short_ntt_batches(const EcmStage2NttBatchSample*,size_t count){return count?2:0;}
 bool ecm_gpu_stage2_shape_query(uint64_t coefficients,int bits,uint64_t*length,uint64_t*slots){try{auto s=cls::integer_shape(bits,coefficients);if(length)*length=s.length;if(slots)*slots=coefficients*2-1;return true;}catch(...){return false;}}

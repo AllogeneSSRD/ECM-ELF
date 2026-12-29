@@ -75,6 +75,8 @@ static CurveProcessRequest curve_request(Options &o,const fs::path &save,const R
     request.adjust_enabled=o.adjust_enabled && o.auto_b2 && !b2;
     request.receipt=o.receipt;
     request.relocation=o.relocation;
+    request.gpu_algorithm = (o.gpu_algorithm == EcmStage2GpuAlgorithm::Poly) ? "poly"
+                          : (o.gpu_algorithm == EcmStage2GpuAlgorithm::Eds)  ? "eds" : "auto";
     request.giant_tail_balance=o.giant_tail_balance;request.b2_round_chain=o.b2_round_chain;
     request.giant_chain=o.giant_chain;
     // Useful queue curves resolve auto in the child, after the save is read.
@@ -243,11 +245,37 @@ int curve_worker(Options o) {
         auto_json=select_auto(o,r,&auto_estimate);
         std::cout<<auto_json<<std::endl;
     }
+    const auto is_valid_eds_wheel_u64 = [](uint64_t d) {
+        if (d < 6 || (d & 1ull) != 0 || (d & 3ull) == 0) return false;
+        uint64_t odd = d >> 1;
+        if (odd <= 1) return false;
+        for (uint64_t p = 3; p * p <= odd; p += 2) {
+            if (odd % p == 0) {
+                odd /= p;
+                if (odd % p == 0) return false;
+            }
+        }
+        return true;
+    };
+    const bool bypass_poly_planner = [&]() {
+        if (stage2_backend::opencl || o.tune_child || o.relocation || o.fixed_queue_route) return false;
+        const size_t arith_bits = o.carrier_exponent ? static_cast<size_t>(o.carrier_exponent)
+                                                     : mpz_sizeinbase(n.z, 2);
+        if (arith_bits == 0 || arith_bits > 16384) return false;
+        const bool valid_d = (requested_d == 0) || is_valid_eds_wheel_u64(requested_d);
+        if (!valid_d) return false;
+        if (o.gpu_algorithm == EcmStage2GpuAlgorithm::Eds) return true;
+        if (o.gpu_algorithm == EcmStage2GpuAlgorithm::Auto) {
+            return o.carrier_exponent > 0 && o.b2 >= 1000000000ull;
+        }
+        return false;
+    }();
+
     o.has_d=requested_d!=0;
     if(o.fixed_queue_route && (!o.has_d || !o.b2 || o.tune_runtime || o.tune_child))
         throw std::runtime_error("incomplete fixed Stage2 queue route");
-    auto tuned_json=(o.tune_child || o.fixed_queue_route || !auto_json.empty())?std::string{}:select_tuned(o,r);
-    if(!o.fixed_queue_route && auto_json.empty())round_giant_bounds(o,r);
+    auto tuned_json=(o.tune_child || o.fixed_queue_route || !auto_json.empty() || bypass_poly_planner)?std::string{}:select_tuned(o,r);
+    if(!o.fixed_queue_route && auto_json.empty() && !bypass_poly_planner)round_giant_bounds(o,r);
     apply_point_backends(o);
     resolve_groot_subtree(o,r);
     ecm_stage2::GiantPolicyScope point_execution(o.giant_tail_balance?1:0,o.selected_chain);
@@ -257,7 +285,7 @@ int curve_worker(Options o) {
         throw std::runtime_error("Stage2 bounds require saved B1 <= B2min < B2");
     RuntimeTuneObservation observation;
     const auto observation_start=std::chrono::steady_clock::now();
-    if(!o.relocation && !o.tune_child && o.tune_runtime && !o.tune_profile.empty() && mpz_cmp_ui(gcd.z,1)==0) {
+    if(!o.relocation && !o.tune_child && !bypass_poly_planner && o.tune_runtime && !o.tune_profile.empty() && mpz_cmp_ui(gcd.z,1)==0) {
         try {observation=prepare_runtime_tune(o,r);}
         catch(const std::exception &e){std::cerr<<"WARNING: runtime tune preparation skipped: "<<e.what()<<std::endl;}
     }
@@ -281,6 +309,7 @@ int curve_worker(Options o) {
         ecm_stage2::GrootSubtreeScope subtree_scope(o.selected_groot_subtree==1);
         configure_cuda_wait(o.device);
         if(ecm_gpu_stage2_set_relocation(o.relocation))throw std::runtime_error("relocation requires the production Stage2 engine");
+        if(ecm_gpu_stage2_set_algorithm(o.gpu_algorithm))throw std::runtime_error("requested --gpu-algorithm is not supported by this Stage2 backend");
         const EcmStage2GpuHandoff handoff{[](void *handle){
             if(!SetEvent(static_cast<HANDLE>(handle)))throw std::runtime_error("cannot hand off Stage2 GPU before GCD");
         },gpu_done.value};
@@ -1007,7 +1036,7 @@ int run_tasks(Options o,const TaskPaths &paths,const QueuePolicy &cfg,const Task
     };
     engine.prepare=[&](Options &task,const Record &record) {
         configure_stage2_wide_bounds(task,record);
-        if(!record.factor && task.parallel!=ParallelMode::paired && !task.relocation && !task.dry && !task.tune_profile.empty()) {
+        if(!record.factor && task.parallel!=ParallelMode::paired && !task.relocation && !task.dry && !task.tune_profile.empty() && task.gpu_algorithm!=EcmStage2GpuAlgorithm::Eds) {
             auto calibration=task;
             calibration.b2_min=0;
             ensure_portable_calibration(calibration,record,defaults,calibration_range);
@@ -1026,6 +1055,7 @@ int run_tasks(Options o,const TaskPaths &paths,const QueuePolicy &cfg,const Task
         ecm_stage2::GrootSubtreeScope subtree_scope(local.selected_groot_subtree==1);
         std::string result;
         if(ecm_gpu_stage2_set_relocation(o.relocation))throw std::runtime_error("relocation requires the production Stage2 engine");
+        if(ecm_gpu_stage2_set_algorithm(o.gpu_algorithm))throw std::runtime_error("requested --gpu-algorithm is not supported by this Stage2 backend");
         ecm_stage2::GrootLayoutScope layout_scope(local.groot_layout);
         const int code=ecm_gpu_stage2_plan(r.n.c_str(),r.sigma,r.b1,local.b2,local.d,device,
             [](const char *json,void *ctx){*static_cast<std::string*>(ctx)=json;},&result,local.carrier_exponent,local.b2_min);

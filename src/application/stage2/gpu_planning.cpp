@@ -2401,6 +2401,7 @@ bool portable_measure(Options &requested,const TaskDefaults &settings,const Port
         // Optional warmup consumes the same budget; never start after expiry.
         if(budget.expired() || stop_requests) {if(trials.empty())return paired_changed;break;}
         Options worker=o;worker.tune_child=true;worker.auto_b2=false;worker.factor_only=false;worker.factorize_hits=false;
+        worker.gpu_algorithm=EcmStage2GpuAlgorithm::Poly;
         // Calibration times exactly the admitted D/B2. Production rounding is
         // a request policy, not permission to change a calibration's identity.
         worker.b2_round_chain=false;

@@ -5,10 +5,13 @@
 
 // Production defaults to batch progress (3); development keeps full diagnostics
 // (4). Lower levels never disable mandatory arithmetic/error checks.
+enum class EcmStage2GpuAlgorithm { Auto = 0, Poly = 1, Eds = 2 };
+
 int ecm_gpu_stage2_default_log_level();
 int ecm_gpu_stage2_set_log_level(int level);
 int ecm_gpu_stage2_set_ntt_counts(bool enabled);
 int ecm_gpu_stage2_set_relocation(bool enabled);
+int ecm_gpu_stage2_set_algorithm(EcmStage2GpuAlgorithm algorithm);
 int ecm_gpu_stage2_check_configuration();
 // Presence before production defaults: preserve expert environment overrides
 // only when neither CLI nor an explicit worker TOML key supplies a policy.

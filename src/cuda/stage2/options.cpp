@@ -92,6 +92,8 @@ bool g_ntt_counts_enabled=false;
 
 bool g_relocation_enabled=false;
 
+EcmStage2GpuAlgorithm g_gpu_algorithm = EcmStage2GpuAlgorithm::Auto;
+
 long long g_s4_sample_limit = 96;
 
 unsigned long long g_s4_check_every = 8;
@@ -353,6 +355,27 @@ int ecm_gpu_stage2_set_ntt_counts(bool enabled)
 
 int ecm_gpu_stage2_set_relocation(bool enabled)
 { g_relocation_enabled=enabled;return 0; }
+
+int ecm_gpu_stage2_set_algorithm(EcmStage2GpuAlgorithm algorithm)
+{
+    g_gpu_algorithm = algorithm;
+    return 0;
+}
+
+EcmStage2GpuAlgorithm effective_gpu_algorithm()
+{
+    if (const char *env = std::getenv("ECM_STAGE2_GPU_ALGORITHM")) {
+        if (*env) {
+            if (std::strcmp(env, "eds") == 0 || std::strcmp(env, "EDS") == 0)
+                return EcmStage2GpuAlgorithm::Eds;
+            if (std::strcmp(env, "poly") == 0 || std::strcmp(env, "POLY") == 0)
+                return EcmStage2GpuAlgorithm::Poly;
+            if (std::strcmp(env, "auto") == 0 || std::strcmp(env, "AUTO") == 0)
+                return EcmStage2GpuAlgorithm::Auto;
+        }
+    }
+    return g_gpu_algorithm;
+}
 
 int ecm_gpu_stage2_set_short_ntt_batches(const EcmStage2NttBatchSample *samples,size_t count)
 {

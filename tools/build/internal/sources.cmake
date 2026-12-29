@@ -136,7 +136,10 @@ set(ECM_STAGE2_HOST_SOURCES
 set(ECM_STAGE2_ARITHMETIC_SOURCES
     src/cuda/stage2/device/arithmetic_kernels.cu
     src/cuda/stage2/device/point_coop_kernels.cu
-    src/cuda/stage2/device/point_coop_ladder_kernels.cu)
+    src/cuda/stage2/device/point_coop_ladder_kernels.cu
+    src/cuda/stage2/eds/eds_coop_tier_lo.cu
+    src/cuda/stage2/eds/eds_coop_tier_mid.cu
+    src/cuda/stage2/eds/eds_coop_tier_hi.cu)
 
 set(ECM_STAGE2_ENGINE_SOURCES
     src/cuda/stage2/constants.cpp
@@ -158,7 +161,11 @@ set(ECM_STAGE2_ENGINE_SOURCES
     src/cuda/stage2/factors.cpp
     src/cuda/stage2/checks.cpp
     src/cuda/stage2/diagnostics.cpp
-    src/cuda/stage2/tune.cpp)
+    src/cuda/stage2/tune.cpp
+    src/cuda/stage2/eds/eds_context.cpp
+    src/cuda/stage2/eds/eds_coop_dispatch.cpp
+    src/cuda/stage2/eds/eds_middle.cpp
+    src/cuda/stage2/eds/eds_engine.cpp)
 set(ECM_STAGE2_PRODUCTION_SOURCES
     ${ECM_STAGE2_ENGINE_SOURCES}
     ${ECM_STAGE2_ARITHMETIC_SOURCES}

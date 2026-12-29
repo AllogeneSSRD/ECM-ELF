@@ -47,6 +47,7 @@ struct CurveProcessRequest {
     bool adjust_enabled=false;
     std::string receipt{};
     bool relocation=0;
+    std::string gpu_algorithm="auto";
     bool giant_tail_balance=false,b2_round_chain=false;
     std::string giant_chain="64";
     std::string baby_backend="scalar",giant_backend="scalar",seed_backend="scalar",reduce_backend="scalar";

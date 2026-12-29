@@ -46,6 +46,10 @@ extern bool g_ntt_counts_enabled;
 
 extern bool g_relocation_enabled;
 
+extern EcmStage2GpuAlgorithm g_gpu_algorithm;
+
+EcmStage2GpuAlgorithm effective_gpu_algorithm();
+
 extern long long g_s4_sample_limit;
 
 extern unsigned long long g_s4_check_every;

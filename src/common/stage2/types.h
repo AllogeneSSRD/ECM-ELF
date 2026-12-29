@@ -57,6 +57,7 @@ struct Options {
     bool has_carrier=false;
     bool auto_carrier=ecm_config::defaults::stage2_stage2_auto_carrier;
     std::string gpu_backend;
+    EcmStage2GpuAlgorithm gpu_algorithm = EcmStage2GpuAlgorithm::Auto;
     int device = -1, worker = 1;
     int log_level = -1;
     uint64_t log_max_kb = 0;

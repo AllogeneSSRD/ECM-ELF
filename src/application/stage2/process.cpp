@@ -172,6 +172,8 @@ CurveProcess::Impl::Impl(CurveProcessRequest value)
     arg(L"--log-level", static_cast<uint64_t>(o.log_level));
     arg(L"--ntt-counts",o.ntt_counts?1:0);
     arg(L"--relocation",o.relocation?1:0);
+    if (o.gpu_algorithm == "poly") cmd += L" --gpu-algorithm poly";
+    else if (o.gpu_algorithm == "eds") cmd += L" --gpu-algorithm eds";
     arg(L"--giant-tail-balance",o.giant_tail_balance?1:0);
     arg(L"--b2-round-chain",o.b2_round_chain?1:0);
     cmd+=L" --giant-chain "+quote(std::wstring(o.giant_chain.begin(),o.giant_chain.end()));
