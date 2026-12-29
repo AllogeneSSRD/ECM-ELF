@@ -30,6 +30,8 @@
 #include <gmp.h>
 #include <stdint.h>
 
+#include "ecm/stage1/scalar.h"
+
 #include <string>
 #include <vector>
 
@@ -41,10 +43,26 @@
  *   "cache ignored: payload checksum mismatch"
  * Returns false only when the value could not be produced at all. */
 bool ecm_build_lcm_exponent_cached(mpz_t s, uint64_t B1, uint64_t torsion,
-                                   const std::string& cache_dir, std::string* detail);
+                                   const std::string& cache_dir, std::string* detail,
+                                   const EcmExponentProgress& progress = {},
+                                   const EcmExponentCancel& cancel = {},
+                                   unsigned threads = 0);
 
-/* Path of the cache entry for (B1, torsion) inside `dir`. */
+/* Build s = lcm(1..new_b1) / lcm(1..old_b1), reusing `cache_dir` when it holds a valid entry
+ * (named ecm_B1_<old_b1>_to_<new_b1>_v1.bin). */
+bool ecm_build_lcm_extension_cached(mpz_t s, uint64_t old_b1, uint64_t new_b1,
+                                    const std::string& cache_dir, std::string* detail,
+                                    const EcmExponentProgress& progress = {},
+                                    const EcmExponentCancel& cancel = {},
+                                    unsigned threads = 0);
+
+/* Concurrent callers in one process build the same requested exponent once.
+ * The first caller builds it, the others wait and copy the shared value. A
+ * cache hit performs no build and invokes no progress callback. */
+
+/* Path of the cache entry for (B1, torsion) or interval (old_b1, new_b1] inside `dir`. */
 std::string ecm_exp_cache_path(const std::string& dir, uint64_t B1, uint64_t torsion);
+std::string ecm_exp_extension_cache_path(const std::string& dir, uint64_t old_b1, uint64_t new_b1);
 
 /* Lower bound of B1 for which caching makes sense (below it the build is instantaneous). */
 extern const uint64_t ECM_EXP_CACHE_MIN_B1;
@@ -54,8 +72,37 @@ bool ecm_exp_cache_load(const std::string& path, mpz_t s, uint64_t B1, uint64_t 
                         std::string* why);
 bool ecm_exp_cache_save(const std::string& path, const mpz_t s, uint64_t B1, uint64_t torsion,
                         std::string* why);
+bool ecm_exp_extension_cache_load(const std::string& path, mpz_t s, uint64_t old_b1,
+                                  uint64_t new_b1, std::string* why);
+bool ecm_exp_extension_cache_save(const std::string& path, const mpz_t s, uint64_t old_b1,
+                                  uint64_t new_b1, std::string* why);
 
 /* Validation helpers used by the loader (also exercised directly by the tests). */
 bool ecm_exp_semantic_check(const mpz_t s, uint64_t B1, std::string* why);
+bool ecm_exp_extension_semantic_check(const mpz_t s, uint64_t old_b1, uint64_t new_b1,
+                                      std::string* why);
+
+/* Streaming window reader over a validated on-disk exponent cache file.
+ * Keeps host RAM bounded to one window (~64 MiB) even for multi-GiB full B1 exponents,
+ * while producing bit-identical MSB-first slices for multiplier * lcm(1..B1) (e.g. 2*p). */
+struct EcmStreamedExponent {
+    std::string path;
+    uint64_t payload_offset = 64;
+    uint64_t nwords = 0;       /* uint64_t words in on-disk payload */
+    uint64_t multiplier = 1;   /* 2*p for base P-1, 1 for extension */
+    uint64_t stride_words = 0; /* uint64_t words per carry checkpoint */
+    uint64_t total_bits = 0;   /* exact bit length of (multiplier * payload) */
+    uint64_t top_carry = 0;    /* carry word above payload[nwords-1], if nonzero */
+    std::vector<uint64_t> window_carries;
+
+    bool open_base(const std::string& file, uint64_t B1, uint64_t torsion,
+                   uint64_t mult, size_t window_bytes, std::string* why);
+    bool open_extension(const std::string& file, uint64_t old_b1, uint64_t new_b1,
+                        size_t window_bytes, std::string* why);
+    /* Extract `count_bits` starting at MSB-first cursor `global_k` (1 <= global_k < total_bits),
+     * prepending a synthetic leading 1 bit so exponent_bits(out_words) == count_bits + 1. */
+    bool extract_msb_window(uint64_t global_k, uint64_t count_bits,
+                            std::vector<uint32_t>& out_words, std::string* why) const;
+};
 
 #endif /* ECM_STAGE1_EXP_CACHE_H */

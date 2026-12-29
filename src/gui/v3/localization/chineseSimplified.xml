@@ -402,6 +402,9 @@
       <Item id="field.stage1.ntt_tight_weighted_bound" name="NTT 加权上界" />
       <Item id="field.stage1.ntt_tile" name="NTT 分块" />
       <Item id="field.stage1.ntt_type_pm1" name="P−1 NTT 类型" />
+      <Item id="field.stage1.pm1_stage0_max_b1" name="P−1 Stage 0 最大 B1" />
+      <Item id="field.stage1.pm1_extension_window_bits" name="P−1 扩展滑动窗口位数" />
+      <Item id="field.stage1.exp_build_threads" name="B1 指数构建线程数" />
       <Item id="field.stage1.ntt_warp_tail" name="NTT Warp 尾部" />
       <Item id="field.stage1.ntt_window.ntt_window_bits" name="NTT 窗口位数" />
       <Item id="field.stage1.p95_add_workers.prime95_workers" name="Prime95 接收 Worker" />
@@ -1650,6 +1653,7 @@
       <Item id="worker.expand_filtered_workers" name="展开筛选结果" />
       <Item id="worker.expand_running_only" name="仅展开运行中" />
       <Item id="worker.extend_b1" name="扩展 B1" />
+      <Item id="worker.build_b1" name="生成 B1" />
       <Item id="worker.f_tree" name="Baby 步 F 树" />
       <Item id="worker.f_tree_label" name="F 树" />
       <Item id="worker.factor" name="因子分解" />

@@ -19,7 +19,7 @@ inline uint64_t configured_budget_mib(uint64_t available, uint64_t limit_mib) {
 
 inline uint64_t scalar_preparation_bytes(uint64_t bound) {
     // Budget the GMP product tree, multiplication scratch and cache I/O before
-    // the exact bit count is known. Stage1 supports B1 up to 5e9.
+    // the exact bit count is known.
     return 4 * mib + 2 * bound;
 }
 

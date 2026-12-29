@@ -70,9 +70,16 @@ ProgressLine classify_progress_line(const char* text) {
     constexpr std::string_view ntt_prefix = "stage1_ntt_progress: ";
     const std::string_view line(text);
     constexpr std::string_view pm1_prefix = "pm1_stage1_progress: iter=";
+    constexpr std::string_view b1_prefix = "pm1_b1_progress: done=";
     if (line.rfind(pm1_prefix, 0) == 0) {
         unsigned long long done=0,total=0;
         if (ecm_log::pair(ecm_log::token(line.substr(pm1_prefix.size())), done, total) && done<=total)
+            return done==total ? ProgressLine::Complete : ProgressLine::Intermediate;
+    }
+    if (line.rfind(b1_prefix, 0) == 0) {
+        unsigned long long done=0,total=0;
+        if (ecm_log::pair(ecm_log::token(line.substr(b1_prefix.size())), done, total) &&
+            total && done<=total)
             return done==total ? ProgressLine::Complete : ProgressLine::Intermediate;
     }
     if (line.substr(0, ntt_prefix.size()) == ntt_prefix) {
@@ -104,7 +111,7 @@ bool file_wants_progress(const char* text) {
     // file-log interval. The console and native GUI still receive all rows.
     auto* last=&g_last_progress_log_s;
     const std::string_view message(text);
-    if (message.rfind("pm1_stage1_progress:",0)==0) {
+    if (message.rfind("pm1_stage1_progress:",0)==0 || message.rfind("pm1_b1_progress:",0)==0) {
         const auto pos=message.find(" lane=");
         if (pos!=message.npos) {
             std::size_t slot = 0;

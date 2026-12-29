@@ -328,6 +328,8 @@ class CrtLane {
     Stream work;
     const U omega, omega_inverse, inverse_gold_mod61, radix3_delta;
     DeviceBuffer<uint32_t> state;
+    std::unique_ptr<DeviceBuffer<uint32_t>> window_table;
+    unsigned window_table_size = 0;
     DeviceBuffer<Digit> digits;
     DeviceBuffer<U> gold, gold_right, gold_inverse, prime_inverse, sums;
     DeviceBuffer<Pair> prime, prime_right, prime_product, roots;
@@ -455,17 +457,54 @@ public:
                            cudaMemcpyDeviceToDevice,work.value));
     }
 
-    void convolve(unsigned dest,unsigned left,unsigned right,unsigned scale = 1) const {
+    uint32_t* window_slot(unsigned idx) const {
+        return window_table->data + size_t(idx) * s.words;
+    }
+
+    unsigned prepare_window_table(unsigned requested_w) {
+        if (requested_w == 1) return 1;
+        unsigned w = requested_w >= 2 ? std::min(requested_w, 8u) : 6u;
+        size_t free_mem = 0, total_mem = 0;
+        CK(cudaMemGetInfo(&free_mem, &total_mem));
+        const size_t max_bytes = std::min<size_t>(128ull * 1024 * 1024, free_mem / 4);
+        const size_t slot_bytes = size_t(s.words) * sizeof(uint32_t);
+        while (w > 2 && size_t(1u << (w - 1)) * slot_bytes > max_bytes) --w;
+        const unsigned table_size = 1u << (w - 1);
+        if (size_t(table_size) * slot_bytes > max_bytes) return 1;
+        window_table = std::make_unique<DeviceBuffer<uint32_t>>(size_t(table_size) * s.words);
+        window_table_size = table_size;
+        CK(cudaMemcpyAsync(window_slot(0), slot(pm1_detail::PowerBase), slot_bytes,
+                           cudaMemcpyDeviceToDevice, work.value));
+        if (table_size > 1) {
+            convolve(pm1_detail::BlockEnd, pm1_detail::PowerBase, pm1_detail::PowerBase);
+            copy(pm1_detail::BlockStart, pm1_detail::PowerBase);
+            for (unsigned k = 1; k < table_size; ++k) {
+                convolve(pm1_detail::BlockStart, pm1_detail::BlockStart, pm1_detail::BlockEnd);
+                CK(cudaMemcpyAsync(window_slot(k), slot(pm1_detail::BlockStart), slot_bytes,
+                                   cudaMemcpyDeviceToDevice, work.value));
+            }
+        }
+        return w;
+    }
+
+    void convolve_window(unsigned dest, unsigned left, unsigned table_idx) const {
+        convolve(dest, left, pm1_detail::Scratch, 1, window_slot(table_idx));
+    }
+
+    void convolve(unsigned dest,unsigned left,unsigned right,unsigned scale = 1,
+                  const uint32_t* right_override = nullptr) const {
         const auto q = work.value;
         const auto pack = cubic ? pack_both<true> : pack_both<false>;
-        const auto pack_forward = [&](unsigned input,U* g,Pair* m) {
-            pack<<<dim3(blocks(half),planes),threads,0,q>>>(slot(input),s.words,digits.data,g,m,half);
+        const auto pack_forward = [&](const uint32_t* input_ptr,U* g,Pair* m) {
+            pack<<<dim3(blocks(half),planes),threads,0,q>>>(input_ptr,s.words,digits.data,g,m,half);
             ntt_forward_fused(g,gold_plan,omega,planes,q);
             transform61<false>(m);
         };
-        const bool square = left == right;
-        pack_forward(left,gold.data,prime.data);
-        if (!square) pack_forward(right,gold_right.data,prime_right.data);
+        const uint32_t* left_ptr = slot(left);
+        const uint32_t* right_ptr = right_override ? right_override : slot(right);
+        const bool square = left_ptr == right_ptr;
+        pack_forward(left_ptr,gold.data,prime.data);
+        if (!square) pack_forward(right_ptr,gold_right.data,prime_right.data);
         if (cubic) {
             const auto twist = ecm_stage1::stage1_ntt_cubic_twist(s.p,width);
             if (square)
@@ -740,6 +779,26 @@ Pm1Progress pm1_crt_stage1(int device,unsigned p,const std::vector<uint32_t>& ex
         plan.carry_bits = 128;
         plan.pm1_type = pm1_goldilocks_m61;
         ready(plan);
+    }
+    if (extension_base) {
+        const unsigned ext_w = lane.prepare_window_table(options.pm1_extension_window_bits);
+        if (ext_w >= 2) {
+            replay_windowed(
+                exponent, start, verified, ext_w,
+                [&](unsigned m) {
+                    while (graph_bits && m >= graph_bits) {
+                        CK(cudaGraphLaunch(groups[0].exec, stream));
+                        m -= graph_bits;
+                    }
+                    while (m--) lane.convolve(Current, Current, Current);
+                },
+                [&](unsigned idx) { lane.convolve_window(Current, Current, idx); },
+                [&](Slot dest, Slot src) { lane.copy(dest, src); },
+                [&](Slot dest, Slot a, Slot b) { lane.convolve(dest, a, b); },
+                [&](Slot src) { return lane.download(src); },
+                [&](const auto& residue) { lane.upload(Current, residue); });
+            return start;
+        }
     }
     replay(exponent,start,verified,std::max(1u,graph_bits),
            [&](unsigned pattern,unsigned width,Pm1Boundary) {

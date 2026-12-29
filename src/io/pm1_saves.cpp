@@ -1,6 +1,7 @@
 #include "pm1_saves.h"
 #include "files.h"
 #include "stage1_binary.h"
+#include "ecm/stage1/bounds.h"
 #include "ecm/stage1/prpll_length.h"
 
 #include <algorithm>
@@ -217,7 +218,7 @@ std::optional<Prime95Save> load_prime95(const fs::path& path, unsigned p) {
         throw invalid(); // MIDSTAGE or DONE
     Prime95Save result{r.u64(), ecm_io::fingerprint(bytes), {}, state == 5};
     r.u64(); // Stage2 coverage does not change the stage1 base.
-    if (result.b1 < 2 || result.b1 > 5000000000ull || r.u32() != 1)
+    if (result.b1 < 2 || result.b1 > ecm_stage1::max_b1 || r.u32() != 1)
         throw invalid();
     uint32_t sum = 0;
     const auto giant = [&] {

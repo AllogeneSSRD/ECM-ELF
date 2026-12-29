@@ -80,6 +80,9 @@ hardware = "gpu"  # string: [cpu|gpu|npu] | default="gpu"
 # ntt_max_batch = 512  # int: [1,512] | default=512
 # ntt_type_pm1 = 1  # int: 0|1|12|20|21|71|74 | default=1
 # ntt_max_batch_pm1 = 0  # int: [0,512] | default=0
+# pm1_stage0_max_b1 = 2000000000  # u64: [0,9007199254740992] | default=2000000000
+# pm1_extension_window_bits = 0  # int: [0,8] | default=0
+# exp_build_threads = 0  # int: [0,256] | default=0
 # ntt_batch_policy = "target"  # string: [target|throughput|balanced|latency] | default="target"
 # ntt_batch_penalty = 0.1  # double: [0,1] | default=0.1
 # ntt_batch_max_latency_factor = 0  # double: <x:R,finite,x=0 or x>=1> | default=0

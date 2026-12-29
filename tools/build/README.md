@@ -2,7 +2,7 @@
 
 用户流程、默认策略、工具链和分发内容以 [构建与发布](../../docs/usage/BUILD.md) 为准。
 
-Ubuntu WSL 2 入口为 `build_stage1_wsl_local.sh` 和 `build_stage2_wsl_local.sh`。使用 Bash 启动，依赖和运行示例见 [WSL 2 本机构建](../../docs/usage/BUILD.md#wsl-2-本机构建)。
+双击 `build_linux_local.bat` 可在 WSL 构建 Linux local，也可在 WSL 或 Linux 直接运行 `build_linux_local.sh`。同目录部署 CPU/OpenCL Stage1、CUDA NTT 和 Edwards thread Stage1、CPU Stage2，并检查 PRP 与 PRP-CF 入口。依赖、参数和分阶段入口见 [WSL 2 本机构建](../../docs/usage/BUILD.md#wsl-2-本机构建)。
 
 `build_release_linux.sh` 在 Linux x86-64 上构建并核验发布组件，生成带 SHA-256 的 `.tar.gz`。默认 CUDA Stage1 仅编译 NTT 主循环，目标为 `sm_75` 与 `compute_75`。可用 `--backends all` 选全后端，并用 `--arch` 和 `--ptx-arch` 选择镜像架构。 [Linux x86-64 发布](../../docs/usage/BUILD.md#linux-x86-64-发布)
 

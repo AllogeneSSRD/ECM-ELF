@@ -565,15 +565,19 @@ function iterationRows(w,toggle=''){
     const label=parallel?t('worker.lane')+show(p.lane??i+1):p.proof_phase?t('worker.proof'):t('worker.iteration');
     const parts=[];
     if(p.valid===false)parts.push(t('worker.awaiting_sample'));
-    if(p.old_b1&&p.pm1_phase)parts.push(p.pm1_phase==='finish_old'?t('worker.finish_previous_range'):t('worker.extend_b1'));
+    if(p.pm1_phase){
+      if(p.pm1_phase==='b1')parts.push(t('worker.build_b1'));
+      else if(p.old_b1)parts.push(p.pm1_phase==='finish_old'?t('worker.finish_previous_range'):t('worker.extend_b1'));
+    }
     if(p.proof_phase)parts.push(Object.hasOwn(phases,p.proof_phase)?phases[p.proof_phase]:esc(p.proof_phase));
     if(p.level)parts.push(t('worker.level')+integer(p.level)+' / '+integer(p.power));
     if(p.resumed_levels)parts.push(t('worker.resumed')+integer(p.resumed_levels)+t('worker.levels'));
     const units=p.proof_phase==='prepare'?' bit':p.proof_phase==='fold'?'':' iter';
-    const count=p.level_total>0?t('worker.in_level')+integer(p.level_done)+' / '+integer(p.level_total):
+    const count=p.pm1_phase==='b1'?'':p.level_total>0?t('worker.in_level')+integer(p.level_done)+' / '+integer(p.level_total):
       present(p.total)?integer(p.done)+' / '+integer(p.total)+units:'';
     if(!parallel){
       if(count)parts.push(count);
+      if(p.pm1_phase==='b1'&&finite(p.fraction))parts.push(pc(p.fraction));
       const scope=parts.join('　');
       if(p.level_total>0&&p.level_done<=p.level_total)
         return subProgress(label,scope,p.level_done/p.level_total,'',t('worker.level_progress'));
@@ -584,7 +588,7 @@ function iterationRows(w,toggle=''){
     const fraction=sampled&&finite(p.fraction)&&p.fraction>=0&&p.fraction<=1?p.fraction:null;
     const eta=sampled?[[p.prepare_eta_s,t('worker.prepare_label')],[p.fold_eta_s,t('worker.fold_label')],[p.eta_s,'ETA ']]
       .find(([seconds])=>finite(seconds)&&seconds>=0):null;
-    const speed=sampled&&finite(p.iter_s)&&p.iter_s>=0?integer(Math.round(p.iter_s))+' iter/s':dash;
+    const speed=sampled&&p.pm1_phase!=='b1'&&finite(p.iter_s)&&p.iter_s>=0?integer(Math.round(p.iter_s))+' iter/s':dash;
     return `<div class="channel-row" data-key="channel-${esc(p.lane??i+1)}">
       <b class="channel-id">${i===0?toggle:''}${label}</b><span class="channel-task">${group?.type?'':show(p.type||d.type)+' '}${show(p.number)}</span>
       <span class="channel-bound">${bound}</span><span class="channel-count">${sampled&&count?count:dash}</span>

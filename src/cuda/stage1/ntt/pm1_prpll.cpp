@@ -72,6 +72,8 @@ class PrpllLane {
     ecm_prpll::Plan plan;
     static constexpr unsigned max_slots = SlotCount + ecm_prpcf::fold_max_slots - ecm_prpcf::fold_base_slots;
     std::array<CUdeviceptr,max_slots> slots{};
+    std::vector<CUdeviceptr> window_slots;
+    std::map<unsigned,std::unique_ptr<ecm_prpll::Graph>> window_products;
     size_t extra_budget = SIZE_MAX;
     std::map<std::pair<Slot,Slot>,std::unique_ptr<ecm_prpll::Graph>> products;
     std::array<std::unique_ptr<ecm_prpll::Graph>,max_slots> loads,reads;
@@ -197,6 +199,50 @@ public:
         auto& product = products[{dest,right}];
         if (!product) graph(product,{phase("multiply")},
                             {{plan.current.address,slots[dest]},{plan.right.address,slots[right]}});
+        gpu.run(*product);
+    }
+
+    // Allocate and precompute odd powers base^1, base^3, ..., base^(2^w - 1) in device memory,
+    // automatically stepping w down if free VRAM budget is tight.
+    unsigned prepare_window_table(unsigned requested_w) {
+        if (requested_w == 1) return 1;
+        unsigned w = requested_w >= 2 ? std::min(requested_w, 8u) : 6u;
+        size_t free_mem = 0, total_mem = 0;
+        ecm_prpll::cuda(cuMemGetInfo(&free_mem, &total_mem), "query PRPLL window table VRAM");
+        const size_t max_table_bytes = std::min<size_t>(256ull * 1024 * 1024, free_mem / 4);
+        while (w > 2 && (size_t(1u << (w - 1)) * plan.current.bytes) > max_table_bytes)
+            --w;
+        const unsigned table_size = 1u << (w - 1);
+        if (size_t(table_size) * plan.current.bytes > max_table_bytes)
+            return 1;
+        window_slots.reserve(table_size);
+        for (unsigned k = 0; k < table_size; ++k) {
+            ecm_prpll::Buffer b{0, plan.current.bytes};
+            const auto st = cuMemAlloc(&b.address, b.bytes);
+            if (st == CUDA_ERROR_OUT_OF_MEMORY) return 1;
+            ecm_prpll::cuda(st, "allocate PRPLL sliding-window slot");
+            gpu.buffers.push_back(b);
+            window_slots.push_back(b.address);
+        }
+        ecm_prpll::cuda(cuMemcpyDtoDAsync(window_slots[0], slots[PowerBase], plan.current.bytes, gpu.stream),
+                        "init PRPLL window T[0]");
+        if (table_size > 1) {
+            multiply(BlockEnd, PowerBase, PowerBase);
+            copy(BlockStart, PowerBase);
+            for (unsigned k = 1; k < table_size; ++k) {
+                multiply(BlockStart, BlockStart, BlockEnd);
+                ecm_prpll::cuda(cuMemcpyDtoDAsync(window_slots[k], slots[BlockStart], plan.current.bytes, gpu.stream),
+                                "store PRPLL window T[k]");
+            }
+        }
+        return w;
+    }
+
+    void multiply_window(unsigned idx) {
+        auto& product = window_products[idx];
+        if (!product) graph(product, {phase("multiply")},
+                            {{plan.current.address, slots[Current]},
+                             {plan.right.address, window_slots[idx]}});
         gpu.run(*product);
     }
 
@@ -457,7 +503,28 @@ Pm1Progress pm1_prpll_stage1(int device,unsigned p,const std::vector<uint32_t>& 
             plan.source = guarded ? "prpll-guarded" : "prpll";
             ready(plan);
         }
-        replay(exponent,start,verified,std::max(1u,graph_bits),
+        const unsigned group_w = std::max(1u, graph_bits);
+        if (extension_base) {
+            const unsigned ext_w = lane.prepare_window_table(options.pm1_extension_window_bits);
+            if (ext_w >= 2) {
+                replay_windowed(
+                    exponent, start, verified, ext_w,
+                    [&](unsigned m) {
+                        while (m) {
+                            const unsigned take = std::min(m, group_w);
+                            lane.step(0u, take, false, {true, true});
+                            m -= take;
+                        }
+                    },
+                    [&](unsigned idx) { lane.multiply_window(idx); },
+                    [&](Slot dest, Slot source) { lane.copy(dest, source); },
+                    [&](Slot dest, Slot left, Slot right) { lane.multiply(dest, left, right); },
+                    [&](Slot source) { return lane.download(source); },
+                    [&](const auto& value) { lane.upload(Current, value); });
+                return start;
+            }
+        }
+        replay(exponent,start,verified,group_w,
                [&](unsigned pattern,unsigned width,Pm1Boundary boundary) {
                    lane.step(pattern,width,extension_base!=nullptr,boundary);
                },

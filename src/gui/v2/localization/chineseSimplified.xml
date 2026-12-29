@@ -841,6 +841,7 @@
       <Item id="logs.phase_only" name="阶段：%s" />
       <Item id="pm1.finish_old" name="完成旧 B1" />
       <Item id="pm1.extend" name="扩展 B1" />
+      <Item id="pm1.build_b1" name="生成 B1" />
       <Item id="stage2.curve_progress" name="当前曲线 %.1f%%（估计）" />
       <Item id="stage2.curve_identity" name="曲线 #%llu / %llu" />
       <Item id="stage2.paired" name="Stage2 · 双曲线并行" />

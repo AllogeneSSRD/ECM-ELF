@@ -129,9 +129,9 @@ computer="worker-2"
     work = setup("composite", f'PRP={AID},1,2,29,-1,99,0,"233"')
     queue = work / "worktodo.txt"
     before = queue.read_bytes()
-    # Force a failure before publication, then one after publication and before retirement.
-    for name in ("published", "finish"):
-        (work / name).write_text("blocked")
+    # Block the actual writes after writer identity checks on Windows and Linux.
+    (work / dest).mkdir(parents=True)
+    (work / "finish/finished.txt").mkdir(parents=True)
     run(work, False)
     assert queue.read_bytes() == before and (work / "worktodo.txt.stage1_completed_worker2").is_file()
     (work / "published").rename(work / "published.blocked")

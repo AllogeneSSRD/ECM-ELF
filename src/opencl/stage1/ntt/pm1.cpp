@@ -58,6 +58,78 @@ unsigned NttPm1::prepare_powers(unsigned window) {
     return available;
 }
 
+unsigned NttPm1::prepare_odd_powers(unsigned requested_window) {
+    odd_powers_.clear();
+    odd_slots_.clear();
+    if (requested_window == 1) return 1;
+    const unsigned target_w = requested_window >= 2 ? std::min(requested_window, 8u) : 6u;
+    const unsigned target_count = 1u << (target_w - 1);
+    const bool use_prepared = field_.supports_prepared();
+    try {
+        if (use_prepared) {
+            odd_powers_.reserve(target_count);
+            odd_powers_.push_back(field_.prepare(view(PowerBase), 1));
+            if (target_count > 1) {
+                // BlockEnd = base^2, Scratch = running odd power T[k].
+                field_.multiply(view(BlockEnd), view(PowerBase), odd_powers_[0], 1);
+                auto base2 = field_.prepare(view(BlockEnd), 1);
+                copy(Scratch, PowerBase);
+                while (odd_powers_.size() < target_count) {
+                    field_.multiply(view(Scratch), view(Scratch), base2, 1);
+                    odd_powers_.push_back(field_.prepare(view(Scratch), 1));
+                }
+            }
+        } else {
+            odd_slots_.reserve(target_count);
+            auto alloc_copy = [&](unsigned src_slot) {
+                auto buf = runtime_.allocate(shape().limbs);
+                const auto src = view(src_slot);
+                const auto code = clEnqueueCopyBuffer(NativeAccess::queue(runtime_),
+                    NativeAccess::memory(src.buffer), NativeAccess::memory(buf),
+                    src.offset * sizeof(Word), 0, size_t(shape().limbs) * sizeof(Word), 0, nullptr, nullptr);
+                if (code != CL_SUCCESS)
+                    throw std::runtime_error("OpenCL P-1 window slot copy failed: " + std::to_string(code));
+                odd_slots_.push_back(std::move(buf));
+            };
+            alloc_copy(PowerBase);
+            if (target_count > 1) {
+                multiply(BlockEnd, PowerBase, PowerBase);
+                copy(Scratch, PowerBase);
+                while (odd_slots_.size() < target_count) {
+                    multiply(Scratch, Scratch, BlockEnd);
+                    alloc_copy(Scratch);
+                }
+            }
+        }
+    } catch (const BudgetError&) {
+        runtime_.finish();
+    }
+    const size_t built = use_prepared ? odd_powers_.size() : odd_slots_.size();
+    unsigned w = 1;
+    while ((size_t(1u) << w) <= built) ++w;
+    if (w < 2) {
+        odd_powers_.clear();
+        odd_slots_.clear();
+        return 1;
+    }
+    const size_t keep = size_t(1u) << (w - 1);
+    if (use_prepared) odd_powers_.resize(keep);
+    else odd_slots_.resize(keep);
+    return w;
+}
+
+void NttPm1::square_n(unsigned count) {
+    if (count) field_.square_repeat(view(Current), view(Current), 1, count);
+}
+
+void NttPm1::multiply_odd_power(unsigned index) {
+    if (!odd_powers_.empty()) {
+        field_.multiply(view(Current), view(Current), odd_powers_[index], 1);
+    } else {
+        field_.multiply(view(Current), view(Current), {odd_slots_[index], 0, shape().limbs}, 1);
+    }
+}
+
 void NttPm1::step(unsigned pattern, unsigned width) {
     if (!pattern || pattern < powers_.size()) {
         field_.square_repeat(view(Current), view(Current), 1, width);
@@ -104,7 +176,7 @@ void NttPm1::write(unsigned slot, const std::vector<uint32_t>& residue) {
     const std::vector<Word> words(residue.begin(), residue.end());
     auto dest = view(slot);
     runtime_.upload(dest.buffer, words.data(), words.size(), dest.offset);
-    if (slot == PowerBase) powers_.clear();
+    if (slot == PowerBase) { powers_.clear(); odd_powers_.clear(); odd_slots_.clear(); }
 }
 
 } // namespace ecm_opencl_stage1
@@ -244,25 +316,39 @@ ecm_mersenne_ntt::Pm1Progress run_pm1(const ecm_stage1::Stage1Options& opts, uns
         engine.write(Current, saved.residue);
         const int requested = opts.execution.ntt.window;
         engine.begin_guard();
-        const unsigned window = engine.prepare_powers(requested < 0 ? ecm_mersenne_ntt::pm1_max_graph_bits :
-            unsigned(requested));
+        const unsigned ext_w = extension_base
+            ? engine.prepare_odd_powers(opts.execution.ntt.pm1_extension_window_bits)
+            : 0u;
+        const unsigned window = ext_w >= 2 ? ext_w
+            : engine.prepare_powers(requested < 0 ? ecm_mersenne_ntt::pm1_max_graph_bits : unsigned(requested));
         engine.check_guard();
         if (ready) ready("pm1_stage1_ntt: backend=opencl type=" + std::to_string(engine.shape().type) +
             " length=" + std::to_string(engine.shape().length) + " bpw=" + std::to_string(engine.shape().digit_bits) +
-            " power_window=" + std::to_string(window));
+            (ext_w >= 2 ? " ext_window=" : " power_window=") + std::to_string(window));
         engine.begin_guard();
-        replay(exponent, saved, verified, window,
-            [&](unsigned pattern, unsigned width, ecm_mersenne_ntt::Pm1Boundary) { engine.step(pattern, width); },
-            [&](unsigned out, unsigned in) { engine.copy(out, in); },
-            [&](unsigned out, unsigned a, unsigned b) { engine.multiply(out, a, b); },
-            [&](unsigned slot) {
-                if (slot == Current) {
-                    engine.check_guard();
-                    engine.begin_guard();
-                }
-                return engine.read(slot);
-            },
-            [&](const std::vector<uint32_t>& residue) { engine.write(Current, residue); });
+        const auto on_read = [&](unsigned slot) {
+            if (slot == Current) {
+                engine.check_guard();
+                engine.begin_guard();
+            }
+            return engine.read(slot);
+        };
+        if (ext_w >= 2) {
+            replay_windowed(exponent, saved, verified, ext_w,
+                [&](unsigned m) { engine.square_n(m); },
+                [&](unsigned idx) { engine.multiply_odd_power(idx); },
+                [&](unsigned out, unsigned in) { engine.copy(out, in); },
+                [&](unsigned out, unsigned a, unsigned b) { engine.multiply(out, a, b); },
+                on_read,
+                [&](const std::vector<uint32_t>& residue) { engine.write(Current, residue); });
+        } else {
+            replay(exponent, saved, verified, window,
+                [&](unsigned pattern, unsigned width, ecm_mersenne_ntt::Pm1Boundary) { engine.step(pattern, width); },
+                [&](unsigned out, unsigned in) { engine.copy(out, in); },
+                [&](unsigned out, unsigned a, unsigned b) { engine.multiply(out, a, b); },
+                on_read,
+                [&](const std::vector<uint32_t>& residue) { engine.write(Current, residue); });
+        }
     };
     try {
         run(plan);

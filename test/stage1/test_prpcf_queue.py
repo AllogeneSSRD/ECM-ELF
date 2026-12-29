@@ -286,9 +286,11 @@ ntt_max_batch_pm1={limit}
         queue.write_text("[Worker #1]\n" + "\n# next\n".join(rows) + "\n[Worker #2]\nPRP=1,2,17,-1\n")
         if name == "recover":
             config.write_text(config.read_text().replace('"submission.txt"', '"publish/submission.txt"'))
-            (work / "publish").write_text("blocked")
+            # Block publication at the output file, after writer identity checks.
+            (work / "publish/submission.txt").mkdir(parents=True)
             failed = subprocess.run([exe, "--config", config, "--worker", "1"], cwd=work,
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=50)
+            (work / "before_retry.log").write_bytes(failed.stdout)
             assert failed.returncode and a in queue.read_text() and b in queue.read_text()
             assert len(list(work.glob("*.stage1_completed_worker1.prp-*"))) == 2
             for p in (29, 31):

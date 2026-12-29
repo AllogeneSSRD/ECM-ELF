@@ -664,7 +664,7 @@ GenResult preview_pm1(const std::string& input, const std::vector<int>& workers,
                 const bool converting = row.pfactor;
                 if (converting && b1.empty()) throw std::runtime_error("Pfactor requires a B1 override.");
                 if (!b1.empty()) {
-                    ecm_config::bounded_integer(b1, "Pminus1 B1", 2, 5000000000ULL);
+                    ecm_config::bounded_integer(b1, "Pminus1 B1", 2, ecm_stage1::max_b1);
                     row.b1 = b1;
                 }
                 if (rewrite) {
@@ -934,7 +934,7 @@ GenResult generate(const std::string &input, const GpuProfile &gpu, const GenOpt
     for (GenTask &t : tasks) {
         if (opt.convert_to_pm1) {
             try {
-                ecm_config::bounded_integer(t.b1, "Pminus1 B1", 2, 5000000000ULL);
+                ecm_config::bounded_integer(t.b1, "Pminus1 B1", 2, ecm_stage1::max_b1);
                 ecm_config::unsigned_integer(t.b2, "Pminus1 B2");
                 ecm_pm1::Row row;
                 row.pfactor = false;

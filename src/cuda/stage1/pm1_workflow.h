@@ -26,11 +26,13 @@ class BatchProgress {
     using Clock = std::chrono::steady_clock;
     struct Lane {
         uint64_t cursor=0, total=0, old_b1=0, target_b1=0;
+        uint64_t b1_old=0, b1_target=0, b1_done=0, b1_total=0;
         const char* phase=nullptr;
         ecm_stage1_gpu_progress::SpeedWindow speed{};
         unsigned p=0;
-        Clock::time_point last{};
+        Clock::time_point last{}, b1_begin{}, b1_last{};
         bool active=false;
+        bool b1_reported=false;
         std::string ntt;
     };
     std::vector<Lane> lanes_;
@@ -47,6 +49,8 @@ public:
     void start(size_t lane, uint64_t done, uint64_t total, uint64_t old_b1, uint64_t target_b1,
                const char* phase);
     void update(size_t lane, uint64_t done, double block_ms);
+    void b1_start(size_t lane, uint64_t old_b1, uint64_t target_b1);
+    void b1_update(size_t lane, uint64_t done, uint64_t total);
 };
 
 Outcome run(const Pm1Task&, uint64_t b2, const ecm_stage1::Stage1Options&,

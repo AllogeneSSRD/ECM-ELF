@@ -81,6 +81,12 @@ inline constexpr int64_t stage1_ntt_type_pm1_minimum=0;
 inline constexpr int64_t stage1_ntt_type_pm1_maximum=74;
 inline constexpr int64_t stage1_ntt_max_batch_pm1_minimum=0;
 inline constexpr int64_t stage1_ntt_max_batch_pm1_maximum=512;
+inline constexpr int64_t stage1_pm1_stage0_max_b1_minimum=0;
+inline constexpr int64_t stage1_pm1_stage0_max_b1_maximum=9007199254740992;
+inline constexpr int64_t stage1_pm1_extension_window_bits_minimum=0;
+inline constexpr int64_t stage1_pm1_extension_window_bits_maximum=8;
+inline constexpr int64_t stage1_exp_build_threads_minimum=0;
+inline constexpr int64_t stage1_exp_build_threads_maximum=256;
 inline constexpr int64_t stage1_ntt_batch_penalty_minimum=0;
 inline constexpr int64_t stage1_ntt_batch_penalty_maximum=1;
 inline constexpr int64_t stage1_ntt_batch_max_latency_factor_minimum=0;
@@ -272,6 +278,9 @@ struct Stage1Values {
     int ntt_max_batch=512;
     int ntt_type_pm1=1;
     int ntt_max_batch_pm1=0;
+    uint64_t pm1_stage0_max_b1=2000000000;
+    int pm1_extension_window_bits=0;
+    int exp_build_threads=0;
     std::string ntt_batch_policy="target";
     double ntt_batch_penalty=0.1;
     double ntt_batch_max_latency_factor=0;
@@ -387,6 +396,9 @@ inline const Binding<Stage1Values> stage1_bindings[]={
     {"ntt_max_batch",[](Stage1Values&c,const std::string&v){assign_value(c.ntt_max_batch,v);},[](Stage1Values&c,const Stage1Values&v){c.ntt_max_batch=v.ntt_max_batch;}},
     {"ntt_type_pm1",[](Stage1Values&c,const std::string&v){c.ntt_type_pm1=static_cast<int>(bounded_integer(v,"ntt_type_pm1",0,74));},[](Stage1Values&c,const Stage1Values&v){c.ntt_type_pm1=v.ntt_type_pm1;}},
     {"ntt_max_batch_pm1",[](Stage1Values&c,const std::string&v){c.ntt_max_batch_pm1=static_cast<int>(bounded_integer(v,"ntt_max_batch_pm1",0,512));},[](Stage1Values&c,const Stage1Values&v){c.ntt_max_batch_pm1=v.ntt_max_batch_pm1;}},
+    {"pm1_stage0_max_b1",[](Stage1Values&c,const std::string&v){c.pm1_stage0_max_b1=static_cast<uint64_t>(bounded_integer(v,"pm1_stage0_max_b1",0,9007199254740992));},[](Stage1Values&c,const Stage1Values&v){c.pm1_stage0_max_b1=v.pm1_stage0_max_b1;}},
+    {"pm1_extension_window_bits",[](Stage1Values&c,const std::string&v){c.pm1_extension_window_bits=static_cast<int>(bounded_integer(v,"pm1_extension_window_bits",0,8));},[](Stage1Values&c,const Stage1Values&v){c.pm1_extension_window_bits=v.pm1_extension_window_bits;}},
+    {"exp_build_threads",[](Stage1Values&c,const std::string&v){c.exp_build_threads=static_cast<int>(bounded_integer(v,"exp_build_threads",0,256));},[](Stage1Values&c,const Stage1Values&v){c.exp_build_threads=v.exp_build_threads;}},
     {"ntt_batch_policy",[](Stage1Values&c,const std::string&v){if(v!="target"&&v!="throughput"&&v!="balanced"&&v!="latency")throw std::runtime_error("ntt_batch_policy must be [target|throughput|balanced|latency]");c.ntt_batch_policy=v;},[](Stage1Values&c,const Stage1Values&v){c.ntt_batch_policy=v.ntt_batch_policy;}},
     {"ntt_batch_penalty",[](Stage1Values&c,const std::string&v){assign_value(c.ntt_batch_penalty,v);if(c.ntt_batch_penalty<0||c.ntt_batch_penalty>1)throw std::runtime_error("ntt_batch_penalty must be within [0,1]");},[](Stage1Values&c,const Stage1Values&v){c.ntt_batch_penalty=v.ntt_batch_penalty;}},
     {"ntt_batch_max_latency_factor",[](Stage1Values&c,const std::string&v){assign_value(c.ntt_batch_max_latency_factor,v);if(c.ntt_batch_max_latency_factor!=0&&c.ntt_batch_max_latency_factor<1)throw std::runtime_error("ntt_batch_max_latency_factor must be zero or at least 1");},[](Stage1Values&c,const Stage1Values&v){c.ntt_batch_max_latency_factor=v.ntt_batch_max_latency_factor;}},

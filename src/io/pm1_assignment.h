@@ -4,6 +4,7 @@
 // Keep spelling and offsets so editing bounds never rewrites the assignment ID,
 // FFT hint, trial-factoring depth or quoted known factors by accident.
 #include "io/worktodo_selection.h"
+#include "ecm/stage1/bounds.h"
 #include "ecm/stage1/prpll_length.h"
 #include <algorithm>
 #include <cmath>
@@ -94,7 +95,7 @@ inline Row parse(const std::string& text) {
     } else {
         row.b1_field = i + 4;
         row.b1 = fields[i + 4]; row.b2 = fields[i + 5]; row.b2_begin = offsets[i + 5];
-        ecm_config::bounded_integer(row.b1, "Pminus1 B1", 2, 5000000000ULL);
+        ecm_config::bounded_integer(row.b1, "Pminus1 B1", 2, ecm_stage1::max_b1);
         ecm_config::unsigned_integer(row.b2, "Pminus1 B2");
         if (fields.size() > i + 6) row.depth = fields[i + 6];
         if (fields.size() > i + 7) row.start = fields[i + 7];

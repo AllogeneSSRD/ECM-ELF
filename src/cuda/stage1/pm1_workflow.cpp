@@ -9,6 +9,7 @@
 #include "ntt/ladder.h"
 #endif
 #include "ecm/integer.h"
+#include "ecm/stage1/bounds.h"
 #include "ecm/stage1/scalar.h"
 #include "ecm/platform/logging.h"
 #include "ecm/platform/stop.h"
@@ -155,6 +156,44 @@ void BatchProgress::update(size_t index, uint64_t done, double block_ms) {
     report(index,complete);
 }
 
+void BatchProgress::b1_start(size_t index, uint64_t old_b1, uint64_t target_b1) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto& lane=lanes_.at(index);
+    lane.b1_old=old_b1;
+    lane.b1_target=target_b1;
+    lane.b1_done=0;
+    lane.b1_total=0;
+    lane.b1_begin=Clock::now();
+    lane.b1_last=Clock::time_point{};
+    lane.b1_reported=false;
+}
+
+void BatchProgress::b1_update(size_t index, uint64_t done, uint64_t total) {
+    if (!total) return;
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto now=Clock::now();
+    auto& lane=lanes_.at(index);
+    if (done>total) done=total;
+    lane.b1_done=done;
+    lane.b1_total=total;
+    const bool complete=done==total;
+    if (!complete && lane.b1_reported && now-lane.b1_last<std::chrono::milliseconds(250)) return;
+    const double elapsed=std::chrono::duration<double>(now-lane.b1_begin).count();
+    const double eta=!complete && done>0 && elapsed>0
+        ? elapsed*double(total-done)/double(done) : -1.;
+    char remaining[64]="--";
+    if (complete) std::snprintf(remaining,sizeof(remaining),"0.0s");
+    else if (eta>=0) std::snprintf(remaining,sizeof(remaining),"%.1fs",eta);
+    ecm_ts_fprintf(stdout,
+        "pm1_b1_progress: done=%llu/%llu %.2f%% elapsed=%.1fs ETA=%s"
+        " old_B1=%llu target_B1=%llu lane=%zu batch=%zu p=%u\n",
+        (unsigned long long)done,(unsigned long long)total,total?100.*done/total:100.,
+        elapsed,remaining,(unsigned long long)lane.b1_old,(unsigned long long)lane.b1_target,
+        index+1,lanes_.size(),lane.p);
+    lane.b1_last=now;
+    lane.b1_reported=true;
+}
+
 void BatchProgress::report(size_t index, bool force) {
     const auto now=Clock::now();
     auto& lane=lanes_.at(index);
@@ -191,6 +230,7 @@ struct Phase {
     std::optional<OwlSave> owl;
     std::optional<ExtensionSave> extension;
     std::vector<uint32_t> exponent;
+    std::shared_ptr<EcmStreamedExponent> streamed;
     uint64_t bits = 0;
 
     uint64_t cursor() const { return extension ? extension->k : owl ? owl->k : 1; }
@@ -222,18 +262,160 @@ std::map<uint64_t, fs::path, std::greater<uint64_t>> previous_roots(const fs::pa
     return roots;
 }
 
-void prepare(Phase& phase, const Pm1Task& task, const ecm_stage1::Stage1Options& options) {
-    Integer exponent;
-    if (phase.extension) {
-        if (!ecm_build_lcm_extension(exponent.v, phase.extension->from, phase.bound))
-            throw std::runtime_error("cannot build P-1 extension exponent");
-    } else {
-        std::string detail;
-        if (!ecm_build_lcm_exponent_cached(exponent.v, phase.bound, 1,
-                                           options.persistence.exponent_cache_dir, &detail))
-            throw std::runtime_error("cannot build Pminus1 exponent: " + detail);
-        mpz_mul_ui(exponent.v, exponent.v, 2UL * task.p);
+uint64_t pm1_stage0_max_b1(const ecm_stage1::Stage1Options& options) {
+    uint64_t value = options.execution.ntt.pm1_stage0_max_b1;
+    if (const char* env = std::getenv("ECM_PM1_STAGE0_MAX_B1"); env && *env) {
+        uint64_t parsed_val = 0;
+        const std::string_view text(env);
+        const auto parsed = std::from_chars(text.data(), text.data() + text.size(), parsed_val);
+        if (parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size() &&
+            (parsed_val == 0 || (parsed_val >= 1000 && parsed_val <= ecm_stage1::max_b1)))
+            value = parsed_val;
     }
+    return value;
+}
+
+// Internal streaming batch span for Stage 1 extensions above pm1_stage0_max_b1.
+// Keeps host RAM under ~350 MiB (~86 MiB per 5e8 batch) without exposing chunking config
+// or creating chunk-* subdirectories.
+uint64_t pm1_internal_stage1_batch_span() {
+    uint64_t span = 500000000ULL;
+    if (const char* env = std::getenv("ECM_PM1_INTERNAL_BATCH_SPAN"); env && *env) {
+        uint64_t parsed_val = 0;
+        const std::string_view text(env);
+        const auto parsed = std::from_chars(text.data(), text.data() + text.size(), parsed_val);
+        if (parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size() &&
+            parsed_val >= 1000 && parsed_val <= ecm_stage1::max_b1)
+            span = parsed_val;
+    }
+    return span;
+}
+
+uint64_t next_stage1_batch_bound(uint64_t from, uint64_t target_b1, uint64_t batch_span) {
+    if (target_b1 <= from || target_b1 - from <= batch_span)
+        return target_b1;
+    const uint64_t aligned = (from / batch_span + 1) * batch_span;
+    return std::min(aligned, target_b1);
+}
+
+size_t pm1_stream_window_bytes(bool& explicit_override) {
+    explicit_override = false;
+    if (const char* env = std::getenv("ECM_PM1_STREAM_WINDOW_MIB"); env && *env) {
+        uint64_t mib = 0;
+        const std::string_view text(env);
+        const auto parsed = std::from_chars(text.data(), text.data() + text.size(), mib);
+        if (parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size()) {
+            explicit_override = true;
+            return mib ? size_t(std::min<uint64_t>(mib, 1024ull) * 1024ull * 1024ull) : 0;
+        }
+    }
+    return 64ull * 1024ull * 1024ull; // Default 64 MiB window for large full B1 caches
+}
+
+bool prepare(Phase& phase, const Pm1Task& task, const ecm_stage1::Stage1Options& options,
+             BatchProgress& progress, size_t lane) {
+    bool stream_override = false;
+    const size_t stream_window = pm1_stream_window_bytes(stream_override);
+    const uint64_t span = phase.extension ? (phase.bound - phase.extension->from) : phase.bound;
+    const std::string cache_path =
+        (!options.persistence.exponent_cache_dir.empty() && span >= ECM_EXP_CACHE_MIN_B1)
+            ? (phase.extension
+                   ? ecm_exp_extension_cache_path(options.persistence.exponent_cache_dir,
+                                                  phase.extension->from, phase.bound)
+                   : ecm_exp_cache_path(options.persistence.exponent_cache_dir, phase.bound, 1))
+            : std::string();
+    const bool want_stream =
+        stream_window > 0 && !cache_path.empty() &&
+        (stream_override || ecm_stage1::estimated_lcm_final_bytes(span) >= 256ull * 1024ull * 1024ull);
+
+    auto try_open_streamed = [&]() -> bool {
+        if (!want_stream)
+            return false;
+        auto streamed = std::make_shared<EcmStreamedExponent>();
+        std::string why;
+        const bool opened = phase.extension
+            ? streamed->open_extension(cache_path, phase.extension->from, phase.bound, stream_window, &why)
+            : streamed->open_base(cache_path, phase.bound, 1, 2ull * task.p, stream_window, &why);
+        if (!opened)
+            return false;
+        phase.streamed = std::move(streamed);
+        phase.bits = phase.streamed->total_bits;
+        phase.exponent.clear();
+        phase.exponent.shrink_to_fit();
+        ecm_ts_fprintf(stdout,
+                       "P-1 exponent streamed from disk: M%u B1=%llu bits=%llu window=%zu MiB (%zu windows)\n",
+                       task.p, (unsigned long long)phase.bound, (unsigned long long)phase.bits,
+                       stream_window / (1024ull * 1024ull), phase.streamed->window_carries.size());
+        return true;
+    };
+
+    // Fast path: if the on-disk cache already exists and is large, stream directly without
+    // loading the full multi-GiB mpz_t into host RAM.
+    if (try_open_streamed()) {
+        if (phase.extension && phase.extension->bits && phase.extension->bits != phase.bits)
+            throw std::runtime_error("P-1 extension checkpoint exponent mismatch");
+        if (phase.owl && phase.owl->bits != phase.bits)
+            phase.owl = load_owl(phase.root, task.p, phase.bound, phase.bits);
+        return true;
+    }
+
+    Integer exponent;
+    std::string detail;
+    progress.b1_start(lane, phase.extension ? phase.extension->from : 0, phase.bound);
+    const EcmExponentProgress report = [&](uint64_t done, uint64_t total) {
+        progress.b1_update(lane, done, total);
+    };
+    const EcmExponentCancel cancel = []() { return ecm_stage1_stop_requested(); };
+    if (phase.extension) {
+        if (!ecm_build_lcm_extension_cached(exponent.v, phase.extension->from, phase.bound,
+                                            options.persistence.exponent_cache_dir, &detail,
+                                            report, cancel, options.execution.exp_build_threads)) {
+            if (ecm_stage1_stop_requested() || detail == "cancelled")
+                return false;
+            throw std::runtime_error("cannot build P-1 extension exponent: " + detail);
+        }
+        if (!detail.empty())
+            ecm_ts_fprintf(stdout, "P-1 extension exponent [%llu -> %llu]: %s\n",
+                           (unsigned long long)phase.extension->from,
+                           (unsigned long long)phase.bound, detail.c_str());
+    } else {
+        if (!ecm_build_lcm_exponent_cached(exponent.v, phase.bound, 1,
+                                           options.persistence.exponent_cache_dir, &detail,
+                                           report, cancel, options.execution.exp_build_threads)) {
+            if (ecm_stage1_stop_requested() || detail == "cancelled")
+                return false;
+            throw std::runtime_error("cannot build Pminus1 exponent: " + detail);
+        }
+        if (!detail.empty())
+            ecm_ts_fprintf(stdout, "P-1 exponent [1 -> %llu]: %s\n",
+                           (unsigned long long)phase.bound, detail.c_str());
+    }
+
+    // If we just built & cached a huge exponent, drop the full mpz_t immediately and switch
+    // to windowed disk streaming so GPU execution uses only one ~64 MiB window.
+    if (want_stream) {
+        mpz_set_ui(exponent.v, 0);
+        if (try_open_streamed()) {
+            if (phase.extension && phase.extension->bits && phase.extension->bits != phase.bits)
+                throw std::runtime_error("P-1 extension checkpoint exponent mismatch");
+            if (phase.owl && phase.owl->bits != phase.bits)
+                phase.owl = load_owl(phase.root, task.p, phase.bound, phase.bits);
+            return true;
+        }
+        // Fallback if cache save failed (e.g. read-only directory): rebuild in memory.
+        if (phase.extension) {
+            if (!ecm_build_lcm_extension(exponent.v, phase.extension->from, phase.bound,
+                                         report, cancel, options.execution.exp_build_threads))
+                return false;
+        } else {
+            if (!ecm_build_lcm_exponent(exponent.v, phase.bound, 1,
+                                        report, cancel, options.execution.exp_build_threads))
+                return false;
+        }
+    }
+
+    if (!phase.extension)
+        mpz_mul_ui(exponent.v, exponent.v, 2UL * task.p);
     phase.bits = mpz_sizeinbase(exponent.v, 2);
     if (phase.extension && phase.extension->bits && phase.extension->bits != phase.bits)
         throw std::runtime_error("P-1 extension checkpoint exponent mismatch");
@@ -241,6 +423,7 @@ void prepare(Phase& phase, const Pm1Task& task, const ecm_stage1::Stage1Options&
         phase.owl = load_owl(phase.root, task.p, phase.bound, phase.bits);
     phase.exponent.resize((phase.bits + 31) / 32);
     mpz_export(phase.exponent.data(), nullptr, -1, 4, 0, 0, exponent.v);
+    return true;
 }
 
 Pm1Progress advance(Phase& phase, const Pm1Task& task, uint64_t b2,
@@ -336,18 +519,50 @@ Pm1Progress advance(Phase& phase, const Pm1Task& task, uint64_t b2,
         return !stop;
     };
     if (state.k < phase.bits) {
+        auto run_backend = [&](const std::vector<uint32_t>& exp_words, Pm1Progress initial,
+                               const std::function<bool(const Pm1Progress&)>& cb) -> Pm1Progress {
 #if defined(ECM_HAS_OPENCL_STAGE1_NTT)
-        state = ecm_opencl_stage1::run_pm1(options, task.p, phase.bound, phase.exponent, std::move(state),
-                    verified, phase.extension ? &phase.extension->base : nullptr, ready);
+            return ecm_opencl_stage1::run_pm1(options, task.p, phase.bound, exp_words, std::move(initial),
+                        cb, phase.extension ? &phase.extension->base : nullptr, ready);
 #else
-        using namespace ecm_mersenne_ntt;
-        const auto type = options.execution.ntt.type_pm1;
-        const auto run = is_prpll_type(type) ? pm1_prpll_stage1 :
-                         is_pm1_crt32_type(type) ? pm1_crt32_stage1 :
-                         type==pm1_goldilocks_m61 ? pm1_crt_stage1 : pm1_stage1;
-        state = run(options.execution.device_index, task.p, phase.exponent, std::move(state),
-                    options.execution.ntt, verified, phase.extension ? &phase.extension->base : nullptr, ready);
+            using namespace ecm_mersenne_ntt;
+            const auto type = options.execution.ntt.type_pm1;
+            const auto run = is_prpll_type(type) ? pm1_prpll_stage1 :
+                             is_pm1_crt32_type(type) ? pm1_crt32_stage1 :
+                             type==pm1_goldilocks_m61 ? pm1_crt_stage1 : pm1_stage1;
+            return run(options.execution.device_index, task.p, exp_words, std::move(initial),
+                        options.execution.ntt, cb, phase.extension ? &phase.extension->base : nullptr, ready);
 #endif
+        };
+
+        if (!phase.streamed) {
+            state = run_backend(phase.exponent, std::move(state), verified);
+        } else {
+            const uint64_t window_bits = phase.streamed->stride_words * 64ull;
+            while (state.k < phase.bits && !ecm_stage1_stop_requested()) {
+                const uint64_t slice_bits = std::min<uint64_t>(window_bits, phase.bits - state.k);
+                std::vector<uint32_t> slice_words;
+                std::string why;
+                if (!phase.streamed->extract_msb_window(state.k, slice_bits, slice_words, &why))
+                    throw std::runtime_error("cannot read streamed P-1 exponent window: " + why);
+                const uint64_t window_start_k = state.k;
+                Pm1Progress local_state{1, std::move(state.residue), state.errors};
+                auto map_verified = [&](const Pm1Progress& local_block) -> bool {
+                    Pm1Progress global_block{window_start_k + (local_block.k - 1),
+                                             local_block.residue, local_block.errors};
+                    return verified(global_block);
+                };
+                local_state = run_backend(slice_words, std::move(local_state), map_verified);
+                state.k = window_start_k + (local_state.k - 1);
+                state.residue = std::move(local_state.residue);
+                state.errors = local_state.errors;
+                // Release window memory immediately before loading the next window.
+                slice_words.clear();
+                slice_words.shrink_to_fit();
+                if (local_state.k < slice_bits + 1)
+                    break;
+            }
+        }
     }
     return state;
 }
@@ -390,9 +605,21 @@ Outcome run(const Pm1Task& task, uint64_t b2, const ecm_stage1::Stage1Options& o
     bool prior_owned = false;
     std::optional<Prime95Save> source;
     auto display = load_extension_progress(owl_root, task.p, task.b1);
+    auto try_load_current = [&]() {
+        const uint64_t stage0_max_hint = pm1_stage0_max_b1(options);
+        if (stage0_max_hint > 0 && task.b1 > stage0_max_hint) {
+            try { return load_phase(current, task.p); }
+            catch (const std::exception&) {
+                current.extension.reset();
+                current.owl.reset();
+                return false;
+            }
+        }
+        return load_phase(current, task.p);
+    };
     if (local && local->done && local->b1 == task.b1) {
         source = local;
-    } else if (!load_phase(current, task.p)) {
+    } else if (!try_load_current()) {
         const auto roots = previous_roots(owl_root, task.p, task.b1);
         // Reuse the old phase chosen when this expansion began, even if its
         // endpoint was already saved before the new exponent could start.
@@ -461,13 +688,105 @@ Outcome run(const Pm1Task& task, uint64_t b2, const ecm_stage1::Stage1Options& o
         }
     }
     Pm1Progress state;
+    const uint64_t stage0_max = pm1_stage0_max_b1(options);
+    const uint64_t batch_span = pm1_internal_stage1_batch_span();
+    const bool has_direct_checkpoint = current.owl.has_value() ||
+        (current.extension.has_value() && (current.extension->k > 1 || current.extension->bits > 0));
+    const uint64_t start_b1 = prior ? prior->bound : (source ? source->b1 : 0);
+    // Only split into Stage 0 (base-3) + transparent Stage 1 streaming batches when:
+    //  - starting from 0 with B1 > pm1_stage0_max_b1 (> 0), OR
+    //  - extending an existing save across a span larger than the internal Stage 1 batch span.
+    // Whenever start_b1 == 0 && (stage0_max == 0 || task.b1 <= stage0_max), 100% single Stage 0 base-3 path.
+    const bool needs_two_stage = !has_direct_checkpoint && !(source && source->b1 == task.b1 && !prior) &&
+        ((start_b1 == 0 && stage0_max > 0 && task.b1 > stage0_max) ||
+         (start_b1 > 0 && task.b1 > start_b1 && (task.b1 - start_b1) > batch_span));
     if (source && source->b1 == task.b1 && !prior) {
         state.residue = std::move(source->residue);
         ecm_ts_fprintf(stdout, "P-1 Stage1 M%u B1=%llu using completed Prime95 endpoint\n", task.p,
                        (unsigned long long)task.b1);
         progress.start(lane, 0, 0, 0, task.b1, "completed");
+    } else if (needs_two_stage) {
+        uint64_t cur_b1 = 0;
+        std::vector<uint32_t> cur_residue;
+        if (prior) {
+            if (!prior_owned) {
+                prior_lease.acquire(prior->root / owner);
+                if (!load_phase(*prior, task.p)) throw std::runtime_error("P-1 checkpoint disappeared");
+            }
+            if (!prepare(*prior, task, options, progress, lane)) return {};
+            const auto saved_b2 = prior->owl ? prior->owl->b2 : b2;
+            const auto remaining = prior->bits - prior->cursor();
+            auto old = remaining
+                           ? advance(*prior, task, saved_b2, options, progress, lane, 0, 0, prior->bound)
+                           : Pm1Progress{prior->bits, prior->extension ? std::move(prior->extension->residue)
+                                                                       : std::move(prior->owl->residue), 0};
+            if (old.k != prior->bits || ecm_stage1_stop_requested())
+                return {};
+            const auto old_archive = load_prime95(prior->root / name, task.p);
+            write_prime95(prior->root, task.p, prior->bound, old.residue, nullptr,
+                          old_archive ? &*old_archive : nullptr);
+            cur_b1 = prior->bound;
+            cur_residue = std::move(old.residue);
+            remove_pm1_checkpoints(prior->root, task.p);
+            prior.reset();
+        } else if (source && source->b1 < task.b1) {
+            cur_b1 = source->b1;
+            cur_residue = std::move(source->residue);
+        }
+
+        // Stage 0: [1 -> stage0_max] using fast base-3 path, checkpointed directly in owl_root.
+        if (cur_b1 == 0 && stage0_max > 0 && task.b1 > stage0_max) {
+            Phase stage0{owl_root, stage0_max};
+            stage0.owl = load_owl(owl_root, task.p, stage0_max, 0);
+            if (stage0.owl && stage0.owl->k == 1) stage0.owl.reset();
+            ecm_ts_fprintf(stdout, "P-1 Stage0 M%u [1 -> %llu] target_B1=%llu lane=%zu\n",
+                           task.p, (unsigned long long)stage0_max, (unsigned long long)task.b1, lane + 1);
+            if (!prepare(stage0, task, options, progress, lane)) return {};
+            state = advance(stage0, task, b2, options, progress, lane, 0, 0, 0);
+            if (state.k != stage0.bits)
+                return {};
+            cur_b1 = stage0_max;
+            cur_residue = state.residue;
+            const auto prev_local = load_prime95(owl_root / name, task.p);
+            write_prime95(owl_root, task.p, cur_b1, cur_residue, nullptr,
+                          prev_local ? &*prev_local : nullptr);
+            remove_pm1_checkpoints(owl_root, task.p);
+        }
+
+        // Stage 1: transparent internal streaming batches above cur_b1 with GPU sliding-window
+        // exponentiation; checkpoints live directly in owl_root (no chunk-* directories).
+        while (cur_b1 < task.b1) {
+            const uint64_t next_hi = next_stage1_batch_bound(cur_b1, task.b1, batch_span);
+            Phase batch{owl_root, next_hi};
+            try {
+                batch.extension = load_extension(owl_root, task.p, next_hi);
+            } catch (const std::exception&) {
+                batch.extension.reset();
+            }
+            if (!batch.extension || batch.extension->from != cur_b1) {
+                batch.extension.emplace();
+                batch.extension->from = cur_b1;
+                batch.extension->base = cur_residue;
+            }
+            ecm_ts_fprintf(stdout, "P-1 Stage1 batch M%u [%llu -> %llu] target_B1=%llu lane=%zu\n",
+                           task.p, (unsigned long long)cur_b1, (unsigned long long)next_hi,
+                           (unsigned long long)task.b1, lane + 1);
+            if (!prepare(batch, task, options, progress, lane)) return {};
+            state = advance(batch, task, b2, options, progress, lane, 0, 0, cur_b1);
+            if (state.k != batch.bits)
+                return {};
+            cur_b1 = next_hi;
+            cur_residue = state.residue;
+            if (cur_b1 < task.b1) {
+                const auto prev_local = load_prime95(owl_root / name, task.p);
+                write_prime95(owl_root, task.p, cur_b1, cur_residue, nullptr,
+                              prev_local ? &*prev_local : nullptr);
+            }
+            remove_pm1_checkpoints(owl_root, task.p);
+        }
+        state.residue = std::move(cur_residue);
     } else {
-        prepare(current, task, options);
+        if (!prepare(current, task, options, progress, lane)) return {};
         const uint64_t old_b1 = current.extension ? current.extension->from : 0;
         uint64_t offset = display && display->from == old_b1 ? display->old_iterations : 0;
         if (prior) {
@@ -475,7 +794,7 @@ Outcome run(const Pm1Task& task, uint64_t b2, const ecm_stage1::Stage1Options& o
                 prior_lease.acquire(prior->root / owner);
                 if (!load_phase(*prior, task.p)) throw std::runtime_error("P-1 checkpoint disappeared");
             }
-            prepare(*prior, task, options);
+            if (!prepare(*prior, task, options, progress, lane)) return {};
             const auto saved_b2 = prior->owl ? prior->owl->b2 : b2;
             const auto remaining = prior->bits - prior->cursor();
             if (offset >= prior->bits) offset = 0;

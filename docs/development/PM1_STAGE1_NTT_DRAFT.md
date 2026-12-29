@@ -37,7 +37,7 @@ Pminus1=[AID,]1,2,p,-1,B1,B2[,how_far_factored][,B2_start][,"factors"]
 
 ## 计算与断点
 
-对支持范围内的素数指数 p，令 M=2^p−1，E=2p·lcm(1,…,B1)。共享以 B1 为键、乘数为 1 的 [LCM 缓存](../../src/io/exponent_cache.h#L43)，再乘 2p。GPU 从 x=3、已消费位数 k=1 开始，自高位向低位扫描剩余指数位 b，每次计算 x←x²·3ᵇ mod M。[参考指数](../../.refactor/gpuowl/src/Pm1.cpp#L170) · [参考循环](../../.refactor/gpuowl/src/Gpu.cpp#L4694)
+对支持范围内的素数指数 p，令 M=2^p−1，E=2p·lcm(1,…,B1)。共享以 B1 为键、乘数为 1 的 [LCM 缓存](../../src/io/exponent_cache.h#L43)，再乘 2p。同一进程内同时请求同一 B1 或同一扩展区间时只由一个线程构建，其他 lane 等待并复用结果；构建期间输出 `pm1_b1_progress`，GUI 按 lane 显示独立进度，不计入 GPU 迭代吞吐。GPU 从 x=3、已消费位数 k=1 开始，自高位向低位扫描剩余指数位 b，每次计算 x←x²·3ᵇ mod M。[参考指数](../../.refactor/gpuowl/src/Pm1.cpp#L170) · [参考循环](../../.refactor/gpuowl/src/Gpu.cpp#L4694)
 
 从现有 CUDA [独立模平方路径](../../src/ecm/stage1/cuda/ntt/ladder.cu) 提取设备常驻的模平方和模乘，使用现有加权选长与系数界。先在规范余数上实现乘 3，以 GMP 对照；若把乘 3 融入规约，需证明中间量和进位界。radix-5 混合长度上限 163,840 点，靠近 p=5,242,880 的任务使用已有 262,144 点加权路径。测试采用上限以内的素数指数。[长度常量](../../include/ecm/stage1/ntt_length.h#L8) · [选长表](../usage/TUNE.md#ntt-and-transform-sizes)
 

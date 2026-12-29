@@ -1355,13 +1355,26 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
     const bool pm1_carry_pack = pm1_scale && pm1_wide_outer && packed_outer && window > 1 &&
                                 segment_count > inline_carry_segments;
     if (pm1_carry_pack) result.dataflow |= Pm1CarryPack;
+    unsigned pm1_ext_window = 0;
     if (pm1 && pm1->base) {
-        // Budget the table alongside the ordinary NTT buffers for every lane.
+        // Budget the sliding-window odd-power spectrum table alongside ordinary NTT buffers.
         const size_t lane_budget = result.budget_bytes / std::max(1u, options.max_batch);
         const size_t spectrum_bytes = size_t(curves) * s.length * sizeof(U);
         const size_t available = lane_budget > result.owned_bytes ? lane_budget - result.owned_bytes : 0;
-        const auto powers = (1u << std::max(1u, window)) - 1;
-        fixed_planes = powers * spectrum_bytes <= available ? powers : unsigned(available >= spectrum_bytes);
+        if (options.pm1_extension_window_bits == 1) {
+            const auto powers = (1u << std::max(1u, window)) - 1;
+            fixed_planes = powers * spectrum_bytes <= available ? powers : unsigned(available >= spectrum_bytes);
+        } else {
+            unsigned w = options.pm1_extension_window_bits >= 2
+                ? std::min(options.pm1_extension_window_bits, 8u) : 6u;
+            while (w > 2 && size_t(1u << (w - 1)) * spectrum_bytes > available) --w;
+            if (size_t(1u << (w - 1)) * spectrum_bytes <= available) {
+                pm1_ext_window = w;
+                fixed_planes = 1u << (w - 1);
+            } else {
+                fixed_planes = unsigned(available >= spectrum_bytes);
+            }
+        }
         result.owned_bytes += fixed_planes * spectrum_bytes;
     }
     Plan pm1_plan{};
@@ -1961,10 +1974,20 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
             const size_t plane = size_t(curves) * s.length;
             forward_inputs(fixed.data,1,{PowerBase});
             if (fixed_planes > 1) {
-                copy(Scratch,PowerBase);
-                for (unsigned power = 2; power <= fixed_planes; ++power) {
-                    multiply_fixed_power(Scratch,1);
-                    forward_inputs(fixed.data + (power-1)*plane,1,{Scratch});
+                if (pm1_ext_window >= 2) {
+                    // Sliding-window odd powers: fixed[k] = forward(base^(2k+1)).
+                    product(BlockEnd, PowerBase, PowerBase);
+                    copy(Scratch, PowerBase);
+                    for (unsigned k = 1; k < fixed_planes; ++k) {
+                        product(Scratch, Scratch, BlockEnd);
+                        forward_inputs(fixed.data + size_t(k) * plane, 1, {Scratch});
+                    }
+                } else {
+                    copy(Scratch,PowerBase);
+                    for (unsigned power = 2; power <= fixed_planes; ++power) {
+                        multiply_fixed_power(Scratch,1);
+                        forward_inputs(fixed.data + (power-1)*plane,1,{Scratch});
+                    }
                 }
             }
         }
@@ -2039,6 +2062,22 @@ static Run run_ladder(int device, unsigned p, unsigned curves, const std::vector
                 if (mpz_cmp(actual.v,expected.v)!=0) throw std::runtime_error("P-1 tune residue mismatch");
             }
             (*pm1->probe)(q,advance);
+        } else if (pm1_ext_window >= 2) {
+            const auto square_n = [&](unsigned m) {
+                while (window > 1 && m >= window) {
+                    CK(cudaGraphLaunch(groups[0].exec, q));
+                    m -= window;
+                }
+                while (m--) {
+                    if (window) CK(cudaGraphLaunch(steps[0].exec, q));
+                    else square();
+                }
+            };
+            const auto mul_table = [&](unsigned idx) {
+                multiply_fixed_power(Current, idx + 1);
+            };
+            replay_windowed(pm1->exponent, pm1->progress, pm1->verified, pm1_ext_window,
+                            square_n, mul_table, copy, product, read, restore);
         } else replay(pm1->exponent,pm1->progress,pm1->verified,std::max(window,1u),
                       advance,copy,product,read,restore);
         CK(cudaStreamSynchronize(q));

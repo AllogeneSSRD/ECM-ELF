@@ -31,7 +31,7 @@ void print_usage(const char* prog) {
         name = "ecm";
     }
 
-#if defined(ECM_CUDA_STAGE1_NTT_ONLY)
+#if defined(ECM_CUDA_STAGE1_NO_CGBN)
     constexpr auto gpu_algorithm_default = "ntt";
 #else
     constexpr auto gpu_algorithm_default = ecm_config::defaults::stage1_gpu_algorithm;

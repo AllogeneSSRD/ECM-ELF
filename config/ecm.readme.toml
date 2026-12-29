@@ -577,6 +577,30 @@ ntt_max_batch_pm1 = 0  # int: [0,512] | default=0
 # 覆盖 Pminus1 调优及 Pminus1、PRP 队列的并行上限。0 继承当前 Worker 的 ntt_max_batch，1 禁用任务并
 # 行，2–512 指定上限。例如设为 3 时，最多同时执行 3 个任务，实际也可能只运行 1 或 2 个。
 
+pm1_stage0_max_b1 = 2000000000  # u64: [0,9007199254740992] | default=2000000000
+# Maximum B1 handled in P-1 Stage 0 (single base-3 exponent build and disk cache), similar to
+# Prime95 MaxStage0Prime. Default 2000000000 (2e9). Above this bound, remaining primes run
+# transparently in Stage 1 with GPU sliding-window exponentiation so very large B1 (e.g. 2e10-5e10+)
+# needs low host RAM. Set 0 to disable two-stage splitting and always attempt a full monolithic B1
+# build.
+# P-1 Stage 0（单次底数 3 指数构建与磁盘缓存）的最大 B1 阈值，类似 Prime95 的 MaxStage0Prime。默认
+# 2000000000（2e9）；超过该阈值后，剩余大素数透明进入 Stage 1 并使用 GPU 滑动窗口快速幂，使超大 B1
+# （如 2e10–5e10+）在有限主机内存下也能高效运行。设为 0 则禁用两段拆分，强制尝试构建完整大 B1。
+
+pm1_extension_window_bits = 0  # int: [0,8] | default=0
+# Sliding-window width w for P-1 arbitrary-base extension and large-B1 Stage 1 exponentiation on
+# GPU. 0 (default) selects automatically (typically w=5..6, using 16..32 precomputed odd powers), 1
+# forces plain binary powering, and 2-8 set an explicit window width.
+# GPU P-1 任意底数扩展与大 B1 Stage 1 阶段的滑动窗口宽度 w。0（默认）自动选择（通常 w=5..6，预计算
+# 16..32 个奇数幂），1 强制普通二进制快速幂，2–8 指定显式窗口宽度。
+
+exp_build_threads = 0  # int: [0,256] | default=0
+# CPU threads used to build Stage1 LCM exponents in parallel. 0 selects an automatic thread count
+# capped by hardware and memory budget, 1 forces single-threaded builds, and 2–256 set an explicit
+# upper bound.
+# 构建 Stage1 LCM 指数时使用的 CPU 线程数。0 表示按硬件与内存预算自动选择，1 强制单线程构建，2–256
+# 指定显式上限。
+
 ntt_batch_policy = "target"  # string: [target|throughput|balanced|latency] | default="target"
 # Choose a measured batch for Stage1 NTT, GPU PRP queues or OpenCL PARAM3. Filter by task, device,
 # memory and ntt_batch_max_latency_factor first. C is the lane count and P(C) is total iter/s across

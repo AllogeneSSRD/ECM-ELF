@@ -402,6 +402,9 @@
       <Item id="field.stage1.ntt_tight_weighted_bound" name="Ntt tight weighted bound" />
       <Item id="field.stage1.ntt_tile" name="Ntt tile" />
       <Item id="field.stage1.ntt_type_pm1" name="Ntt type pm1" />
+      <Item id="field.stage1.pm1_stage0_max_b1" name="P-1 Stage 0 max B1" />
+      <Item id="field.stage1.pm1_extension_window_bits" name="P-1 extension window bits" />
+      <Item id="field.stage1.exp_build_threads" name="Exponent build threads" />
       <Item id="field.stage1.ntt_warp_tail" name="Ntt warp tail" />
       <Item id="field.stage1.ntt_window.ntt_window_bits" name="Ntt window bits" />
       <Item id="field.stage1.p95_add_workers.prime95_workers" name="Prime95 workers" />
@@ -1650,6 +1653,7 @@
       <Item id="worker.expand_filtered_workers" name="Expand filtered workers" />
       <Item id="worker.expand_running_only" name="Expand running only" />
       <Item id="worker.extend_b1" name="Extend B1" />
+      <Item id="worker.build_b1" name="Generating B1" />
       <Item id="worker.f_tree" name="F tree" />
       <Item id="worker.f_tree_label" name="F tree" />
       <Item id="worker.factor" name="Factor" />

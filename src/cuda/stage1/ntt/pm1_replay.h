@@ -190,4 +190,93 @@ void replay_chunks(const std::vector<uint32_t>& exponent, Pm1Progress& saved,
         length_limit = std::min(full_length, length_limit + 1);
     }
 }
+
+// Sliding-window MSB-first exponentiation for arbitrary-base extension / Stage 1 chunks.
+// For window width w >= 2, table index idx = (odd_val - 1) / 2 holds base^(2*idx + 1).
+// Guarantees exact equivalence to binary square-and-multiply so Gerbicz checks remain identical.
+template<class Bit, class SquareN, class MulTable>
+void advance_windowed(unsigned count, unsigned w, Bit bit, SquareN square_n, MulTable mul_table) {
+    unsigned pos = count;
+    while (pos) {
+        if (!bit(pos - 1)) {
+            unsigned zeros = 0;
+            while (pos && !bit(pos - 1)) {
+                ++zeros;
+                --pos;
+            }
+            square_n(zeros);
+            continue;
+        }
+        unsigned take = std::min(w, pos);
+        unsigned val = 0;
+        for (unsigned i = 0; i < take; ++i)
+            val = (val << 1) | unsigned(bit(pos - 1 - i));
+        while ((val & 1u) == 0) {
+            val >>= 1;
+            --take;
+        }
+        square_n(take);
+        mul_table(val >> 1);
+        pos -= take;
+    }
+}
+
+template<class SquareN, class MulTable, class Copy, class Mul, class Read, class Restore>
+void replay_windowed(const std::vector<uint32_t>& exponent, Pm1Progress& saved,
+                     const std::function<bool(const Pm1Progress&)>& verified, unsigned window_bits,
+                     SquareN square_n, MulTable mul_table, Copy copy, Mul mul, Read read,
+                     Restore restore, unsigned requested_length = 0) {
+    const uint64_t bits = exponent_bits(exponent);
+    const auto full_length = requested_length ? std::min(requested_length, 256u) : chunk_length(bits);
+    unsigned length_limit = full_length;
+    unsigned consecutive_errors = 0;
+    ecm_edwards::Integer sum, chunk;
+    while (saved.k < bits) {
+        const uint64_t left = bits - saved.k;
+        const unsigned length = unsigned(std::min<uint64_t>(left, length_limit));
+        const unsigned chunks = unsigned(std::min<uint64_t>(left / length, length));
+        copy(BlockStart, Current);
+        copy(Product, Current);
+        mpz_set_ui(sum.v, 0);
+        uint64_t k = saved.k;
+        for (unsigned j = 0; j < chunks; ++j) {
+            if (j) mul(Product, Product, Current);
+            add_chunk(sum.v, chunk.v, exponent, bits - k - length, length);
+            const auto low = bits - k - length;
+            advance_windowed(length, window_bits, [&](unsigned i) {
+                const auto at = low + i;
+                return (exponent[at / 32] >> (at % 32)) & 1u;
+            }, square_n, mul_table);
+            k += length;
+        }
+        copy(BlockEnd, Current);
+        mul(Left, Product, BlockEnd);
+
+        mpz_fdiv_q_2exp(chunk.v, sum.v, length);
+        if (mpz_sgn(chunk.v)) {
+            copy(Current, PowerBase);
+            advance_windowed(unsigned(mpz_sizeinbase(chunk.v, 2) - 1), window_bits,
+                             [&](unsigned i) { return mpz_tstbit(chunk.v, i); }, square_n, mul_table);
+            mul(Current, Current, Product);
+        } else copy(Current, Product);
+        advance_windowed(length, window_bits,
+                         [&](unsigned i) { return mpz_tstbit(sum.v, i); }, square_n, mul_table);
+        mul(Current, Current, BlockStart);
+        const auto check = read(Current);
+        const bool nonzero = std::any_of(check.begin(), check.end(), [](uint32_t word){ return word != 0; });
+        if (!nonzero || check != read(Left)) {
+            ++saved.errors;
+            if (++consecutive_errors >= 3) throw GerbiczFailure();
+            length_limit = std::max(1u, length_limit / 2);
+            restore(saved.residue);
+            continue;
+        }
+        saved.residue = read(BlockEnd);
+        saved.k = k;
+        if (verified && !verified(saved)) break;
+        copy(Current, BlockEnd);
+        consecutive_errors = 0;
+        length_limit = std::min(full_length, length_limit + 1);
+    }
+}
 }

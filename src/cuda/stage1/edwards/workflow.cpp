@@ -1,3 +1,4 @@
+#include "ecm/stage1/bounds.h"
 #include "ecm/stage1/progress.h"
 #include "common/stage1/execution_details.h"
 #include "../../../io/files.h"
@@ -207,7 +208,7 @@ ecm_cuda_stage1::run_edwards_stage1(const ecm_stage1::Stage1Request& request,
         const auto initialization_start = Progress::Clock::now();
         using namespace ecm_edwards_memory;
         const auto bound = std::floor(b1 + 0.0001);
-        if (!std::isfinite(bound) || bound < 0 || bound > 5000000000.0)
+        if (!std::isfinite(bound) || bound < 0 || bound > double(ecm_stage1::max_b1))
             throw std::runtime_error("cannot build Edwards exponent");
         const auto n_bits = mpz_sizeinbase(n, 2);
         const auto state_value_bytes = sizeof(mpz_t) + uint64_t((n_bits + GMP_NUMB_BITS - 1) / GMP_NUMB_BITS) * sizeof(mp_limb_t);

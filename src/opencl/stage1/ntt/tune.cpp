@@ -12,6 +12,7 @@
 #include "common/stage1/ntt/naf_tune.h"
 #include "ecm/platform/stop.h"
 #include "ecm/stage1/edwards_crt_sizes.h"
+#include "ecm/stage1/bounds.h"
 #include "ecm/stage1/ntt_sizes.h"
 #include "ecm/stage1/prpll_length.h"
 #include "ecm/stage1/scalar.h"
@@ -1060,8 +1061,8 @@ int tune_ntt(const Stage1Options& opts, double b1, const NttTuneGrid& grid, bool
         void (*compact_progress)(const std::string&)) {
     try {
         if (grid.reselect) throw std::invalid_argument("ntt,reselect requires CUDA");
-        if (!std::isfinite(b1) || b1 < 2 || b1 > 5000000000.)
-            throw std::invalid_argument("OpenCL Stage1 tune B1 must be in 2..5000000000");
+        if (!std::isfinite(b1) || b1 < 2 || b1 > double(ecm_stage1::max_b1))
+            throw std::invalid_argument("OpenCL Stage1 tune B1 must be in 2..2^53");
         const bool edwards = !grid.pm1 && opts.execution.selection.curve == CurveModel::Edwards;
         if (!edwards && (grid.naf.first || (!grid.pm1 && opts.execution.selection.gpu_param != 0)))
             throw std::invalid_argument("OpenCL NTT tune requires Edwards or Montgomery PARAM0");

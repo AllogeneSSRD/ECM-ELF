@@ -175,6 +175,8 @@ $ecm = ".\build_local\bin\ecm.exe"
 
 `--check` 只读检查文件中的 PRP 和 PRPDC 行。省略文件名时从标准输入读取。检查覆盖指数、底数、余数类型及逐项整除，输出指数、因子个数、余因子位宽和预选 power。预检按命令行选项或自动规则显示，不加载 worker 配置。不会领取任务、创建缓存或改写队列。文件没有 PRP 任务、打不开文件或任一 PRP 行无效时返回 1。混合队列的其他行由各自的 worker 负责。
 
+Linux 使用 [WSL 2 本机构建](BUILD.md#wsl-2-本机构建)生成同目录的 `ecm` 和 `ecm_cuda`。进入 `build_local/linux/sm89-ntt/` 后，用 `./ecm prpcf --check worktodo.txt` 检查队列。`./ecm` 使用初始配置运行 CPU 队列，`./ecm stage1 --hardware gpu --gpu-backend cuda` 交给 CUDA 工作程序。独立 PRP-CF 命令可使用 `./ecm prpcf ... --gpu-backend cuda` 选择同目录的 CUDA 程序。
+
 ```powershell
 'PRP=1,2,29,-1,99,0,"233,1103"' | & $ecm prpcf --check
 ```

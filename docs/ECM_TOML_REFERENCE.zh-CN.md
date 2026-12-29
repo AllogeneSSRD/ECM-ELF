@@ -350,6 +350,16 @@ edwards_naf_window_bits = 0
 
 Edwards NAF 请求窗口。设为 0（自动）时，CPU 后端在允许的整 worker 与单曲线内存预算内自动选择最优窗口（GWNUM 与 simd_ibdwt 按 B1 从 6～10 起选并受预算约束，其余 CPU 后端从 12 起选）；CUDA CGBN 和 OpenCL 从 6 开始，CUDA NTT 选择兼容的实测窗口（Goldilocks 回退到 x-only，FFT3161 回退到 w6）。显式指定 2～12（CPU 为 3～12）请求固定窗口；新任务若超出内存预算，CPU、CGBN 与 OpenCL 会在允许范围内自动降级窗口并输出警告。
 
+### exp_build_threads
+
+```toml
+exp_build_threads = 0
+```
+
+类型 `int` · 范围 `[0,256]` · Worker 覆盖 `[worker.N] exp_build_threads` · 级别 `高级`。
+
+构建 Stage1 LCM 指数时使用的 CPU 线程数。0 表示按硬件与内存预算自动选择，1 强制单线程构建，2–256 指定显式上限。
+
 <a id="exp_cache"></a>
 
 ### exponent_cache_dir
@@ -810,6 +820,26 @@ param = "auto"
 类型 `string` · 范围 `[auto|e|m0|m2|m3]` · Worker 覆盖 `[worker.N] param` · 级别 `常用`。
 
 Stage1 曲线构造。auto 时，队列任务默认用 Edwards，直接输入在 CPU 上默认用 m0，在 GPU 上默认用 m3。curve 可在 auto 时指定曲线。ECMSTAGE1 的存档类型前缀优先。
+
+### pm1_extension_window_bits
+
+```toml
+pm1_extension_window_bits = 0
+```
+
+类型 `int` · 范围 `[0,8]` · Worker 覆盖 `[worker.N] pm1_extension_window_bits` · 级别 `高级`。
+
+GPU P-1 任意底数扩展与大 B1 Stage 1 阶段的滑动窗口宽度 w。0（默认）自动选择（通常 w=5..6，预计算 16..32 个奇数幂），1 强制普通二进制快速幂，2–8 指定显式窗口宽度。
+
+### pm1_stage0_max_b1
+
+```toml
+pm1_stage0_max_b1 = 2000000000
+```
+
+类型 `u64` · 范围 `[0,9007199254740992]` · Worker 覆盖 `[worker.N] pm1_stage0_max_b1` · 级别 `高级`。
+
+P-1 Stage 0（单次底数 3 指数构建与磁盘缓存）的最大 B1 阈值，类似 Prime95 的 MaxStage0Prime。默认 2000000000（2e9）；超过该阈值后，剩余大素数透明进入 Stage 1 并使用 GPU 滑动窗口快速幂，使超大 B1（如 2e10–5e10+）在有限主机内存下也能高效运行。设为 0 则禁用两段拆分，强制尝试构建完整大 B1。
 
 <a id="p95_keep_aid"></a>
 

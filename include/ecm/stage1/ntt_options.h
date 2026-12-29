@@ -67,6 +67,8 @@ struct Stage1NttOptions {
     unsigned max_batch = stage1_ntt_max_curves;
     unsigned max_batch_pm1 = 0;
     unsigned type_pm1 = 1;
+    uint64_t pm1_stage0_max_b1 = 2000000000ULL; // Max B1 in Stage 0 (base-3 fast path); 0 = full monolithic B1.
+    unsigned pm1_extension_window_bits = 0;     // 0 = auto sliding window (w=5..6), 1 = binary, 2..8 = explicit.
     std::string prpll_plan;
     std::string prpll_fft, prpll_uses, prpll_cache_dir;
     bool prpll_l2 = true;

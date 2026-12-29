@@ -767,9 +767,15 @@ void apply_iteration_event(std::vector<ProgressInfo>& active, const ProgressInfo
     // another slot moves from the main chain into proof generation or leaves.
     double throughput=0;
     for (const auto& row:active)
-        if (row.pm1_done<row.pm1_total && row.proof_phase.empty() && std::isfinite(row.iter_per_s))
+        if (row.pm1_phase!="b1" && row.pm1_done<row.pm1_total && row.proof_phase.empty() &&
+            std::isfinite(row.iter_per_s))
             throughput+=std::max(0.,row.iter_per_s);
     for (auto& row:active) {
+        if (row.pm1_phase=="b1") {
+            row.throughput=0;
+            row.s_per_curve=0;
+            continue;
+        }
         row.throughput=throughput;
         row.s_per_curve=throughput>0 && row.proof_phase.empty() ? row.pm1_total/throughput : 0;
     }
@@ -951,6 +957,47 @@ ParsedLine parse_line(const std::string &line) {
         pr.pct=100.*sample.done/sample.total;
         pr.elapsed_s=sample.elapsed;
         pr.eta_s=sample.eta;
+        out.kind=LogKind::Progress;
+        return out;
+    }
+    if (starts_with(p,"pm1_b1_progress:")) {
+        ecm_log::Row row(p);
+        row.take();
+        uint64_t done=0,total=0;
+        if (!ecm_log::pair(row.value("done"),done,total) || !total || done>total) return out;
+        if (!row.empty() && row.peek().back()=='%') {
+            auto text=row.take();
+            text.remove_suffix(1);
+            double percent=0;
+            if (!ecm_log::number(text,percent) || percent<0 || percent>100) return out;
+        }
+        double elapsed=0,eta=-1;
+        if (row.has("elapsed") &&
+            (!ecm_log::seconds(row.value("elapsed"),elapsed,true) || elapsed<0)) return out;
+        if (row.has("ETA")) {
+            const auto value=row.value("ETA");
+            if (value!="--" && (!ecm_log::seconds(value,eta,true) || !ecm_log::valid_eta(eta)))
+                return out;
+        }
+        unsigned long long old_b1=0,target_b1=0;
+        if (!row.optional("old_B1",old_b1) || !row.optional("target_B1",target_b1)) return out;
+        unsigned lane=0,batch=0,exponent=0;
+        if (!row.read("lane",lane) || !row.read("batch",batch) || !batch || batch>512 ||
+            !lane || lane>batch || !row.read("p",exponent) || exponent<3 || exponent>INT32_MAX ||
+            !row.empty()) return out;
+        auto& pr=out.progress;
+        pr.valid=pr.gpu=pr.pm1=true;
+        pr.pm1_done=done;
+        pr.pm1_total=total;
+        pr.pct=100.*done/total;
+        pr.pm1_old_b1=old_b1;
+        pr.pm1_target_b1=target_b1;
+        pr.pm1_phase="b1";
+        pr.elapsed_s=elapsed;
+        pr.eta_s=eta;
+        pr.lane=lane;
+        pr.batch=batch;
+        pr.proof_exponent=exponent;
         out.kind=LogKind::Progress;
         return out;
     }

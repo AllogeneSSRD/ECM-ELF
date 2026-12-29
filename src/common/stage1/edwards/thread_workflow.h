@@ -207,9 +207,9 @@ ComputationResult run_stage1(const Stage1Request& request, ExecutionOptions& opt
         const uint32_t count = request.curves;
         const auto bits = mpz_sizeinbase(n, 2);
         const auto b1 = std::floor(request.b1 + 0.0001);
-        if (!count || !std::isfinite(b1) || b1 < 2 || b1 > 5000000000.0 ||
+        if (!count || !std::isfinite(b1) || b1 < 2 || b1 > double(ecm_stage1::max_b1) ||
             bits > max_bits || mpz_cmp_ui(n, 3) <= 0 || !mpz_odd_p(n))
-            throw std::invalid_argument("Thread Edwards requires odd N > 3 up to 1024 bits, B1 in 2..5000000000 and a nonempty batch");
+            throw std::invalid_argument("Thread Edwards requires odd N > 3 up to 1024 bits, valid B1 and a nonempty batch");
         Cursor cursor{0, opt.execution.naf_w ? unsigned(opt.execution.naf_w) : 6u,
             unsigned(opt.execution.edwards_doubling.value_or(ecm_config::defaults::stage1_edwards_doubling))};
         if (cursor.window < 2 || cursor.window > 12 || cursor.two_xy > 1)

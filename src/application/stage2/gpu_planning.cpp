@@ -12,6 +12,7 @@
 #include "gpu_policy.h"
 #include "common/stage2/modulus.h"
 #include "io/worktodo.h"
+#include "ecm/stage1/bounds.h"
 #include "ecm/platform/program_version.h"
 #include "ecm/platform/fingerprint.h"
 #include "gpu_planning.h"
@@ -1230,7 +1231,7 @@ static void short_auto_stage1_ntt(const Options &o,unsigned bits,int device,uint
         (edwards?L" --tune ntt,repeat=1:1,naf=6":L" --tune ntt,repeat=1:1")+
         L" --tune-exact-width --bits "+std::to_wstring(bits)+
         L" --tune-file "+quote(fs::path(o.stage1_tune_file).wstring())+
-        L" --tune-seconds "+std::to_wstring(o.short_budget)+L" "+std::to_wstring(std::min<uint64_t>(b1,5000000000ull));
+        L" --tune-seconds "+std::to_wstring(o.short_budget)+L" "+std::to_wstring(std::min<uint64_t>(b1,ecm_stage1::default_pm1_chunk_span));
     std::cout<<"stage1_auto_b2_short_tune: backend=ntt bits="<<bits<<" device="<<device<<" seconds="<<o.short_budget<<std::endl;
     if(run_stage1_tune_process(exe,std::move(command),std::chrono::steady_clock::now()+std::chrono::seconds(o.short_budget+30)))
         throw std::runtime_error("Stage1 NTT short tune failed");

@@ -68,10 +68,15 @@ inline std::string worker_task(const ecmgui::WorkerView& worker,bool zh) {
     if(task.pm1) {
         const auto b2=worker.stage1_execution.details.find("B2");
         const auto bound2=ecmgui::format_bound(b2==worker.stage1_execution.details.end()?task.b2:b2->second);
-        if (const auto& progress=worker.progress; progress.pm1_old_b1 && progress.pm1_target_b1) {
-            const char* phase=progress.pm1_phase=="finish_old"?"pm1.finish_old":"pm1.extend";
-            return line+"  B1="+ecmgui::format_bound(progress.pm1_old_b1)+" → "+
-                ecmgui::format_bound(progress.pm1_target_b1)+"  B2="+bound2+"  |  "+text(phase,zh);
+        if (const auto& progress=worker.progress;
+            progress.pm1_target_b1 && (progress.pm1_old_b1 || progress.pm1_phase=="b1")) {
+            const char* phase=progress.pm1_phase=="finish_old"?"pm1.finish_old":
+                progress.pm1_phase=="b1"?"pm1.build_b1":"pm1.extend";
+            const auto bounds=progress.pm1_old_b1
+                ? ecmgui::format_bound(progress.pm1_old_b1)+" → "+
+                  ecmgui::format_bound(progress.pm1_target_b1)
+                : "1 → "+ecmgui::format_bound(progress.pm1_target_b1);
+            return line+"  B1="+bounds+"  B2="+bound2+"  |  "+text(phase,zh);
         }
         return line+"  B1="+ecmgui::format_bound(task.b1)+"  B2="+bound2;
     }

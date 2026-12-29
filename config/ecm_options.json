@@ -2014,6 +2014,51 @@
     },
     {
       "owner": "stage1",
+      "key": "pm1_stage0_max_b1",
+      "field": "pm1_stage0_max_b1",
+      "type": "u64",
+      "default": 2000000000,
+      "domain": "[0,9007199254740992]",
+      "parser": "strict",
+      "minimum": 0,
+      "maximum": 9007199254740992,
+      "description": [
+        "Maximum B1 handled in P-1 Stage 0 (single base-3 exponent build and disk cache), similar to Prime95 MaxStage0Prime. Default 2000000000 (2e9). Above this bound, remaining primes run transparently in Stage 1 with GPU sliding-window exponentiation so very large B1 (e.g. 2e10-5e10+) needs low host RAM. Set 0 to disable two-stage splitting and always attempt a full monolithic B1 build.",
+        "P-1 Stage 0（单次底数 3 指数构建与磁盘缓存）的最大 B1 阈值，类似 Prime95 的 MaxStage0Prime。默认 2000000000（2e9）；超过该阈值后，剩余大素数透明进入 Stage 1 并使用 GPU 滑动窗口快速幂，使超大 B1（如 2e10–5e10+）在有限主机内存下也能高效运行。设为 0 则禁用两段拆分，强制尝试构建完整大 B1。"
+      ]
+    },
+    {
+      "owner": "stage1",
+      "key": "pm1_extension_window_bits",
+      "field": "pm1_extension_window_bits",
+      "type": "int",
+      "default": 0,
+      "domain": "[0,8]",
+      "parser": "strict",
+      "minimum": 0,
+      "maximum": 8,
+      "description": [
+        "Sliding-window width w for P-1 arbitrary-base extension and large-B1 Stage 1 exponentiation on GPU. 0 (default) selects automatically (typically w=5..6, using 16..32 precomputed odd powers), 1 forces plain binary powering, and 2-8 set an explicit window width.",
+        "GPU P-1 任意底数扩展与大 B1 Stage 1 阶段的滑动窗口宽度 w。0（默认）自动选择（通常 w=5..6，预计算 16..32 个奇数幂），1 强制普通二进制快速幂，2–8 指定显式窗口宽度。"
+      ]
+    },
+    {
+      "owner": "stage1",
+      "key": "exp_build_threads",
+      "field": "exp_build_threads",
+      "type": "int",
+      "default": 0,
+      "domain": "[0,256]",
+      "parser": "strict",
+      "minimum": 0,
+      "maximum": 256,
+      "description": [
+        "CPU threads used to build Stage1 LCM exponents in parallel. 0 selects an automatic thread count capped by hardware and memory budget, 1 forces single-threaded builds, and 2–256 set an explicit upper bound.",
+        "构建 Stage1 LCM 指数时使用的 CPU 线程数。0 表示按硬件与内存预算自动选择，1 强制单线程构建，2–256 指定显式上限。"
+      ]
+    },
+    {
+      "owner": "stage1",
       "key": "ntt_batch_policy",
       "field": "ntt_batch_policy",
       "type": "string",

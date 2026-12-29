@@ -99,19 +99,25 @@ CUDA DLL 编入完整的 CGBN Edwards 与 Montgomery PARAM0/2/3 档位、PARAM0 
 
 ## WSL 2 本机构建
 
-在 Ubuntu WSL 2 中使用 Linux CMake、GNU Make 和 GCC，输出 x86-64 ELF。CUDA Stage1 需要 Linux CUDA Toolkit 和 `third_party/cgbn/include`。WSL 从 Windows 驱动获取 CUDA 设备。在 WSL 安装 Toolkit 时选择仅含工具链的包。用 `nvidia-smi` 核对设备，再用实际的 Linux `nvcc --version` 核对编译器。 [NVIDIA CUDA on WSL 指南](https://docs.nvidia.com/cuda/wsl-user-guide/index.html#installing-the-cuda-toolkit)
+在 Windows 双击 `tools\build\build_linux_local.bat` 即可启动完整 Linux local 构建。它使用默认 WSL 发行版，也可从环境变量 `ECM_WSL_DISTRO` 指定，例如 `Ubuntu`。双击构建结束后暂停，带参数运行时直接返回退出码。也可以直接在 Ubuntu WSL 2 或 Linux x86-64 运行同一个 Bash 入口。
 
-Ubuntu 依赖包括 `build-essential cmake git python3 libgmp-dev libssl-dev ocl-icd-opencl-dev`。CPU Stage2 另需 `autoconf automake libtool` 和 [GMP-ECM 源码](EDWARDS_CPU_STAGE2.md#构建与运行)的 Git checkout。已有的 Windows checkout 可以直接从 `/mnt/d/code/MPA-OpenCl` 构建。
-
-```bash
-cd /mnt/d/code/MPA-OpenCl
-bash tools/build/build_stage1_wsl_local.sh 89
-bash tools/build/build_stage2_wsl_local.sh
+```powershell
+.\tools\build\build_linux_local.bat --arch 89 --jobs 6
 ```
 
-- Stage1 输出 `build_local/linux/stage1-sm89/ecm_cuda`，使用全档位、PARAM0 PRAC 和 resident 内核。默认从 `/usr/local/cuda/bin/nvcc` 取工具链，`ECM_NVCC` 可指定绝对路径。架构参数默认 89。两条脚本均可通过 `ECM_BUILD_JOBS` 调整并行数，默认 6。
-- Stage2 输出 `build_local/linux/stage2-cpu/ecm_stage2`，支持直接读取 Edwards 存档和处理 worktodo。脚本默认从 `.refactor/gmp-ecm` 的 HEAD 提取源码到构建目录，也可传入另一处 GMP-ECM Git checkout。GMP-ECM 通过 Autotools 生成 Linux 配置并启用 OpenMP，CMake 链接 Ubuntu 的 GMP 与生成的 `libecm.a`。Linux CPU worker 支持 `auto`、`plain` 和 `ntt`。
-- Windows CUDA/OpenCL Stage2 CLI 的进程隔离、队列调度与信号由 Win32 实现。CUDA 算术引擎可单独在 Linux 编译和调用。`relocation_probe` 读取单条曲线，参数顺序为 `Nhex Xhex a24hex B1 B2 D device relocation carrier`。
+```bash
+bash tools/build/build_linux_local.sh --arch 89 --jobs 6
+```
+
+默认输出在 `build_local/linux/sm89-ntt/`。同目录的 `ecm` 提供 CPU 和 OpenCL Stage1，`ecm_cuda` 提供 CUDA NTT 和 Edwards thread Stage1，`ecm_stage2` 提供 CPU Stage2。CUDA 保留 PRPLL 和 CGBN 辅助求逆，省去独立 CGBN 和 PARAM0 PRAC/resident 主循环。程序可以通过 `./ecm stage2` 或 `./ecm stage1 --hardware gpu --gpu-backend cuda` 切换至相邻的工作程序。OpenCL GPU 需要 WSL 能枚举的 ICD。
+
+Stage1 可从队列运行普通 `PRP=`、带已知因子的 PRP-CF，以及相应的 `PRPDC=` 任务。可用 `./ecm prpcf --check worktodo.txt` 预检，直接命令见 [PRP-CF](PRP_CF.md)。构建结束时两个 Stage1 程序都检查固定的普通 PRP 和 PRP-CF 样例。首次运行脚本会预置 CPU 版 `ecm.toml` 和空队列，已有配置、队列和计算数据继续保留。
+
+本机构建使用 Linux CMake、GNU Make 和 GCC。CUDA 默认从 `/usr/local/cuda/bin/nvcc` 取工具链，可用 `ECM_NVCC` 指定。默认架构为 `sm_89`，并行数默认为 6；也可用 `ECM_BUILD_JOBS` 指定默认并行数。`--build-dir` 可选独立输出目录。CUDA Stage1 需要 Linux CUDA Toolkit 和 `third_party/cgbn/include`。WSL 从 Windows 驱动获取 CUDA 设备。在 WSL 安装 Toolkit 时选择仅含工具链的包。 [NVIDIA CUDA on WSL 指南](https://docs.nvidia.com/cuda/wsl-user-guide/index.html#installing-the-cuda-toolkit)
+
+Ubuntu 依赖包括 `build-essential cmake git python3 util-linux libgmp-dev libssl-dev ocl-icd-opencl-dev`。CPU Stage2 另需 `autoconf automake libtool` 和 [GMP-ECM 源码](EDWARDS_CPU_STAGE2.md#构建与运行)的 Git checkout。脚本从 `.refactor/gmp-ecm` 的 HEAD 提取源码，可用 `--libecm-source` 指向其他 checkout。GMP-ECM 通过 Autotools 生成 Linux 配置并启用 OpenMP，CMake 链接 Ubuntu 的 GMP 与生成的 `libecm.a`。CPU Stage2 支持 `auto`、`plain` 和 `ntt`。如需在 `ecm` 中启用 PrimeNet HTTPS，构建前安装 `libcurl4-openssl-dev`。
+
+可用 `--component stage1` 构建两份 Stage1 程序，或使用 `--component stage2` 单独构建 CPU Stage2。原 `build_stage1_wsl_local.sh 89` 和 `build_stage2_wsl_local.sh` 继续可用，输出目录分别为 `build_local/linux/stage1-sm89/` 和 `build_local/linux/stage2-cpu/`。
 
 CUDA Stage2 的完整 CLI 移植涉及曲线子进程的清理和输出捕获、GPU 队列的跨进程同步，以及调优文件和环境变量读取。探针直接调用同一个生产算术入口，用于独立检查 WSL 上的 CUDA 计算。 [子进程](../../src/application/stage2/process.cpp) · [任务调度](../../src/application/stage2/task.cpp) · [规划与调优](../../src/application/stage2/gpu_planning.cpp)
 
@@ -125,22 +131,12 @@ cmake -S . -B build_stage2_wsl_cuda_probe -DCMAKE_BUILD_TYPE=Release \
 cmake --build build_stage2_wsl_cuda_probe --target relocation_probe --parallel 4
 ```
 
-在独立目录运行 Edwards 交接样例。输入为 `10007 × (2^127−1)`，sigma 17、B1=20，Stage2 的 B2=40000 可找到 10007。`-d 0` 选择 WSL 的 CUDA 设备 0。
+从计算目录读取已有 Edwards 存档时，可以用同目录的 local 程序启动 CPU Stage2。
 
 ```bash
-repo=$PWD
-cd "$(mktemp -d)"
-printf 'config_version = 4\n' > ecm.toml
-printf '%s\n' '10007*(2^127-1)' |
-    "$repo/build_local/linux/stage1-sm89/ecm_cuda" --config "$PWD/ecm.toml" \
-        --curve ed --hardware gpu --gpu-algorithm cgbn -d 0 \
-        -sigma 17 -gpucurves 1 -save stage1.save 20 0
-"$repo/build_local/linux/stage2-cpu/ecm_stage2" --config ecm.toml \
-    --save stage1.save --b2 40000 --backend plain \
-    --results stage2.jsonl --submission stage2.json.txt
+./build_local/linux/sm89-ntt/ecm stage2 --config ecm.toml \
+    --save stage1.save --b2 40000 --backend plain
 ```
-
-Stage1 的 `ecm` 目标也可在 Linux 构建。其 OpenCL GPU 路径需要能在 WSL 枚举平台的 ICD。本机 `clinfo -l` 未枚举到平台。可用 `ecm --hardware cpu` 走 CPU 路径，或使用 `ecm_cuda` 走 NVIDIA CUDA 路径。
 
 ## Linux x86-64 发布
 
@@ -155,7 +151,7 @@ bash tools/build/build_release_linux.sh --backends all --arch 89 --ptx-arch 89
 第一条命令构建并打包默认的 `--backends ntt`，第二条复核该配置的现有组件，第三条构建 CUDA Stage1 全后端包。构建目录默认为 `build_dev/linux/<profile>/`，包目录、`.tar.gz` 和摘要默认为 `release/ecm-elf-<版本>-<profile>-linux-x64*`。NTT 配置的 `<profile>` 以 `-ntt` 结尾。使用 `--build-root`、`--out` 指定独立目录。相同名称的发布产物保留原样，重新打包使用新的输出目录。可使用 `--skip-package` 只构建和验证组件。
 
 - `--backends ntt` 的运行包和解包目录各只有一个可执行文件 `ecm`。将它放进有 `ecm.toml` 和 `worktodo.txt` 的工作目录即可运行 `./ecm`。它提供 CUDA NTT Stage1 和 CPU Stage1。CUDA NTT ECM 覆盖 Edwards 和 Montgomery PARAM0，保留 Edwards 初始化需要的 CGBN 辅助求逆。直接调用 CMake 可给 CUDA worker 设置 `-DECM_CUDA_STAGE1_BACKENDS=ntt`。对应源码、许可和构建清单随同名 `.sources.tar.gz` 发布。
-- `--backends all` 与 Linux 本机的全档 Stage1 共用模块生成器，使用 GNU Make 并行编译各曲线、param 和容器单元，启用 PARAM0 PRAC。全后端包包含 CUDA Stage1 `ecm_cuda`、OpenCL/CPU Stage1 `ecm`、CPU Edwards Stage2 `ecm_stage2`、OpenCL 资源、配置模板和对应源码。完整的 CUDA Stage2 worker 使用 Win32 宿主层，Linux 可用单曲线探针检查计算引擎。
+- `--backends all` 使用 CUDA Stage1 模块生成器和 GNU Make 并行编译各曲线、param 和容器单元，启用 PARAM0 PRAC。全后端包包含 CUDA Stage1 `ecm_cuda`、OpenCL/CPU Stage1 `ecm`、CPU Edwards Stage2 `ecm_stage2`、OpenCL 资源、配置模板和对应源码。完整的 CUDA Stage2 worker 使用 Win32 宿主层，Linux 可用单曲线探针检查计算引擎。
 - Linux 本机脚本按 CMake/Make 依赖和时间戳增量构建。Linux 发布先按编译命令、编译器依赖文件、源码和对象的 SHA-256 核验，再交给 Make。命令或内容改变的单元重编。新增输入路径时，保守地重新验证依赖选路。各阶段构建完毕后重新核对输入，构建目录保留 `verified-build.json`。Windows 的严格 `HostOnly` 入口由 PowerShell 提供。
 - 打包核验 ELF、版本和 CUDA 镜像。NTT 配置核对已编译源文件清单，全后端配置逐个核对分档模块的镜像。`release-manifest.json` 记录后端配置、SONAME 和构建机 glibc 版本。用于其他发行版或显卡时按实际依赖和运行资格验收。
 

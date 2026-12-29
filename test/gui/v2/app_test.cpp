@@ -2227,6 +2227,17 @@ int main(int argc,char** argv){
         assert(lanes.size()==1 && lanes.front().proof_exponent==37);
         event("iteration_lane: end lane=2 batch=2 p=37");
         assert(lanes.empty());
+        event("iteration_lane: start lane=1 batch=2 p=29 kind=pm1");
+        event("iteration_lane: start lane=2 batch=2 p=37 kind=pm1");
+        event("pm1_stage1_progress: iter=10/100 10.00% iter_per_s=2 elapsed=1s ETA=45s "
+              "first_iter=100 old_B1=0 target_B1=1000 phase=stage1 batch=2 p=37 lane=2 s_per_curve=5 throughput=2");
+        event("pm1_b1_progress: done=50/100 50.00% elapsed=1s ETA=1s "
+              "old_B1=0 target_B1=1000 lane=1 batch=2 p=29");
+        assert(lanes.size()==2 && lanes[1].throughput==2 && lanes[1].s_per_curve==50 &&
+               lanes[0].pm1_phase=="b1" && lanes[0].throughput==0 && lanes[0].s_per_curve==0);
+        event("iteration_lane: end lane=1 batch=2 p=29");
+        event("iteration_lane: end lane=2 batch=2 p=37");
+        assert(lanes.empty());
         worker.task="Pminus1=0123456789abcdef0123456789abcdef,1,2,37,-1,17,0,60,0,\"223\"";
         worker.stage1_execution=ecmgui::parse_line("pm1_stage1_batch: length=2 batch=2 available=2 target=95% B2=1700").stage1;
         assert(ecmgui_v2::ui::worker_task(worker,false)=="P-1 M37 / Known factors  B1=17  B2=1,700");
@@ -2236,6 +2247,15 @@ int main(int argc,char** argv){
         auto display=ecmgui_v2::ui::worker_progress(worker,false);
         assert(display.label=="23.0%" && display.iterations=="--" && display.eta=="--");
         assert(ecmgui_v2::ui::pm1_batch(worker).label=="Pminus1 1–2  23 / 100 iter");
+        worker.progress=ecmgui::parse_line("pm1_b1_progress: done=50/100 50.00% elapsed=10.0s ETA=20.0s "
+                                           "old_B1=0 target_B1=1000 lane=1 batch=1 p=37").progress;
+        display=ecmgui_v2::ui::worker_progress(worker,false);
+        assert(display.fraction==.5f && display.label=="Generating B1 50.0%" &&
+               display.iterations=="--" && display.eta=="20 s");
+        assert(ecmgui_v2::ui::pm1_batch(worker).label==
+               "Pminus1  Generating B1  B1=1 → 1,000  50.0%");
+        assert(ecmgui_v2::ui::worker_task(worker,false).find("B1=1 → 1,000")!=std::string::npos &&
+               ecmgui_v2::ui::worker_task(worker,false).find("Generating B1")!=std::string::npos);
         const auto plan=ecmgui::parse_line("pm1_stage1_ntt: length=2 bpw=20 shape=ibdwt:1:1:1:0 graph=0").stage1;
         worker.stage1_execution.details.insert(plan.details.begin(),plan.details.end());
         worker.progress=ecmgui::parse_line("pm1_stage1_progress: iter=3000000000/6000000000 50.00% iter_per_s=512.000 elapsed=10.0s ETA=72.0s first_iter=4000000000 old_B1=11000 target_B1=17000 phase=finish_old").progress;

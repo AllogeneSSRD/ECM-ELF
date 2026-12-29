@@ -277,6 +277,44 @@ __global__ void pm1_crt32_mul_kernel(uint32_t* dest, const uint32_t* left, const
 }
 
 template<class F, bool Cubic>
+__global__ void pm1_crt32_forward_kernel(typename F::value* dst_spectrum, const uint32_t* src,
+                                         layout::Shape shape, kernels::Tables<F> tables) {
+    using V = typename F::value;
+    extern __shared__ U arena[];
+    auto* shared = reinterpret_cast<V*>(arena);
+    forward_into_shared<F, Cubic>(shared, src, tables);
+    for (unsigned j = threadIdx.x; j < shape.length; j += blockDim.x)
+        dst_spectrum[j] = shared[j];
+}
+
+// Fused sliding-window step: performs `squares` pure squarings in shared memory,
+// then optionally multiplies by a pre-transformed odd-power spectrum `spectrum_k`
+// (saving the right-hand forward NTT and all extra kernel launches).
+template<class F, bool Cubic, unsigned MaxLimbs>
+__global__ void pm1_crt32_window_step_kernel(uint32_t* state, const typename F::value* spectrum_k,
+                                             unsigned squares, layout::Shape shape,
+                                             kernels::Tables<F> tables) {
+    using V = typename F::value;
+    extern __shared__ U arena[];
+    auto* shared = reinterpret_cast<V*>(arena);
+    for (unsigned s = 0; s < squares; ++s) {
+        forward_into_shared<F, Cubic>(shared, state, tables);
+        for (unsigned j = threadIdx.x; j < shape.length; j += blockDim.x)
+            shared[j] = F::mul(shared[j], shared[j]);
+        __syncthreads();
+        inverse_and_carry<F, Cubic, MaxLimbs>(state, arena, shape, tables, 1u);
+        __syncthreads();
+    }
+    if (spectrum_k) {
+        forward_into_shared<F, Cubic>(shared, state, tables);
+        for (unsigned j = threadIdx.x; j < shape.length; j += blockDim.x)
+            shared[j] = F::mul(shared[j], spectrum_k[j]);
+        __syncthreads();
+        inverse_and_carry<F, Cubic, MaxLimbs>(state, arena, shape, tables, 1u);
+    }
+}
+
+template<class F, bool Cubic>
 void launch_steps_batch(cudaStream_t stream, const LaneStepDesc<F>* dev_descs, unsigned count,
                         unsigned max_words, size_t max_smem) {
     const unsigned limbs = (max_words + block_threads - 1) / block_threads;
@@ -308,6 +346,40 @@ void configure_and_launch_mul(cudaStream_t stream, uint32_t* dest, const uint32_
             check(cudaFuncSetAttribute(kernel, cudaFuncAttributePreferredSharedMemoryCarveout, 100));
         }
         kernel<<<1, block_threads, smem, stream>>>(dest, left, right, scratch_spectrum, shape, tables);
+        check(cudaGetLastError());
+    };
+    if (limbs <= 7) launch(std::integral_constant<unsigned, 7>{});
+    else if (limbs <= 13) launch(std::integral_constant<unsigned, 13>{});
+    else launch(std::integral_constant<unsigned, 19>{});
+}
+
+template<class F, bool Cubic>
+void configure_and_launch_forward(cudaStream_t stream, typename F::value* dst_spectrum,
+                                  const uint32_t* src, layout::Shape shape,
+                                  const kernels::Tables<F>& tables, size_t smem) {
+    auto* kernel = pm1_crt32_forward_kernel<F, Cubic>;
+    if (smem > 48 * 1024) {
+        check(cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, int(smem)));
+        check(cudaFuncSetAttribute(kernel, cudaFuncAttributePreferredSharedMemoryCarveout, 100));
+    }
+    kernel<<<1, block_threads, smem, stream>>>(dst_spectrum, src, shape, tables);
+    check(cudaGetLastError());
+}
+
+template<class F, bool Cubic>
+void configure_and_launch_window_step(cudaStream_t stream, uint32_t* state,
+                                      const typename F::value* spectrum_k, unsigned squares,
+                                      layout::Shape shape, const kernels::Tables<F>& tables,
+                                      size_t smem) {
+    const unsigned limbs = (shape.words + block_threads - 1) / block_threads;
+    const auto launch = [&](auto max_limbs_tag) {
+        constexpr unsigned MaxLimbs = decltype(max_limbs_tag)::value;
+        auto* kernel = pm1_crt32_window_step_kernel<F, Cubic, MaxLimbs>;
+        if (smem > 48 * 1024) {
+            check(cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, int(smem)));
+            check(cudaFuncSetAttribute(kernel, cudaFuncAttributePreferredSharedMemoryCarveout, 100));
+        }
+        kernel<<<1, block_threads, smem, stream>>>(state, spectrum_k, squares, shape, tables);
         check(cudaGetLastError());
     };
     if (limbs <= 7) launch(std::integral_constant<unsigned, 7>{});
@@ -482,6 +554,8 @@ class Crt32Lane {
     size_t owned_bytes_ = 0;
     uint32_t* state_ = nullptr;
     V* scratch_spectrum_ = nullptr;
+    V* window_spectra_ = nullptr;
+    unsigned window_table_size_ = 0;
     kernels::Tables<F> tables_{};
     Event io_done_{cudaEventDisableTiming};
 
@@ -544,6 +618,7 @@ public:
     }
 
     ~Crt32Lane() {
+        if (window_spectra_) cudaFree(window_spectra_);
         if (pinned_host_) cudaFreeHost(pinned_host_);
         if (slab_) cudaFree(slab_);
     }
@@ -616,6 +691,48 @@ public:
         else
             configure_and_launch_mul<F, false>(stream(), slot(dest), slot(left), slot(right),
                                                scratch_spectrum_, shape_, tables_, smem_);
+    }
+
+    // Precompute odd-power NTT spectra base^1, base^3, ..., base^(2^w - 1) in device memory.
+    void prepare_window_spectra(unsigned window_bits) {
+        if (window_spectra_) { cudaFree(window_spectra_); window_spectra_ = nullptr; window_table_size_ = 0; }
+        const unsigned table_size = 1u << (window_bits - 1);
+        const size_t bytes = size_t(table_size) * size_t(shape_.length) * sizeof(V);
+        const auto err = cudaMalloc(&window_spectra_, bytes);
+        if (err == cudaErrorMemoryAllocation) throw BudgetError("P-1 CRT32 window table allocation failed");
+        check(err);
+        window_table_size_ = table_size;
+
+        auto forward_slot = [&](unsigned idx, unsigned src_slot) {
+            std::lock_guard<std::mutex> sl(dispatcher_->stream_mutex());
+            V* dst = window_spectra_ + size_t(idx) * shape_.length;
+            if (cubic_)
+                configure_and_launch_forward<F, true>(stream(), dst, slot(src_slot), shape_, tables_, smem_);
+            else
+                configure_and_launch_forward<F, false>(stream(), dst, slot(src_slot), shape_, tables_, smem_);
+        };
+
+        // T[0] = PowerBase; Scratch = PowerBase^2; BlockEnd holds running T[k] = T[k-1] * base^2.
+        copy(pm1_detail::BlockEnd, pm1_detail::PowerBase);
+        forward_slot(0, pm1_detail::BlockEnd);
+        if (table_size > 1) {
+            multiply(pm1_detail::Scratch, pm1_detail::PowerBase, pm1_detail::PowerBase);
+            for (unsigned k = 1; k < table_size; ++k) {
+                multiply(pm1_detail::BlockEnd, pm1_detail::BlockEnd, pm1_detail::Scratch);
+                forward_slot(k, pm1_detail::BlockEnd);
+            }
+        }
+    }
+
+    void window_step(unsigned squares, int table_idx) const {
+        const V* spec = (table_idx >= 0) ? (window_spectra_ + size_t(table_idx) * shape_.length) : nullptr;
+        std::lock_guard<std::mutex> sl(dispatcher_->stream_mutex());
+        if (cubic_)
+            configure_and_launch_window_step<F, true>(stream(), slot(pm1_detail::Current), spec,
+                                                      squares, shape_, tables_, smem_);
+        else
+            configure_and_launch_window_step<F, false>(stream(), slot(pm1_detail::Current), spec,
+                                                       squares, shape_, tables_, smem_);
     }
 };
 
@@ -955,17 +1072,57 @@ Pm1Progress run_stage1_impl(int device, unsigned type, unsigned p, unsigned leng
     {
         SteppingGuard<F> guard(lane.dispatcher());
         if (extension_base) {
-            replay(exponent, start, on_verified, 1u,
-                   [&](unsigned pattern, unsigned width, Pm1Boundary) {
-                       while (width) {
-                           lane.steps(0u, 1u);
-                           if ((pattern >> --width) & 1u) lane.multiply(Current, Current, PowerBase);
-                       }
-                   },
-                   [&](Slot dest, Slot src) { lane.copy(dest, src); },
-                   [&](Slot dest, Slot a, Slot b) { lane.multiply(dest, a, b); },
-                   on_read,
-                   [&](const auto& residue) { lane.upload(Current, residue); });
+            const unsigned ext_w = options.pm1_extension_window_bits == 1
+                ? 1u
+                : (options.pm1_extension_window_bits >= 2 ? std::min(options.pm1_extension_window_bits, 8u) : 6u);
+            if (ext_w >= 2) {
+                lane.prepare_window_spectra(ext_w);
+                unsigned pending_sq = 0;
+                replay_windowed(
+                    exponent, start, on_verified, ext_w,
+                    [&](unsigned m) {
+                        // Defer pure squares so they fuse with the next window multiply when possible,
+                        // or flush directly on trailing zeros.
+                        pending_sq += m;
+                        if (pending_sq >= 32u) {
+                            lane.window_step(pending_sq, -1);
+                            pending_sq = 0;
+                        }
+                    },
+                    [&](unsigned idx) {
+                        lane.window_step(pending_sq, int(idx));
+                        pending_sq = 0;
+                    },
+                    [&](Slot dest, Slot src) {
+                        if (pending_sq) { lane.window_step(pending_sq, -1); pending_sq = 0; }
+                        lane.copy(dest, src);
+                    },
+                    [&](Slot dest, Slot a, Slot b) {
+                        if (pending_sq) { lane.window_step(pending_sq, -1); pending_sq = 0; }
+                        lane.multiply(dest, a, b);
+                    },
+                    [&](Slot src) {
+                        if (pending_sq) { lane.window_step(pending_sq, -1); pending_sq = 0; }
+                        return on_read(src);
+                    },
+                    [&](const auto& residue) {
+                        pending_sq = 0;
+                        lane.upload(Current, residue);
+                    });
+                if (pending_sq) lane.window_step(pending_sq, -1);
+            } else {
+                replay(exponent, start, on_verified, 1u,
+                       [&](unsigned pattern, unsigned width, Pm1Boundary) {
+                           while (width) {
+                               lane.steps(0u, 1u);
+                               if ((pattern >> --width) & 1u) lane.multiply(Current, Current, PowerBase);
+                           }
+                       },
+                       [&](Slot dest, Slot src) { lane.copy(dest, src); },
+                       [&](Slot dest, Slot a, Slot b) { lane.multiply(dest, a, b); },
+                       on_read,
+                       [&](const auto& residue) { lane.upload(Current, residue); });
+            }
         } else {
             replay_chunks(exponent, start, on_verified,
                           [&](const ChunkBits& chunk, bool fuse_mul_product) {

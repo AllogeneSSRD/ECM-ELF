@@ -11,6 +11,7 @@
 #include "cpu/stage1/edwards/ecm_edwards_cpu.h"
 #include "cpu/stage1/montgomery/ecm_mont_cpu.h"
 #include "ecm/platform/stop.h"
+#include "ecm/stage1/bounds.h"
 #include "ecm/stage1/ntt_target.h"
 #include "ecm/stage1/progress.h"
 #include "io/stage1_checkpoint.h"
@@ -226,7 +227,7 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
         };
         if (!exponent || !count || count > stage1_ntt_max_curves || (window && (window < 2 || window > 12)) ||
             (!edwards && options.execution.selection.gpu_param != 0) || !std::isfinite(request.b1) ||
-            request.b1 < 1 || request.b1 > 5000000000.0)
+            request.b1 < 1 || request.b1 > double(ecm_stage1::max_b1))
             throw std::invalid_argument("invalid OpenCL NTT modulus, curve batch, scalar or NAF window");
         const auto b1 = static_cast<uint64_t>(std::floor(request.b1 + 0.0001));
         const unsigned words = (exponent + 31) / 32;

@@ -5,6 +5,7 @@
 #include "../../io/stage2_migration.h"
 #include <iomanip>
 #include "../../io/stage1_checkpoint_identity.h"
+#include "ecm/stage1/bounds.h"
 #include "ecm/stage1/selection.h"
 #include "ecm/stage1/ntt_target.h"
 #include "ecm/io/save.h"
@@ -34,7 +35,7 @@ bool compute_batch_s(mpz_t s, double B1, unsigned torsion, const std::string &ca
         return true;
     }
     const uint64_t limit64 = (uint64_t)std::floor(B1 + 0.0001);
-    if (limit64 < 2 || limit64 > 5000000000ULL) {
+    if (limit64 < 2 || limit64 > ecm_stage1::max_b1) {
         return false;
     }
     /* The exponent is cached on disk (validated on load, see ecm_stage1_exp_cache.h): at

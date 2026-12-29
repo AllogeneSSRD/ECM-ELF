@@ -31,13 +31,23 @@
  * naive loop and against p-adic valuations, and bench_lcm.cpp compares builders bit for bit.
  */
 #include "ecm/stage1/scalar.h"
+#include "platform/host_memory.h"
 
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 
 #include <algorithm>
-#include <vector>
+#include <atomic>
+#include <charconv>
+#include <cstdlib>
+#include <limits>
+#include <mutex>
 #include <stdexcept>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
 
 #ifdef ECM_EXP_TIMING
 /* Diagnostic: compile with -DECM_EXP_TIMING and call ecm_exp_timing_report(). */
@@ -101,6 +111,7 @@ struct BlockAcc {
        (An earlier version dropped the top carry limb instead, which silently LOST prime powers:
        measured 1,437,860 bits instead of 1,442,099 at B1 = 1e6.) */
     bool needs_flush() const { return n + 1u >= EXP_BLOCK_LIMBS; }
+    bool needs_flush_u64() const { return n + 2u >= EXP_BLOCK_LIMBS; }
 
     void mul_u32(uint32_t v)
     {
@@ -113,6 +124,38 @@ struct BlockAcc {
             carry = t >> 32;
         }
         if (carry) limb[n++] = (uint32_t)carry;        /* guaranteed to fit by needs_flush() */
+    }
+
+    void mul_u64(uint64_t v)
+    {
+        if (v <= 0xFFFFFFFFull) { mul_u32((uint32_t)v); return; }
+        const uint32_t lo = (uint32_t)v;
+        const uint32_t hi = (uint32_t)(v >> 32);
+        if (n == 0) { limb[0] = lo; limb[1] = hi; n = 2; return; }
+        uint32_t out[EXP_BLOCK_LIMBS];
+        uint64_t carry = 0;
+        for (unsigned i = 0; i < n; ++i) {
+            const uint64_t t = (uint64_t)limb[i] * (uint64_t)lo + carry;
+            out[i] = (uint32_t)t;
+            carry = t >> 32;
+        }
+        out[n] = (uint32_t)carry;
+        out[n + 1] = 0;
+        carry = 0;
+        for (unsigned i = 0; i < n; ++i) {
+            const uint64_t t = (uint64_t)limb[i] * (uint64_t)hi + (uint64_t)out[i + 1] + carry;
+            out[i + 1] = (uint32_t)t;
+            carry = t >> 32;
+        }
+        unsigned new_n = n + 1;
+        if (carry) {
+            out[n + 1] = (uint32_t)carry;
+            new_n = n + 2;
+        } else {
+            while (new_n > 0 && out[new_n - 1] == 0) --new_n;
+        }
+        memcpy(limb, out, new_n * sizeof(uint32_t));
+        n = new_n;
     }
 
     /* out = current value (1 when empty) */
@@ -165,23 +208,30 @@ struct ProductTree {
     }
     /* Pairwise reduction of the occupied slots: never multiply a huge accumulator by a much
        smaller slot in sequence (that is what cost 6.3 s). */
-    void finish_into(mpz_t s)
+    bool finish_into(mpz_t s, const EcmExponentCancel& cancel = {})
     {
         std::vector<unsigned> occ;
         for (unsigned j = 0; j < EXP_SLOTS; ++j) {
             if (mpz_cmp_ui(slot[j], 1) != 0) occ.push_back(j);
         }
-        if (occ.empty()) return;
+        if (occ.empty()) return true;
         while (occ.size() > 1) {
             std::vector<unsigned> next;
             for (size_t i = 0; i + 1 < occ.size(); i += 2) {
+                if (cancel && cancel()) return false;
                 mpz_mul(slot[occ[i]], slot[occ[i]], slot[occ[i + 1]]);
+                mpz_set_ui(slot[occ[i + 1]], 1);
+                mpz_realloc2(slot[occ[i + 1]], 64);
                 next.push_back(occ[i]);
             }
             if (occ.size() & 1u) next.push_back(occ.back());
             occ.swap(next);
         }
+        if (cancel && cancel()) return false;
         mpz_mul(s, s, slot[occ[0]]);
+        mpz_set_ui(slot[occ[0]], 1);
+        mpz_realloc2(slot[occ[0]], 64);
+        return true;
     }
 };
 
@@ -220,30 +270,137 @@ static unsigned bitlen_u64(uint64_t v)
 
 } /* namespace */
 
-static bool build_lcm_interval(mpz_t s, uint64_t B1, uint64_t torsion, uint64_t completed)
+static uint64_t lcm_host_budget_bytes()
 {
-    mpz_set_ui(s, torsion ? (unsigned long)torsion : 1);
-    if (B1 < 2) return true;
-    if (B1 > 5000000000ull) return false;
+    uint64_t budget = std::numeric_limits<uint64_t>::max();
+    if (const auto usable = ecm_platform::usable_host_memory_bytes(256ull * ecm_platform::kHostMemMiB))
+        budget = *usable;
+    if (const char* env = std::getenv("ECM_EXP_HOST_LIMIT_MIB"); env && *env) {
+        uint64_t mib = 0;
+        const std::string_view text(env);
+        const auto parsed = std::from_chars(text.data(), text.data() + text.size(), mib);
+        if (parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size() &&
+            mib <= std::numeric_limits<uint64_t>::max() / ecm_platform::kHostMemMiB)
+            budget = (std::min)(budget, mib * ecm_platform::kHostMemMiB);
+    }
+    return budget;
+}
 
+static bool check_lcm_build_admission(uint64_t B1, uint64_t completed, unsigned threads, std::string* error)
+{
+    const uint64_t span = B1 > completed ? (B1 - completed) : 0;
+    const uint64_t est_bits = ecm_stage1::estimated_lcm_bits(span);
+    // GMP __mpz_struct::_mp_size is a signed 32-bit int (limb count).
+    const uint64_t gmp_max_bits = uint64_t(std::numeric_limits<int>::max() - 1024) * uint64_t(GMP_NUMB_BITS);
+    if (est_bits >= gmp_max_bits) {
+        if (error) {
+            char buf[256];
+            std::snprintf(buf, sizeof buf,
+                          "full B1 interval (%llu -> %llu) exceeds GMP mpz_t size limit (~%.2f Gbits); "
+                          "set [stage1] pm1_stage0_max_b1 (e.g. 2000000000)",
+                          (unsigned long long)completed, (unsigned long long)B1,
+                          double(est_bits) / 1e9);
+            *error = buf;
+        }
+        return false;
+    }
+    const uint64_t peak = ecm_stage1::estimated_lcm_build_peak_bytes(B1, completed, threads);
+    const uint64_t budget = lcm_host_budget_bytes();
+    if (peak > budget) {
+        if (error) {
+            char buf[256];
+            const double gib = 1024.0 * 1024.0 * 1024.0;
+            std::snprintf(buf, sizeof buf,
+                          "insufficient host memory for B1 interval (%llu -> %llu): "
+                          "estimated peak %.2f GiB exceeds usable %.2f GiB; "
+                          "set [stage1] pm1_stage0_max_b1 (e.g. 2000000000)",
+                          (unsigned long long)completed, (unsigned long long)B1,
+                          double(peak) / gib, double(budget) / gib);
+            *error = buf;
+        }
+        return false;
+    }
+    return true;
+}
+
+static std::mutex g_build_slots_mutex;
+static unsigned g_active_extra_workers = 0;
+
+struct BuildSlotGuard {
+    unsigned acquired = 0;
+    BuildSlotGuard(unsigned wanted_extra, unsigned cap_total) {
+        if (!wanted_extra || cap_total <= 1) return;
+        std::lock_guard<std::mutex> lock(g_build_slots_mutex);
+        const unsigned max_extra = cap_total - 1;
+        if (g_active_extra_workers < max_extra) {
+            acquired = (std::min)(wanted_extra, max_extra - g_active_extra_workers);
+            g_active_extra_workers += acquired;
+        }
+    }
+    ~BuildSlotGuard() {
+        if (!acquired) return;
+        std::lock_guard<std::mutex> lock(g_build_slots_mutex);
+        g_active_extra_workers -= acquired;
+    }
+    BuildSlotGuard(const BuildSlotGuard&) = delete;
+    BuildSlotGuard& operator=(const BuildSlotGuard&) = delete;
+};
+
+static unsigned floor_pow2(unsigned n)
+{
+    unsigned p = 1;
+    while ((p << 1) <= n) p <<= 1;
+    return p;
+}
+
+static unsigned choose_build_threads(uint64_t B1, uint64_t completed, unsigned requested, uint64_t budget)
+{
+    const uint64_t span = B1 > completed ? (B1 - completed) : 0;
+    if (span < 20000000ull || requested == 1)
+        return 1;
+    const unsigned hw = (std::max)(1u, std::thread::hardware_concurrency());
+    unsigned target = 1;
+    if (requested > 0) {
+        target = (std::min)(requested, (std::max)(hw, 1u));
+    } else {
+        // Prefer power-of-2 up to 16 (measured 3.02x on 24-thread Ryzen AI 9 HX 370),
+        // keeping balanced merge tree optimal.
+        target = floor_pow2((std::min)(hw, 16u));
+        if (span < 100000000ull && target > 8)
+            target = 8;
+    }
+    // Step down threads if memory budget is tight so full B1 build still succeeds.
+    while (target > 1 && ecm_stage1::estimated_lcm_build_peak_bytes(B1, completed, target) > budget) {
+        target = (target > 2) ? floor_pow2(target - 1) : 1;
+    }
+    return (std::max)(1u, target);
+}
+
+static bool build_subrange_into(mpz_t out, uint64_t sub_lo, uint64_t sub_hi,
+                                uint64_t global_b1, uint64_t completed, uint64_t root,
+                                const std::vector<uint64_t>& base_primes,
+                                bool include_prefix_powers,
+                                std::atomic<uint64_t>& shared_done,
+                                uint64_t total_span,
+                                std::mutex& progress_mutex,
+                                const EcmExponentProgress& progress,
+                                const EcmExponentCancel& cancel,
+                                std::atomic<bool>& aborted)
+{
+    mpz_set_ui(out, 1);
     ProductTree tree;
     tree.init();
     BlockAcc block;
     block.reset();
+    mpz_t scratch;
+    mpz_init2(scratch, EXP_BLOCK_LIMBS * 32u + 64u);
     bool ok = true;
 
-    const uint64_t root = isqrt_u64(B1);
-
-    mpz_t scratch;                     /* only used to hand a block over to the tree */
-    mpz_init2(scratch, EXP_BLOCK_LIMBS * 32u + 64u);
-
-    /* Fold the block accumulator into the tree and start a new block. */
     struct Folder {
-        static void flush(BlockAcc *b, ProductTree *tree, mpz_t scratch)
-        {
+        static void flush(BlockAcc* b, ProductTree* t, mpz_t sc) {
             if (b->n == 0) return;
-            b->export_to(scratch);
-            tree->add(scratch);
+            b->export_to(sc);
+            t->add(sc);
             b->reset();
 #ifdef ECM_EXP_TIMING
             ++g_folds;
@@ -251,146 +408,97 @@ static bool build_lcm_interval(mpz_t s, uint64_t B1, uint64_t torsion, uint64_t 
         }
     };
 
-    do {   /* one-pass body, so the failure path has a single exit */
-        /* 2 is the only even prime: handle it directly so the sieve can be odds-only. */
-        {
-            const uint64_t pp = highest_power(2, B1) / (completed>=2 ? highest_power(2,completed) : 1);
-            if (pp <= UINT32_MAX)
-                block.mul_u32(static_cast<uint32_t>(pp));
-            else
-                tree.add_u64(pp);
-        }
-
-        if (root < 3) {
-            for (uint64_t p = 3; p <= B1; p += 2) {
-                const uint64_t pp = highest_power(p, B1) / (p<=completed ? highest_power(p,completed) : 1);
-                if (block.needs_flush()) Folder::flush(&block, &tree, scratch);
-                if (pp <= 0xFFFFFFFFull) {
-                    block.mul_u32((uint32_t)pp);
+    do {
+        if (include_prefix_powers) {
+            const uint64_t pp2 = highest_power(2, global_b1) / (completed >= 2 ? highest_power(2, completed) : 1);
+            if (pp2 <= UINT32_MAX) {
+                block.mul_u32(static_cast<uint32_t>(pp2));
+            } else {
+                block.mul_u64(pp2);
+            }
+            for (const auto p : base_primes) {
+                if (p > completed) break;
+                const auto extra = highest_power(p, global_b1) / highest_power(p, completed);
+                if (extra == 1) continue;
+                if (extra <= UINT32_MAX) {
+                    if (block.needs_flush()) Folder::flush(&block, &tree, scratch);
+                    block.mul_u32(uint32_t(extra));
                 } else {
-                    tree.add_u64(pp);
+                    if (block.needs_flush_u64()) Folder::flush(&block, &tree, scratch);
+                    block.mul_u64(extra);
                 }
             }
-            break;
         }
 
-        const auto tb0 = EXP_CLOCK_NOW();
-        std::vector<char> base;
-        try {
-            base.assign((size_t)root + 1u, 1);
-        } catch (...) {
-            ok = false;
-            break;
-        }
-        base[0] = base[1] = 0;
-        for (uint64_t p = 2; p * p <= root; ++p) {
-            if (!base[(size_t)p]) continue;
-            for (uint64_t q = p * p; q <= root; q += p) base[(size_t)q] = 0;
-        }
-        std::vector<uint64_t> base_primes;
-        for (uint64_t p = 3; p <= root; p += 2) {
-            if (base[(size_t)p]) base_primes.push_back(p);
-        }
-        const auto tb1 = EXP_CLOCK_NOW();
-#ifdef ECM_EXP_TIMING
-        g_t_base += EXP_SECS(tb0, tb1);
-#endif
-
+        if (sub_lo > sub_hi) break;
         std::vector<char> seg;
         try {
             seg.assign(EXP_SEGMENT_ODDS, 1);
         } catch (...) {
             ok = false;
+            aborted.store(true, std::memory_order_relaxed);
             break;
         }
 
-        // Primes already covered contribute only newly crossed powers. All
-        // other factors come from the segmented sieve above the old bound.
-        for (const auto p : base_primes) {
-            if (p>completed) break;
-            const auto extra=highest_power(p,B1)/highest_power(p,completed);
-            if (extra==1) continue;
-            if (block.needs_flush()) Folder::flush(&block,&tree,scratch);
-            if (extra<=UINT32_MAX) block.mul_u32(uint32_t(extra));
-            else tree.add_u64(extra);
-        }
-        uint64_t lo = std::max<uint64_t>(3,(completed+1)|1);
-        while (lo <= B1) {
+        uint64_t lo = (sub_lo < 3) ? 3ull : (sub_lo | 1ull);
+        while (lo <= sub_hi) {
+            if (aborted.load(std::memory_order_relaxed) || (cancel && cancel())) {
+                ok = false;
+                aborted.store(true, std::memory_order_relaxed);
+                break;
+            }
             const uint64_t span = (uint64_t)(EXP_SEGMENT_ODDS - 1u) * 2ull;
-            /* NOTE: clamp with a comparison, never with `B1 - span` -- that underflows for
-               B1 < span and silently admits primes above B1 (measured: +70,719 bits at
-               B1 = 1e6, exactly the primes in (1e6, 1.048e6]). */
             uint64_t hi = lo + span;
-            if (hi > B1) hi = B1;
-            if ((hi & 1ull) == 0) hi -= 1;                  /* keep the right end odd */
+            if (hi > sub_hi) hi = sub_hi;
+            if ((hi & 1ull) == 0) hi -= 1;
+            if (hi < lo) break;
             const size_t cnt = (size_t)((hi - lo) / 2ull) + 1u;
             memset(&seg[0], 1, cnt);
 
-            const auto tm0 = EXP_CLOCK_NOW();
             for (size_t i = 0; i < base_primes.size(); ++i) {
                 const uint64_t p = base_primes[i];
                 uint64_t start = p * p;
+                if (start > hi) break;
                 if (start < lo) {
                     start = ((lo + p - 1ull) / p) * p;
-                    if ((start & 1ull) == 0) start += p;    /* p is odd: step to the odd multiple */
+                    if ((start & 1ull) == 0) start += p;
                 }
                 for (uint64_t q = start; q <= hi; q += 2ull * p) {
                     seg[(size_t)((q - lo) / 2ull)] = 0;
-#ifdef ECM_EXP_TIMING
-                    ++g_marks;
-#endif
                 }
             }
-            const auto tm1 = EXP_CLOCK_NOW();
 
             for (size_t i = 0; i < cnt; ++i) {
                 if (!seg[i]) continue;
                 const uint64_t p = lo + 2ull * (uint64_t)i;
-                /* Only p <= sqrt(B1) can occur with a power > 1. */
-                const uint64_t pp = (p <= root) ? highest_power(p, B1) : p;
-                /* Exact flush trigger: keep room for the carry limb instead of estimating the
-                   block size from bit lengths (an estimate can be a bit short and then the
-                   carry would be dropped). */
-                if (block.needs_flush()) {
-#ifdef ECM_EXP_TIMING
-                    const auto tf0 = EXP_CLOCK_NOW();
-#endif
-                    Folder::flush(&block, &tree, scratch);
-#ifdef ECM_EXP_TIMING
-                    g_t_fold += EXP_SECS(tf0, EXP_CLOCK_NOW());
-#endif
-                }
+                const uint64_t pp = (p <= root) ? highest_power(p, global_b1) : p;
                 if (pp <= 0xFFFFFFFFull) {
+                    if (block.needs_flush()) Folder::flush(&block, &tree, scratch);
                     block.mul_u32((uint32_t)pp);
                 } else {
-                    /* B1 > 4.29e9 (only reachable with an explicit huge B1): rare path. */
-                    Folder::flush(&block, &tree, scratch);
-                    tree.add_u64(pp);
+                    if (block.needs_flush_u64()) Folder::flush(&block, &tree, scratch);
+                    block.mul_u64(pp);
                 }
-
-#ifdef ECM_EXP_TIMING
-                ++g_primes;
-#endif
             }
-            const auto tm2 = EXP_CLOCK_NOW();
-#ifdef ECM_EXP_TIMING
-            g_t_mark += EXP_SECS(tm0, tm1);
-            g_t_block += EXP_SECS(tm1, tm2);
-#endif
 
-            if (hi >= B1) break;
+            const uint64_t seg_work = (hi - lo) + 2ull;
+            const uint64_t cur_done = (std::min)(total_span, shared_done.fetch_add(seg_work, std::memory_order_relaxed) + seg_work);
+            if (progress && total_span) {
+                std::lock_guard<std::mutex> lock(progress_mutex);
+                progress(cur_done, total_span);
+            }
+
+            if (hi >= sub_hi) break;
             lo = hi + 2ull;
         }
     } while (false);
 
     if (ok) {
         Folder::flush(&block, &tree, scratch);
-        const auto tf0 = EXP_CLOCK_NOW();
-        tree.finish_into(s);
-        const auto tf1 = EXP_CLOCK_NOW();
-#ifdef ECM_EXP_TIMING
-        g_t_final += EXP_SECS(tf0, tf1);
-#endif
+        ok = tree.finish_into(out, [&]() {
+            return aborted.load(std::memory_order_relaxed) || (cancel && cancel());
+        });
+        if (!ok) aborted.store(true, std::memory_order_relaxed);
     }
 
     mpz_clear(scratch);
@@ -398,12 +506,189 @@ static bool build_lcm_interval(mpz_t s, uint64_t B1, uint64_t torsion, uint64_t 
     return ok;
 }
 
-bool ecm_build_lcm_exponent(mpz_t s, uint64_t B1, uint64_t torsion) {
-    return build_lcm_interval(s,B1,torsion,0);
+static bool build_lcm_interval(mpz_t s, uint64_t B1, uint64_t torsion, uint64_t completed,
+                               const EcmExponentProgress& progress,
+                               const EcmExponentCancel& cancel,
+                               unsigned threads,
+                               std::string* error)
+{
+    mpz_set_ui(s, torsion ? (unsigned long)torsion : 1);
+    if (B1 < 2) return true;
+    if (B1 > ecm_stage1::max_b1 || completed > B1) {
+        if (error) *error = "B1 out of range";
+        return false;
+    }
+    if (cancel && cancel()) {
+        if (error) *error = "cancelled";
+        return false;
+    }
+    const uint64_t budget = lcm_host_budget_bytes();
+    const unsigned desired_threads = choose_build_threads(B1, completed, threads, budget);
+    if (!check_lcm_build_admission(B1, completed, desired_threads, error))
+        return false;
+    const uint64_t total = B1 - completed;
+    if (progress && total) progress(0, total);
+
+    const uint64_t root = isqrt_u64(B1);
+    if (root < 3) {
+        ProductTree tree;
+        tree.init();
+        BlockAcc block;
+        block.reset();
+        mpz_t scratch;
+        mpz_init2(scratch, EXP_BLOCK_LIMBS * 32u + 64u);
+        const uint64_t pp2 = highest_power(2, B1) / (completed >= 2 ? highest_power(2, completed) : 1);
+        block.mul_u64(pp2);
+        for (uint64_t p = 3; p <= B1; p += 2) {
+            const uint64_t pp = highest_power(p, B1) / (p <= completed ? highest_power(p, completed) : 1);
+            if (block.needs_flush_u64()) { block.export_to(scratch); tree.add(scratch); block.reset(); }
+            block.mul_u64(pp);
+        }
+        if (block.n) { block.export_to(scratch); tree.add(scratch); block.reset(); }
+        const bool ok = tree.finish_into(s, cancel);
+        mpz_clear(scratch);
+        tree.clear();
+        if (ok && progress && total) progress(total, total);
+        return ok;
+    }
+
+    std::vector<char> base;
+    try {
+        base.assign((size_t)root + 1u, 1);
+    } catch (...) {
+        if (error) *error = "cannot allocate base sieve";
+        return false;
+    }
+    base[0] = base[1] = 0;
+    for (uint64_t p = 2; p * p <= root; ++p) {
+        if (!base[(size_t)p]) continue;
+        for (uint64_t q = p * p; q <= root; q += p) base[(size_t)q] = 0;
+    }
+    std::vector<uint64_t> base_primes;
+    for (uint64_t p = 3; p <= root; p += 2) {
+        if (base[(size_t)p]) base_primes.push_back(p);
+    }
+    base.clear();
+    base.shrink_to_fit();
+
+    if (cancel && cancel()) {
+        if (error) *error = "cancelled";
+        return false;
+    }
+
+    const unsigned global_cap = threads > 0 ? threads : floor_pow2((std::min)((std::max)(1u, std::thread::hardware_concurrency()), 16u));
+    BuildSlotGuard slots(desired_threads > 1 ? desired_threads - 1 : 0, global_cap);
+    const unsigned actual_threads = 1u + slots.acquired;
+
+    std::atomic<uint64_t> shared_done{0};
+    std::atomic<bool> aborted{false};
+    std::mutex progress_mutex;
+
+    const uint64_t range_start = (std::max<uint64_t>)(3ull, (completed + 1ull) | 1ull);
+    if (actual_threads == 1) {
+        mpz_t part;
+        mpz_init_set_ui(part, 1);
+        const bool ok = build_subrange_into(part, range_start, B1, B1, completed, root,
+                                            base_primes, true, shared_done, total,
+                                            progress_mutex, progress, cancel, aborted);
+        if (ok) {
+            mpz_mul(s, s, part);
+            if (progress && total) progress(total, total);
+        } else {
+            mpz_set_ui(s, torsion ? (unsigned long)torsion : 1);
+            if (error && error->empty()) *error = (cancel && cancel()) ? "cancelled" : "build failed";
+        }
+        mpz_clear(part);
+        return ok;
+    }
+
+    const unsigned chunks = actual_threads;
+    std::vector<mpz_t> parts(chunks);
+    for (unsigned i = 0; i < chunks; ++i) mpz_init_set_ui(parts[i], 1);
+
+    const uint64_t range_len = (B1 >= range_start) ? (B1 - range_start + 1ull) : 0;
+    std::vector<std::thread> workers;
+    workers.reserve(chunks - 1);
+    auto run_chunk = [&](unsigned i) {
+        uint64_t lo = range_start + (range_len * i) / chunks;
+        uint64_t hi = (i + 1 == chunks) ? B1 : (range_start + (range_len * (i + 1)) / chunks - 1ull);
+        if (i == 0) lo = range_start;
+        build_subrange_into(parts[i], lo, hi, B1, completed, root,
+                            base_primes, i == 0, shared_done, total,
+                            progress_mutex, progress, cancel, aborted);
+    };
+    for (unsigned i = 1; i < chunks; ++i)
+        workers.emplace_back(run_chunk, i);
+    run_chunk(0);
+    for (auto& w : workers) w.join();
+
+    bool ok = !aborted.load(std::memory_order_relaxed) && !(cancel && cancel());
+    // Free base primes before the large final multiplications.
+    base_primes.clear();
+    base_primes.shrink_to_fit();
+
+    // Parallel balanced merge with immediate release of consumed right-hand operands.
+    size_t active = chunks;
+    while (ok && active > 1) {
+        if (cancel && cancel()) { ok = false; break; }
+        const size_t pairs = active / 2;
+        if (pairs > 1) {
+            std::vector<std::thread> mergers;
+            mergers.reserve(pairs - 1);
+            auto merge_pair = [&](size_t i) {
+                if (aborted.load(std::memory_order_relaxed) || (cancel && cancel())) {
+                    aborted.store(true, std::memory_order_relaxed);
+                    return;
+                }
+                mpz_mul(parts[2 * i], parts[2 * i], parts[2 * i + 1]);
+                mpz_set_ui(parts[2 * i + 1], 1);
+                mpz_realloc2(parts[2 * i + 1], 64);
+            };
+            for (size_t i = 1; i < pairs; ++i)
+                mergers.emplace_back(merge_pair, i);
+            merge_pair(0);
+            for (auto& m : mergers) m.join();
+            if (aborted.load(std::memory_order_relaxed) || (cancel && cancel())) { ok = false; break; }
+        } else {
+            mpz_mul(parts[0], parts[0], parts[1]);
+            mpz_set_ui(parts[1], 1);
+            mpz_realloc2(parts[1], 64);
+        }
+        for (size_t i = 0; i < pairs; ++i)
+            if (i != 2 * i) mpz_swap(parts[i], parts[2 * i]);
+        if (active & 1u) mpz_swap(parts[pairs], parts[active - 1]);
+        active = pairs + (active & 1u);
+    }
+
+    if (ok) {
+        if (mpz_cmp_ui(s, 1) == 0) {
+            mpz_swap(s, parts[0]);
+        } else {
+            mpz_mul(s, s, parts[0]);
+        }
+        if (progress && total) progress(total, total);
+    } else {
+        mpz_set_ui(s, torsion ? (unsigned long)torsion : 1);
+        if (error && error->empty()) *error = (cancel && cancel()) ? "cancelled" : "build failed";
+    }
+    for (unsigned i = 0; i < chunks; ++i) mpz_clear(parts[i]);
+    return ok;
 }
 
-bool ecm_build_lcm_extension(mpz_t s, uint64_t old_b1, uint64_t new_b1) {
-    return old_b1>=2 && old_b1<=new_b1 && build_lcm_interval(s,new_b1,1,old_b1);
+bool ecm_build_lcm_exponent(mpz_t s, uint64_t B1, uint64_t torsion,
+                            const EcmExponentProgress& progress,
+                            const EcmExponentCancel& cancel,
+                            unsigned threads,
+                            std::string* error) {
+    return build_lcm_interval(s,B1,torsion,0,progress,cancel,threads,error);
+}
+
+bool ecm_build_lcm_extension(mpz_t s, uint64_t old_b1, uint64_t new_b1,
+                             const EcmExponentProgress& progress,
+                             const EcmExponentCancel& cancel,
+                             unsigned threads,
+                             std::string* error) {
+    return old_b1>=2 && old_b1<=new_b1 && build_lcm_interval(s,new_b1,1,old_b1,progress,cancel,threads,error);
 }
 
 uint32_t EcmEdwardsNaf::read(const std::vector<uint32_t> &words,uint64_t bit,unsigned width) {

@@ -13,7 +13,10 @@ public:
     void check_guard();
     unsigned reserve_fold(unsigned count);
     unsigned prepare_powers(unsigned window);
+    unsigned prepare_odd_powers(unsigned requested_window);
     void step(unsigned pattern, unsigned width);
+    void square_n(unsigned count);
+    void multiply_odd_power(unsigned index);
     void copy(unsigned out, unsigned input);
     void multiply(unsigned out, unsigned a, unsigned b);
     std::vector<uint32_t> read(unsigned);
@@ -26,6 +29,8 @@ private:
     ecm_opencl::ntt::Buffer storage_;
     std::vector<ecm_opencl::ntt::Buffer> fold_slots_;
     std::vector<ecm_opencl::ntt::MersennePrepared> powers_;
+    std::vector<ecm_opencl::ntt::MersennePrepared> odd_powers_;
+    std::vector<ecm_opencl::ntt::Buffer> odd_slots_;
 };
 
 ecm_mersenne_ntt::Pm1Progress run_pm1(const ecm_stage1::Stage1Options&, unsigned p, uint64_t b1,

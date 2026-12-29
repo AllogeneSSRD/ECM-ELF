@@ -9,6 +9,7 @@
 #include "common/stage1/libecm_compat.h"
 #include "io/stage1_checkpoint.h"
 #include "ecm/application/configuration/runtime.h"
+#include "ecm/stage1/bounds.h"
 #include "ecm/integer.h"
 #include "ecm/platform/program_version.h"
 
@@ -426,8 +427,8 @@ int tune(const Stage1Options& options, const string& spec, unsigned bits, double
         const auto grid = parse_grid(spec,bits);
         const auto& exec = options.execution;
         if (exec.ntt.tune_file.empty()) throw std::invalid_argument("missing shared tune_file");
-        if (!std::isfinite(b1) || b1 < 2 || b1 > 5000000000. || std::floor(b1) != b1)
-            throw std::invalid_argument("expected integer B1 in 2..5000000000");
+        if (!std::isfinite(b1) || b1 < 2 || b1 > double(ecm_stage1::max_b1) || std::floor(b1) != b1)
+            throw std::invalid_argument("expected integer B1 in 2..2^53");
         const auto cached = profile::load(exec.ntt.tune_file);
         if (!configureOpenclDeviceIndex(exec.device_index,true)) throw std::runtime_error("invalid device");
         ecm_edwards::Integer scalar;

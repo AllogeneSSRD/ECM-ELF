@@ -350,6 +350,16 @@ Type `int` · Range `[0|2..12]; CPU: [0|3..12]` · Worker override `[worker.N] e
 
 Requested Edwards NAF window. At 0 (auto), CPU backends select the largest window that fits the allowed worker and per-curve memory budgets (GWNUM starts from 6..10 by B1, simd_ibdwt from 6..10 by B1 within its table limits, other CPU backends from 12). CUDA CGBN and OpenCL start at 6; CUDA NTT selects a compatible measured window (Goldilocks falls back to x-only, FFT3161 to w6). Explicit values 2–12 (CPU: 3–12) request a fixed window; for a fresh task, CPU, CGBN and OpenCL automatically lower the window with a warning when needed to stay within the memory budget.
 
+### exp_build_threads
+
+```toml
+exp_build_threads = 0
+```
+
+Type `int` · Range `[0,256]` · Worker override `[worker.N] exp_build_threads` · Level `advanced`.
+
+CPU threads used to build Stage1 LCM exponents in parallel. 0 selects an automatic thread count capped by hardware and memory budget, 1 forces single-threaded builds, and 2–256 set an explicit upper bound.
+
 <a id="exp_cache"></a>
 
 ### exponent_cache_dir
@@ -810,6 +820,26 @@ param = "auto"
 Type `string` · Range `[auto|e|m0|m2|m3]` · Worker override `[worker.N] param` · Level `core`.
 
 Stage1 curve construction. With auto, queue tasks default to Edwards and direct input defaults to m0 on CPU or m3 on GPU. The optional curve key applies with auto. A typed ECMSTAGE1 save name takes precedence.
+
+### pm1_extension_window_bits
+
+```toml
+pm1_extension_window_bits = 0
+```
+
+Type `int` · Range `[0,8]` · Worker override `[worker.N] pm1_extension_window_bits` · Level `advanced`.
+
+Sliding-window width w for P-1 arbitrary-base extension and large-B1 Stage 1 exponentiation on GPU. 0 (default) selects automatically (typically w=5..6, using 16..32 precomputed odd powers), 1 forces plain binary powering, and 2-8 set an explicit window width.
+
+### pm1_stage0_max_b1
+
+```toml
+pm1_stage0_max_b1 = 2000000000
+```
+
+Type `u64` · Range `[0,9007199254740992]` · Worker override `[worker.N] pm1_stage0_max_b1` · Level `advanced`.
+
+Maximum B1 handled in P-1 Stage 0 (single base-3 exponent build and disk cache), similar to Prime95 MaxStage0Prime. Default 2000000000 (2e9). Above this bound, remaining primes run transparently in Stage 1 with GPU sliding-window exponentiation so very large B1 (e.g. 2e10-5e10+) needs low host RAM. Set 0 to disable two-stage splitting and always attempt a full monolithic B1 build.
 
 <a id="p95_keep_aid"></a>
 

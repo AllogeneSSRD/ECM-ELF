@@ -7,6 +7,7 @@
 #include "../../tune/tune_comments.h"
 #include "../../tune/tune_matrix_text.h"
 #include "tune_ntt_profile.h"
+#include "ecm/stage1/bounds.h"
 #include "ecm/stage2/probability.h"
 #include "common/stage2/planning/stage1_cost.h"
 #include "../giant_tree.h"
@@ -187,7 +188,7 @@ inline void validate_stage1_ntt(const Fields &s, bool pm1=false, bool model_row=
             optional_uint(s,"peak_bytes",uint(s,"ntt_memory_bytes"))<uint(s,"ntt_memory_bytes") ||
             (text(s,"quality")!="coarse" && text(s,"quality")!="fine") ||
             (text(s,"origin")!="probe" && text(s,"origin")!="search" && text(s,"origin")!="fixed") ||
-            uint(s,"b1")<2 || uint(s,"b1")>5000000000ull || s.count("sample_target_ms") ||
+            uint(s,"b1")<2 || uint(s,"b1")>ecm_stage1::max_b1 || s.count("sample_target_ms") ||
             s.count("batch_scope") || s.count("batch_search") || s.count("batch_roles")))
             throw std::runtime_error("invalid Edwards production record");
     }
@@ -245,7 +246,7 @@ inline void validate_stage1_ntt(const Fields &s, bool pm1=false, bool model_row=
         const double ms=real(s,"median_ms");
         const auto bits=uint(s,"reference_bits"), phase=uint(s,"sample_phase");
         if(!steps || !uint(s,"sample_target_ms") || !(ms>0) || phase<1 || phase>2 ||
-           uint(s,"b1")<2 || uint(s,"b1")>5000000000ull ||
+           uint(s,"b1")<2 || uint(s,"b1")>ecm_stage1::max_b1 ||
            bits<ecm_stage1::stage1_ntt_min_exponent || bits>uint(s,"max_exp") ||
            uint(s,"max_exp")>ecm_stage1::ntt_max_exp(unsigned(n),text(s,"ntt_type")==weighted_ntt_type,true,true) ||
            uint(s,"dataflow")>UINT32_MAX || uint(s,"repeats")>ecm_stage1::ntt_max_repeats ||
@@ -1005,7 +1006,7 @@ struct Profile {
             const auto length=uint(sample,"length");
             if (!ecm_stage1::prpll_tune_range(unsigned(type),length,bits,cap) ||
                 !batch || batch>ecm_stage1::stage1_ntt_max_curves || uint(sample,"graph_bits")>4 || uint(sample,"l2_persist")>1 ||
-                bound<2 || bound>5000000000ull || !peak || text(sample,"prpll_build_kernel").empty() ||
+                bound<2 || bound>ecm_stage1::max_b1 || !peak || text(sample,"prpll_build_kernel").empty() ||
                 !(real(sample,"iter_per_s")>0))
                 throw std::runtime_error("invalid PRPLL P-1 tune row");
             if (batch>1 || sample.count("timed_steps")) {
@@ -1035,7 +1036,7 @@ struct Profile {
             if (!length || length>ecm_stage1::pm1_ntt_max_length || !bits || bits>cap ||
                 cap>ecm_stage1::pm1_ntt_max_exponent ||
                 !batch || batch>ecm_stage1::stage1_ntt_max_curves || uint(sample,"graph_bits")>64 ||
-                bound<2 || bound>5000000000ull || !mem || peak<mem ||
+                bound<2 || bound>ecm_stage1::max_b1 || !mem || peak<mem ||
                 !repeats || repeats>ecm_stage1::ntt_max_repeats || !(real(sample,"iter_per_s")>0))
                 throw std::runtime_error("invalid CRT P-1 tune row");
             if(sample.count("tested_groups")) group_coverage(sample);
@@ -1099,7 +1100,7 @@ struct Profile {
             !ecm_stage1::prpll_tune_range(type,len,bits,cap) ||
             key.size()!=16 || key.find_first_not_of("0123456789abcdef")!=key.npos || fft.rfind(type==71 ? "1:" : "4:",0)!=0 ||
             uint(sample,"graph_bits")>1 || uint(sample,"l2_persist")>1 ||
-            !uint(sample,"ntt_memory_bytes") || b1<2 || b1>5000000000ull || !steps || !(ms>0) ||
+            !uint(sample,"ntt_memory_bytes") || b1<2 || b1>ecm_stage1::max_b1 || !steps || !(ms>0) ||
             !uint(sample,"sample_target_ms") || !uint(sample,"repeats") ||
             uint(sample,"repeats")>ecm_stage1::ntt_max_repeats ||
             std::abs(real(sample,"iter_per_s")*ms/(1000.*steps)-1)>1e-8)

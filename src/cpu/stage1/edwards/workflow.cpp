@@ -2,6 +2,7 @@
 #include "platform/cpu_affinity.h"
 #include "common/stage1/execution.h"
 #include "common/stage1/execution_details.h"
+#include "ecm/stage1/bounds.h"
 #include "ecm/stage1/progress.h"
 #include "common/stage1/sigma.h"
 #include "common/stage1/libecm_compat.h"
@@ -1444,7 +1445,7 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
         ecm_ts_fprintf(stderr, "ERROR: CPU Edwards NAF window must be 0 or 3..12\n");
         return result;
     }
-    if (!std::isfinite(B1) || B1 < 0 || std::floor(B1 + 0.0001) > 5000000000.0) {
+    if (!std::isfinite(B1) || B1 < 0 || std::floor(B1 + 0.0001) > double(ecm_stage1::max_b1)) {
         ecm_ts_fprintf(stderr, "ERROR: invalid CPU Edwards B1\n");
         return result;
     }

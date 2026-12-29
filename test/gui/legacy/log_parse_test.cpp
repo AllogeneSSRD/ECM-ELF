@@ -105,6 +105,19 @@ int main() {
         check(!parse_line("pm1_stage1_progress: iter=0/1 iter_per_s=1 ETA=5ss").progress.valid &&
               !parse_line("pm1_stage1_progress: iter=0/1 101% iter_per_s=1 ETA=--").progress.valid,
               "P-1 unit and percent bounds");
+        const auto b1 = parse_line("pm1_b1_progress: done=25/100 25.00% elapsed=10.0s ETA=30.0s "
+                                   "old_B1=0 target_B1=1000 lane=2 batch=4 p=127").progress;
+        check(b1.valid && b1.pm1 && b1.pm1_phase == "b1" && b1.pm1_done == 25 &&
+              b1.pm1_total == 100 && b1.pm1_target_b1 == 1000 && b1.lane == 2 && b1.batch == 4 &&
+              b1.proof_exponent == 127 && near(b1.pct, 25) && near(b1.eta_s, 30),
+              "B1 generation progress");
+        check(!parse_line("pm1_b1_progress: done=101/100 100.00% elapsed=1s ETA=-- "
+                          "old_B1=0 target_B1=1000 lane=2 batch=4 p=127").progress.valid &&
+              !parse_line("pm1_b1_progress: done=0/100 0.00% elapsed=1s ETA=5ss "
+                          "old_B1=0 target_B1=1000 lane=2 batch=4 p=127").progress.valid &&
+              !parse_line("pm1_b1_progress: done=0/100 0.00% elapsed=1s ETA=-- "
+                          "old_B1=0 target_B1=1000 lane=5 batch=4 p=127").progress.valid,
+              "B1 generation progress bounds");
     }
     {
         const std::string base = "prp_proof: phase=fold done=3/5 p=29 power=2 batch=1 elapsed=4 ETA=-1";

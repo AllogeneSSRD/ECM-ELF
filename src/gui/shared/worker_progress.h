@@ -64,6 +64,19 @@ inline Stage2Batch pm1_batch(const ecmgui::WorkerView& worker,ProgressLanguage l
     const auto active=worker.stage1_execution.details.find("active");
     out.visible=true;
     out.fraction=static_cast<float>(std::clamp(progress.pct/100.,0.,1.));
+    if (progress.pm1_phase=="b1") {
+        out.label="Pminus1  "+std::string(lang("pm1.build_b1"));
+        if (progress.pm1_target_b1) {
+            out.label+="  B1=";
+            if (progress.pm1_old_b1) out.label+=ecmgui::format_bound(progress.pm1_old_b1)+" → ";
+            else out.label+="1 → ";
+            out.label+=ecmgui::format_bound(progress.pm1_target_b1);
+        }
+        char pct[32];
+        std::snprintf(pct,sizeof(pct),"  %.1f%%",progress.pct);
+        out.label+=pct;
+        return out;
+    }
     if (!progress.proof_phase.empty()) {
         out.label="M"+std::to_string(progress.proof_exponent)+"  "+proof_label(progress,lang);
         if (progress.proof_phase!="prepare" || progress.factor_bits)
@@ -117,6 +130,15 @@ inline std::string iteration_detail(const ecmgui::ProgressInfo& p,ProgressLangua
     if (p.prp_dc) line+=" DC";
     line+=" M"+std::to_string(p.proof_exponent);
     if (!p.valid) return line+"  |  "+lang("waiting_for_progress")+"  |  ETA --";
+    if (p.pm1 && p.pm1_phase=="b1") {
+        line+="  B1=";
+        if (p.pm1_old_b1) line+=ecmgui::format_bound(p.pm1_old_b1)+" → ";
+        else line+="1 → ";
+        if (p.pm1_target_b1) line+=ecmgui::format_bound(p.pm1_target_b1);
+        char pct[64];
+        std::snprintf(pct,sizeof(pct),"  |  %s  %.1f%%",lang("pm1.build_b1"),p.pct);
+        return line+pct+"  |  ETA "+task_eta(p,true,lang);
+    }
     if (p.pm1 && p.pm1_target_b1) {
         line+="  B1=";
         if (p.pm1_old_b1) line+=ecmgui::format_bound(p.pm1_old_b1)+" → ";
@@ -159,6 +181,7 @@ inline WorkerProgress worker_progress(const ecmgui::WorkerView& worker,ProgressL
         if(p.curves_total&&(worker.stage2||!worker.stage1_ntt.valid))std::snprintf(text,sizeof(text),"%llu / %llu  (%.1f%%)",p.curves_done,p.curves_total,pct);
         else std::snprintf(text,sizeof(text),"%.1f%%",pct);
         out.label=text;
+        if (p.pm1_phase=="b1") out.label=std::string(lang("pm1.build_b1"))+" "+text;
         if(!p.proof_phase.empty()) {
             out.label=proof_label(p,lang);
             if(p.proof_phase!="prepare" || p.factor_bits)out.label+=std::string(" ")+text;

@@ -11,6 +11,7 @@
 #include "prpll_cache.h"
 #include "pm1_timing.h"
 #include "profiles.h"
+#include "ecm/stage1/bounds.h"
 #include "ecm/stage1/ntt_target.h"
 #include "ladder.h"
 #include "ecm/stage1/scalar.h"
@@ -898,7 +899,7 @@ std::array<BatchMemory, CandidateCount> production_capacity(const ecm_stage1::St
         bool reserve_dictionary_workspace = true) {
     if (window && (window < 2 || window > 12))
         throw std::invalid_argument("Edwards NTT NAF requires a window from 2 to 12");
-    if (!std::isfinite(request.b1) || request.b1 < 0 || request.b1 > 5000000000.0)
+    if (!std::isfinite(request.b1) || request.b1 < 0 || request.b1 > double(ecm_stage1::max_b1))
         throw std::invalid_argument("invalid Stage1 NTT B1");
     const size_t words = (p + 31) / 32, entries = window ? 1u << (window - 2) : 0;
     const auto dictionary_mb = request.options.execution.naf_memory_mb;
@@ -4576,7 +4577,7 @@ int tune_command(const ecm_stage1::Stage1Options& task, double b1, const ecm_sta
             edwards_store::publish(path,writer,profile,history,imported,true);
             return 0;
         }
-        if (!(b1 >= 2 && b1 <= 5000000000.0)) throw std::invalid_argument("invalid tune B1");
+        if (!(b1 >= 2 && b1 <= double(ecm_stage1::max_b1))) throw std::invalid_argument("invalid tune B1");
         if(grid.exact_width && grid.pm1)
             throw std::invalid_argument("exact-width NTT tune requires ECM");
         if (grid.pm1) return tune_pm1(task,uint64_t(b1),grid,exhaustive,seconds);
