@@ -80,7 +80,7 @@ uint64_t decimal(const std::string& text) {
 }
 void set64(mpz_t x,uint64_t n) {mpz_import(x,1,1,sizeof n,0,0,&n);}
 struct Options {
-    std::string save,results="results_cpu_stage2.jsonl",submission,ini,backend="auto",user,computer,aid;
+    std::string save,checkpoint_save,results="results_cpu_stage2.jsonl",submission,ini,backend="auto",user,computer,aid;
     std::optional<uint64_t> dispatch_row;
     std::vector<std::string> known;uint64_t b2=0,skip=0,count=UINT64_MAX,exponent=0,memory=4096,threads=1;
     uint64_t b2_min=0;
@@ -1100,9 +1100,13 @@ bool calculate(const Options &o,const SavedCurve &r,bool queued,
                 }
                 if(o.fixed_eds_length)run_plan.eds_length=o.fixed_eds_length;
                 bool had_eds_checkpoint=false;
-                if(!o.save.empty() && !o.dry && !o.gw_selftest) {
-                    gw.checkpoint_path=o.save+".eds_r"+std::to_string(r.line)+".ckpt";
+                const std::string& ckpt_save_base=!o.checkpoint_save.empty()?o.checkpoint_save:o.save;
+                if(!ckpt_save_base.empty() && !o.dry && !o.gw_selftest) {
+                    gw.checkpoint_path=ckpt_save_base+".eds_r"+std::to_string(r.line)+".ckpt";
                     gw.checkpoint_seconds=600;
+                    // With mid-curve checkpointing enabled, honor the first graceful stop
+                    // request in queue/GUI mode so multi-hour EDS-GW curves save and exit promptly.
+                    gw.stop=stopped;
                     if(const char* env_sec=std::getenv("ECM_EDS_CHECKPOINT_SECONDS"); env_sec && env_sec[0]) {
                         uint32_t sec=0;
                         const auto len=std::strlen(env_sec);
@@ -1701,6 +1705,7 @@ int run_tasks(const Options &cpu,const ecm_stage2::LaunchConfig& launch) {
             (void)s2prod::saved_record_line(queue.save, record.offset, record.index, record.hash);
             auto curve_opt=selected;
             curve_opt.b2=curve_b2;
+            curve_opt.checkpoint_save=queue.save.u8string();
             const auto ordinal=std::to_string(queue.ordinal(position))+"/"+std::to_string(queue.task_total);
             const auto identity=" record="+std::to_string(record.index)+" sigma="+std::to_string(record.sigma);
             if(events)queue.report("curve_start: "+ordinal+identity+" B1="+std::to_string(record.b1)+
@@ -1911,6 +1916,7 @@ int run_tasks(const Options &cpu,const ecm_stage2::LaunchConfig& launch) {
                 slot_opt.backend=schedule.backend;
                 slot_opt.threads=t_c;
                 slot_opt.memory=m_c;
+                slot_opt.checkpoint_save=queue.save.u8string();
                 slot_opt.tune_runtime=false;
                 slot_opt.quiet_banner=true;
                 if(prepared) {

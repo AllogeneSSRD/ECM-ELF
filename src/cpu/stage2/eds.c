@@ -2830,6 +2830,7 @@ final_shift (eds_t *E, home_t *H, int64_t ms, int64_t me, spv_size_t l,
 #ifdef ECM_EDS_GW_CORE
   middle_source source = {};
   int64_t start_s0 = ms;
+  int64_t saved_s0 = ms;
   long last_ckpt_wall = realtime ();
   if (!yout && !E->mod->checkpoint_path.empty ())
     {
@@ -2840,6 +2841,7 @@ final_shift (eds_t *E, home_t *H, int64_t ms, int64_t me, spv_size_t l,
                                saved_acc.v, saved_dead_n, saved_df.v, saved_dr.v))
         {
           start_s0 = resumed_s0;
+          saved_s0 = resumed_s0;
           mpres_set_z (acc, saved_acc.v, E->mod);
           if (saved_dead_n > 0)
             {
@@ -3203,6 +3205,7 @@ final_shift (eds_t *E, home_t *H, int64_t ms, int64_t me, spv_size_t l,
               if (eds_checkpoint_write (E->mod, D, (int64_t) n, ms, me, next_s0,
                                         acc, E->dead->n, E->dead->found, E->dead->R))
                 {
+                  saved_s0 = next_s0;
                   last_ckpt_wall = now_wall;
                   outputf (OUTPUT_VERBOSE,
                            "EDS GWNUM checkpoint: saved at giant step s0=%" PRId64 " / [%" PRId64 "..%" PRId64 ") (%.1f%%)\n",
@@ -3218,6 +3221,22 @@ final_shift (eds_t *E, home_t *H, int64_t ms, int64_t me, spv_size_t l,
         }
 #endif
     }
+#ifdef ECM_EDS_GW_CORE
+  if ((r == EDS_STOP || E->status == EDS_STOP || stop_requested (E)) &&
+      !yout && !E->mod->checkpoint_path.empty () && s0 > saved_s0 && s0 < me)
+    {
+      if (eds_checkpoint_write (E->mod, D, (int64_t) n, ms, me, s0,
+                                acc, E->dead->n, E->dead->found, E->dead->R))
+        {
+          saved_s0 = s0;
+          outputf (OUTPUT_NORMAL,
+                   "EDS GWNUM checkpoint: saved on stop at giant step s0=%" PRId64 " / [%" PRId64 "..%" PRId64 ") (%.1f%%)\n",
+                   s0, ms, me, 100.0 * (double) (s0 - ms) / (double) (me - ms));
+        }
+      E->status = EDS_STOP;
+      r = EDS_STOP;
+    }
+#endif
 #ifdef ECM_EDS_GW_CORE
   if (r == EDS_OK)
     outputf (OUTPUT_VERBOSE, "EDS GWNUM blocks: first_ms=%.0f steady_count=%zu steady_ms=%.0f tail_ms=%.0f\n",
