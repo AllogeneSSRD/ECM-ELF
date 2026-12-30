@@ -15,6 +15,7 @@ constexpr bool is_pm1_crt32_type(unsigned type) {
 }
 
 unsigned pm1_crt32_max_exp(unsigned type, unsigned length, unsigned bpw = 0);
+unsigned pm1_crt32_wave_unit(int device);
 unsigned pm1_crt32_length(int device, unsigned type, unsigned p, const ecm_stage1::Stage1NttOptions& options);
 std::vector<unsigned> pm1_crt32_supported_lengths(int device, unsigned type, unsigned p,
                                                   const ecm_stage1::Stage1NttOptions& options);

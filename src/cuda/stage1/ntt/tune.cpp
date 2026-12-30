@@ -64,6 +64,7 @@ struct Device {
     std::string uuid;
     size_t budget;
     size_t device_budget;
+    unsigned sm_count = 1;
 };
 
 Device device_info(int index, unsigned memory_mib) {
@@ -80,7 +81,25 @@ Device device_info(int index, unsigned memory_mib) {
         uuid += hex[byte >> 4];
         uuid += hex[byte & 15];
     }
-    return {index, uuid, memory_budget(free, memory_mib), memory_budget(free, 0)};
+    return {index, uuid, memory_budget(free, memory_mib), memory_budget(free, 0),
+            unsigned(std::max(prop.multiProcessorCount, 1))};
+}
+
+unsigned ntt_wave_unit(const Device& device, const Stage1NttOptions& opts, unsigned length, bool is_pm1) {
+    if (is_pm1) {
+        if (is_pm1_crt32_type(opts.type_pm1)) return pm1_crt32_wave_unit(device.index);
+        if (is_prpll_type(opts.type_pm1)) return 1u;
+        const unsigned tile = opts.tile ? (1u << opts.tile) : 256u;
+        const unsigned g1 = length ? std::max(1u, length / tile) : 1u;
+        return ecm_stage1::wave_batch_unit(device.sm_count, 1u, g1);
+    }
+    if (opts.edwards_crt_type()) {
+        // Edwards CRT20/21/13 core inverse kernels launch dim3(group.count, 4).
+        return ecm_stage1::wave_batch_unit(device.sm_count, 1u, 4u);
+    }
+    const unsigned tile = opts.tile ? (1u << opts.tile) : 256u;
+    const unsigned g1 = length ? std::max(1u, length / tile) : 1u;
+    return ecm_stage1::wave_batch_unit(device.sm_count, 1u, g1);
 }
 
 pt::Profile load(const std::filesystem::path& path, const ecm_io::TuneFileWriter* writer = nullptr) {
@@ -1956,6 +1975,7 @@ void scan_ntt_uses(TuneMatrix& matrix, const Stage1NttOptions& layout, Score& wi
 }
 
 struct WindowSearch {
+    const Device& device;
     unsigned w, p;
     const ecm_stage1::NttTuneGrid& grid;
     TuneMatrix matrix;
@@ -1972,7 +1992,7 @@ struct WindowSearch {
     WindowSearch(const Device& device, const ecm_stage1::Stage1Request& request, unsigned p, unsigned w,
                  const Candidates& shapes, const ecm_stage1::NttTuneGrid& grid, TuneNafSamples& naf_samples,
                  const pt::Profile& db, bool exhaustive, double deadline)
-        : w(w), p(p), grid(grid), matrix(device,request,p,w,db,naf_samples,grid,deadline),
+        : device(device), w(w), p(p), grid(grid), matrix(device,request,p,w,db,naf_samples,grid,deadline),
           scan_graph(!request.options.execution.ntt.profile && request.options.execution.ntt.window < 0),
           diagnostics(request.options.execution.ntt_diagnostics) {
         using Layout = Stage1NttOptions::MixedLayout;
@@ -2059,7 +2079,8 @@ struct WindowSearch {
     void adaptive(bool warm) {
         const auto& settings = families.front().options;
         if (settings.batch_policy.legacy()) return;
-        ecm_stage1::NttBatchSearch searcher;
+        const unsigned wave = ntt_wave_unit(device, settings, settings.length, false);
+        ecm_stage1::NttBatchSearch searcher(wave);
         NttBatchRates rates;
         for (const auto& [batch,score] : finals) rates.add(batch,score.rate);
         while (const auto batch = searcher.next(rates,settings)) {
@@ -2104,8 +2125,9 @@ struct WindowSearch {
                 f.best.clear();
                 continue;
             }
-            std::set<unsigned> batches{grid.batch.first,f.peak.batch,f.cap};
-            for (unsigned b=grid.batch.first; b<=f.cap; b=exhaustive ? b+1 : 2*b) batches.insert(b);
+            const unsigned wave = ntt_wave_unit(device, f.options, f.options.length, false);
+            std::set<unsigned> batches = ecm_stage1::build_wave_batch_anchors(grid.batch.first, f.cap, wave, exhaustive);
+            if (f.peak.batch >= grid.batch.first && f.peak.batch <= f.cap) batches.insert(f.peak.batch);
             for (auto batch : batches) rounds[batch].push_back(&f);
             f.coarse_peak_batch=f.peak.batch;
             f.best.clear();
@@ -2132,9 +2154,11 @@ struct WindowSearch {
             const auto choice=choose_ntt_batch(ratings,settings);
             for (auto& f : families) {
                 if (f.best.empty() || !f.peak.batch) continue;
+                const unsigned wave = ntt_wave_unit(device, f.options, f.options.length, false);
                 // A latency cap can put the optimum well below saturation.
                 const auto around = [&](unsigned center) {
-                    for (unsigned b : {center-1,center+1})
+                    const unsigned step = (wave > 1 && center >= wave && center % wave == 0) ? wave : 1u;
+                    for (unsigned b : {center > step ? center - step : 0u, center + step})
                         if (b>=grid.batch.first && b<=f.cap) refine_batch(matrix,f,b,finals,false);
                 };
                 around(f.peak.batch);
@@ -2725,7 +2749,9 @@ std::optional<Pm1BatchPlan> select_pm1_crt_batch(int index, const std::vector<un
             ? pm1_crt32_probe(index, exponents.front(), selected.ntt, dry_plan, {})
             : pm1_crt_probe(index, exponents.front(), selected.ntt, dry_plan, {});
         const unsigned mem_cap = dry.owned_bytes ? unsigned(std::min<size_t>(available, dev.budget / dry.owned_bytes)) : available;
-        const unsigned untuned = std::min({available, base.max_batch_pm1, mem_cap});
+        const unsigned raw_untuned = std::min({available, base.max_batch_pm1, mem_cap});
+        const unsigned wave = ntt_wave_unit(dev, selected.ntt, *first_length, true);
+        const unsigned untuned = ecm_stage1::snap_batch_to_wave(raw_untuned, wave);
         if (untuned > 1) {
             selected.batch = untuned;
             const unsigned common = *first_length;
@@ -2935,11 +2961,11 @@ bool tune_pm1_local(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_
     const unsigned cap=unsigned(std::min<size_t>({base.max_batch,grid.batch.last,device.budget/dry.owned_bytes}));
     std::map<unsigned,BatchRate> rates;
     std::set<unsigned> failed;
-    std::set<unsigned> anchors;
-    for (unsigned b=grid.batch.first;b<=cap;b=exhaustive || grid.batch_explicit ? b+1 : b*2) anchors.insert(b);
-    if (cap>=grid.batch.first) anchors.insert(cap);
-    ecm_log_accent(EcmLogAccent::Subtitle,"pm1_stage1_plan: p=%u B1=%llu length=%u capacity=%u\n",
-                   p,(unsigned long long)b1,plan.length,cap);
+    const unsigned wave = ntt_wave_unit(device, options, plan.length, true);
+    std::set<unsigned> anchors = ecm_stage1::build_wave_batch_anchors(
+        grid.batch.first, cap, wave, exhaustive || grid.batch_explicit);
+    ecm_log_accent(EcmLogAccent::Subtitle,"pm1_stage1_plan: p=%u B1=%llu length=%u capacity=%u wave=%u\n",
+                   p,(unsigned long long)b1,plan.length,cap,wave);
     if (anchors.empty()) return false;
     // Keep this search's cache independent of the peak retained on disk
     // for a different reference workload with the same execution plan.
@@ -3140,15 +3166,16 @@ bool tune_pm1_local(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_
             if (failed.count(b)) break;
             if (b==probe_batch) options=fixed_plan(options,fine_scores.at(b).plan);
             const double rate = rates.count(b) ? rates.at(b).rate : 0;
-            if (!exhaustive && !grid.batch_explicit && b>=32 && peak_anchor>0 && rate<peak_anchor*0.90) break;
-            peak_anchor = std::max(peak_anchor, rate);
+            const bool aligned_stop = (wave <= 1) ? (b >= 32) : (b >= 2 * wave && b % wave == 0);
+            if (!exhaustive && !grid.batch_explicit && aligned_stop && peak_anchor>0 && rate<peak_anchor*0.90) break;
+            if (wave <= 1 || b % wave == 0 || b < wave) peak_anchor = std::max(peak_anchor, rate);
         }
         if ((scan_tile || rescan_graph) && !fine_scores.empty() && fastest()->first!=probe_batch)
             scan(fastest()->first,true);
     }
     if (rates.empty()) return false;
     if (!exhaustive && !grid.batch_explicit) {
-        ecm_stage1::NttBatchSearch search;
+        ecm_stage1::NttBatchSearch search(wave);
         while (const auto batch = search.next(batch_rates(rates),base)) scan(batch,false);
     }
     const auto percent=grid.find_percent ? grid.find_percent : base.batch_target_percent;
@@ -3534,12 +3561,11 @@ bool tune_pm1_crt(const Device& device, unsigned p, uint64_t b1, const ecm_stage
     std::map<unsigned, BatchRate> rates;
     std::map<unsigned, Score> fine_scores;
     std::set<unsigned> failed;
-    std::set<unsigned> anchors;
-    for (unsigned b = grid.batch.first; b <= cap; b = exhaustive || grid.batch_explicit ? b + 1 : b * 2)
-        anchors.insert(b);
-    if (cap >= grid.batch.first) anchors.insert(cap);
-    ecm_log_accent(EcmLogAccent::Subtitle, "pm1_stage1_plan: p=%u B1=%llu type=%u length=%u capacity=%u\n",
-                   p, (unsigned long long)b1, type, plan.length, cap);
+    const unsigned wave = ntt_wave_unit(device, base, plan.length, true);
+    std::set<unsigned> anchors = ecm_stage1::build_wave_batch_anchors(
+        grid.batch.first, cap, wave, exhaustive || grid.batch_explicit);
+    ecm_log_accent(EcmLogAccent::Subtitle, "pm1_stage1_plan: p=%u B1=%llu type=%u length=%u capacity=%u wave=%u\n",
+                   p, (unsigned long long)b1, type, plan.length, cap, wave);
     if (anchors.empty()) return false;
 
     auto db = grid.force ? pt::Profile{} : load(base.tune_file);
@@ -3616,12 +3642,13 @@ bool tune_pm1_crt(const Device& device, unsigned p, uint64_t b1, const ecm_stage
         scan(b);
         if (failed.count(b)) break;
         const double rate = rates.count(b) ? rates.at(b).rate : 0;
-        if (!exhaustive && !grid.batch_explicit && b >= 32 && peak_anchor > 0 && rate < peak_anchor * 0.90) break;
-        peak_anchor = std::max(peak_anchor, rate);
+        const bool aligned_stop = (wave <= 1) ? (b >= 32) : (b >= 2 * wave && b % wave == 0);
+        if (!exhaustive && !grid.batch_explicit && aligned_stop && peak_anchor > 0 && rate < peak_anchor * 0.90) break;
+        if (wave <= 1 || b % wave == 0 || b < wave) peak_anchor = std::max(peak_anchor, rate);
     }
     if (rates.empty()) return false;
     if (!exhaustive && !grid.batch_explicit) {
-        ecm_stage1::NttBatchSearch search;
+        ecm_stage1::NttBatchSearch search(wave);
         while (const auto batch = search.next(batch_rates(rates), base)) scan(batch);
     }
     const auto percent = grid.find_percent ? grid.find_percent : base.batch_target_percent;
@@ -3820,16 +3847,27 @@ int tune_pm1(const ecm_stage1::Stage1Options& task,uint64_t b1,const ecm_stage1:
             }
         }
 
-        const unsigned screen_batch = grid.batch_explicit
-            ? grid.batch.first
-            : std::min({base.max_batch, grid.batch.last, std::max(grid.batch.first, 8u)});
+        const auto screen_batch_for = [&](const Stage1NttOptions& opts) -> unsigned {
+            if (grid.batch_explicit) return grid.batch.first;
+            unsigned target = 8u;
+            if (is_pm1_crt32_type(opts.type_pm1)) {
+                target = std::max(8u, pm1_crt32_wave_unit(device.index));
+            } else if (is_prpll_type(opts.type_pm1)) {
+                target = 4u;
+            } else {
+                const unsigned wave = ntt_wave_unit(device, opts, opts.length, true);
+                if (wave > 1) target = std::max(8u, wave);
+            }
+            const unsigned lim = opts.max_batch ? opts.max_batch : base.max_batch;
+            return std::min({lim, grid.batch.last, std::max(grid.batch.first, target)});
+        };
         const auto screen = [&](Pm1ScreenCandidate& item,const char* phase) {
             check_pm1_tune_time(deadline);
             auto options=item.options;
             if (options.window<0 && !is_pm1_crt32_type(options.type_pm1))
                 options.window=int(pm1_default_window(options.length));
             try {
-                unsigned try_batch = screen_batch;
+                unsigned try_batch = screen_batch_for(options);
                 Measurement measured;
                 try {
                     measured = measure_pm1(device,p,options,try_batch,grid.coarse_repeats,grid.group_ms,bits);
@@ -4308,6 +4346,7 @@ bool tune_edwards_prpll(const ecm_stage1::Stage1Options& task, uint64_t b1,
 
 namespace {
 struct CrtWindowSearch {
+    const Device& device;
     unsigned window, last;
     TuneMatrix matrix;
     std::string scope, search;
@@ -4318,7 +4357,7 @@ struct CrtWindowSearch {
     CrtWindowSearch(const Device& device, const ecm_stage1::Stage1Request& request,
                     const ecm_stage1::NttTuneGrid& grid, TuneNafSamples& naf_samples, const pt::Profile& db,
                     unsigned p, unsigned w, const Stage1NttOptions& candidate, unsigned cap, double deadline)
-        : window(w), last(cap), matrix(device,request,p,w,db,naf_samples,grid,deadline,true) {
+        : device(device), window(w), last(cap), matrix(device,request,p,w,db,naf_samples,grid,deadline,true) {
         const bool auto_graph = !candidate.profile && candidate.window < 0;
         const int graph_key = auto_graph ? -1 : candidate.window < 0 ? 16 : candidate.window;
         std::ostringstream key, settings;
@@ -4386,16 +4425,17 @@ bool tune_crt_batches(CrtWindowSearch& trial, const ecm_stage1::Stage1Request& r
             }
             return at == baseline.end() ? Score{} : at->second;
         };
+        const unsigned wave = ntt_wave_unit(trial.device, candidate, candidate.length, false);
         if (trial.cached_fine) baseline = matrix.fine_scores();
         else {
-            for (unsigned batch = grid.batch.first; batch < last; batch = grid.batch_explicit ? batch + 1 : batch * 2)
-                sample_batch(batch,candidate);
-            sample_batch(last,candidate);
+            const auto anchors = ecm_stage1::build_wave_batch_anchors(
+                grid.batch.first, last, wave, grid.batch_explicit);
+            for (const unsigned batch : anchors) sample_batch(batch,candidate);
         }
         if (!grid.batch_explicit) {
             NttBatchRates rates;
             for (const auto& [batch,score] : baseline) rates.add(batch,score.rate);
-            ecm_stage1::NttBatchSearch search;
+            ecm_stage1::NttBatchSearch search(wave);
             const auto count = baseline.size();
             while (const auto batch = search.next(rates,candidate)) {
                 const auto score = sample_batch(batch,candidate);
@@ -5500,10 +5540,14 @@ unsigned select_production_batch(const ecm_stage1::Stage1Request& request, unsig
     const auto choice = choose_ntt_batch(batch_rates(eligible),exec.ntt,full);
     if (!selected) {
         const unsigned tuned = choice.batch;
-        selected = tuned ? tuned : exec.ntt.edwards_crt_type() ? fallback_cap : std::min(fallback_cap,64u);
+        const unsigned wave = ntt_wave_unit(device, exec.ntt, exec.ntt.length, false);
+        const unsigned fallback_snapped = exec.ntt.edwards_crt_type()
+            ? ecm_stage1::snap_batch_to_wave(fallback_cap, wave)
+            : std::min(fallback_cap, 64u);
+        selected = tuned ? tuned : fallback_snapped;
         if (choice.rate) source = tuned == probed ? "request_probe" : runtime_winner.at(tuned) ? "production" : "tune";
         if (!tuned && exec.ntt.runtime_enabled && !exec.ntt.tune_file.empty() && remaining > cap) {
-            selected = cap;
+            selected = exec.ntt.edwards_crt_type() ? ecm_stage1::snap_batch_to_wave(cap, wave) : cap;
             source = "production_trial";
         }
     }

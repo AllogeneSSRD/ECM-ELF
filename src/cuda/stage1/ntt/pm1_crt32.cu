@@ -1544,6 +1544,10 @@ std::vector<unsigned> pm1_crt32_supported_lengths(int device, unsigned type, uns
     return out;
 }
 
+unsigned pm1_crt32_wave_unit(int device) {
+    return unsigned(device_sm_count(device));
+}
+
 unsigned pm1_crt32_length(int device, unsigned type, unsigned p, const ecm_stage1::Stage1NttOptions& options) {
     const auto lengths = pm1_crt32_supported_lengths(device, type, p, options);
     if (!lengths.empty()) return lengths.front();
