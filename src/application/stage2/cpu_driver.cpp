@@ -229,7 +229,11 @@ int eds_interleave(std::string_view value) {
     if(value=="auto")return ecm_gwpoly::eds_lanes_auto;
     if(value=="0")return 0;
     if(value=="1")return ecm_gwpoly::eds_lanes_enabled;
-    throw std::runtime_error("EDS interleaving must be auto, 0 or 1");
+    int lanes=0;
+    const auto res=std::from_chars(value.data(),value.data()+value.size(),lanes,10);
+    if(res.ec==std::errc{} && res.ptr==value.data()+value.size() && ecm_gwpoly::valid_eds_lanes(lanes))
+        return lanes;
+    throw std::runtime_error("EDS interleaving must be auto, 0, 1, or a valid lane count (64..2048)");
 }
 
 void check_tune_path(const Options &o,std::initializer_list<fs::path> resources) {

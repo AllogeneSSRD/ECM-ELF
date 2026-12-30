@@ -2398,8 +2398,16 @@ preferred_final_lanes (size_t bits, int64_t phi, int64_t shifts, unsigned thread
     return 0;
   if (threads == 1)
     return 64;
+  // Ensure every thread has at least group_min (16) lanes so high-core hosts
+  // (e.g. 24T/48T EPYC) keep all helpers saturated in streamed batch inversion.
+  if (threads >= 32 && shifts >= 262144)
+    return 2048;
+  if (threads >= 16 && shifts >= 131072)
+    return 1024;
+  if (threads >= 8 && shifts >= 65536)
+    return 512;
   if (threads >= 4 && bits >= 98304 && bits < eds_wide_bits && shifts >= 131072)
-    return eds_max_lanes;
+    return 512;
   if (bits >= 16384 && shifts >= 8192 && (bits < eds_wide_bits || shifts >= 16 * phi))
     return 256;
   return 128;
@@ -2511,8 +2519,8 @@ struct final_progression
     next = vec_init (width, E);
     inverse = vec_init (width, E);
     const size_t bits = mpz_sizeinbase (E->N, 2);
-    if ((bits >= eds_wide_bits || lanes == max_lanes) &&
-        E->mod->context->pm.max_num_threads > 1)
+    const unsigned nthr = E->mod->context->pm.max_num_threads;
+    if ((bits >= eds_wide_bits || (lanes == 512 && nthr <= 8)) && nthr > 1)
       {
         segment = vec_init (lanes / group_min, E);
         segment_prefix = vec_init (lanes / group_min, E);
@@ -3494,8 +3502,12 @@ final_lanes (eds_model_t *mo, int64_t phi, int64_t K, spv_size_t l)
   if (mo->preferred_lanes >= 0)
     return (size_t) mo->preferred_lanes;
   const auto preferred = preferred_final_lanes ((size_t) mo->bits, phi, K, mo->threads);
-  const size_t order[] = {preferred, preferred >= 256 ? 256u : 64u, 128,
-                         preferred >= 256 ? 64u : 256u, 512, 0};
+  const size_t order[] = {preferred,
+                          preferred >= 1024 ? 1024u : 512u,
+                          preferred >= 256 ? 256u : 64u,
+                          128u,
+                          preferred >= 256 ? 64u : 256u,
+                          512u, 0u};
   for (size_t lanes : order)
     if ((lanes || mo->preferred_lanes == eds_lanes_auto) &&
         (640.0 + final_gw_rows (mo, phi, K, l, lanes)) * mo->resbytes <= mo->maxbytes)

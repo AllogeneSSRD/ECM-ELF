@@ -707,20 +707,23 @@ void validate_eds(mpz_srcptr n,uint64_t lower,uint64_t upper,const Options& o) {
 }
 
 // GWNUM 31.6 derives its FFT cutoffs from a vector size in doubles
-// and cache capacities in bytes. Divide by sizeof(double) for AVX-512;
-// for multi-threaded plans lower the floor to 8192 so 16K..48K convolutions
-// also enter cache-fitting two-pass / mt_ffts, while keeping single-threaded
-// plans on the lower-overhead one-pass path below 49152.
+// and cache capacities in bytes (missing /sizeof(double) across all SIMD
+// tiers, including AVX-512 and FMA3/AVX2). Divide by sizeof(double) so
+// pass-2 fits in L2 cache; for multi-threaded plans also keep mt_ffts_end
+// unbounded so large polynomial lengths share one FFT scratch buffer
+// instead of multiplying scratch RAM by num_threads.
 static void tune_eds_polymult(pmhandle& pm) {
-    if (!(pm.cpu_flags & CPU_AVX512F)) return;
+    if (!(pm.cpu_flags & (CPU_AVX512F | CPU_FMA3 | CPU_AVX | CPU_SSE2))) return;
     if (pm.max_num_threads > 1) {
         constexpr uint32_t floor = 8192;
         pm.two_pass_start=std::min(pm.two_pass_start,std::max<uint32_t>(floor,pm.two_pass_start/sizeof(double)));
         pm.max_pass2_size=std::min(pm.max_pass2_size,std::max<uint32_t>(2048,pm.max_pass2_size/sizeof(double)));
         pm.mt_ffts_start=std::min(pm.mt_ffts_start,std::max<uint64_t>(floor+1,pm.mt_ffts_start/sizeof(double)));
+        pm.mt_ffts_end=UINT64_MAX;
     } else {
         constexpr uint32_t floor = 49152;
         pm.two_pass_start=std::min(pm.two_pass_start,std::max<uint32_t>(floor,pm.two_pass_start/sizeof(double)));
+        pm.max_pass2_size=std::min(pm.max_pass2_size,std::max<uint32_t>(2048,pm.max_pass2_size/sizeof(double)));
         pm.mt_ffts_start=std::min(pm.mt_ffts_start,std::max<uint64_t>(floor+1,pm.mt_ffts_start/sizeof(double)));
     }
 }
@@ -1045,7 +1048,11 @@ std::vector<ecm_gw_eds_tune_plan> eds_tune_candidates(mpz_srcptr n,uint64_t lowe
             trial.eds_length=gw_eds_core::middle_length(length*3/4);
             if(trial.eds_length!=length)try_plan(trial);
         }
-        if(compare_lanes)for(int width:{64,128,256,512,0})lane_plan(width);
+        if(compare_lanes) {
+            if(o.threads>=32)lane_plan(2048);
+            if(o.threads>=16)lane_plan(1024);
+            for(int width:{64,128,256,512,0})lane_plan(width);
+        }
     }
     return result;
 }

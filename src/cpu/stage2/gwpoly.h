@@ -71,10 +71,11 @@ inline constexpr uint64_t max_b2=1000000000000000ull;
 inline constexpr uint64_t eds_max_b2=(uint64_t{1}<<61)-1;
 inline constexpr uint64_t eds_max_length=uint64_t{1}<<24;
 inline constexpr uint64_t eds_default_memory_mib=4096;
-inline constexpr unsigned eds_max_lanes=512;
+inline constexpr unsigned eds_max_lanes=2048;
 inline constexpr int eds_lanes_auto=-1, eds_lanes_enabled=-2;
 inline constexpr bool valid_eds_lanes(int lanes) {
-    return lanes==0 || lanes==64 || lanes==128 || lanes==256 || lanes==512;
+    return lanes==0 || lanes==64 || lanes==128 || lanes==256 || lanes==512 ||
+           lanes==1024 || lanes==2048;
 }
 inline constexpr int automatic_tree=-1, segmented_tree=-2, compact_full_tree=62, compact_tree=63;
 inline constexpr unsigned max_tune_candidates=16;
