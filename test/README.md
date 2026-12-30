@@ -38,8 +38,8 @@ python -B test/run.py standard --bin build_local/bin
 | GUI v2 状态与交互 | `gui.v2.simulation`，窗口、输入和渲染变化再跑 `gui.v2.desktop` |
 | CPU Worker 执行参数和布局 | `gui.legacy.log` 核对命令行文本解析与后端切换，`gui.v2.simulation` 核对共享快照。离线运行 `node test/gui/v3/browser.cjs preview <独立证据目录> --offline <gui.v3.assets 的 result 目录>` 可验证两种主题的列宽、CPU FFT、阶段进度、多任务通道独立折叠与对齐、总用时位置及详情，无需加载工作流。需要 Playwright 和 Edge。 |
 | GUI v3 共用界面和数据 | `gui.v3.assets` 检查资源，`gui.v3.service` 检查浏览器服务，`gui.v3.workflow` 验证桌面工作流，`gui.v3.desktop` 和 `gui.v3.browser` 验证共用界面。具体模式见 [GUI v3 评测](../docs/development/GUI_V3_DRAFT.md) |
-| GUI v3 收件箱 | `node test/gui/v3/browser.cjs --clock-inbox` 覆盖旧快照、事件重放、已读状态和多个 Worker。`gui.v3.service` 使用同次构建的模拟 Worker 复核宿主通知和浏览器收件箱。 |
-| GUI v3 桌面窗口 | [`gui.v3.window`](gui/v3/test_window.py) 单独启动临时空工作流，检查物理像素位置、尺寸、标题栏与八向缩放命中及最大化还原。需要可交互桌面。`--drag` 验证实际拖动并恢复指针位置，`--popout` 使用真实快捷键检查独立窗口及主窗口最小化、退出联动。 |
+| GUI v3 收件箱和 GPU 频率状态 | `node test/gui/v3/browser.cjs --clock-inbox` 覆盖旧快照、事件重放、已读状态、多个 Worker、频率上下限偏差、越界计时和最近应用记录。`gui.v3.service` 使用同次构建的模拟 Worker 复核宿主通知和浏览器收件箱。 |
+| GUI v3 桌面窗口 | [`gui.v3.window`](gui/v3/test_window.py) 单独启动临时空工作流，检查物理像素位置、尺寸、标题栏与八向缩放命中、最大化还原、重启恢复和 TOML 窗口设置优先级。需要可交互桌面。`--drag` 验证实际拖动并恢复指针位置，`--popout` 使用真实快捷键检查独立窗口及主窗口最小化、退出联动。 |
 | PrimeNet | `primenet.simulation` 验证通信记录、脱敏与日志轮转，涉及 HTTP 适配器时加[模拟 HTTP 验证](#primenet-离线验证)。运行 `node test/gui/v3/primenet_log.cjs` 验证 ECM、Prime95 日志导入和解析。GUI v3 浏览器测试覆盖分组设置、独立对账请求与日志筛选，桌面工作流测试验证本机日志读取。 |
 | 构建、工具链、部署或打包 | `build`、`packaging.contracts`，再按平台补充手动任务。对交付件运行 `packaging.bundle` |
 | 特定后端、设备、保存点或性能 | 按[专项测试](#专项测试)选择对应程序和输入，另外核验实际设备和性能样本 |

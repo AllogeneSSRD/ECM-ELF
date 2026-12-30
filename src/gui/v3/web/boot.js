@@ -87,6 +87,7 @@ function layoutSettings(){
     ${option('nav',t('settings.navigation'),[['left',t('settings.left'),'left'],['right',t('settings.right'),'right']])}
     ${setting(t('bar.side'),button('navReset',t('bar.reset'),'restore',t('bar.reset')))}
     ${option('rail',t('nav.sensors'),[['auto',t('worker.auto')],['wide',t('archive.full')],['mini',t('settings.mini')],['hidden',t('settings.hide')]])}
+    ${option('railWorker',t('settings.rail_worker'),[['auto',t('worker.auto')],['show',t('settings.show')],['hide',t('settings.hide')]])}
     ${setting(t('menu.inspector'),group('layout',[['compact',t('settings.compact_label'),'right'],['float',t('settings.float'),'float'],['cover',t('settings.cover'),'panel'],['pinned',t('settings.pin'),'pin']],pref.pin?'pinned':pref.layout))}`;
 }
 function refreshSettings(){
@@ -401,7 +402,7 @@ function dispatch(action,trigger){
       choosePref('navStyle',bottomNavigation.matches&&style!=='hidden'?'hidden':style==='icons'?'labels':'icons');break;
     }
     case 'navReset':resetNavigationOrder();put('primary',navigation());return;
-    case 'navStyle':case 'workbench':case 'titleFont':case 'infoFont':case 'workerStyle':choosePref(name,value);break;
+    case 'navStyle':case 'workbench':case 'titleFont':case 'infoFont':case 'workerStyle':case 'railWorker':choosePref(name,value);break;
     case 'theme':{
       pref.followSystem=value==='system';
       const theme=pref.followSystem?systemTheme():value||(pref.theme==='day'?'stellar':'day');
@@ -515,7 +516,7 @@ function dispatch(action,trigger){
     case 'resetLayout':
       resetNavigationOrder();
       ui.watchBoard=false;
-      for(const k of ['workbench','statusBar','navStyle','referenceWidth','showReference','workerStyle','titleFont','infoFont','nav','rail','railBeforeHide','pin','layout','railWidth','detailWidth','density','dock','dockHeight'])pref[k]=defaults[k];
+      for(const k of ['workbench','statusBar','navStyle','referenceWidth','showReference','workerStyle','titleFont','infoFont','nav','rail','railWorker','railBeforeHide','pin','layout','railWidth','detailWidth','density','dock','dockHeight'])pref[k]=defaults[k];
       remember();openPopup('settings');break;
   }
   draw();

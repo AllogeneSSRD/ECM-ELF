@@ -330,14 +330,15 @@ function commandAccent(layout){
   return '<span id="commandArt" data-key="ribbon" data-static aria-hidden="true"></span>';
 }
 function focusInstrument(){
-  const w=selected();
-  if(!hasMotif()||!w||ui.drawer||ui.view==='detail')return '';
+  const w=selected(),motif=hasMotif(),auto=pref.railWorker==='auto';
+  if(!w||pref.railWorker==='hide'||(auto&&(!motif||ui.drawer||ui.view==='detail')))return '';
   return button('inspect:'+w.id,t('appearance.focus_detail')+' · '+workerNo(w),'',
     `<span class="instrument-label">
      <small>${t('appearance.focus')} · ${workerNo(w)}</small>
      <strong>${esc(taskName(w))}</strong>
      <span>${esc(lifeLabel(w))}${activeReading(w)&&finite(w.fraction)?`　<b>${pc(w.fraction)}</b>`:''}</span>
-     </span><span id="instrumentArt" data-static aria-hidden="true"></span>${icon('open')}`,'focus-instrument s'+stage(w));
+     </span>${motif?'<span id="instrumentArt" data-static aria-hidden="true"></span>':''}${icon('open')}`,
+    'focus-instrument s'+stage(w)+(auto?' auto-card':'')+(motif?'':' plain-card'));
 }
 function syncInstrument(){
   const slot=id('instrumentArt'),w=selected();

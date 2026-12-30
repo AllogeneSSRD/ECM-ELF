@@ -45,6 +45,7 @@ public:
     void tick();
     void keep_monitoring(unsigned seconds);
     bool minimize_on_close() const;
+    void remember_window(const WindowSettings& window);
     void begin_exit();
     void cancel_exit();
     // Called exclusively by the trusted embedded document, on the Win32 thread.
@@ -73,6 +74,7 @@ private:
     void load(const std::string& path, bool start, bool apply_window = true);
     static WindowSettings window_settings(const ecm_config::TomlFile& file);
     std::optional<WindowSettings> pending_window_;
+    Value saved_window_;
     void remember() const;
     void configure_web(bool enabled);
     void publish(unsigned long long now);
@@ -138,7 +140,11 @@ private:
     };
     std::map<int, ClockPending> clock_pending_;
     std::map<int, unsigned> clock_completions_;
-    std::map<std::string, std::string> clock_last_reason_;
+    struct ClockApplication {
+        std::string reason;
+        long long at_ms;
+    };
+    std::map<std::string, ClockApplication> clock_last_apply_;
     bool clock_profiles_valid_ = true, clock_policies_seeded_ = false;
 
     // Worktodo generator session preview

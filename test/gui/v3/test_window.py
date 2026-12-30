@@ -210,8 +210,9 @@ autostart=false
 """, encoding='utf8')
     (root / 'worktodo.txt').touch()
     original = config.read_bytes()
-    proc = subprocess.Popen([args.exe.resolve(), '--config', config, '--no-autostart',
-                             '--no-sensors', '--no-web', '--profile', root/'profile'], cwd=root)
+    command = [args.exe.resolve(), '--config', config, '--no-autostart',
+               '--no-sensors', '--no-web', '--profile', root/'profile']
+    proc = subprocess.Popen(command, cwd=root)
     hwnd = None
     try:
         hwnd = until(lambda: window(proc.pid))
@@ -264,6 +265,12 @@ autostart=false
         assert report['restored'] == [135, 129, 1075, 779], report
         assert report['maximized'] == maximized, report
         assert maximized or report['start'] == report['restored'], report
+        # Persist the normal rectangle even if the user exits maximized or minimized.
+        assert user.SetWindowPos(hwnd, None, 73, 62, 870, 530, 0)
+        moved = [73, 62, 943, 592]
+        until(lambda: rect(hwnd) == moved)
+        user.ShowWindow(hwnd, 6 if maximized else 3)
+        until(lambda: user.IsIconic(hwnd) if maximized else user.IsZoomed(hwnd))
     finally:
         if hwnd:
             user.PostMessageW(hwnd, 0x10, 0, 0)
@@ -273,6 +280,36 @@ autostart=false
             proc.kill()
             raise
     assert proc.returncode == 0 and config.read_bytes() == original
+
+    def reopen(expected, zoomed):
+        child = subprocess.Popen(command, cwd=root)
+        handle = None
+        try:
+            handle = until(lambda: window(child.pid))
+            until(lambda: user.IsWindowVisible(handle) and caption_point(handle))
+            assert not user.IsIconic(handle)
+            assert bool(user.IsZoomed(handle)) == zoomed
+            if zoomed:
+                user.ShowWindow(handle, 9)
+            until(lambda: rect(handle) == expected)
+            print('Reopened', expected, 'maximized', zoomed, flush=True)
+        finally:
+            if handle:
+                user.PostMessageW(handle, 0x10, 0, 0)
+            try:
+                child.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                raise
+        assert child.returncode == 0
+
+    reopen(moved, not maximized)
+    assert config.read_bytes() == original
+    # An explicit change to the workflow's geometry takes priority over local history.
+    edited = original.replace(b'window_width=940', b'window_width=800')
+    config.write_bytes(edited)
+    reopen([135, 129, 935, 779], maximized)
+    assert config.read_bytes() == edited
 
 
 if __name__ == '__main__':

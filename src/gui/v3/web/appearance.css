@@ -209,7 +209,10 @@
 [data-theme=day] .prismArt{filter:drop-shadow(0 2px calc(5px * var(--shine)) #45418844)}
 .focus-instrument:hover .prismArt{scale:1.055}
 @media(max-height:780px){#rail .focus-instrument{height:64px;margin:4px 5px}.instrument-label{gap:0}}
-@media(max-height:640px){#rail .focus-instrument{display:none}}
+#rail .focus-instrument.plain-card{height:auto;padding:7px 10px;background:var(--panel);border:1px solid var(--rule);border-radius:var(--control-radius,0);box-shadow:none}
+.plain-card .instrument-label{width:calc(100% - 18px);grid-template-columns:minmax(0,1fr) auto;align-items:center}
+.plain-card .instrument-label small{grid-column:1/-1}
+@media(max-height:640px){#rail .focus-instrument.auto-card{display:none}}
 @container sensors (max-width:290px){.instrument-label{width:58%}#instrumentArt{left:46%}}
 
 

@@ -11,9 +11,22 @@ if(process.argv[2]==='--clock-inbox'){
   let stored={};
   const target={addEventListener(){}};
   const ctx={window:target,id:()=>target,ui,pref:{clock:true},t:key=>key,timeOf:String,toast(){},
+    kit:{},esc:String,icon:()=>'',finite:Number.isFinite,
     read:()=>stored,save:(_,v)=>{stored=structuredClone(v);return true}};
   require('node:vm').runInNewContext(tools.slice(tools.indexOf('const clockReasonLabel'),tools.indexOf('function clockPage'))+
     load('messages.js'),ctx);
+  const policy={auto_enabled:true,auto_low:210,auto_high:2400,last_reason:'manual',last_applied_ms:1700000000000};
+  assert.match(ctx.clockStatus(policy),/auto_active.*210–2400 MHz[\s\S]*clock_last_apply.*manual_apply.*1700000000000/);
+  assert.doesNotMatch(ctx.clockStatus(policy),/clock-deviation/);
+  const above={...policy,deviation_mhz:120,deviation_ms:3599};
+  assert.match(ctx.clockStatus(above),/\+120 MHz · 3\.5 \/ 5 s/);
+  assert.match(ctx.clockStatus({...above,deviation_mhz:-15,deviation_ms:4999}),/-15 MHz · 4\.9 \/ 5 s/);
+  assert.match(ctx.clockStatus({...above,deviation_ms:5500,deviation_fired:true}),/5\.5 s · tools.clock_triggered/);
+  assert.doesNotMatch(ctx.clockStatus({...above,auto_enabled:false}),/clock-deviation/);
+  ctx.kit.clockError='offline';
+  assert.doesNotMatch(ctx.clockStatus(above),/clock-deviation/);
+  ctx.kit.clockError='';
+  assert.doesNotMatch(ctx.clockStatus({}),/<time/);
   const denied={id:'a',index:0,action:'startup',low:2600,high:2610,error:4,hint:'gpu.clock_permission',
     detail:'nvmlDeviceSetGpuLockedClocks: Insufficient Permissions'};
   const reset={id:'b',index:1,action:'reset',error:3,hint:'gpu.clock_unsupported',detail:'Not Supported'};
@@ -1622,15 +1635,21 @@ async function checkPanelFit(p){
     await rail(mode);
     await p.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
   };
+  // Check both sides of the iter/s and trend breakpoints with a full or narrow rail.
   for(const [width,height,mode] of [[1920,1080,'wide'],[1707,960,'wide'],[1536,864,'wide'],
-    [1366,768,'wide'],[1280,720,'wide'],[1210,680,'wide'],[1024,576,'mini'],[854,480,'hidden']]){
+    [1401,788,'wide'],[1400,788,'wide'],[1366,768,'wide'],[1351,760,'wide'],[1350,760,'wide'],
+    [1280,720,'wide'],[1210,680,'wide'],[1080,608,'mini'],[1024,576,'mini'],[854,480,'hidden'],[720,540,'hidden']]){
     await size(width,height,mode);
     const failures=await p.evaluate(()=>{
       const issues=[];
-      for(const el of document.querySelectorAll('#command,#views,.row-header>.sort,.row-header,.worker-row .engine strong,.worker-row .control,.worker-row .row-meter>span:first-child,.worker-row .row-meter>b,.worker-row .eta')){
-        if(el.offsetWidth&&el.scrollWidth>el.clientWidth+1)issues.push([el.id||el.className,el.clientWidth,el.scrollWidth]);
+      for(const el of document.querySelectorAll('#command,#views,.row-header>.sort,.row-header,.worker-row,.worker-row .engine strong,.worker-row .control,.worker-row .task-label b,.worker-row .row-meter,.worker-row .row-meter>span:first-child,.worker-row .row-meter>b,.worker-row .eta,.worker-row .iterations,.worker-row .speed')){
+        if(el.offsetWidth&&el.scrollWidth>el.clientWidth+1)issues.push([el.id||el.className||el.parentElement.className,el.clientWidth,el.scrollWidth]);
       }
-      if(document.querySelector('.worker-row').offsetHeight>48)issues.push('main row wrapped');
+      const row=document.querySelector('.worker-row'),header=document.querySelector('.row-header');
+      if(row.offsetHeight>48)issues.push('main row wrapped');
+      if(getComputedStyle(row).gridTemplateColumns!==getComputedStyle(header).gridTemplateColumns)issues.push('header misaligned');
+      if(innerWidth===1366&&(!row.querySelector('.iterations').offsetWidth||!row.querySelector('.row-meter>span').offsetWidth))
+        issues.push('missing iteration rate or task count');
       return issues;
     });
     assert.deepEqual(failures,[],`Worker fit at ${width} × ${height}`);
@@ -2774,10 +2793,36 @@ async function checkToolRefresh(p,reads,pnPosts){
   await act('zone:tools');await p.locator('#genInput').waitFor();
   await act('kit:tab:prob');await p.locator('.prob-panel .plot').first().waitFor();
   assert(await p.locator('.prob-panel .plot .graph').first().evaluate(el=>el.clientHeight>=185));
+  const slider=p.locator('#probChartHeight');
+  assert.equal(await slider.inputValue(),'200');
+  const anchors=()=>p.evaluate(()=>['#probChartHeight','.prob-panel .tool-col:first-child .tool-card:nth-child(2)',
+    '.prob-panel .tool-col:last-child .tool-card'].map(selector=>{
+    const {x,y,width}=document.querySelector(selector).getBoundingClientRect();
+    return [x,y,width].map(Math.round);
+  }));
+  const ecmLayout=await anchors();
+  for(const [key,height] of [['Home',140],['End',360],['ArrowLeft',350]]){
+    await slider.press(key);
+    assert.equal(await slider.inputValue(),String(height));
+    assert.equal(await p.locator('.prob-height output').innerText(),height+' px');
+    assert.equal(await p.evaluate(()=>localStorage.getItem('ecm.prob.chartH')),String(height));
+    assert.equal(await p.locator('.prob-panel .graph').first().evaluate(el=>el.getBoundingClientRect().height),height);
+  }
+  await act('prob:engine:1');
+  await p.locator('[data-chart="prob-pm1-size"]').waitFor();
+  assert.deepEqual(await anchors(),ecmLayout);
+  assert.equal(await slider.inputValue(),'350');
+  await slider.press('ArrowRight');
+  await act('prob:engine:0');
+  assert.equal(await slider.inputValue(),'360');
+  assert.equal(await p.locator('.prob-panel .graph').first().evaluate(el=>el.getBoundingClientRect().height),360);
   assert.equal(await button(p,'kit:tab:gpu').count(),0);
   await act('zone:devices');
   await act('kit:gpu:1');await p.locator('#kitClockAuto').waitFor();
   assert.match(await p.locator('.kit-main h2').innerText(),/Test GPU/);
+  assert.match(await p.locator('.clock-deviation').innerText(),/\+120 MHz · 3\.5 \/ 5 s/);
+  assert.equal(await p.locator('.clock-deviation progress').getAttribute('value'),'3500');
+  assert.match(await p.locator('.clock-last').innerText(),/手动应用[\s\S]*\d\d:\d\d:\d\d/);
   const low=p.locator('input[type=number][data-bound=low]');
   await low.fill('1300');await low.press('Tab');
   await act('zone:tools');await p.keyboard.press('Escape');
@@ -2790,7 +2835,7 @@ async function checkToolRefresh(p,reads,pnPosts){
 async function transport(browser,url,assets=null){
   let auth=false,failed=false,holdSensors=false,revision=0,epoch='probe',stuck=false;
   let slow=false,bad=false,mockHits=0,restarts=0,commands=0,watch=false,changed=false,gets=0,missingPower=false,missingGPU=false,sensorGets=0;
-  let estimate=.002;
+  let estimate=.002,missingClock=false;
   const pending=()=>new Promise(resolve=>{release=resolve});
   let release;
   let notifications,diagnostics;
@@ -2838,7 +2883,8 @@ async function transport(browser,url,assets=null){
         if(holdSensors){slow=true;await wait(3600)}
         return reply(200,{sample_ms:Date.now(),devices:[
           {kind:'cpu',id:'cpu',name:'CPU',load:70,logical_load:{'0,0':50,'<img src=x>':70}},
-          ...missingGPU?[]:[{kind:'gpu',id:'gpu1',index:'<img src=x>',name:'<img src=x>',load:55,used_mib:600,total_mib:800,power_w:missingPower?undefined:43}],
+          ...missingGPU?[]:[{kind:'gpu',id:'gpu1',index:'<img src=x>',name:'<img src=x>',load:55,used_mib:600,total_mib:800,
+            power_w:missingPower?undefined:43,limit_w:100,clock_mhz:missingClock?undefined:2610}],
           {kind:'npu',id:'npu0',name:'NPU',load:0,power_w:estimate},
           {kind:'memory',id:'ram',load:32,total_mib:63000},{kind:'gpu',id:'"><img src=x>',index:1}
         ]});
@@ -2865,7 +2911,14 @@ async function transport(browser,url,assets=null){
           return reply(200,{...local,command_busy:true,command_action:'communicate'});
         }
         if(path==='tools/clocks'&&req.postDataJSON().action==='list')
-          return reply(200,[{index:1,uuid:'TEST-GPU',name:'Test GPU',min:300,max:2910,low:900,high:2600,profiles_valid:true}]);
+          return reply(200,[{index:1,uuid:'TEST-GPU',name:'Test GPU',min:300,max:2910,low:900,high:2600,profiles_valid:true,
+            auto_enabled:true,auto_low:900,auto_high:2600,live_sm_mhz:2720,deviation_mhz:120,deviation_ms:3500,
+            last_reason:'manual',last_applied_ms:1700000000000}]);
+        if(path==='tools/probability/pm1')
+          return reply(200,{prob_combined:.12,prob_stage1:.1,prob_stage2_gain:.02,prob_stage2_conditional:.022,
+            resolved_b1:8000000,resolved_b2:56729222550,expected_count:.13,take_away_bits:5,
+            effective_lower_bits:69,upper_bits:128,exact_one:.11,two_or_more:.01,
+            by_size:[[69,.1,.12],[128,.01,.02]],sweep:[[1,.1,.11],[4,.1,.12]]});
         if(path==='tools/probability/calculate')
           return reply(200,{any_factor:{status:'available',at_least_one:.012,exact_one:.0118,two_or_more:.0002,
             curve:[[64,.01,.009],[96,.005,.003],[128,.001,.0009]]},
@@ -2895,6 +2948,19 @@ async function transport(browser,url,assets=null){
   await p.locator('.sensor').first().waitFor();
   assert.equal(await p.locator('.worker-row').count(),2);
   assert.equal(await p.locator('.sensor').count(),4);
+  const railCard=p.locator('#rail .focus-instrument');
+  const setCard=async mode=>{
+    await act('settings');await act('settingsTab:layout');await act('railWorker:'+mode);await act('closePopup');
+    assert.equal(await p.evaluate(()=>JSON.parse(localStorage.getItem('ecm.v3.settings')).railWorker),mode);
+  };
+  assert.equal(await railCard.count(),0);
+  await setCard('show');
+  await railCard.waitFor();
+  assert.equal(await railCard.locator('#instrumentArt').count(),0,'plain rail card added an ornament');
+  await setCard('hide');
+  assert.equal(await railCard.count(),0);
+  await setCard('auto');
+  assert.equal(await railCard.count(),0);
   // Small fleets used to get an unclosable panel on first load. Selection,
   // inline expansion and new snapshots must not opt the user back in.
   const bottom=p.locator('#sheet .watch-board');
@@ -3215,12 +3281,32 @@ async function transport(browser,url,assets=null){
   await until(async()=>await estimateText.innerText()==='1.253 W','watt power');
   const power=p.locator('#rail .sensor[data-key="sensor-gpu1"] .metric.ink-power b');
   await until(async()=>await power.innerText()==='43 W','GPU power');
+  const gpuRail=p.locator('#rail [data-key="sensor-gpu1"]');
+  const clock=gpuRail.locator('.metric.ink-clock b');
+  const combined=gpuRail.locator('.graph:has(.ink-clock)');
+  assert.equal(await clock.innerText(),'2610 MHz');
+  assert.equal(await combined.locator('.trace').count(),2);
+  assert.match(await gpuRail.locator('.sensor-capacity').innerText(),/100 W/);
+  await combined.hover();
+  await p.locator('#readout .ink-clock').waitFor();
+  assert.equal(await p.locator('#readout .ink-clock b').innerText(),'2610 MHz');
+  assert.equal(await p.locator('#readout .ink-power b').innerText(),'43 W');
+  assert.equal(await p.locator('#readout .ink-power small').innerText(),'0–100');
+  assert.equal(await p.locator('#readout .ink-clock small').innerText(),'0–3000');
+  await p.mouse.move(0,0);
   missingPower=true;
   await until(async()=>await power.innerText()==='—','retained chart after skipped reading');
+  assert.equal(await clock.innerText(),'2610 MHz');
   missingPower=false;
   await until(async()=>await power.innerText()==='43 W','restored power');
-  const pathData=await p.locator('#rail [data-key="sensor-gpu1"] .trace').last().getAttribute('d');
+  const pathData=await combined.locator('.ink-power .trace').getAttribute('d');
   assert.equal(pathData.match(/M/g)?.length,2,'power trace filled in a missing sample');
+  missingClock=true;
+  await until(async()=>await clock.innerText()==='—','retained chart after skipped clock');
+  assert.equal(await power.innerText(),'43 W');
+  missingClock=false;
+  await until(async()=>await clock.innerText()==='2610 MHz','restored clock');
+  assert.equal((await combined.locator('.ink-clock .trace').getAttribute('d')).match(/M/g)?.length,2,'clock trace filled in a missing sample');
   await act('device:gpu1');
   missingGPU=true;
   await p.locator('.device-panel.gpu .sensor-title em').waitFor();

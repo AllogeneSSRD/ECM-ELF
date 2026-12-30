@@ -1,4 +1,4 @@
-function metricSpecs(d){
+function metricSpecs(d,rail=false){
   return {
     load:[t('device.utilization'),'%','s1',1,100],
     memory_pct:[t('device.vram_used'),'%','s2',1,100],
@@ -11,7 +11,7 @@ function metricSpecs(d){
     power_w:[t('power'),'W','power',d.kind==='npu'?3:1,0],
     power_mw:[t('power'),'mW','power',1,0],
     temp_c:[t('device.temperature'),'°C','power',0,0],
-    clock_mhz:[t('device.core_clock'),'MHz','s1',0,0],
+    clock_mhz:[t('device.core_clock'),'MHz',rail?'clock':'s1',0,0],
     memory_clock_mhz:[t('device.memory_clock'),'MHz','s2',0,0]
   };
 }
@@ -32,20 +32,34 @@ const powerField=d=>d.kind==='npu'&&!activeSamples(d).some(s=>s.power_w>=1)?'pow
 // current value stays unknown and the trace breaks at the missing sample.
 const hasMetric=(d,k)=>finite(sensorValue(d,k))||activeSamples(d).some(s=>finite(sensorValue(s,k)));
 function devicePlot(d,fields,name,axis=false){
-  const specs=metricSpecs(d),samples=activeSamples(d);
+  const gpuPower=d.kind==='gpu'&&name==='power';
+  const specs=metricSpecs(d,gpuPower),samples=activeSamples(d);
   const traces=fields.map(k=>{
     const [label,unit,color,p]=specs[k];
-    return series(label,samples.map(v=>sensorValue(v,k)),color,unit,p);
+    const trace=series(label,samples.map(v=>sensorValue(v,k)),color,unit,p);
+    // Keep native values for linked cursors. Watts and MHz share time only.
+    if(gpuPower){
+      const range=extent([trace],!pref.autoSensors);
+      if(range&&!pref.autoSensors){
+        const peak=Math.max(...trace.data.filter(finite));
+        const step=k==='power_w'?10:500;
+        range[1]=k==='power_w'&&finite(d.limit_w)&&d.limit_w>0&&peak<=d.limit_w?
+          d.limit_w:Math.max(step,Math.ceil(peak/step)*step);
+      }
+      trace.range=range;
+    }
+    return trace;
   });
   const ceiling=specs[fields[0]][4];
   return linePlot(name+'-'+d.id+'-'+fields[0],traces,axis,
     {stamps:samples.map(s=>s.at),ceiling,caption:metricLabel(d)});
 }
-function meterTitle(d,fields){
-  const specs=metricSpecs(d);
+function meterTitle(d,fields,rail=false){
+  const specs=metricSpecs(d,rail);
   return fields.map(k=>{
     const [label,unit,color,p]=specs[k];
-    const short=d.kind==='gpu'&&fields.length===2?(k==='load'?'GPU':'VRAM'):'';
+    const short=d.kind==='gpu'&&(rail||fields.length===2)?
+      ({load:'GPU',memory_pct:'VRAM',clock_mhz:t('device.clock_short')})[k]:'';
     const key=short?`<span class="full-name">${label}</span><span class="short-name">${short}</span>`:label;
     const reading=withUnit(sensorValue(d,k),unit,p);
     return `<span class="metric ink-${color}" title="${label}"><i></i>${key}<b>${reading===dash&&d.kind==='npu'?dash+' '+unit:reading}</b></span>`;
@@ -61,17 +75,21 @@ function deviceTitle(d,full=false){
 }
 function sensorCard(d){
   const gpu=d.kind==='gpu', memory=d.kind==='memory';
-  const power=powerField(d);
+  const power=powerField(d),secondary=[];
+  if(hasMetric(d,'power_w'))secondary.push(power);
+  if(gpu&&hasMetric(d,'clock_mhz'))secondary.push('clock_mhz');
   const fields=gpu?['load','memory_pct']:['load'];
-  const note=memory||gpu?gib(d.used_mib)+' / '+gib(d.total_mib):
+  const note=memory||gpu?(finite(d.total_mib)?
+    (finite(d.used_mib)?fmt(d.used_mib/1024):dash)+' / '+gib(d.total_mib):gib(d.used_mib)):
     d.kind==='cpu'?`${show(d.cores)} C　${show(d.threads)} T`:gib(d.used_mib);
-  return `<section class="sensor" data-key="sensor-${d.id}">${deviceTitle(d)}
-    <div class="sensor-info">${meterTitle(d,fields)}${gpu?'':`<small>${note}</small>`}</div>
+  return `<section class="sensor${gpu?' rail-gpu':''}" data-key="sensor-${d.id}">${deviceTitle(d)}
+    <div class="sensor-info">${meterTitle(d,fields,true)}${gpu?'':`<small>${note}</small>`}</div>
     ${devicePlot(d,fields,'rail')}
-    ${gpu?`<div class="sensor-info"><small>${note}</small><small>${withUnit(d.clock_mhz,'MHz')}</small></div>`:''}
-    ${hasMetric(d,'power_w')?`<div class="sensor-info">${meterTitle(d,[power])}
-        <small>${finite(d.limit_w)?' / '+withUnit(d.limit_w,'W'):d.kind==='npu'?t('device.estimated'):''}</small></div>
-      ${devicePlot(d,[power],'power')}`:''}
+    ${secondary.length?`<div class="sensor-info">${meterTitle(d,secondary,true)}
+      ${gpu?'':`<small>${finite(d.limit_w)?' / '+withUnit(d.limit_w,'W'):d.kind==='npu'?t('device.estimated'):''}</small>`}</div>
+      ${devicePlot(d,secondary,'power')}`:''}
+    ${gpu?`<div class="sensor-capacity"><span>${t('device.vram')} <b>${note}</b></span>
+      ${finite(d.limit_w)?`<span title="${t('device.power_limit')}"><span class="full-name">${t('device.power_limit')}</span><span class="short-name">${t('device.limit_short')}</span> <b>${withUnit(d.limit_w,'W')}</b></span>`:''}</div>`:''}
     ${d.throttle?`<div class="constraint">${esc(d.throttle)}</div>`:''}
   </section>`;
 }
@@ -87,8 +105,8 @@ function performanceRail(size){
     <div class="spacer"></div>${refreshShortcut(true)}${button('zone:devices',t('device.open_performance'),'open')}
     ${button('railSize',t('device.collapse_sensors'),'right')}${button('rail',close,'close')}</div>
     ${focusInstrument()}
-    <div class="rail-range"><span class="${ui.noSensors?'warn':''}">${ui.noSensors?t('device.stale_label'):ui.lastMetric?timeOf(ui.lastMetric):dash}</span>${periodOptions()}</div>
-    <div class="sensor-scroll">${ui.devices.map(sensorCard).join('')||noDevices()}</div>
+    <div class="rail-range" data-key="rail-range"><span class="${ui.noSensors?'warn':''}">${ui.noSensors?t('device.stale_label'):ui.lastMetric?timeOf(ui.lastMetric):dash}</span>${periodOptions()}</div>
+    <div class="sensor-scroll" data-key="sensor-scroll">${ui.devices.map(sensorCard).join('')||noDevices()}</div>
     <div class="rail-note">${icon('clock')}${t('device.shared_axis_click_to_lock')}</div>`;
 }
 function noDevices(){

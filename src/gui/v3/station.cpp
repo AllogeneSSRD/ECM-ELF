@@ -9,6 +9,7 @@
 #include <commdlg.h>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <memory>
 
 namespace ecmgui_v3 {
@@ -18,12 +19,32 @@ using ecmgui::web_snapshot::number;
 using ecmgui::WorkerWeb;
 
 namespace {
+std::string window_defaults(const WindowSettings& w) {
+    return std::to_string(w.x) + "," + std::to_string(w.y) + "," + std::to_string(w.width) + "," +
+        std::to_string(w.height) + "," + (w.maximized ? "1" : "0");
+}
+
 int integer(std::string_view text, int lo, int hi) {
     int value = 0;
     const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
     if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || value < lo || value > hi)
         throw std::runtime_error("Invalid numeric value.");
     return value;
+}
+
+std::optional<WindowSettings> restored_window(const Value& saved, const WindowSettings& defaults) {
+    if (saved.get("defaults").text() != window_defaults(defaults)) return {};
+    try {
+        const auto coordinate = [&](const char* key) {
+            return integer(saved.get(key).text(), (std::numeric_limits<int>::min)() + 1,
+                           (std::numeric_limits<int>::max)());
+        };
+        return WindowSettings{coordinate("x"), coordinate("y"),
+            integer(saved.get("width").text(), 480, 16384), integer(saved.get("height").text(), 360, 16384),
+            integer(saved.get("maximized").text(), 0, 1) != 0};
+    } catch (const std::runtime_error&) {
+        return {}; // A corrupt local rectangle must not prevent loading the workflow.
+    }
 }
 // Read only files associated with the loaded workflow, never an arbitrary
 // browser-supplied path. Refuse partial snapshots and binary files.
@@ -134,6 +155,7 @@ Station::Station(Options options,DraftConflict drafts) : options_(std::move(opti
             const auto mode = prefs.get("close").text();
             if (valid_mode(mode)) close_mode_ = mode;
             last_path_ = prefs.get("last").text();
+            saved_window_ = prefs.get("window");
             for (const auto& entry : prefs.get("recent").items) {
                 const auto path = entry.text();
                 if (path.empty() || path.size() > 2048 || path.find('\0') != std::string::npos) continue;
@@ -153,6 +175,7 @@ Station::Station(Options options,DraftConflict drafts) : options_(std::move(opti
             catch (const std::exception& e) { load_error_ = e.what(); }
         }
     }
+    if (!ready && last_path_.empty()) pending_window_ = restored_window(saved_window_, WindowSettings{});
     publish(GetTickCount64());
 }
 
@@ -176,11 +199,27 @@ void Station::remember() const {
     prefs.set("last", Value::string(last_path_));
     prefs.set("recent", recent_);
     prefs.set("close", Value::string(close_mode_));
+    if (saved_window_.type == 'o') prefs.set("window", saved_window_);
     std::ofstream out(temp, std::ios::binary | std::ios::trunc);
     out << prefs.dump();
     out.close();
     if (!out || !MoveFileExW(temp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
         throw std::runtime_error("Cannot save local GUI preferences.");
+}
+
+void Station::remember_window(const WindowSettings& window) {
+    if (options_.smoke || options_.preview || options_.monitor || (!ready && !last_path_.empty())) return;
+    try {
+        Value saved; saved.type = 'o';
+        saved.set("defaults", Value::string(window_defaults(ready ? window_settings(config) : WindowSettings{})));
+        saved.set("x", number(window.x));
+        saved.set("y", number(window.y));
+        saved.set("width", number(window.width));
+        saved.set("height", number(window.height));
+        saved.set("maximized", number(window.maximized ? 1 : 0));
+        saved_window_ = std::move(saved);
+        remember();
+    } catch (const std::exception& e) { post_notice(e.what()); }
 }
 
 WindowSettings Station::window_settings(const ecm_config::TomlFile& file) {
@@ -223,7 +262,9 @@ void Station::load(const std::string& path, bool start, bool apply_window) {
     gen_batches_.clear();
     gen_token_.clear();
     activate_workflow(std::move(prepared), start && !options_.no_autostart);
-    if (apply_window) pending_window_ = window;
+    // Only the last workflow may inherit the main window, and only on launch.
+    if (config_path != last_path_ || (apply_window && !start)) saved_window_ = {};
+    if (apply_window) pending_window_ = restored_window(saved_window_, window).value_or(window);
     last_path_ = config_path;
     if (config_path.size() <= 2048) {
         auto& files = recent_.items;

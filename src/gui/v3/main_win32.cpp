@@ -38,6 +38,7 @@ struct View {
     ComPtr<ICoreWebView2Controller> controller;
     ComPtr<ICoreWebView2> browser;
     WINDOWPLACEMENT placement{};
+    std::optional<ecmgui_v3::WindowSettings> normal_window;
     LONG_PTR framed_style=0;
     std::vector<RECT> drag_rects;
     int last_state=-1;
@@ -383,6 +384,21 @@ void resize(HWND window) {
 }
 
 // TOML uses physical screen coordinates, including negative monitor origins.
+// Keep screen coordinates, like [gui]. The minimized and fullscreen rectangles
+// are temporary, and a maximized window still needs its normal restore size.
+void track_main_window(View& view) {
+    const HWND window = view.window;
+    if (window != main_window || view.framed_style || IsIconic(window) || applying_geometry) return;
+    if (IsZoomed(window)) {
+        if (view.normal_window) view.normal_window->maximized = true;
+        return;
+    }
+    RECT r{};
+    if (!GetWindowRect(window, &r) || r.right-r.left < 480 || r.bottom-r.top < 360) return;
+    view.normal_window = ecmgui_v3::WindowSettings{static_cast<int>(r.left), static_cast<int>(r.top),
+        static_cast<int>(r.right-r.left), static_cast<int>(r.bottom-r.top), false};
+}
+
 // Start with the system's position for unspecified axes. Keep the top bar
 // reachable if a monitor was removed or its work area changed.
 void apply_window_settings(HWND window, const ecmgui_v3::WindowSettings& prefs, bool startup) {
@@ -406,6 +422,7 @@ void apply_window_settings(HWND window, const ecmgui_v3::WindowSettings& prefs, 
     applying_geometry=true;
     SetWindowPos(window,nullptr,x,y,width,height,SWP_NOZORDER|SWP_NOACTIVATE);
     applying_geometry=false;
+    if (const auto view=view_for(window)) track_main_window(*view);
     if (!startup && prefs.maximized) ShowWindow(window,SW_MAXIMIZE);
 }
 
@@ -722,6 +739,7 @@ LRESULT CALLBACK handle(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         if(!quitting&&!smoke&&!result&&app->minimize_on_close()){
+            if (view->normal_window) app->remember_window(*view->normal_window);
             if(notify(window,true)){
                 window_state(window);
                 if(view->controller)view->controller->put_IsVisible(FALSE);
@@ -730,7 +748,10 @@ LRESULT CALLBACK handle(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
         }else quit(window);
         return 0;
     case WM_ENDSESSION:
-        if(primary&&wp)quit(window,true);
+        if(primary&&wp){
+            if (view->normal_window) app->remember_window(*view->normal_window);
+            quit(window,true);
+        }
         return 0;
     case WM_NCCALCSIZE: {
         // The first member of NCCALCSIZE_PARAMS and the simple form both
@@ -750,9 +771,11 @@ LRESULT CALLBACK handle(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_MOVE:
+        track_main_window(*view);
         if (view->controller) view->controller->NotifyParentWindowPositionChanged();
         return 0;
     case WM_SIZE:
+        track_main_window(*view);
         if (view->controller) view->controller->put_IsVisible(!(primary&&tray) && wp != SIZE_MINIMIZED);
         resize(window);
         window_state(window);
@@ -806,6 +829,7 @@ LRESULT CALLBACK handle(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_DESTROY:
         if (primary) {
+            if (!result && view->normal_window) app->remember_window(*view->normal_window);
             if(tray)notify(window,false);
             KillTimer(window,2);
             messages.clear();
@@ -945,6 +969,7 @@ int run(HINSTANCE instance,int show,int count,wchar_t** argv,const wchar_t* args
     else {
         const auto prefs=app->take_window_settings();
         if (prefs) apply_window_settings(window,*prefs,true);
+        else if (const auto view=view_for(window)) track_main_window(*view);
         if (show==SW_SHOWDEFAULT || show==SW_SHOWNORMAL || show==SW_SHOW)
             show=(!prefs || prefs->maximized) ? SW_MAXIMIZE : SW_SHOWNORMAL;
         ShowWindow(window,show);

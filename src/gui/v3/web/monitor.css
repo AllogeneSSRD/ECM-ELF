@@ -67,7 +67,8 @@ button.ink-button:not(:disabled):hover{background:var(--signal);color:var(--on-s
 .s1,.ink-s1{--phase:var(--first)}
 .s2,.ink-s2{--phase:var(--second)}
 .ink-power{--phase:var(--power)}
-.ink-s1,.ink-s2,.ink-power{color:var(--phase)}
+.ink-clock{--phase:var(--violet)}
+.ink-s1,.ink-s2,.ink-power,.ink-clock{color:var(--phase)}
 .meter{height:6px;display:block;min-width:12px;background:var(--line);overflow:hidden}
 .meter svg{display:block}
 .meter rect{fill:var(--phase,var(--first))}

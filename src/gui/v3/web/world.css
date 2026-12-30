@@ -11,7 +11,7 @@
 @container work (max-width:1110px){
  .data-grid{grid-template-columns:51px 68px minmax(96px,1.4fr) 73px minmax(99px,1.12fr) minmax(136px,1.93fr) .73fr .72fr .9fr .75fr .91fr}
  .data-grid :is(.iterations,.speed,.eta,.totals){font-size:var(--small)}
- .row-meter>span:first-child{max-width:77px}
+ .row-meter>span:first-child{max-width:78px}
  .data-grid .trend,.row-header>:nth-child(11){padding-left:10px}
  .expanded{padding-left:17px}
  .parameters{grid-template-columns:repeat(4,minmax(0,1fr))}
@@ -54,7 +54,7 @@
  .batch-row{display:block}
  .batch-row .link{margin-top:4px}
 }
-@container work (max-width:640px){
+@container work (max-width:700px){
  .row-header{display:none}
  .worker-row{display:grid;grid-template-columns:auto auto minmax(56px,1fr) auto;grid-template-rows:auto auto auto;
    min-height:98px;row-gap:4px;padding:6px 7px}
@@ -69,6 +69,8 @@
  .row-meter>span:first-child{display:block;max-width:115px}
  .worker-row .meter{height:5px}
  .worker-row .actions button{min-width:32px;min-height:31px}
+}
+@container work (max-width:640px){
  .expanded .parameters{grid-template-columns:repeat(2,minmax(0,1fr))}
  .filters{justify-content:space-between}
  .filter{font-size:12px}
@@ -96,7 +98,7 @@
 }
 /* The inspector and performance rail can leave room for two lines per
    Worker. Keep task, fraction, speed and ETA aligned across these rows. */
-@container work (min-width:480px) and (max-width:640px){
+@container work (480px <= width <= 700px){
  .worker-row{
   grid-template-columns:46px 66px 66px minmax(75px,1fr) 77px 77px;
   grid-template-rows:1fr 1fr;row-gap:0;min-height:calc(var(--row) + 18px);padding:2px 5px
@@ -359,24 +361,26 @@
 .worker-row .engine small{font:400 var(--small) var(--reading)}
 .worker-row .state{font:500 var(--font) var(--reading)}
 .worker-row .stage{font:600 11px/18px var(--reading);padding-inline:4px}
-.worker-row .previous{grid-column:1/-1;font-size:var(--font);color:var(--muted)}
+.worker-row .previous{grid-column:1/-1;font:500 var(--font) var(--ui-text);color:var(--muted)}
 .worker-row .row-meter,.worker-row .eta,.worker-row .speed,.worker-row .iterations{font-variant-numeric:tabular-nums}
-@container work (min-width:951px) and (max-width:1270px){
+@container work (1130px < width <= 1270px){
  .data-grid{grid-template-columns:51px 68px minmax(145px,1.65fr) 76px minmax(136px,1.32fr) minmax(142px,1.7fr) var(--iter-width) 68px 79px 74px minmax(32px,.6fr)}
  .data-grid>*{padding-inline:5px}
- .data-grid .engine small{display:none}
- .worker-row .row-meter{grid-template-columns:clamp(71px,38%,95px) minmax(25px,1fr) 47px;gap:4px}
 }
-@container work (min-width:641px) and (max-width:950px){
- .data-grid .engine small{display:none}
+@container work (950px < width <= 1270px){
+ .worker-row .row-meter{grid-template-columns:clamp(78px,38%,95px) minmax(16px,1fr) 46px;gap:3px}
+}
+@container work (width > 1270px){
+ .worker-row .row-meter{grid-template-columns:max(78px,36%) minmax(36px,1fr) 53px}
+}
+@container work (700px < width <= 1130px){
  .worker-row .task-label{gap:4px}
  .worker-row .stage{font-size:10px;padding-inline:3px}
+}
+@container work (700px < width <= 950px){
  .worker-row .task-label b{font-size:12px}
 }
-@container work (min-width:791px) and (max-width:950px){
- .data-grid{grid-template-columns:51px 68px minmax(110px,1.4fr) 72px minmax(124px,1.2fr) minmax(100px,1.5fr) 71px 72px 68px}
- .data-grid>*{padding-inline:4px}
-}
+@container work (790px < width <= 950px){.data-grid>*{padding-inline:4px}}
 @container work (max-width:760px){.worker-row{font-size:12px}}
 .expanded{position:relative;padding:5px 36px 6px 16px;font:400 var(--font)/1.5 var(--reading);
  --key:4.3em;--sp:clamp(12px,1.4cqw,21px);font-variant-numeric:tabular-nums}
@@ -632,7 +636,7 @@ button.state.life:hover:not(:disabled){background:var(--tint);color:var(--tone);
 :root:not([data-worker-style=classic]) .worker-block:is([data-life=stopped],[data-life=empty]):before{opacity:.5;width:2px}
 :root:not([data-worker-style=classic]) .worker-block[data-life=error]:before{width:4px}
 :root:not([data-worker-style=classic]) .worker-row .actions .control{border:1px solid var(--rule);padding:2px 4px;min-height:25px;
- width:72px;gap:5px;font:500 13px/1.2 var(--reading);color:var(--ink);border-radius:3px}
+ width:72px;gap:5px;font:500 13px/1.2 var(--ui-text);color:var(--ink);border-radius:3px}
 :root:not([data-worker-style=classic]) .worker-row .actions .stop{
  color:var(--stop-ink,#ac303a);background:color-mix(in srgb,currentColor 5%,var(--panel));border-color:color-mix(in srgb,currentColor 50%,var(--panel))}
 [data-theme=stellar]{--stop-ink:#ff929e}
@@ -658,40 +662,52 @@ button.state.life:hover:not(:disabled){background:var(--tint);color:var(--tone);
  #banner .fleet-count{padding-inline:4px;width:54px}
  #banner .fleet-count:first-child{width:70px}
 }
-@container work (min-width:641px){
- :root:not([data-worker-style=classic]) .data-grid{--engine:minmax(0,1.6fr);--identity:var(--engine) 90px;
+.worker-row .state.life{font-family:var(--ui-text)}
+/* A typical device identifier takes 19 cells in the optional code fonts.
+   Size it against the engine cell itself, not the window or changing text. */
+:root:is([data-info-font=consolas],[data-info-font=cascadia]) .worker-row .engine{container-type:inline-size}
+:root:is([data-info-font=consolas],[data-info-font=cascadia]) .worker-row .engine strong{font-size:clamp(12px,8.9cqi,1em)}
+@container work (width > 700px){
+ .data-grid{--identity:var(--engine) var(--state,90px)}
+ :root:not([data-worker-style=classic]) .data-grid{--engine:minmax(0,1.6fr);
   grid-template-columns:46px 78px var(--identity) minmax(130px,1.2fr) minmax(145px,1.8fr) minmax(var(--iter-width),.65fr) minmax(68px,.65fr) minmax(79px,.8fr) minmax(74px,.75fr) minmax(42px,.7fr)}
- :root[data-worker-style=console] .data-grid{--identity:90px var(--engine)}
+ :root[data-worker-style=console] .data-grid{--identity:var(--state,90px) var(--engine)}
  [data-worker-style=console] .data-grid>:nth-child(3){grid-column:4;grid-row:1}
  [data-worker-style=console] .data-grid>:nth-child(4){grid-column:3;grid-row:1}
 }
-/* Leave room for a full GPU name and task counts before adding the sparkline. */
-@container work (min-width:951px) and (max-width:1130px){
- .data-grid{--iter-width:calc(6.7 * var(--reading-size) + 8px)}
- :root:not([data-worker-style=classic]) .data-grid{
-  --engine:minmax(0,1.5fr);--trend:minmax(32px,.4fr);
-  grid-template-columns:42px 76px var(--identity) minmax(126px,1.2fr) minmax(163px,1.6fr) var(--iter-width) 64px 75px 71px var(--trend)}
+/* Budget the scrollbar and row padding before restoring the rate and trend.
+   Header and body must use the same tracks regardless of their font sizes. */
+@container work (950px < width <= 1130px){
+ :root[data-worker-style] .data-grid{
+  --engine:minmax(146px,1.5fr);--state:84px;--trend:minmax(32px,.4fr);
+  --iter-width:calc(6.7 * var(--font) + 8px);
+  grid-template-columns:40px 76px var(--identity) minmax(122px,1.2fr) minmax(154px,1.6fr) var(--iter-width) 63px 74px 70px var(--trend)}
+ .worker-row .iterations,.worker-row .eta,.worker-row .task-label b{font-size:var(--font)}
+ .worker-row .task-label{padding-inline:2px}
  .data-grid>*{padding-inline:4px}
  .data-grid .trend,.row-header>:nth-child(11){padding-left:5px}
 }
-@container work (min-width:951px) and (max-width:1000px){
- :root[data-worker-style=classic] .data-grid{--iter-width:72px}
- :root:not([data-worker-style=classic]) .data-grid{--trend:0px}
- :root:not([data-worker-style=classic]) .data-grid>:nth-child(11){display:none}
+@container work (950px < width <= 1000px){
+ :root[data-worker-style] .data-grid{--trend:0px}
+ .data-grid>:nth-child(11){display:none}
 }
-@container work (min-width:791px) and (max-width:950px){
- :root:not([data-worker-style=classic]) .data-grid{--engine:minmax(0,1.95fr);grid-template-columns:44px 78px var(--identity) minmax(109px,1.23fr) minmax(96px,1.4fr) 71px 72px 68px}
+@container work (790px < width <= 950px){
+ :root[data-worker-style] .data-grid{--engine:minmax(148px,1.95fr);--state:86px;
+  grid-template-columns:42px 76px var(--identity) minmax(112px,1.23fr) minmax(91px,1.4fr) 71px 72px 68px}
 }
-@container work (min-width:641px) and (max-width:790px){
- :root:not([data-worker-style=classic]) .worker-row .actions .control{padding-inline:2px;gap:3px}
- :root:not([data-worker-style=classic]) .data-grid{grid-template-columns:42px 72px var(--identity) minmax(90px,1.2fr) minmax(82px,1.5fr) 67px 70px}
+@container work (700px < width <= 790px){
+ :root:not([data-worker-style=classic]) .worker-row .actions .control{padding-inline:2px;gap:3px;font-size:12px}
+ :root[data-worker-style] .data-grid{--engine:minmax(116px,1.85fr);--state:82px;
+  grid-template-columns:42px 70px var(--identity) minmax(110px,1.3fr) minmax(78px,1.4fr) 67px 65px}
+ .worker-row .row-meter{grid-template-columns:1fr 44px;gap:3px}
+ .worker-row .previous{font-size:12px;gap:3px}
 }
-@container work (min-width:480px) and (max-width:640px){
+@container work (480px <= width <= 700px){
  :root:not([data-worker-style=classic]) .worker-row{grid-template-columns:40px 76px 45px minmax(60px,1fr) 86px 74px}
 }
-@container work (max-width:479px){
- .data-grid .state.life{font-size:12px;width:74px}
- :root:not([data-worker-style=classic]) .worker-row .actions .control{width:62px;font-size:12px}
+@container work (width < 480px){
+ .data-grid .state.life{font-size:12px;width:82px}
+ :root:not([data-worker-style=classic]) .worker-row .actions .control{width:68px;font-size:12px;gap:3px;padding-inline:2px}
 }
 /* Parallel iterations have no shared task meter. Let the visible rate extend
    left into that space, with its right edge still aligned to the column. */
@@ -699,14 +715,14 @@ button.state.life:hover:not(:disabled){background:var(--tint);color:var(--tone);
 @container work (width > 950px){
  .worker-row.parallel-rate .iterations{grid-column:span 2}
 }
-@container work (640px < width <= 950px){
+@container work (700px < width <= 950px){
  .worker-row.parallel-rate .speed{grid-column:span 2}
 }
-@container work (max-width:640px){
+@container work (max-width:700px){
  .worker-row.parallel-rate .eta{display:none}
  .worker-row.parallel-rate .speed{grid-area:2/3/3/-1}
 }
-@container work (min-width:480px) and (max-width:640px){
+@container work (480px <= width <= 700px){
  .worker-row.parallel-rate .speed{grid-column:4/-1}
 }
 

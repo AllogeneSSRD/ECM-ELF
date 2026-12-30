@@ -54,7 +54,8 @@ function linePlot(key,series,axis,{stamps=null,ceiling=0,caption=''}={}){
   const xs=list(length,xAt);
   charts.set(key,{series,xs,stamps,caption,key});
   const values=series.map((s,i)=>{
-    const {path,fill}=lines(s.data,400,110,min,max,xAt);
+    const [low,high]=s.range||[min,max];
+    const {path,fill}=lines(s.data,400,110,low,high,xAt);
     return `<g class="ink-${s.color}">${i===0?`<path class="shade" d="${fill}"/>`:''}<path class="trace" d="${path}"/></g>`;
   }).join('');
   const precision=series[0].precision;
@@ -154,7 +155,7 @@ function refreshCursor(){
   }
   if(!cursor.saved){
     const label=stamps?timeOf(stamps[index]):info.xValues?fmt(info.xValues[index],2):'#'+(index+1);
-    const body=series.map(s=>`<div class="ink-${s.color}"><span>${esc(s.label)}</span>
+    const body=series.map(s=>`<div class="ink-${s.color}"><span>${esc(s.label)}${s.range?` <small>${fmt(s.range[0],s.precision)}–${fmt(s.range[1],s.precision)}</small>`:''}</span>
       <b>${fmt(s.data[index],s.precision)} ${esc(s.unit)}</b></div>`).join('');
     put('readout',`<strong>${esc(caption)}　 /　 ${label}${cursor.locked?'　◆':''}</strong>${body}`);
     if(cursor.locked)cursor.saved={index,at:stamps?.[index],values:series[0].data};

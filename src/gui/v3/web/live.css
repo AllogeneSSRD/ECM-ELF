@@ -22,6 +22,28 @@
 .sensor .trace{stroke-width:1.25}
 .sensor .plot{flex:1 0 var(--plot-h);max-height:100px}
 .sensor .constraint{font-size:var(--small)}
+.sensor .sensor-title>:not(strong){flex:none;white-space:nowrap}
+.sensor .sensor-title strong{min-width:0}
+.sensor-capacity{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:2px 6px;
+ color:var(--muted);font-size:var(--small);line-height:1.4}
+.sensor-capacity>span{white-space:nowrap}
+.sensor-capacity b{font:500 var(--small) var(--num)}
+.sensor-capacity .short-name{display:none}
+.rail-gpu .metric b,.sensor-capacity b{font-variant-numeric:tabular-nums}
+.rail-gpu .ink-clock .trace{stroke-dasharray:5 3}
+.rail-gpu .ink-clock i{background:linear-gradient(90deg,var(--phase) 42%,transparent 42% 58%,var(--phase) 58%)}
+@container sensors (max-width:360px){
+ .rail-gpu:not(:lang(zh)) :is(.metric,.sensor-capacity) .full-name{display:none}
+ .rail-gpu:not(:lang(zh)) :is(.metric,.sensor-capacity) .short-name{display:inline}
+ .rail-gpu .metric{gap:4px}
+}
+@container sensors (max-width:305px){
+ .sensor-capacity,.sensor-capacity b{font-size:11px}
+}
+@container sensors (max-width:290px){
+ .rail-gpu :is(.metric,.sensor-capacity) .full-name{display:none}
+ .rail-gpu :is(.metric,.sensor-capacity) .short-name{display:inline}
+}
 .mini-rail{padding:6px 4px;display:flex;flex-direction:column;gap:4px;overflow:auto}
 .mini-rail button{display:flex;flex-direction:column;min-height:37px}
 .mini-rail button[data-action^="device"]{padding:11px 3px;min-height:80px;font:600 var(--small) var(--num);gap:5px;color:var(--muted);border-bottom:1px solid var(--rule)}
