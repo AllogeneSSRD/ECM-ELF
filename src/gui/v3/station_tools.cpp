@@ -5,6 +5,7 @@
 #include "primenet/registration.h"
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <commdlg.h>
 #include <cstdio>
@@ -228,10 +229,15 @@ void Station::tick_gpu_clocks() {
                 const auto pending = clock_pending_.find(device.index);
                 if (!snap.error) {
                     auto& policy = clock_auto_policies_[snap.uuid];
+                    const auto applied = [&](const char* reason) {
+                        const auto now_wall = std::chrono::system_clock::now().time_since_epoch();
+                        clock_last_apply_[snap.uuid] = {reason,
+                            std::chrono::duration_cast<std::chrono::milliseconds>(now_wall).count()};
+                    };
                     if (snap.action == ecmgui::ClockAction::Reset) {
                         policy.enabled = false;
                         policy.reset_violation();
-                        clock_last_reason_[snap.uuid] = "reset";
+                        applied("reset");
                     } else if (pending != clock_pending_.end()) {
                         if (pending->second.reason == ecmgui::ClockAutoReason::None) {
                             policy.range = pending->second.range;
@@ -239,10 +245,10 @@ void Station::tick_gpu_clocks() {
                             policy.startup = false;
                             policy.checked_hour = hour;
                             policy.reset_violation();
-                            clock_last_reason_[snap.uuid] = "manual";
+                            applied("manual");
                         } else {
-                            clock_last_reason_[snap.uuid] = pending->second.reason == ecmgui::ClockAutoReason::Startup
-                                ? "startup" : pending->second.reason == ecmgui::ClockAutoReason::Hourly ? "hourly" : "deviation";
+                            applied(pending->second.reason == ecmgui::ClockAutoReason::Startup
+                                ? "startup" : pending->second.reason == ecmgui::ClockAutoReason::Hourly ? "hourly" : "deviation");
                         }
                     }
                 } else {
@@ -374,6 +380,8 @@ Station::Reply Station::clock_request(const Value& payload) {
             row.set("low", number(snap.applied.low));
             row.set("high", number(snap.applied.high));
         }
+        ecmgui::GpuSample sample;
+        const bool sampled = gpu_.latest(device.index, sample) && sample.valid;
         if (!uuid.empty()) {
             if (const auto it = saved_clock_profiles_.find(uuid); it != saved_clock_profiles_.end()) {
                 row.set("saved_low", number(it->second.low));
@@ -385,13 +393,28 @@ Station::Reply Station::clock_request(const Value& payload) {
                 if (it->second.range.valid()) {
                     row.set("auto_low", number(it->second.range.low));
                     row.set("auto_high", number(it->second.range.high));
+                    // Observe the controller's continuous sample interval. Polling this
+                    // page must never advance the timer or trigger a clock request.
+                    const auto& policy = it->second;
+                    const auto now = GetTickCount64();
+                    if (policy.enabled && policy.outside && sampled && sample.clock_sm_mhz &&
+                        policy.previous_sample <= now && now - policy.previous_sample <= 1500) {
+                        const auto mhz = static_cast<long long>(sample.clock_sm_mhz);
+                        const auto delta = mhz - std::clamp<long long>(mhz, policy.range.low, policy.range.high);
+                        if (delta) {
+                            row.set("deviation_mhz", number(delta));
+                            row.set("deviation_ms", number(policy.previous_sample - policy.outside_since));
+                            row.set("deviation_fired", flag(policy.fired));
+                        }
+                    }
                 }
             }
-            if (const auto it = clock_last_reason_.find(uuid); it != clock_last_reason_.end())
-                row.set("last_reason", Value::string(it->second));
+            if (const auto it = clock_last_apply_.find(uuid); it != clock_last_apply_.end()) {
+                row.set("last_reason", Value::string(it->second.reason));
+                row.set("last_applied_ms", number(it->second.at_ms));
+            }
         }
-        ecmgui::GpuSample sample;
-        if (gpu_.latest(device.index, sample) && sample.valid) {
+        if (sampled) {
             row.set("live_sm_mhz", number(sample.clock_sm_mhz));
             row.set("live_mem_mhz", number(sample.clock_mem_mhz));
             row.set("live_power_w", real_value(sample.power_w));
@@ -631,6 +654,94 @@ Station::Reply Station::probability_request(const std::string& method, const std
             list.items.push_back(std::move(row));
         }
         out.set("tasks", std::move(list));
+        return {200, out.dump()};
+    }
+    if (method == "GET" && path == "/local/probability/pm1-tasks") {
+        bool incomplete = false;
+        const auto tasks = ready ? P::read_pm1_tasks(controller.workers(), incomplete)
+                                 : std::vector<P::Pm1Task>{};
+        Value out; out.type = 'o';
+        out.set("incomplete", flag(incomplete));
+        Value list; list.type = 'a';
+        for (const auto& task : tasks) {
+            Value row; row.type = 'o';
+            row.set("worker", number(task.worker));
+            row.set("line", number(task.line));
+            row.set("pfactor", flag(task.pfactor));
+            row.set("k", number(task.k));
+            row.set("base", number(task.base));
+            row.set("c", number(task.c));
+            row.set("exponent", number(task.exponent));
+            row.set("b1", real_value(task.b1));
+            row.set("b2", real_value(task.b2));
+            row.set("tf_bits", real_value(task.tf_bits));
+            row.set("factors", Value::string(task.factors));
+            list.items.push_back(std::move(row));
+        }
+        out.set("tasks", std::move(list));
+        return {200, out.dump()};
+    }
+    if (method == "POST" && path == "/local/probability/pm1") {
+        P::Pm1Request req;
+        req.exponent = payload.get("exponent").text();
+        req.factors = payload.get("factors").text();
+        req.k = parse_i64(payload.get("k").text(), 1);
+        req.base = parse_int(payload.get("base").text(), 2, 1000, 2, false);
+        req.c = parse_i64(payload.get("c").text(), -1);
+        req.b1 = parse_double(payload.get("b1"), req.b1);
+        req.b2 = parse_double(payload.get("b2"), req.b2);
+        req.b2_ratio = parse_double(payload.get("b2_ratio"), req.b2_ratio);
+        req.stage2 = parse_bool(payload.get("stage2"), req.stage2);
+        req.ratio_mode = parse_bool(payload.get("ratio_mode"), req.ratio_mode);
+        req.use_tf = parse_bool(payload.get("use_tf"), req.use_tf);
+        req.tf_bits = parse_double(payload.get("tf_bits"), req.tf_bits);
+        req.use_ecm_t_level = parse_bool(payload.get("use_ecm_t_level"), req.use_ecm_t_level);
+        req.ecm_t_level_bits = parse_double(payload.get("ecm_t_level_bits"), req.ecm_t_level_bits);
+        req.solve = static_cast<P::Pm1Solve>(parse_int(payload.get("solve").text(), 0, 2, 0, false));
+        req.target_probability = parse_double(payload.get("target_probability"), req.target_probability);
+
+        const auto r = P::calculate_pm1(req);
+        Value out; out.type = 'o';
+        out.set("error", Value::string(r.error));
+        out.set("resolved_b1", real_value(r.resolved_b1));
+        out.set("resolved_b2", real_value(r.resolved_b2));
+        out.set("take_away_bits", real_value(r.take_away_bits));
+        out.set("lower_bits", real_value(r.lower_bits));
+        out.set("effective_lower_bits", real_value(r.effective_lower_bits));
+        out.set("upper_bits", real_value(r.upper_bits));
+        out.set("expected_count_s1", real_value(r.expected_count_s1));
+        out.set("expected_count", real_value(r.expected_count));
+        out.set("prob_stage1", real_value(r.prob_stage1));
+        out.set("prob_combined", real_value(r.prob_combined));
+        out.set("prob_stage2_gain", real_value(r.prob_stage2_gain));
+        out.set("prob_stage2_conditional", real_value(r.prob_stage2_conditional));
+        out.set("exact_one", real_value(r.exact_one));
+        out.set("two_or_more", real_value(r.two_or_more));
+        out.set("solved_value", real_value(r.solved_value));
+        out.set("residual", real_value(r.residual));
+        out.set("lower_bound_sufficient", flag(r.lower_bound_sufficient));
+        out.set("cofactor_capped", flag(r.cofactor_capped));
+        out.set("lower_clamped_by_p", flag(r.lower_clamped_by_p));
+        Value by_size; by_size.type = 'a';
+        for (const auto& pt : r.by_size) {
+            Value row; row.type = 'a';
+            row.items.push_back(real_value(pt.bits));
+            row.items.push_back(real_value(pt.stage1));
+            row.items.push_back(real_value(pt.combined));
+            row.items.push_back(real_value(pt.weighted_combined));
+            by_size.items.push_back(std::move(row));
+        }
+        out.set("by_size", std::move(by_size));
+        Value sweep; sweep.type = 'a';
+        for (const auto& pt : r.sweep) {
+            Value row; row.type = 'a';
+            row.items.push_back(real_value(pt.x));
+            row.items.push_back(real_value(pt.stage1));
+            row.items.push_back(real_value(pt.combined));
+            sweep.items.push_back(std::move(row));
+        }
+        out.set("sweep", std::move(sweep));
+        if (r.error.empty()) out.set("csv", Value::string(r.csv));
         return {200, out.dump()};
     }
     if (method != "POST" || path != "/local/probability/calculate") return {404};

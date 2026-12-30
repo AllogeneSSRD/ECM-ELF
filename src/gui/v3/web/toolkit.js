@@ -28,9 +28,15 @@ function kitStats(){
   let stats='';
   if(k==='ui')stats=summaryItem(t('tools.icons'),Object.keys(paths).length)+summaryItem(t('tools.size'),kit.size+' px');
   else if(k==='prob'){
-    const tl=probState.result?.t_level,est=probState.result?.any_factor;
-    stats=summaryItem(t('probability.short_chance'),est?.status==='available'?fmt(est.at_least_one*100,2)+'%':'—','on')+
-      summaryItem('t-level',finite(tl?.total_level)?fmt(probDispLevel(tl.total_level,probState.levelDigits),1):'—');
+    if(probState.engine===1){
+      const pr=probState.pm1.result;
+      stats=summaryItem('P-1',pr&&!pr.error?fmt(pr.prob_combined*100,2)+'%':'—','on')+
+        summaryItem('B1 / B2',pr&&!pr.error?probBoundText(pr.resolved_b1)+' / '+probBoundText(pr.resolved_b2):'—');
+    }else{
+      const tl=probState.result?.t_level,est=probState.result?.any_factor;
+      stats=summaryItem(t('probability.short_chance'),est?.status==='available'?fmt(est.at_least_one*100,2)+'%':'—','on')+
+        summaryItem('t-level',finite(tl?.total_level)?fmt(probDispLevel(tl.total_level,probState.levelDigits),1):'—');
+    }
   }else if(k==='order'){
     const st=orderState.state;
     stats=summaryItem(t('worker.state'),st?.busy?t('message.running'):st?.succeeded?t('worker.done'):'—',st?.busy?'care':'on')+
@@ -96,10 +102,11 @@ function kitToolbar(){
   if(k==='ui')return `${search('kitQuery',a.query,t('tools.find_icon'))}
     ${group('kit:size',[16,20,24,32,48].map(n=>[n,n+' px']),kit.size)}
     <div class="spacer"></div>${button('theme',t('tools.switch_theme'),'style',t('tools.theme'))}`;
-  if(k==='prob')return `${canUseTools()&&flowReady()?button('prob:importModal',t('tools.import_ecm_from_queue'),'open',t('tools.import_queue')):''}
-    ${canUseTools()?button('prob:calc',t('tools.calculate_now'),'play',t('tools.calculate'),'ink-button',null,probState.busy):''}
+  if(k==='prob')return `${group('prob:engine',[[0,'ECM'],[1,'P-1']],probState.engine)}
+    ${canUseTools()&&flowReady()?button(probState.engine===1?'prob:pm1ImportModal':'prob:importModal',t(probState.engine===1?'probability.pm1.import_queue':'tools.import_ecm_from_queue'),'open',t('tools.import_queue')):''}
+    ${canUseTools()?button('prob:calc',t('tools.calculate_now'),'play',t('tools.calculate'),'ink-button',null,probState.engine===1?probState.pm1.busy:probState.busy):''}
     ${canUseTools()?button('prob:auto',t('probability.auto'),'clock',t('tools.auto_label'),'',probState.autoCalc):''}
-    <div class="spacer"></div><span class="workspace-note">Dickman ρ · t-level · Poisson</span>`;
+    ${canUseTools()?probHeightControl():''}<div class="spacer"></div>`;
   if(k==='order')return `<span class="workspace-note">${icon('grid')} GMP · PARI · Elkies · GP</span><div class="spacer"></div>
     ${canUseTools()?button('order:refreshFiles',t('tools.refresh'),'refresh',t('archive.refresh')):''}`;
   if(k==='queue'){
@@ -274,6 +281,24 @@ function clockFailureText(g,elevated){
   const driver=g.error?'NVML '+g.error+(g.detail?' · '+g.detail:''):'';
   return ['GPU '+g.index+' · '+action+range,hint,driver].filter(Boolean).join(' — ');
 }
+function clockStatus(g){
+  const active=g.auto_enabled;
+  const outside=active&&!kit.clockError&&finite(g.deviation_mhz)&&g.deviation_mhz!==0&&
+    finite(g.deviation_ms)&&g.deviation_ms>=0;
+  const at=finite(g.last_applied_ms)?new Date(g.last_applied_ms):null;
+  const time=at&&finite(at.getTime())?`<time title="${esc(at.toLocaleString())}">${timeOf(at.getTime())}</time>`:'';
+  const delta=outside?(g.deviation_mhz>0?'+':'')+g.deviation_mhz+' MHz':'';
+  // Count only observed samples. A paused or stale page cannot advance a policy.
+  const seconds=outside?(Math.floor(g.deviation_ms/100)/10).toFixed(1):'';
+  return `<div class="clock-status">
+    <div class="tool-badges">
+      ${active?`<span class="pill ok">${t('tools.auto_active')} · ${g.auto_low}–${g.auto_high} MHz</span>`:`<span class="pill">${t('tools.manual')}</span>`}
+      ${outside?`<span class="pill warn clock-deviation">${t('tools.clock_outside')} ${delta} · ${seconds}${g.deviation_fired?' s · '+t('tools.clock_triggered'):' / 5 s'}
+        <progress aria-label="${t('tools.clock_outside')}" max="5000" value="${Math.min(5000,g.deviation_ms)}"></progress></span>`:''}
+    </div>
+    <div class="clock-last">${icon('clock')}${t('tools.clock_last_apply')}<b>${esc(clockReasonLabel(g.last_reason))}</b>${time}</div>
+  </div>`;
+}
 function clockPage(){
   if(!canUseTools()){
     if(hasHostTools())return toolAuthGate(t('tools.authorize_to_manage_gpu_clocks'),
@@ -301,10 +326,7 @@ function clockPage(){
     <article class="kit-main" data-key="gpu-${g.index}">
     <div class="tool-card-head">
       <div><small>NVIDIA　 /　 GPU ${g.index}</small><h2>${esc(g.name)}</h2></div>
-      <div class="tool-badges">
-        ${g.auto_enabled?`<span class="pill ok">${t('tools.auto_active')} · ${g.auto_low}–${g.auto_high} MHz</span>`:`<span class="pill">${t('tools.manual')}</span>`}
-        ${g.last_reason?`<span class="pill accent">${esc(clockReasonLabel(g.last_reason))}</span>`:''}
-      </div>
+      ${clockStatus(g)}
     </div>
     <p class="tool-mono">${esc(g.uuid||'—')}</p>
     ${kit.clockError?`<p class="kit-alert" role="alert">${t('device.stale')} · ${esc(kit.clockError)}</p>`:''}

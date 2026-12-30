@@ -73,4 +73,79 @@ bool read_batch(const std::string& row, ProbabilityTask& task);
 std::vector<ProbabilityTask> read_probability_tasks(const std::vector<WorkerView>& workers, bool& incomplete);
 void calculate_snapshot(const ProbabilityPlan& plan, Request factor, TLevelRequest level, ProbabilityOutput& out);
 
+enum class Pm1Solve { Forward, B1, B2 };
+
+struct Pm1Request {
+    std::string exponent = "19402879";
+    std::string factors;
+    int64_t k = 1;
+    int base = 2;
+    int64_t c = -1;
+    double b1 = 2000000.0;
+    double b2 = 2582099520.0;
+    double b2_ratio = 1291.0498;
+    bool stage2 = true;
+    bool ratio_mode = false;
+    bool use_tf = true;
+    double tf_bits = 68.0;
+    bool use_ecm_t_level = false;
+    double ecm_t_level_bits = 0.0;
+    Pm1Solve solve = Pm1Solve::Forward;
+    double target_probability = 0.15;
+};
+
+struct Pm1SizePoint {
+    double bits = 0;
+    double stage1 = 0;
+    double combined = 0;
+    double weighted_combined = 0;
+};
+
+struct Pm1SweepPoint {
+    double x = 0;
+    double stage1 = 0;
+    double combined = 0;
+};
+
+struct Pm1Result {
+    Pm1Request request;
+    double resolved_b1 = 0;
+    double resolved_b2 = 0;
+    double take_away_bits = 0;
+    double lower_bits = 0;
+    double effective_lower_bits = 0;
+    double upper_bits = 0;
+    double expected_count_s1 = 0;
+    double expected_count = 0;
+    double prob_stage1 = 0;
+    double prob_combined = 0;
+    double prob_stage2_gain = 0;
+    double prob_stage2_conditional = 0;
+    double exact_one = 0;
+    double two_or_more = 0;
+    double solved_value = 0;
+    double residual = 0;
+    bool lower_bound_sufficient = false;
+    bool cofactor_capped = false;
+    bool lower_clamped_by_p = false;
+    std::string error;
+    std::vector<Pm1SizePoint> by_size;
+    std::vector<Pm1SweepPoint> sweep;
+    std::string csv;
+};
+
+struct Pm1Task {
+    int worker = 0;
+    size_t line = 0;
+    bool pfactor = false;
+    int64_t k = 1, c = -1;
+    int base = 2;
+    uint64_t exponent = 0;
+    double b1 = 0, b2 = 0, tf_bits = 0;
+    std::string factors;
+};
+
+std::vector<Pm1Task> read_pm1_tasks(const std::vector<WorkerView>& workers, bool& incomplete);
+Pm1Result calculate_pm1(const Pm1Request& request);
+
 } // namespace ecmgui::probability_ui

@@ -116,7 +116,7 @@ function localRequest(path,method='GET',body={}){
       external_revision:editor.externalRevision??ui.snapshot.external_revision??0}});
     if(message.length>4194304){reject(Error(t('connection.payload_exceeds_4_mib_limit')));return}
     const timeout=['/local/open','/local/pick','/local/group-order/pick'].includes(path)?600000:
-      ['/local/generator/preview','/local/probability/calculate'].includes(path)?30000:10000;
+      ['/local/generator/preview','/local/probability/calculate','/local/probability/pm1'].includes(path)?30000:10000;
     const timer=setTimeout(()=>{replies.delete(id);reject(Error(t('connection.desktop_not_responding')))},timeout);
     replies.set(id,{resolve,timer});
     native.postMessage(message);

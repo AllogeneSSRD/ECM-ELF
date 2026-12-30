@@ -74,7 +74,7 @@
 /* Rich tool panels: Worktodo Generator, Probability, Group Order, PrimeNet, GPU Auto */
 .tool-panel{padding:clamp(12px,1.4vw,24px);display:flex;flex-direction:column;gap:14px;min-height:100%;background:var(--pale)}
 .tool-grid-2{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,.92fr);gap:14px;align-items:start}
-.tool-grid-prob{display:grid;grid-template-columns:minmax(310px,.92fr) minmax(0,1.25fr);gap:14px;align-items:start}
+.tool-grid-prob{display:grid;grid-template-columns:clamp(352px,38%,520px) minmax(0,1fr);gap:12px;align-items:start}
 .tool-col,.pn-stack{display:flex;flex-direction:column;gap:14px;min-width:0}
 .tool-card{background:var(--panel);border:1px solid var(--rule);padding:16px;display:flex;flex-direction:column;gap:12px;min-width:0;
  box-shadow:0 1px 0 var(--line)}
@@ -83,6 +83,17 @@
 .tool-card-head small{display:block;font:600 10px var(--num);letter-spacing:.14em;color:var(--on)}
 .tool-card-head h3{font-size:15px;font-weight:700;line-height:1.3;margin:2px 0 0}
 .tool-badges{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.clock-status{display:grid;justify-items:end;min-width:0;margin-left:auto;gap:6px;font-variant-numeric:tabular-nums}
+.clock-status .tool-badges{justify-content:flex-end}
+.clock-status .pill{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.clock-status .clock-deviation{position:relative;padding-bottom:5px}
+.clock-deviation progress{position:absolute;bottom:0;left:0;width:100%;height:2px;appearance:none;border:0}
+.clock-deviation progress::-webkit-progress-bar{background:transparent}
+.clock-deviation progress::-webkit-progress-value{background:var(--warning)}
+.clock-last{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:4px 8px;color:var(--muted);font-size:var(--small)}
+.clock-last .icon{width:13px;height:13px}
+.clock-last b{color:var(--ink);font-weight:500}
+.clock-last time{font:500 var(--small) var(--num)}
 .wrap-badges{margin-bottom:2px}
 .tool-hint{font-size:var(--small);color:var(--muted);line-height:1.6;margin:0}
 .tool-warn{font-size:var(--small);color:var(--warning);background:color-mix(in srgb,var(--warning) 8%,var(--panel));
@@ -382,8 +393,54 @@
 [data-clocks=true] .kit-main{padding:clamp(14px,2vw,34px)}
 [data-clocks=true] .kit-layout{min-height:100%}
 [data-clocks=true] .kit-side>.tool-card{grid-column:1/-1}
-.prob-panel{--plot-h:clamp(220px,30dvh,384px)}
-.prob-panel .plot.axes{flex-shrink:0;padding-left:54px;padding-bottom:25px}
+#tools .prob-height{width:clamp(214px,20cqi,300px);gap:10px;margin-inline-start:8px;padding-left:14px;
+ border-left:1px solid var(--rule);white-space:nowrap;color:var(--muted);font:500 var(--small) var(--ui-text)}
+#tools .prob-height output{color:var(--on);font-family:var(--reading);flex-basis:53px}
+#tools:has(.prob-height) .inline-stats{flex:0 0 268px;justify-content:flex-end}
+@container work (max-width:1080px){
+ [data-header] #tools:has(.prob-height) .inline-stats{display:none}
+}
+.prob-panel{--plot-h:200px;padding:12px}
+.prob-panel .tool-col{gap:10px}
+.prob-panel .tool-card{gap:9px;padding:12px 14px}
+.prob-panel .tool-card-head{padding-bottom:8px;gap:6px 10px;min-height:35px}
+.prob-panel .tool-card-head>div:first-child{display:flex;align-items:baseline;gap:5px 10px;flex-wrap:wrap}
+.prob-panel .tool-card-head small{letter-spacing:.08em}
+.prob-panel .tool-card-head h3{margin:0;font-size:14px}
+.prob-panel .tool-field input{font-family:var(--reading);font-variant-numeric:tabular-nums}
+.prob-panel .tool-field input:disabled{opacity:.55}
+.prob-panel .tool-col:first-child>.tool-card:first-child .tool-inline-row{min-height:32px}
+.prob-panel .tool-inline-row .tool-field{flex:0 1 100px;margin-left:auto}
+.prob-prior{display:grid;align-items:center;grid-template-columns:minmax(0,1fr) 100px 36px;gap:10px}
+.prob-prior span,.prob-panel .tool-inline-row small{width:36px;color:var(--muted);font:500 12px var(--reading)}
+.prob-panel .tool-col:first-child{container:prob-inputs / inline-size}
+@container prob-inputs (max-width:490px){
+ .prob-panel .tool-card-head>:is(.seg,.tool-check){flex-basis:100%}
+ .prob-panel .tool-card-head .seg button{flex:1}
+}
+.prob-panel .tool-col:last-child{container:prob-results / inline-size}
+.prob-panel .kpi-row{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}
+.prob-panel .kpi{min-height:90px;padding:8px 10px}
+.prob-panel .kpi span{white-space:normal}
+.prob-panel .kpi b,.prob-panel .prob-meta-bar{font-family:var(--reading)}
+.prob-panel .prob-meta-bar{gap:4px 14px;min-height:36px}
+.prob-panel .prob-meta-bar:not(:has(>span)){display:none}
+.prob-panel .tool-col:last-child>.tool-card:not(:first-child){gap:6px;padding-block:9px}
+.prob-panel .tool-col:last-child>.tool-card:not(:first-child) .tool-card-head{min-height:33px;padding-bottom:5px}
+@container prob-results (max-width:780px){
+ .prob-panel .kpi{min-height:100px}
+ .prob-panel .prob-meta-bar{min-height:54px}
+ .prob-panel .tool-card-head .tool-badges{width:100%}
+}
+@container prob-results (max-width:550px){
+ .prob-panel .kpi-row{grid-auto-flow:row;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .prob-panel .kpi:last-child:nth-child(odd){grid-column:1/-1}
+}
+@container prob-results (max-width:330px){
+ .prob-panel .kpi-row{grid-template-columns:1fr}
+}
+/* The height control measures the graph itself, excluding axis labels. */
+.prob-panel .plot.axes{height:calc(var(--plot-h) + 30px);flex-shrink:0;padding:5px 6px 25px 54px}
 .prob-panel .x-labels{left:54px}
 .prob-panel .y-labels{width:47px;bottom:20px}
 .prob-panel :is(.x-labels,.y-labels){font:500 11px/1 var(--num)}

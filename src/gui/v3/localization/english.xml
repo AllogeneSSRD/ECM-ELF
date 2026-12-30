@@ -266,6 +266,8 @@
       <Item id="device.committed" name="Committed" />
       <Item id="device.committed_label" name="Committed" />
       <Item id="device.core_clock" name="Core clock" />
+      <Item id="device.clock_short" name="Clock" />
+      <Item id="device.limit_short" name="Limit" />
       <Item id="device.cores" name="Cores" />
       <Item id="device.cores_label" name="Cores" />
       <Item id="device.device_telemetry" name="Device telemetry" />
@@ -1048,6 +1050,8 @@
       <Item id="probability.auth_hint" name="Sign in with the access token to run the native C++ probability engine from the browser." />
       <Item id="probability.auth_required" name="Authorization required for ECM Probability" />
       <Item id="probability.auto" name="Auto calculate" />
+      <Item id="probability.chart_height" name="Chart height" />
+      <Item id="probability.pm1.exponent" name="Exponent N" />
       <Item id="probability.auto_curves_axis" name="Auto curves axis" />
       <Item id="probability.auto_label" name="Auto" />
       <Item id="probability.batch" name="Batch" />
@@ -1057,7 +1061,7 @@
       <Item id="probability.cofactor_capped" name="Cofactor capped" />
       <Item id="probability.combined" name="Combined" />
       <Item id="probability.completed_tf_depth_bit" name="Completed TF depth (bit)" />
-      <Item id="probability.completed_work" name="Completed Work" />
+      <Item id="probability.completed_work" name="Target Number &amp; Completed Work" />
       <Item id="probability.computing" name="Computing…" />
       <Item id="probability.copy_summary" name="Copy summary" />
       <Item id="probability.cumul_curves" name="Cumul/curves" />
@@ -1129,7 +1133,7 @@
       <Item id="probability.t_level_in_digits" name="t-level in digits" />
       <Item id="probability.t_level_miss_probability" name="t-level Miss Probability" />
       <Item id="probability.target" name="Target" />
-      <Item id="probability.target_context_advanced" name="Target Context &amp; Advanced" />
+      <Item id="probability.target_context_advanced" name="Advanced options &amp; chart ranges" />
       <Item id="probability.target_label" name="Target (%)" />
       <Item id="probability.target_t_level" name="Target t-level" />
       <Item id="probability.target_tf_depth_bit" name="Target TF depth (bit)" />
@@ -1142,6 +1146,28 @@
       <Item id="probability.total_miss" name="Total miss" />
       <Item id="probability.total_t_level" name="Total t-level" />
       <Item id="probability.trial_factoring" name="Trial factoring" />
+      <Item id="probability.pm1.bounds_card" name="P-1 Bounds &amp; Inverse Solver" />
+      <Item id="probability.pm1.chart_size" name="P-1 Detection Probability by Factor Size" />
+      <Item id="probability.pm1.chart_sweep" name="P-1 Cumulative Probability vs log10(B2/B1)" />
+      <Item id="probability.pm1.ecm_t_level" name="Known ECM t-level" />
+      <Item id="probability.pm1.form_card" name="Target Number &amp; Completed Work" />
+      <Item id="probability.pm1.import_empty" name="No Pminus1 / Pfactor tasks found in the active workflow queue." />
+      <Item id="probability.pm1.import_queue" name="Import P-1 task from queue" />
+      <Item id="probability.pm1.select_task" name="Select a Pminus1 / Pfactor task to load:" />
+      <Item id="probability.pm1.invalid_bounds" name="B1 must be at least 2" />
+      <Item id="probability.pm1.invalid_form" name="Invalid K*B^N+C form (requires K>=1, B>=2, C!=0)" />
+      <Item id="probability.pm1.invalid_target" name="Target probability must be between 0% and 99.99%" />
+      <Item id="probability.pm1.need_prior" name="Enable at least Known TF depth or Known ECM t-level" />
+      <Item id="probability.pm1.number_form" name="Form K·B^N+C" />
+      <Item id="probability.pm1.prob_s1" name="Stage 1 only" />
+      <Item id="probability.pm1.prob_s2_gain" name="Stage 2 gain" />
+      <Item id="probability.pm1.prob_total" name="P-1 Factor Probability" />
+      <Item id="probability.pm1.s1_only" name="Stage 1 only (B2 = B1)" />
+      <Item id="probability.pm1.summary_card" name="P-1 Probability &amp; Range Summary" />
+      <Item id="probability.pm1.take_away" name="Take-away bits" />
+      <Item id="probability.pm1.use_ecm" name="Include known ECM t-level" />
+      <Item id="probability.pm1.use_tf" name="Include known TF depth" />
+      <Item id="probability.pm1.weighted_s12" name="ECM-weighted S1+S2" />
       <Item id="queue.absolute" name="Absolute" />
       <Item id="queue.all" name="All" />
       <Item id="queue.appended_to_queue" name="Appended to queue: " />
@@ -1265,6 +1291,8 @@
       <Item id="settings.full_screen_unavailable" name="Full screen unavailable" />
       <Item id="settings.headings" name="Headings" />
       <Item id="settings.hide" name="Hide" />
+      <Item id="settings.show" name="Show" />
+      <Item id="settings.rail_worker" name="Worker card in sensor rail" />
       <Item id="settings.icons_and_text" name="Icons and text" />
       <Item id="settings.id_device" name="ID / Device" />
       <Item id="settings.inspector_help" name="Click to inspect. Click the same row again to close." />
@@ -1378,7 +1406,7 @@
       <Item id="task.workflow_copy_opened" name="Configuration copy opened" />
       <Item id="task.workflow_created" name="Configuration created" />
       <Item id="time" name="Time" />
-      <Item id="tools.5s_deviation_recovery" name="5s deviation recovery" />
+      <Item id="tools.5s_deviation_recovery" name="Deviation correction" />
       <Item id="tools.all_types" name="All types" />
       <Item id="tools.apply_range" name="Apply range" />
       <Item id="tools.authorize" name="Authorize" />
@@ -1393,7 +1421,10 @@
       <Item id="tools.choose_a_primenet_status_json_file" name="Choose a PrimeNet status.json file" />
       <Item id="tools.clear_view" name="Clear view" />
       <Item id="tools.clock_auth_hint" name="Sign in with your access token to query limits and manage GPU clock policies." />
-      <Item id="tools.clock_policy_hint" name="When saved with Auto enabled, the GUI enforces limits at startup, every local hour, and after 5s out-of-range deviation." />
+      <Item id="tools.clock_last_apply" name="Last applied" />
+      <Item id="tools.clock_outside" name="Out of range" />
+      <Item id="tools.clock_triggered" name="Triggered" />
+      <Item id="tools.clock_policy_hint" name="Auto applies enabled limits at startup and every local hour. Five continuous seconds outside the range trigger one correction. Returning within range or a gap in sampling resets the timer. Last applied shows the last operation the driver accepted this session." />
       <Item id="tools.collapse" name="Collapse tool list" />
       <Item id="tools.columns" name="Columns" />
       <Item id="tools.comment" name="Comment" />
@@ -1431,7 +1462,7 @@
       <Item id="tools.graphics_clock_limits_automation" name="Graphics Clock Limits &amp; Automation" />
       <Item id="tools.group_order" name="Group Order" />
       <Item id="tools.host_clock_control_unavailable" name="Host clock control unavailable" />
-      <Item id="tools.hourly_check" name="Hourly check" />
+      <Item id="tools.hourly_check" name="Hourly apply" />
       <Item id="tools.icons" name="Icons" />
       <Item id="tools.import_ecm_from_queue" name="Import ECM from queue" />
       <Item id="tools.import_queue" name="Import queue" />

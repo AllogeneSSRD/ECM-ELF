@@ -23,9 +23,31 @@ const probBoundText=v=>{
   return String(Math.round(v));
 };
 
+const probRoundRatio=r=>Math.round(r*10000)/10000;
+const probHeight={min:140,max:360,step:10,key:'ecm.prob.chartH'};
+const probLoadChartH=()=>{
+  const {min,max,step,key}=probHeight;
+  try{
+    const v=Number(localStorage.getItem(key));
+    if(v>=min&&v<=max&&(v-min)%step===0)return v;
+  }catch{}
+  return 200;
+};
+const probHeightFill=h=>(h-probHeight.min)*100/(probHeight.max-probHeight.min)+'%';
+function probHeightControl(){
+  const {min,max,step}=probHeight,h=probState.chartHeight;
+  return `<label class="intensity prob-height" data-key="prob-height">
+    <span>${t('probability.chart_height')}</span>
+    <input id="probChartHeight" type="range" min="${min}" max="${max}" step="${step}" value="${h}"
+      aria-label="${t('probability.chart_height')}" aria-valuetext="${h} px" style="--rail-fill:${probHeightFill(h)}">
+    <output for="probChartHeight">${h} px</output></label>`;
+}
+
 let probState,probTimer=0;
 function resetProb(){
   probState={
+    engine:0,
+    chartHeight:probLoadChartH(),
     mode:0,goal:0,historyMode:0,trialMode:0,
     exponent:'',factors:'',tfDepth:68,tfTarget:74,tfIncrease:4,
     startingLevel:0,levelTarget:140,levelIncrease:5,levelSolve:1,
@@ -35,16 +57,50 @@ function resetProb(){
     historyBatches:[],
     factorSolve:0,factorTarget:95,cumulativeTarget:true,decimalDigits:false,
     levelDigits:false,autoCalc:true,autoCurvesRange:true,sizeMin:60,sizeMax:200,curvesMax:1920,
-    chartKind:1,busy:false,dirty:true,result:null,error:'',tasks:[]
+    chartKind:1,busy:false,dirty:true,result:null,error:'',tasks:[],
+    pm1:{
+      exponent:'19402879',factors:'',k:1,base:2,c:-1,
+      b1:2000000,b2:2582099520,b2_ratio:probRoundRatio(2582099520/2000000),stage2:true,ratio_mode:false,
+      use_tf:true,tf_bits:68,use_ecm_t_level:false,ecm_t_level_bits:100,
+      solve:0,target_prob:15,
+      busy:false,dirty:true,result:null,error:'',tasks:[]
+    }
   };
 }
 resetProb();
 
 function probScheduleCalc(immediate=false){
+  if(probState.engine===1){
+    probState.pm1.dirty=true;
+    clearTimeout(probTimer);
+    if(!immediate&&!probState.autoCalc){draw();return}
+    probTimer=setTimeout(()=>runPm1Calc(),immediate?0:280);
+    return;
+  }
   probState.dirty=true;
   clearTimeout(probTimer);
   if(!immediate&&!probState.autoCalc){draw();return}
   probTimer=setTimeout(()=>runProbCalc(),immediate?0:280);
+}
+
+async function runPm1Calc(){
+  if(!canUseTools()||probState.pm1.busy)return;
+  const s=probState,p=s.pm1;
+  p.busy=true;p.error='';draw();
+  try{
+    const body={
+      exponent:p.exponent.trim(),factors:p.factors.trim(),
+      k:p.k,base:p.base,c:p.c,
+      b1:p.b1,b2:p.b2,b2_ratio:p.b2_ratio,stage2:p.stage2,ratio_mode:p.ratio_mode,
+      use_tf:p.use_tf,tf_bits:p.tf_bits,
+      use_ecm_t_level:p.use_ecm_t_level,ecm_t_level_bits:p.ecm_t_level_bits,
+      solve:p.solve,target_probability:p.target_prob/100
+    };
+    const res=await toolCall('probability/pm1','POST',body);
+    if(s!==probState)return;
+    p.result=res;p.dirty=false;
+  }catch(e){if(s===probState)p.error=e.message}
+  finally{if(s===probState){p.busy=false;if(ui.zone==='tools'&&kit.tab==='prob')draw()}}
 }
 
 async function runProbCalc(){
@@ -105,8 +161,138 @@ const probReasonText=key=>({
   'probability.any_factor.need_exponent':t('probability.exponent_required'),
   'probability.any_factor.need_tf_or_ecm':t('probability.estimate_inputs'),
   'probability.any_factor.bad_cofactor':t('probability.factor_bits_exceeded'),
-  't_level.error.invalid_starting_level':t('probability.starting_t_level_must_be_0')
+  't_level.error.invalid_starting_level':t('probability.starting_t_level_must_be_0'),
+  'probability.pm1.invalid_form':t('probability.pm1.invalid_form'),
+  'probability.pm1.need_prior':t('probability.pm1.need_prior'),
+  'probability.pm1.invalid_bounds':t('probability.pm1.invalid_bounds'),
+  'probability.pm1.invalid_target':t('probability.pm1.invalid_target')
 })[key]||key;
+
+function probTargetFields(pm1){
+  const s=probState,values=pm1?s.pm1:s,prefix=pm1?'pm1':'prob';
+  return `<div class="tool-card-head">
+    <div><small>01 / ${t('caption.completed')}</small><h3>${pm1?t('probability.pm1.form_card'):t('probability.completed_work')}</h3></div>
+    <label class="tool-check"><input type="checkbox" id="probLevelDigits" ${s.levelDigits?'checked':''}>${t('probability.t_level_in_digits')}</label>
+  </div>
+  <div class="tool-form-2">
+    <div class="tool-field"><label for="${prefix}Exp">${pm1?t('probability.pm1.exponent'):t('probability.mersenne_exponent_p')}</label>
+      <input type="text" id="${prefix}Exp" value="${esc(values.exponent)}" placeholder="${pm1?'762557':t('example.exponent')}"></div>
+    <div class="tool-field"><label for="${prefix}Factors">${t('probability.known_factors')}</label>
+      <input type="text" id="${prefix}Factors" value="${esc(values.factors)}" placeholder="q1, q2, ..."></div>
+  </div>`;
+}
+
+function pm1Body(){
+  const s=probState,p=s.pm1,r=p.result;
+  const ok=r&&!r.error;
+  const effB2=p.stage2?(p.ratio_mode?p.b1*p.b2_ratio:p.b2):p.b1;
+  const curRatio=ok?Math.max(1,r.resolved_b2/Math.max(1,r.resolved_b1)):1;
+  return `<section class="tool-panel prob-panel" data-key="prob-pm1-view" style="--plot-h:${s.chartHeight}px">
+    <div class="tool-grid-prob">
+      <div class="tool-col">
+        <div class="tool-card">
+          ${probTargetFields(true)}
+          <div class="prob-prior">
+            <label class="tool-check"><input type="checkbox" id="pm1UseTf" ${p.use_tf?'checked':''}>${t('probability.pm1.use_tf')}</label>
+            <div class="tool-field"><input type="number" step="0.5" id="pm1TfBits" aria-label="${t('probability.completed_tf_depth_bit')}" value="${p.tf_bits}" ${p.use_tf?'':'disabled'}></div>
+            <span>bit</span>
+          </div>
+          <div class="prob-prior">
+            <label class="tool-check"><input type="checkbox" id="pm1UseEcm" ${p.use_ecm_t_level?'checked':''}>${t('probability.pm1.use_ecm')}</label>
+            <div class="tool-field"><input type="number" step="0.5" id="pm1EcmLvl" aria-label="${t('probability.pm1.ecm_t_level')}" value="${fmt(probDispLevel(p.ecm_t_level_bits,s.levelDigits),4)}" ${p.use_ecm_t_level?'':'disabled'}></div>
+            <span>${s.levelDigits?'digits':'bit'}</span>
+          </div>
+        </div>
+
+        <div class="tool-card">
+          <div class="tool-card-head">
+            <div><small>02 / ${t('caption.plan')}</small><h3>${t('probability.pm1.bounds_card')}</h3></div>
+            ${group('prob:pm1Solve',[[0,t('forward')],[1,'B1'],[2,'B2']],p.solve)}
+          </div>
+          <div class="tool-form-2">
+            <div class="tool-field"><label>B1</label><input type="number" id="pm1B1" min="2" step="100000" value="${Math.round(p.b1)}" ${p.solve===1?'disabled':''}></div>
+            <div class="tool-field"><label>${p.ratio_mode?'B2 / B1':'B2'} ${p.stage2&&p.ratio_mode?`<small>= ${probBoundText(effB2)}</small>`:''}</label>
+              <input type="number" step="${p.ratio_mode?'any':'1000000'}" id="pm1B2" ${(!p.stage2||p.solve===2)?'disabled':''} value="${p.ratio_mode?probRoundRatio(p.b2_ratio):Math.round(p.b2)}"></div>
+          </div>
+          ${p.solve!==0?`<div class="tool-field"><label>${t('probability.target_label')}</label>
+            <input type="number" step="0.5" min="0.01" max="99.9" id="pm1Target" value="${p.target_prob}"></div>`:''}
+          <div class="tool-checks">
+            <label class="tool-check"><input type="checkbox" id="pm1Stage2" ${p.stage2?'checked':''} ${p.solve===2?'disabled':''}>${t('probability.stage_2')}</label>
+            <label class="tool-check"><input type="checkbox" id="pm1RatioMode" ${p.ratio_mode?'checked':''} ${(!p.stage2||p.solve===2)?'disabled':''}>${t('use_b2_b1_ratio')}</label>
+          </div>
+          <div class="tool-subhead">${t('probability.pm1.number_form')} (${p.k}·${p.base}^${esc(p.exponent||'N')}${p.c>=0?'+':''}${p.c})</div>
+          <div class="tool-form-3">
+            <div class="tool-field"><label>K</label><input type="number" id="pm1K" min="1" step="1" value="${p.k}"></div>
+            <div class="tool-field"><label>B</label><input type="number" id="pm1Base" min="2" max="1000" step="1" value="${p.base}"></div>
+            <div class="tool-field"><label>C</label><input type="number" id="pm1C" step="1" value="${p.c}"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="tool-col">
+        <div class="tool-card">
+          <div class="tool-card-head">
+            <div><small>03 / ${t('caption.analysis')}</small><h3>${t('probability.pm1.summary_card')}</h3></div>
+            <div class="tool-badges">
+              ${p.busy?`<span class="pill accent">${t('probability.computing')}</span>`:p.dirty?`<span class="pill warn">${t('probability.pending')}</span>`:`<span class="pill ok">${t('probability.ready')}</span>`}
+              ${button('prob:copySum',t('probability.copy_summary'),'copy',t('probability.summary'),'',null,!ok)}
+              ${button('prob:csvPm1',t('probability.export_factor_csv'),'down','CSV','',null,!ok||!r?.csv)}
+            </div>
+          </div>
+          ${p.error?`<p class="kit-alert">${esc(p.error)}</p>`:''}
+          ${r?.error?`<p class="kit-alert">${esc(probReasonText(r.error))}</p>`:''}
+          ${ok?`<div class="kpi-row">
+            <div class="kpi accent">
+              <span>${t('probability.pm1.prob_total')}</span>
+              <b>${fmt(r.prob_combined*100,4)}%</b>
+              <small>E[N] ${fmt(r.expected_count,4)} · ${fmt(r.effective_lower_bits,1)}–${fmt(r.upper_bits,1)} bit</small>
+            </div>
+            <div class="kpi">
+              <span>${t('probability.pm1.prob_s1')}</span>
+              <b>${fmt(r.prob_stage1*100,4)}%</b>
+              <small>B1 ${probBoundText(r.resolved_b1)}</small>
+            </div>
+            <div class="kpi">
+              <span>${t('probability.pm1.prob_s2_gain')}</span>
+              <b>+${fmt(r.prob_stage2_gain*100,4)}%</b>
+              <small>S2|!S1 ${fmt(r.prob_stage2_conditional*100,3)}% · B2 ${probBoundText(r.resolved_b2)}</small>
+            </div>
+            <div class="kpi">
+              <span>${t('probability.pm1.take_away')}</span>
+              <b>${fmt(r.take_away_bits,2)} bit</b>
+              <small>${p.k}·${p.base}^${esc(p.exponent||'N')}${p.c>=0?'+':''}${p.c}</small>
+            </div>
+          </div>
+          <div class="prob-meta-bar">
+            <span>B1 <b>${Math.round(r.resolved_b1).toLocaleString('en-US')}</b></span>
+            <span>B2 <b>${Math.round(r.resolved_b2).toLocaleString('en-US')}</b> (${fmt(curRatio,1)}×)</span>
+            <span>P(=1) <b>${fmt(r.exact_one*100,4)}%</b></span>
+            <span>P(≥2) <b>${fmt(r.two_or_more*100,4)}%</b></span>
+            ${r.cofactor_capped?`<span class="pill warn">${t('probability.cofactor_capped')}</span>`:''}
+            ${r.lower_clamped_by_p?`<span class="pill">${t('probability.clamped_by_2p_1')}</span>`:''}
+          </div>`:`<div class="tool-empty-box">${icon('trends')}<p>${t('probability.calculate_hint')}</p></div>`}
+        </div>
+
+        ${ok&&r.by_size?.length?`<div class="tool-card">
+          <div class="tool-card-head"><div><small>${t('caption.chart')} 01</small><h3>${t('probability.pm1.chart_size')}</h3></div></div>
+          ${probPlotSvg('prob-pm1-size',r.by_size.map(pt=>pt[0]),
+            [series(t('common.stage1'),r.by_size.map(pt=>pt[1]*100),'s1','%',3),
+             series('S1 + S2',r.by_size.map(pt=>pt[2]*100),'s2','%',3),
+             ...(p.use_ecm_t_level?[series(t('probability.pm1.weighted_s12'),r.by_size.map(pt=>pt[3]*100),'power','%',3)]:[])],
+            t('factor_bits'),100,p.use_ecm_t_level?p.ecm_t_level_bits:null)}
+        </div>`:''}
+
+        ${ok&&r.sweep?.length?`<div class="tool-card">
+          <div class="tool-card-head"><div><small>${t('caption.chart')} 02</small><h3>${t('probability.pm1.chart_sweep')}</h3></div></div>
+          ${probPlotSvg('prob-pm1-sweep',r.sweep.map(pt=>pt[0]),
+            [series('S1 + S2',r.sweep.map(pt=>pt[2]*100),'s2','%',3),
+             series(t('common.stage1'),r.sweep.map(pt=>pt[1]*100),'s1','%',3)],
+            'log10(B2 / B1)',0,Math.log10(curRatio))}
+        </div>`:''}
+      </div>
+    </div>
+  </section>`;
+}
 
 function probBody(){
   const s=probState;
@@ -115,6 +301,7 @@ function probBody(){
       t('probability.auth_hint')):
     empty(t('probability.planner_unavailable'),
       t('probability.host_required'));
+  if(s.engine===1)return pm1Body();
   const tfOnly=s.mode!==0&&s.goal===1;
   const r=s.result,est=r?.any_factor,tl=r?.t_level,fac=r?.factor;
   const unit=d=>d?t('probability.d'):' bit';
@@ -122,22 +309,19 @@ function probBody(){
   const factorOk=fac?.ready&&!fac.error;
   const effB2=s.batch.stage2?(s.batch.ratio_mode?s.batch.b1*s.batch.b2_ratio:s.batch.b2):0;
 
-  return `<section class="tool-panel prob-panel" data-key="prob-view">
+  return `<section class="tool-panel prob-panel" data-key="prob-view" style="--plot-h:${s.chartHeight}px">
     <div class="tool-grid-prob">
       <div class="tool-col">
         <div class="tool-card">
-          <div class="tool-card-head">
-            <div><small>01 / ${t('caption.completed')}</small><h3>${t('probability.completed_work')}</h3></div>
-            <label class="tool-check"><input type="checkbox" id="probLevelDigits" ${s.levelDigits?'checked':''}>${t('probability.t_level_in_digits')}</label>
-          </div>
+          ${probTargetFields(false)}
           <div class="tool-inline-row"><span>${t('probability.trial_factoring')}</span>
-            ${group('prob:trial',[[0,t('stage2.source.unknown')],[1,t('probability.none')],[2,t('probability.known')]],s.trialMode)}</div>
-          ${s.trialMode===2?`<div class="tool-field"><label>${t('probability.completed_tf_depth_bit')}</label>
-            <input type="number" step="0.5" id="probTfDepth" value="${s.tfDepth}"></div>`:''}
+            ${group('prob:trial',[[0,t('stage2.source.unknown')],[1,t('probability.none')],[2,t('probability.known')]],s.trialMode)}
+            ${s.trialMode===2?`<div class="tool-field"><input type="number" step="0.5" id="probTfDepth" aria-label="${t('probability.completed_tf_depth_bit')}" value="${s.tfDepth}"></div><small>bit</small>`:''}
+          </div>
           <div class="tool-inline-row"><span>${t('probability.prior_ecm')}</span>
-            ${group('prob:hist',[[0,t('workflow.none')],[1,t('probability.known_level')],[2,t('probability.batch_list')]],s.historyMode)}</div>
-          ${s.historyMode===1?`<div class="tool-field"><label>${t('probability.starting_t_level')} (${s.levelDigits?'digits':'bit'})</label>
-            <input type="number" step="0.5" id="probStartLvl" value="${fmt(probDispLevel(s.startingLevel,s.levelDigits),4)}"></div>`:''}
+            ${group('prob:hist',[[0,t('workflow.none')],[1,t('probability.known_level')],[2,t('probability.batch_list')]],s.historyMode)}
+            ${s.historyMode===1?`<div class="tool-field"><input type="number" step="0.5" id="probStartLvl" aria-label="${t('probability.starting_t_level')}" value="${fmt(probDispLevel(s.startingLevel,s.levelDigits),4)}"></div><small>${s.levelDigits?'digits':'bit'}</small>`:''}
+          </div>
           ${s.historyMode===2?`<div class="prob-history">
             ${s.historyBatches.length?s.historyBatches.map((b,i)=>`<div class="prob-hist-row">
               <b>#${i+1}</b><span>${Math.round(b.curves)} × B1 ${probBoundText(b.b1)} / B2 ${probBoundText(b.stage2?(b.ratio_mode?b.b1*b.b2_ratio:b.b2):0)}</span>
@@ -164,16 +348,11 @@ function probBody(){
                 ${group('prob:lvlSolve',[[1,t('curves')],[2,'B1'],[3,'B2'],[4,t('probability.auto_label')]],s.levelSolve)}</div>
             </div>`}`:''}
 
-          ${!tfOnly?`<div class="tool-subhead">Edwards</div>
-          <div class="curve-row">${probPresets.filter(p=>p.family==='ed').map(p=>button('prob:preset:'+p.id,p.label,'',esc(p.label),'chip',s.profile===p.id)).join('')}</div>
-          <div class="tool-subhead">Montgomery</div>
-          <div class="curve-row">${probPresets.filter(p=>p.family==='mont').map(p=>button('prob:preset:'+p.id,p.label,'',esc(p.label),'chip',s.profile===p.id)).join('')}</div>
-
-          <div class="tool-form-2">
-            <div class="tool-field"><label>${t('curves')}</label><input type="number" id="probCurves" min="1" step="10" value="${Math.round(s.batch.curves)}"></div>
+          ${!tfOnly?`<div class="tool-form-2">
             <div class="tool-field"><label>B1</label><input type="number" id="probB1" min="2" step="1000000" value="${Math.round(s.batch.b1)}"></div>
             <div class="tool-field"><label>${s.batch.ratio_mode?'B2 / B1':'B2'} ${s.batch.stage2&&s.batch.ratio_mode?`<small>= ${probBoundText(effB2)}</small>`:''}</label>
-              <input type="number" id="probB2" ${s.batch.stage2?'':'disabled'} value="${s.batch.ratio_mode?s.batch.b2_ratio:Math.round(s.batch.b2)}"></div>
+              <input type="number" step="${s.batch.ratio_mode?'any':'1000000'}" id="probB2" ${s.batch.stage2?'':'disabled'} value="${s.batch.ratio_mode?probRoundRatio(s.batch.b2_ratio):Math.round(s.batch.b2)}"></div>
+            <div class="tool-field"><label>${t('curves')}</label><input type="number" id="probCurves" min="1" step="10" value="${Math.round(s.batch.curves)}"></div>
             <div class="tool-field"><label>${s.decimalDigits?t('probability.factor_digits'):t('factor_bits')}</label>
               <input type="number" step="1" id="probSize" value="${fmt(s.decimalDigits?probToDigits(s.batch.factor_bits):s.batch.factor_bits,3)}"></div>
           </div>
@@ -181,14 +360,13 @@ function probBody(){
             <label class="tool-check"><input type="checkbox" id="probStage2" ${s.batch.stage2?'checked':''}>${t('probability.stage_2')}</label>
             <label class="tool-check"><input type="checkbox" id="probRatioMode" ${s.batch.ratio_mode?'checked':''} ${s.batch.stage2?'':'disabled'}>${t('use_b2_b1_ratio')}</label>
             <label class="tool-check"><input type="checkbox" id="probDecDigits" ${s.decimalDigits?'checked':''}>${t('probability.factor_in_digits')}</label>
-          </div>`:''}
-
+          </div>
+          <div class="tool-subhead">Edwards</div>
+          <div class="curve-row">${probPresets.filter(p=>p.family==='ed').map(p=>button('prob:preset:'+p.id,p.label,'',esc(p.label),'chip',s.profile===p.id)).join('')}</div>
+          <div class="tool-subhead">Montgomery</div>
+          <div class="curve-row">${probPresets.filter(p=>p.family==='mont').map(p=>button('prob:preset:'+p.id,p.label,'',esc(p.label),'chip',s.profile===p.id)).join('')}</div>
           <details class="tool-details"><summary>${t('probability.target_context_advanced')}</summary>
             <div class="tool-form-2">
-              <div class="tool-field"><label>${t('probability.mersenne_exponent_p')}</label><input type="text" id="probExp" value="${esc(s.exponent)}" placeholder="${t('example.exponent')}"></div>
-              <div class="tool-field"><label>${t('probability.known_factors')}</label><input type="text" id="probFactors" value="${esc(s.factors)}" placeholder="q1, q2, ..."></div>
-            </div>
-            ${!tfOnly?`<div class="tool-form-2">
               <div class="tool-field"><label>D_eff</label><input type="number" step="0.1" id="probDeff" value="${fmt(s.batch.effective_divisor,6)}"></div>
               <label class="tool-check align-end"><input type="checkbox" id="probEmp" ${s.empirical?'checked':''}>${t('probability.empirical_s1_calibration')}</label>
             </div>
@@ -205,8 +383,8 @@ function probBody(){
               <div class="tool-field"><label>${t('probability.max_size')}</label><input type="number" id="probMaxS" value="${fmt(s.sizeMax,2)}"></div>
               <div class="tool-field"><label>${t('probability.max_curves')}</label><input type="number" id="probMaxC" value="${Math.round(s.curvesMax)}" ${s.autoCurvesRange?'disabled':''}></div>
             </div>
-            <label class="tool-check"><input type="checkbox" id="probAutoC" ${s.autoCurvesRange?'checked':''}>${t('probability.auto_curves_axis')}</label>`:''}
-          </details>
+            <label class="tool-check"><input type="checkbox" id="probAutoC" ${s.autoCurvesRange?'checked':''}>${t('probability.auto_curves_axis')}</label>
+          </details>`:''}
         </div>
       </div>
 
@@ -248,20 +426,22 @@ function probBody(){
               <small>${s.trialMode===2?fmt(s.tfDepth,1)+' → '+fmt(r.planned_tf,1)+' bit':''}</small>
             </div>`:''}
           </div>
-          ${levelOk&&!tl.already_sufficient?`<div class="prob-meta-bar">
+          <div class="prob-meta-bar">
+          ${levelOk&&!tl.already_sufficient?`
             <span>${t('probability.resolved_batch')}: <b>${Math.round(tl.batch.curves)}</b> ${t('probability.curves')}</span>
             <span>B1 <b>${probBoundText(tl.batch.b1)}</b></span>
             <span>B2 <b>${probBoundText(tl.batch.effective_b2)}</b></span>
             <span>D_eff <b>${fmt(tl.batch.effective_divisor,3)}</b></span>
             ${factorOk?`<span>S1 <b>${fmt(fac.probability.stage1*100,3)}%</b> · S1+S2 <b>${fmt(fac.probability.combined*100,3)}%</b> · S2|!S1 <b>${fmt(fac.probability.conditional*100,3)}%</b></span>`:''}
-          </div>`:''}
-          ${est?.status==='available'?`<div class="prob-meta-bar">
+          `:''}
+          ${est?.status==='available'?`
             <span>P(=1) <b>${fmt(est.exact_one*100,4)}%</b></span>
             <span>P(≥2) <b>${fmt(est.two_or_more*100,4)}%</b></span>
             ${est.tf_unknown_used_ecm?`<span class="pill">${t('probability.prior_ecm_baseline')}</span>`:''}
             ${est.cofactor_capped?`<span class="pill warn">${t('probability.cofactor_capped')}</span>`:''}
             ${est.lower_clamped_by_p?`<span class="pill">${t('probability.clamped_by_2p_1')}</span>`:''}
-          </div>`:''}`:`<div class="tool-empty-box">${icon('trends')}<p>${t('probability.calculate_hint')}</p></div>`}
+          `:''}
+          </div>`:`<div class="tool-empty-box">${icon('trends')}<p>${t('probability.calculate_hint')}</p></div>`}
         </div>
 
         ${est?.status==='available'&&est.curve?.length?`<div class="tool-card">
@@ -300,7 +480,18 @@ function probBody(){
 }
 
 function probSummaryText(){
-  const s=probState,r=s.result;
+  const s=probState;
+  if(s.engine===1){
+    const p=s.pm1,r=p.result;
+    if(!r||r.error)return '';
+    const lines=[`${p.k}*${p.base}^${p.exponent||'N'}${p.c>=0?'+':''}${p.c}`];
+    if(p.use_tf)lines.push(`TF ${p.tf_bits} bit`);
+    if(p.use_ecm_t_level)lines.push(`ECM t-level ${fmt(probDispLevel(p.ecm_t_level_bits,s.levelDigits),2)}${s.levelDigits?'d':' bit'}`);
+    lines.push(`B1=${Math.round(r.resolved_b1)} B2=${Math.round(r.resolved_b2)} (take-away ${fmt(r.take_away_bits,2)} bit)`);
+    lines.push(`P-1 P(>=1)=${fmt(r.prob_combined*100,6)}% (S1=${fmt(r.prob_stage1*100,4)}%, S2 gain=+${fmt(r.prob_stage2_gain*100,4)}%, E[N]=${fmt(r.expected_count,4)})`);
+    return lines.join('\n');
+  }
+  const r=s.result;
   if(!r)return '';
   const lines=[];
   if(s.exponent)lines.push('M'+s.exponent);
@@ -323,7 +514,42 @@ function probSummaryText(){
 
 async function probAction(action,extra){
   const s=probState;
-  if(action==='calc'){runProbCalc();return}
+  if(action==='engine'){
+    s.engine=Number(extra);
+    if(s.engine===1&&s.pm1.dirty&&s.autoCalc)runPm1Calc();
+    else if(s.engine===0&&s.dirty&&s.autoCalc)runProbCalc();
+    draw();return;
+  }
+  if(action==='pm1Solve'){s.pm1.solve=Number(extra);if(s.pm1.solve===2)s.pm1.stage2=true;probScheduleCalc();return}
+  if(action==='csvPm1'){if(s.pm1.result?.csv)downloadText('pm1-probability.csv',s.pm1.result.csv);return}
+  if(action==='pm1ImportModal'){
+    try{
+      const data=await toolCall('probability/pm1-tasks');
+      s.pm1.tasks=data.tasks||[];
+      modal('probPm1Import',t('probability.pm1.import_queue'),`<div class="prob-import-list">
+        <p class="tool-hint">${data.incomplete?t('probability.queue_preview'):t('probability.pm1.select_task')}</p>
+        ${s.pm1.tasks.length?s.pm1.tasks.map((tk,i)=>`<button type="button" class="prob-import-row" data-action="prob:pickPm1Task:${i}">
+          <b>W${pad(tk.worker)}</b><span>${tk.k===1&&tk.base===2&&tk.c===-1?'M'+tk.exponent:tk.k+'·'+tk.base+'^'+tk.exponent+(tk.c>=0?'+':'')+tk.c}</span>
+          <span>B1 ${tk.b1>0?probBoundText(tk.b1):'—'} · B2 ${tk.b2>0?probBoundText(tk.b2):'—'}${tk.tf_bits>0?' · TF '+fmt(tk.tf_bits,1):''}</span>
+          <small>${tk.pfactor?'Pfactor':'Pminus1'} · #${tk.line}</small></button>`).join(''):
+          empty(t('probability.pm1.import_empty'))}
+      </div>`);
+    }catch(e){toast(e.message)}
+    return;
+  }
+  if(action==='pickPm1Task'){
+    const tk=s.pm1.tasks[Number(extra)];
+    if(!tk)return;
+    const p=s.pm1;
+    p.exponent=String(tk.exponent);p.k=tk.k;p.base=tk.base;p.c=tk.c;p.factors=tk.factors||'';
+    p.solve=0;
+    if(tk.b1>0)p.b1=tk.b1;
+    if(tk.b2>0){p.b2=tk.b2;p.stage2=true;p.ratio_mode=false;if(p.b1>0)p.b2_ratio=probRoundRatio(p.b2/p.b1);}
+    else if(tk.b1>0){p.b2=tk.b1;p.stage2=false;p.ratio_mode=false;p.b2_ratio=1;}
+    if(tk.tf_bits>0){p.use_tf=true;p.tf_bits=tk.tf_bits;}
+    closePopup();draw();runPm1Calc();return;
+  }
+  if(action==='calc'){if(s.engine===1)runPm1Calc();else runProbCalc();return}
   if(action==='auto'){s.autoCalc=!s.autoCalc;if(s.autoCalc&&s.dirty)runProbCalc();draw();return}
   if(action==='trial'){s.trialMode=Number(extra);probScheduleCalc();return}
   if(action==='hist'){s.historyMode=Number(extra);probScheduleCalc();return}
@@ -379,14 +605,52 @@ async function probAction(action,extra){
 
 document.addEventListener('input',e=>{
   if(ui.zone!=='tools'||kit.tab!=='prob')return;
-  const s=probState,el=e.target,n=el.valueAsNumber;
+  const s=probState,p=s.pm1,el=e.target,n=el.valueAsNumber;
+  if(el.id==='probChartHeight'){
+    // Only resize the existing SVGs. Keep the slider focused and the calculation untouched.
+    s.chartHeight=n;
+    el.style.setProperty('--rail-fill',probHeightFill(n));
+    el.setAttribute('aria-valuetext',n+' px');
+    el.nextElementSibling.value=n+' px';
+    id('sheet').querySelector('.prob-panel')?.style.setProperty('--plot-h',n+'px');
+    return;
+  }
+  if(s.engine===1){
+    if(el.id==='pm1Exp'){p.exponent=el.value;probScheduleCalc()}
+    else if(el.id==='pm1Factors'){p.factors=el.value;probScheduleCalc()}
+    else if(el.id==='pm1K'&&finite(n)){p.k=Math.round(n);probScheduleCalc()}
+    else if(el.id==='pm1Base'&&finite(n)){p.base=Math.round(n);probScheduleCalc()}
+    else if(el.id==='pm1C'&&finite(n)){p.c=Math.round(n);probScheduleCalc()}
+    else if(el.id==='pm1TfBits'&&finite(n)){p.tf_bits=n;probScheduleCalc()}
+    else if(el.id==='pm1EcmLvl'&&finite(n)){p.ecm_t_level_bits=probInLevel(n,s.levelDigits);probScheduleCalc()}
+    else if(el.id==='pm1B1'&&finite(n)){
+      p.b1=n;
+      if(p.b1>0){if(p.ratio_mode)p.b2=Math.round(p.b1*p.b2_ratio);else p.b2_ratio=probRoundRatio(p.b2/p.b1);}
+      probScheduleCalc();
+    }
+    else if(el.id==='pm1B2'&&finite(n)){
+      if(p.ratio_mode){p.b2_ratio=n;if(p.b1>0)p.b2=Math.round(p.b1*n);}
+      else{p.b2=n;if(p.b1>0)p.b2_ratio=probRoundRatio(n/p.b1);}
+      probScheduleCalc();
+    }
+    else if(el.id==='pm1Target'&&finite(n)){p.target_prob=n;probScheduleCalc()}
+    return;
+  }
   if(el.id==='probTfDepth'&&finite(n)){s.tfDepth=n;probScheduleCalc()}
   else if(el.id==='probStartLvl'&&finite(n)){s.startingLevel=probInLevel(n,s.levelDigits);probScheduleCalc()}
   else if(el.id==='probTfGoal'&&finite(n)){if(s.mode===2)s.tfIncrease=n;else s.tfTarget=n;probScheduleCalc()}
   else if(el.id==='probLvlGoal'&&finite(n)){const bits=probInLevel(n,s.levelDigits,s.mode===2);if(s.mode===2)s.levelIncrease=bits;else s.levelTarget=bits;probScheduleCalc()}
   else if(el.id==='probCurves'&&finite(n)){s.batch.curves=n;probScheduleCalc()}
-  else if(el.id==='probB1'&&finite(n)){s.batch.b1=n;probScheduleCalc()}
-  else if(el.id==='probB2'&&finite(n)){if(s.batch.ratio_mode)s.batch.b2_ratio=n;else s.batch.b2=n;probScheduleCalc()}
+  else if(el.id==='probB1'&&finite(n)){
+    s.batch.b1=n;
+    if(s.batch.b1>0){if(s.batch.ratio_mode)s.batch.b2=Math.round(s.batch.b1*s.batch.b2_ratio);else s.batch.b2_ratio=probRoundRatio(s.batch.b2/s.batch.b1);}
+    probScheduleCalc();
+  }
+  else if(el.id==='probB2'&&finite(n)){
+    if(s.batch.ratio_mode){s.batch.b2_ratio=n;if(s.batch.b1>0)s.batch.b2=Math.round(s.batch.b1*n);}
+    else{s.batch.b2=n;if(s.batch.b1>0)s.batch.b2_ratio=probRoundRatio(n/s.batch.b1);}
+    probScheduleCalc();
+  }
   else if(el.id==='probSize'&&finite(n)){s.batch.factor_bits=s.decimalDigits?probFromDigits(n):n;probScheduleCalc()}
   else if(el.id==='probExp'){s.exponent=el.value;probScheduleCalc()}
   else if(el.id==='probFactors'){s.factors=el.value;probScheduleCalc()}
@@ -398,13 +662,41 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('change',e=>{
   if(ui.zone!=='tools'||kit.tab!=='prob')return;
-  const s=probState,el=e.target;
-  if(el.id==='probLevelDigits'){s.levelDigits=el.checked;draw()}
+  const s=probState,p=s.pm1,el=e.target;
+  if(el.id==='probChartHeight'){
+    try{localStorage.setItem(probHeight.key,String(s.chartHeight))}catch{}
+    return;
+  }
+  if(el.id==='probLevelDigits'){s.levelDigits=el.checked;draw();return}
+  if(s.engine===1){
+    if(el.id==='pm1UseTf'){p.use_tf=el.checked;probScheduleCalc()}
+    else if(el.id==='pm1UseEcm'){p.use_ecm_t_level=el.checked;probScheduleCalc()}
+    else if(el.id==='pm1Stage2'){p.stage2=el.checked;probScheduleCalc()}
+    else if(el.id==='pm1RatioMode'){
+      const prev=p.ratio_mode?(p.b1*p.b2_ratio):p.b2;
+      p.ratio_mode=el.checked;
+      if(finite(prev)&&p.b1>0){
+        if(p.ratio_mode){p.b2_ratio=probRoundRatio(prev/p.b1);p.b2=Math.round(p.b1*p.b2_ratio);}
+        else{p.b2=Math.round(prev);p.b2_ratio=probRoundRatio(p.b2/p.b1);}
+      }
+      draw();
+      const inp=document.getElementById('pm1B2');
+      if(inp)inp.value=String(p.ratio_mode?probRoundRatio(p.b2_ratio):Math.round(p.b2));
+      probScheduleCalc();
+    }
+    return;
+  }
   else if(el.id==='probStage2'){s.batch.stage2=el.checked;s.batch.scope=el.checked?1:0;probScheduleCalc()}
   else if(el.id==='probRatioMode'){
-    const prev=s.batch.ratio_mode?s.batch.b1*s.batch.b2_ratio:s.batch.b2;
+    const prev=s.batch.ratio_mode?(s.batch.b1*s.batch.b2_ratio):s.batch.b2;
     s.batch.ratio_mode=el.checked;
-    if(finite(prev)&&s.batch.b1>0){if(s.batch.ratio_mode)s.batch.b2_ratio=prev/s.batch.b1;else s.batch.b2=Math.round(prev)}
+    if(finite(prev)&&s.batch.b1>0){
+      if(s.batch.ratio_mode){s.batch.b2_ratio=probRoundRatio(prev/s.batch.b1);s.batch.b2=Math.round(s.batch.b1*s.batch.b2_ratio);}
+      else{s.batch.b2=Math.round(prev);s.batch.b2_ratio=probRoundRatio(s.batch.b2/s.batch.b1);}
+    }
+    draw();
+    const inp=document.getElementById('probB2');
+    if(inp)inp.value=String(s.batch.ratio_mode?probRoundRatio(s.batch.b2_ratio):Math.round(s.batch.b2));
     probScheduleCalc();
   }else if(el.id==='probDecDigits'){
     const d=el.checked;

@@ -266,6 +266,8 @@
       <Item id="device.committed" name="提交率" />
       <Item id="device.committed_label" name="系统提交量" />
       <Item id="device.core_clock" name="核心频率" />
+      <Item id="device.clock_short" name="频率" />
+      <Item id="device.limit_short" name="上限" />
       <Item id="device.cores" name="物理核心" />
       <Item id="device.cores_label" name="核心数" />
       <Item id="device.device_telemetry" name="设备实时采样" />
@@ -1048,6 +1050,8 @@
       <Item id="probability.auth_hint" name="输入访问令牌后即可通过主机原生 C++ 引擎实时计算 Dickman ρ、t-level 与新因子概率曲线。" />
       <Item id="probability.auth_required" name="需要控制授权以运行概率计算" />
       <Item id="probability.auto" name="修改参数时自动计算" />
+      <Item id="probability.chart_height" name="图表高度" />
+      <Item id="probability.pm1.exponent" name="指数 N" />
       <Item id="probability.auto_curves_axis" name="自动曲线轴上限" />
       <Item id="probability.auto_label" name="推荐" />
       <Item id="probability.batch" name="指定批次" />
@@ -1057,7 +1061,7 @@
       <Item id="probability.cofactor_capped" name="受余因子上限截断" />
       <Item id="probability.combined" name="合并 S1+S2" />
       <Item id="probability.completed_tf_depth_bit" name="已完成 TF 深度 (bit)" />
-      <Item id="probability.completed_work" name="已完成工作" />
+      <Item id="probability.completed_work" name="目标数与先验工作" />
       <Item id="probability.computing" name="计算中…" />
       <Item id="probability.copy_summary" name="复制摘要" />
       <Item id="probability.cumul_curves" name="累计/曲线数" />
@@ -1091,7 +1095,7 @@
       <Item id="probability.max_size" name="图最大尺寸" />
       <Item id="probability.mersenne_exponent_p" name="梅森指数 p (可选)" />
       <Item id="probability.min_size" name="图最小尺寸" />
-      <Item id="probability.mode" name="ECM 概率" />
+      <Item id="probability.mode" name="概率计算" />
       <Item id="probability.new_factor_p_1" name="发现新因子 P(≥1)" />
       <Item id="probability.no_curve_data" name="暂无曲线数据" />
       <Item id="probability.no_prior_batches" name="尚无历史批次，配置下方批次后点击「加入历史」。" />
@@ -1129,7 +1133,7 @@
       <Item id="probability.t_level_in_digits" name="t-level 用十进制位" />
       <Item id="probability.t_level_miss_probability" name="t-level 漏检概率曲线" />
       <Item id="probability.target" name="目标深度" />
-      <Item id="probability.target_context_advanced" name="目标数上下文与高级选项" />
+      <Item id="probability.target_context_advanced" name="高级选项与图表范围" />
       <Item id="probability.target_label" name="目标概率 (%)" />
       <Item id="probability.target_t_level" name="目标 t-level" />
       <Item id="probability.target_tf_depth_bit" name="目标 TF 深度 (bit)" />
@@ -1142,6 +1146,28 @@
       <Item id="probability.total_miss" name="总漏检" />
       <Item id="probability.total_t_level" name="总覆盖深度 t-level" />
       <Item id="probability.trial_factoring" name="试除历史" />
+      <Item id="probability.pm1.bounds_card" name="P-1 界限与反算" />
+      <Item id="probability.pm1.chart_size" name="按因子位宽的 P-1 检出概率曲线" />
+      <Item id="probability.pm1.chart_sweep" name="按 log10(B2/B1) 的 P-1 累计概率曲线" />
+      <Item id="probability.pm1.ecm_t_level" name="已知 ECM t-level" />
+      <Item id="probability.pm1.form_card" name="目标数与先验工作" />
+      <Item id="probability.pm1.import_empty" name="当前工作流队列中未发现 Pminus1 / Pfactor 任务。" />
+      <Item id="probability.pm1.import_queue" name="从队列导入 P-1 任务" />
+      <Item id="probability.pm1.select_task" name="点击任意 Pminus1 / Pfactor 任务以载入参数：" />
+      <Item id="probability.pm1.invalid_bounds" name="B1 必须大于等于 2" />
+      <Item id="probability.pm1.invalid_form" name="K*B^N+C 参数无效（需 K≥1, B≥2, C≠0）" />
+      <Item id="probability.pm1.invalid_target" name="目标概率需在 0% 到 99.99% 之间" />
+      <Item id="probability.pm1.need_prior" name="请至少启用「已知 TF 深度」或「已知 ECM t-level」之一" />
+      <Item id="probability.pm1.number_form" name="目标形式 K·B^N+C" />
+      <Item id="probability.pm1.prob_s1" name="仅 Stage 1 概率" />
+      <Item id="probability.pm1.prob_s2_gain" name="Stage 2 净增益" />
+      <Item id="probability.pm1.prob_total" name="P-1 发现因子概率" />
+      <Item id="probability.pm1.s1_only" name="仅 Stage 1 (B2 = B1)" />
+      <Item id="probability.pm1.summary_card" name="P-1 概率与范围摘要" />
+      <Item id="probability.pm1.take_away" name="结构扣除位数" />
+      <Item id="probability.pm1.use_ecm" name="纳入已知 ECM t-level" />
+      <Item id="probability.pm1.use_tf" name="纳入已知 TF 试除深度" />
+      <Item id="probability.pm1.weighted_s12" name="ECM 存活加权 S1+S2" />
       <Item id="queue.absolute" name="绝对值" />
       <Item id="queue.all" name="全选" />
       <Item id="queue.appended_to_queue" name="已追加写入队列：" />
@@ -1265,6 +1291,8 @@
       <Item id="settings.full_screen_unavailable" name="无法切换全屏" />
       <Item id="settings.headings" name="标题字体" />
       <Item id="settings.hide" name="隐藏" />
+      <Item id="settings.show" name="显示" />
+      <Item id="settings.rail_worker" name="性能栏顶部 Worker 卡片" />
       <Item id="settings.icons_and_text" name="图标与文字" />
       <Item id="settings.id_device" name="编号 / 设备" />
       <Item id="settings.inspector_help" name="点击打开详情，再点同一行收回。" />
@@ -1378,7 +1406,7 @@
       <Item id="task.workflow_copy_opened" name="已打开配置副本" />
       <Item id="task.workflow_created" name="已创建配置" />
       <Item id="time" name="时间" />
-      <Item id="tools.5s_deviation_recovery" name="偏差超 5 秒自动纠正" />
+      <Item id="tools.5s_deviation_recovery" name="越界纠正" />
       <Item id="tools.all_types" name="全部分类" />
       <Item id="tools.apply_range" name="应用范围" />
       <Item id="tools.authorize" name="授权使用" />
@@ -1393,7 +1421,10 @@
       <Item id="tools.choose_a_primenet_status_json_file" name="请选择 PrimeNet 的 status.json" />
       <Item id="tools.clear_view" name="清除当前视图" />
       <Item id="tools.clock_auth_hint" name="完成访问令牌授权后即可查询支持范围、应用锁定频率并管理自动策略。" />
-      <Item id="tools.clock_policy_hint" name="启用并保存至配置后，GUI 会在首次加载、每个整点以及检测到核心频率偏离范围持续 5 秒以上时自动重新锁定频率。" />
+      <Item id="tools.clock_last_apply" name="最近应用" />
+      <Item id="tools.clock_outside" name="越界" />
+      <Item id="tools.clock_triggered" name="已触发" />
+      <Item id="tools.clock_policy_hint" name="自动策略在启动和每个整点应用已启用的范围。核心频率连续越界 5 秒后触发一次纠正。回到范围内或采样中断会重新计时。最近应用记录本次会话中驱动接受的操作。" />
       <Item id="tools.collapse" name="收起工具目录" />
       <Item id="tools.columns" name="字段" />
       <Item id="tools.comment" name="注释" />
@@ -1431,7 +1462,7 @@
       <Item id="tools.graphics_clock_limits_automation" name="图形时钟范围与自动策略" />
       <Item id="tools.group_order" name="群阶分解" />
       <Item id="tools.host_clock_control_unavailable" name="未连接支持频率控制的宿主" />
-      <Item id="tools.hourly_check" name="整点自动巡检" />
+      <Item id="tools.hourly_check" name="整点应用" />
       <Item id="tools.icons" name="图标" />
       <Item id="tools.import_ecm_from_queue" name="从队列导入 ECM 任务" />
       <Item id="tools.import_queue" name="从队列导入" />
