@@ -85,6 +85,134 @@ class LocalRuntimeTests(unittest.TestCase):
         self.receipt.write_text(self.receipt.read_text().replace("true", "false"))
         self.assertEqual(self.call("probe"), 3)
 
+    def test_edit_during_compile_with_newer_object_and_preserved_source_time(self):
+        source = self.sources / "station.cpp"
+        source.write_text("old")
+        target = self.build / "CMakeFiles/gui.dir"
+        target.mkdir(parents=True)
+        obj = target / "station.cpp.obj"
+        other = target / "other.cpp.obj"
+        other.write_bytes(b"keep")
+        (target / "build.make").write_text(f'CMakeFiles/gui.dir/station.cpp.obj: "{source}"\n', encoding="utf8")
+        self.assertEqual(self.call("probe"), 3)
+        stat = source.stat()
+        source.write_text("new")
+        os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        obj.write_bytes(b"old")
+        self.assertEqual(self.call("check"), 4)
+        self.assertFalse(obj.exists())
+        self.assertEqual(other.read_bytes(), b"keep")
+        obj.write_bytes(b"new")
+        with patch.object(local_reuse, "affected_outputs", side_effect=AssertionError("unexpected graph scan")):
+            self.assertEqual(self.call("check"), 0)
+            self.assertEqual(self.call("record"), 0)
+            self.assertEqual(self.call("probe"), 0)
+
+    def test_nmake_header_consumers_and_generated_assets(self):
+        target = self.build / "CMakeFiles/gui.dir"
+        target.mkdir(parents=True)
+        web = self.sources / "panel.js"
+        web.write_text("old")
+        generated = self.build / "v3_assets/gui_v3_web.h"
+        generated.parent.mkdir()
+        generated.write_text("old")
+        (target / "build.make").write_text(
+            f'CMakeFiles/gui.dir/assets.obj: v3_assets/gui_v3_web.h\nv3_assets/gui_v3_web.h: {web}\n',
+            encoding="utf8")
+        for name in ("first", "second", "other", "assets"):
+            (target / f"{name}.obj").write_bytes(b"compiled")
+        for name in ("first", "second"):
+            (target / f"{name}.obj.d").write_text(str(self.sources / "input.h"), encoding="utf8")
+        self.assertEqual(self.call("probe", "--force"), 3)
+        (self.sources / "input.h").unlink()
+        web.write_text("new")
+        self.assertEqual(self.call("check"), 4)
+        self.assertEqual(list(target.glob("*.obj")), [target / "other.obj"])
+        self.assertFalse(generated.exists())
+        self.assertTrue((target / "first.obj.d").is_file())
+
+    def test_ninja_primary_input_and_header_dependencies(self):
+        target = self.build / "CMakeFiles/tool.dir"
+        target.mkdir(parents=True)
+        source = self.sources / "a file.cpp"
+        source.write_text("old")
+        escaped = str(source).replace(":", "$:").replace(" ", "$ ")
+        (self.build / "build.ninja").write_text(
+            f"build CMakeFiles/tool.dir/a.obj: CXX_COMPILER {escaped} || order_only\n", encoding="utf8")
+        (self.build / ".ninja_deps").touch()
+        (self.build / "profile.json").write_text('{"fields":{"make_tool":"ninja"}}')
+        for name in ("a", "b", "c"):
+            (target / f"{name}.obj").touch()
+        deps = "CMakeFiles/tool.dir/b.obj: #deps 1, deps mtime 123 (VALID)\n    ../sources/input.h\n"
+        with patch.object(local_reuse.subprocess, "check_output", return_value=deps):
+            affected = local_reuse.affected_outputs(self.build, [source, self.sources / "input.h"])
+            self.assertEqual(set(affected), {target / "a.obj", target / "b.obj"})
+
+    def test_dependency_cannot_invalidate_an_external_object(self):
+        outside = self.root / "CMakeFiles/tool.dir/other.obj"
+        outside.parent.mkdir(parents=True)
+        outside.write_bytes(b"keep")
+        (self.build / "build.make").write_text(f"{outside}: {self.sources / 'input.h'}\n", encoding="utf8")
+        with self.assertRaises(ValueError):
+            list(local_reuse.affected_outputs(self.build, [self.sources / "input.h"]))
+        self.assertEqual(outside.read_bytes(), b"keep")
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows local build")
+    def test_retry_once_before_deployment(self):
+        target = self.build / "CMakeFiles/test.dir"
+        target.mkdir(parents=True)
+        obj = target / "file.cpp.obj"
+        (target / "file.cpp.obj.d").write_text(str(self.sources / "input.h"), encoding="utf8")
+        helper = ROOT / "tools/build/internal/local_backend.ps1"
+        guard = self.root / "check.py"
+        guard.write_text(f"""import sys
+sys.path.insert(0, {str(helper.parent)!r})
+import local_reuse as reuse
+reuse.inputs = lambda *_: reuse.tree(reuse.Path({str(self.sources)!r}))
+sys.exit(reuse.main())
+""", encoding="utf8")
+        runner = self.root / "build.ps1"
+        runner.write_text(r"""
+param($Helper,$Mode)
+$ErrorActionPreference = 'Stop'
+$logs = $PSScriptRoot
+. $Helper
+$commands = @(
+    'echo run>>passes.txt',
+    'if exist "object cache\CMakeFiles\test.dir\file.cpp.obj" exit /b 43',
+    'echo compiled>"object cache\CMakeFiles\test.dir\file.cpp.obj"',
+    'if exist second.txt goto retry'
+)
+if ($Mode -ne 'error') { $commands += 'echo first>>sources\input.h' }
+$commands += 'echo second>second.txt'
+if ($Mode -ne 'success') { $commands += 'exit /b 17' }
+$commands += 'exit /b 0', ':retry'
+if ($Mode -eq 'twice') { $commands += 'echo second>>sources\input.h' }
+$commands += 'exit /b 0'
+$batch = @{Directory=$PSScriptRoot; Name='fake'; Commands=$commands}
+Invoke-EcmLocalBuildPasses @($batch) './check.py' @('cpu','bin','--component','cpu','object cache')
+""", encoding="utf8")
+        for mode in ("success", "link", "twice", "error"):
+            with self.subTest(mode=mode):
+                for file in (obj, self.root / "passes.txt", self.root / "second.txt"):
+                    file.unlink(missing_ok=True)
+                self.assertEqual(self.call("probe", "--force"), 3)
+                run = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                                      "-File", runner, helper, mode], cwd=self.root, capture_output=True, timeout=30)
+                passes = (self.root / "passes.txt").read_text().splitlines()
+                self.assertEqual(len(passes), 1 if mode == "error" else 2, run)
+                if mode in ("link", "success"):
+                    self.assertEqual(run.returncode, 0, run)
+                    self.assertTrue(obj.exists())
+                    self.assertEqual(self.call("record"), 0)
+                    self.assertEqual(self.call("probe"), 0)
+                else:
+                    self.assertNotEqual(run.returncode, 0)
+                    self.assertIn(b"changed again" if mode == "twice" else b"failed (17)", run.stderr)
+                    self.assertFalse((self.stage / "reuse.json").exists())
+                    if mode == "twice":
+                        self.assertFalse(obj.exists())
+
     def test_force_environment_and_component_changes(self):
         self.seed()
         self.assertEqual(self.call("probe", "--force"), 3)

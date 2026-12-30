@@ -130,6 +130,33 @@ function Invoke-EcmLocalBatch([string]$Directory, [string]$Name, [string[]]$Comm
     if ($code) { throw "Local $Name failed ($code). See $log" }
 }
 
+function Invoke-EcmLocalBuildPasses($Batches, [string]$ReuseScript, [string[]]$ReuseArguments) {
+    # A concurrent edit can also break the link. Check before propagating the
+    # error, but never retry an ordinary compiler failure on unchanged inputs.
+    for ($attempt = 0; $attempt -lt 2; $attempt++) {
+        $failure = $null
+        try {
+            foreach ($batch in $Batches) {
+                Write-Host "== Build $($batch.Name) =="
+                Invoke-EcmLocalBatch @batch
+            }
+        } catch { $failure = $_ }
+        & python -B $ReuseScript check @ReuseArguments
+        $check = $LASTEXITCODE
+        if ($check -eq 0) {
+            if ($failure) { throw $failure }
+            return
+        }
+        if ($check -ne 4) { throw "Local source check failed ($check). Deployment stopped." }
+        if ($attempt) { throw 'Sources changed again during retry. Deployment stopped. Rerun after edits finish.' }
+        foreach ($batch in $Batches) {
+            $log = Join-Path $logs "$($batch.Name).log"
+            if ([IO.File]::Exists($log)) { [IO.File]::Copy($log, "$log.first", $true) }
+        }
+        Write-Host '== Sources changed during compilation. Retrying incremental build once =='
+    }
+}
+
 function Build-EcmLocalBackend([ValidateSet('cpu','cuda','opencl')][string]$Backend,
         $ReleaseToolchain = $null, [ValidateSet('local','release')][string]$Role = 'local', [switch]$SkipBuild,
         [Collections.Generic.List[object]]$Pending = $null) {
@@ -169,9 +196,19 @@ function Build-EcmLocalBackend([ValidateSet('cpu','cuda','opencl')][string]$Back
     if ($cuda) {
         $target = 'ecm_cuda_module_payload'
         $architecture = if ($ReleaseToolchain) { $ReleaseToolchain.Target.Sass } else { $Arch }
+        $tiers = ''
+        if ($Role -eq 'local') {
+            # Limit only local CGBN instances. An empty ECM_TIERS means *all* widths.
+            $widths = foreach ($line in [IO.File]::ReadLines((Join-Path $repo 'src/cuda/dispatch/tiers.def'))) {
+                if ($line -match '^ECM_CUDA_TIER\(([0-9]+),' -and [int]$Matches[1] -le 10240) { $Matches[1] }
+            }
+            if (-not $widths) { throw 'No local CUDA CGBN tiers found in tiers.def' }
+            $tiers = $widths -join ','
+            $fields.tiers = $tiers
+        }
         $defs += @("-DCMAKE_CUDA_COMPILER=$($cuda.Nvcc)","-DCMAKE_CUDA_HOST_COMPILER=$($vc.Compiler)",
                    "-DECM_CUDA_ARCHITECTURES=$architecture-real",'-DECM_CUDA_FULL_BUILD=ON',
-                   '-DECM_CUDA_ENABLE_PRAC=ON','-DECM_TIERS=','-DECM_NO_PARAM2=0','-DECM_MERS_FOLD=0')
+                   '-DECM_CUDA_ENABLE_PRAC=ON',"-DECM_TIERS=$tiers",'-DECM_NO_PARAM2=0','-DECM_MERS_FOLD=0')
         $fields.architecture = $architecture
         $fields.nvcc = $cuda.Nvcc
         $fields.nvcc_sha256 = (Get-FileHash -LiteralPath $cuda.Nvcc).Hash

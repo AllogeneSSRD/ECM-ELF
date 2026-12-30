@@ -2,6 +2,8 @@
 <#
 .SYNOPSIS
     Build and deploy the unified Windows local host and selected backend payload.
+.DESCRIPTION
+    All and Cuda include CUDA Stage1 CGBN tiers through 10240 bits. Release builds keep all tiers.
 #>
 [CmdletBinding()]
 param(
@@ -141,9 +143,6 @@ try {
     $scratch = Join-Path $root 'tmp/unified'
     Initialize-EcmBuildDirectory $scratch
     $env:TMP = $env:TEMP = $scratch
-    $header = Get-Content -LiteralPath (Join-Path $repo 'include/ecm/platform/program_version.h') -Raw
-    if ($header -notmatch 'version\[\]\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"') { throw 'Public program version not found' }
-    $version = $Matches[1]
     if ($CudaRoot) { $CudaRoot = [IO.Path]::GetFullPath($CudaRoot) }
     if ($OpenClRoot) { $OpenClRoot = [IO.Path]::GetFullPath($OpenClRoot) }
     if (-not $OpenSslRoot) { $OpenSslRoot = Get-EcmOpenSslRoot $repo }
@@ -173,10 +172,11 @@ try {
         return
     }
     if ($LASTEXITCODE -ne 3) { throw "Local reuse probe failed ($LASTEXITCODE)" }
-    foreach ($batch in $pending) {
-        Write-Host "== Build $($batch.Name) =="
-        Invoke-EcmLocalBatch @batch
-    }
+    Invoke-EcmLocalBuildPasses -Batches $pending -ReuseScript $reuse -ReuseArguments $reuseArgs
+    # A retry may have rebuilt the version header's consumers.
+    $header = Get-Content -LiteralPath (Join-Path $repo 'include/ecm/platform/program_version.h') -Raw
+    if ($header -notmatch 'version\[\]\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"') { throw 'Public program version not found' }
+    $version = $Matches[1]
     Copy-LocalFile (Join-Path $components.cpu 'ecm.exe') (Join-Path $staging 'ecm.exe')
     Copy-LocalFile (Join-Path $components.cpu 'gmp-10.dll') (Join-Path $staging 'gmp-10.dll') $gmpDependency.Hashes['bin/gmp-10.dll']
     Copy-LocalFile (Join-Path $components.gwnum 'gwnum.dll') (Join-Path $staging 'gwnum.dll')

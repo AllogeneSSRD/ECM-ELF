@@ -20,6 +20,40 @@ function Reject([scriptblock]$Action, [string]$Message, [string]$Name) {
 function Write-Fixture([string]$Path, [string]$Text) {
     [IO.File]::WriteAllText($Path, $Text, [Text.UTF8Encoding]::new($false))
 }
+
+# Capture the actual configure commands without requiring NVCC or an installed GPU.
+& {
+    . (Join-Path $repo 'tools/build/internal/local_backend.ps1')
+    function Get-EcmLocalNinja { return '' }
+    function Get-EcmLocalBuildProfile($Vc, $Generator, $MakeTool, $Role) { return [ordered]@{role=$Role} }
+    function Get-EcmLocalCache($Name, $Fields) {
+        $profiles[$Fields.role] = $Fields
+        return (Join-Path $out $Fields.role)
+    }
+    function Resolve-EcmCudaToolkit { return $toolchain.Cuda }
+    function Resolve-EcmVcEnvironment { return $toolchain.Vc }
+    $toolchain = @{ Cuda=@{Nvcc=$PSCommandPath}; Vc=@{Setup='fixture'}; Target=@{Sass='89'; SplitCompile=1} }
+    $Arch = '89'
+    $SplitCompile = 1
+    $pending = [Collections.Generic.List[object]]::new()
+    $profiles = @{}
+    $catalog = @{}
+    foreach ($role in 'local','release') {
+        $tools = if ($role -eq 'release') { $toolchain }
+        $directory = Build-EcmLocalBackend cuda $tools -Role $role -Pending $pending
+        $flags = [regex]::Matches(($pending[-1].Commands -join ' '), '-DECM_(?:TIERS|CUDA_FULL_BUILD|CUDA_ENABLE_PRAC)=[^"]*').Value
+        Check ($flags.Count -eq 3) "$role CUDA tier flags"
+        & cmake "-DECM_STAGE1_MODULES_OUTPUT=$directory" '-DCMAKE_CUDA_COMPILER_VERSION=13.3' @flags -P (Join-Path $repo 'tools/build/internal/cuda_modules.cmake')
+        if ($LASTEXITCODE) { throw "Cannot generate $role modules" }
+        $catalog[$role] = (Get-Content (Join-Path $directory 'cuda_modules/stage1/modules.json') -Raw | ConvertFrom-Json)
+    }
+    $expected = @($catalog.release.modules | Where-Object bits -LE 10240)
+    Check ($profiles.local.tiers -eq $catalog.local.tiers -and $catalog.local.tiers) 'local CUDA cache records selected tiers'
+    Check ($catalog.release.tiers -eq '' -and $expected.Count -lt $catalog.release.modules.Count) 'release retains full CUDA inventory'
+    Check (10240 -in $catalog.local.modules.bits) 'local retains 10240-bit CGBN'
+    Check (($catalog.local.modules.label -join ',') -ceq ($expected.label -join ',')) 'local CUDA modules preserve all tiers through 10240 in order'
+}
+
 $fixture = Join-Path $out 'fixture'
 foreach ($dir in @('src','headers/nested','build','tools/bench')) {
     New-Item -ItemType Directory -Path (Join-Path $fixture $dir) -Force | Out-Null

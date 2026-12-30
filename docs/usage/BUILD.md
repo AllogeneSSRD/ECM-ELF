@@ -21,7 +21,11 @@ Windows 本机构建按后端组织。入口均使用同一个 CMake 宿主和 G
 
 重复运行同一 local 入口时，若 Git 版本、源码、资源、生成脚本、依赖与工具链配置的摘要均未变，脚本会检查上次成功构建的记录、组件输出及每个已安装文件。全部匹配时只输出一条校验汇总，跳过 CMake 配置、编译和部署。修改已有的 `ecm.toml` 或 `worktodo.txt` 不影响复用。需要重新执行常规增量构建和部署检查时使用 `-NoReuse`，已有对象仍可复用。
 
-各 local 入口在 `build_local/runtime-staging/<组合>/reuse.json` 分别记录成功构建。首次运行、记录缺失或校验失败时执行常规流程。构建期间输入发生变化时，本轮不保存复用记录。部署时先静默检查暂存文件，再并行核对安装目录，只替换缺失或内容变化的文件。默认使用 8 个检查线程，每检查 10 个文件输出一次进度。各输出目录的 `build-manifest.json` 记录部署摘要，完整构建另写 `build_local/local-build.json`。
+各 local 入口在 `build_local/runtime-staging/<组合>/reuse.json` 分别记录成功构建。首次运行、记录缺失或校验失败时执行常规流程。实际编译结束后、部署前，脚本将源码、头文件和生成资源输入的内容与构建前的摘要逐项比较。命中完整复用时跳过这一步。
+
+构建期间检测到文件新增、删除或内容变化时，脚本按 NMake 或 Ninja 的依赖记录使相关对象失效，并自动重跑一次所选组合的增量构建。即使首次编译或链接失败，也会执行检查。未发生变化的编译错误直接报告。重试期间输入再次变化时，脚本使受影响的缓存失效并停止部署，待编辑结束后再运行原入口即可。重试前的组件日志保存在 `build_local/logs/<组件>.log.first`。依赖记录只在检测到变化时读取，未列在记录中的依赖由构建工具在重新配置时处理。两次检查之间修改又恢复原内容的短暂变化无法由摘要识别。
+
+部署时先静默检查暂存文件，再并行核对安装目录，只替换缺失或内容变化的文件。默认使用 8 个检查线程，每检查 10 个文件输出一次进度。各输出目录的 `build-manifest.json` 记录部署摘要，完整构建另写 `build_local/local-build.json`。部署期间输入再次变化时，本轮不保存复用记录。
 
 组件对象保存在 `build_local/<组件>/objects/<profile>/`。profile 由工具链、GMP 和该后端的编译参数决定。Ninja 可用时主机及 GPU 模块使用 Ninja，其他情况使用 NMake。完整入口和子入口共用组件对象。调整 `-Jobs`、`-VerifyJobs` 或 `-OutputInterval` 不影响复用。使用 `-Verbose` 可查看对象目录。本机构建按 UTF-8 读取编译器输出，组件日志位于 `build_local/logs/`。
 
@@ -64,7 +68,9 @@ CPU 和 GPU 模板均使用相对路径，默认关闭 PrimeNet 和 GUI 的 Work
 
 ### 本机后端与开发入口
 
-CUDA DLL 编入完整的 CGBN Edwards 与 Montgomery PARAM0/2/3 档位、PARAM0 PRAC、Edwards thread 和 CUDA NTT，随包部署 FFT3161 需要的 NVRTC 运行库。OpenCL DLL 支持原生 Edwards 和 Montgomery PARAM3。两份 DLL 均可执行 Stage1 直接任务、队列和续算，也包含对应的 Stage2 引擎。CPU、CUDA 和 OpenCL 均从 `ecm.exe` 进入，GPU 使用 `--hardware gpu --gpu-backend cuda|opencl`。 [模块边界](../architecture/OVERVIEW.md#windows-本机两阶段-dll) · [Stage1 使用](STAGE1.md) · [Stage2 使用](STAGE2.md)
+Windows 的 `build_local.bat` 和 `build_cuda_local.bat` 只编译 **不超过 10240 位** 的 CUDA Stage1 CGBN 内核，包括 Edwards、Montgomery PARAM0/2/3 和 PARAM0 PRAC。位数指内核容器档位，具体任务仍需满足对应档位的容量要求。需要更大档位时使用 Release 构建。Local 从 `src/cuda/dispatch/tiers.def` 选出档位并写入缓存标识，首次切换时会重新编译 CUDA 模块。
+
+此限制不影响 Edwards thread、CUDA NTT 或 Stage2。随包部署 FFT3161 需要的 NVRTC 运行库。OpenCL DLL 支持原生 Edwards 和 Montgomery PARAM3。两份 DLL 均可执行 Stage1 直接任务、队列和续算，也包含对应的 Stage2 引擎。CPU、CUDA 和 OpenCL 均从 `ecm.exe` 进入，GPU 使用 `--hardware gpu --gpu-backend cuda|opencl`。 [模块边界](../architecture/OVERVIEW.md#windows-本机两阶段-dll) · [Stage1 使用](STAGE1.md) · [Stage2 使用](STAGE2.md)
 
 独立开发和发布仍有 `build_stage1_dev.ps1/.bat`、`build_stage2_dev.ps1/.bat`、`build_stage1_release.ps1/.bat`、`build_stage2_release.ps1/.bat`。完整发布用 `build_release_cu11.8.bat`、`build_release_cu12.6.bat` 或双包入口 `build_release.ps1/.bat`。两阶段发布子入口均构建共用的 CUDA DLL。独立 worker 的构建实现位于 `tools/build/internal/`，供开发和专项诊断使用。
 

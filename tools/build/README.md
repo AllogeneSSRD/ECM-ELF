@@ -14,7 +14,9 @@
 - PRP-CF 使用同一个 `ecm.exe`。`ecm prpcf --check worktodo.txt` 只读检查任务，`ecm prpcf --help` 列出直接计算选项。local 部署前使用宿主检查固定的 Type 5 输入。计算和队列回归见 [PRP-CF](../../docs/usage/PRP_CF.md#测试)。
 - `build_cpu_local.bat`、`build_opencl_local.bat`、`build_cuda_local.bat`、`build_gui_v2_local.bat`、`build_gui_v3_local.bat` 各自生成 `build_local/<组件>/bin/`。每个包都含 CPU 两阶段宿主和 GWNUM，并按入口加入对应模块或 GUI。
 - 使用 `tools/build/build_gui_v3.ps1 -WebViewSdk <WebView2 SDK 解包目录> -OpenSslRoot <OpenSSL 3 目录> -Preview -Output <新目录>` 构建 Windows x64 独立桌面端、离线预览和 ZIP。直接启动 `ecm_gui_v3.exe`，可选 `--config <工作流路径>`。桌面端与可选网页服务使用相同的内嵌资源，包中不含计算程序。详见 [GUI v3 说明](../../docs/usage/GUI_V3.md)。
+- Windows Local 的 `All` 和 `Cuda` 只编译 10240 位及以下的 CUDA Stage1 CGBN 档位。Release 保留完整档位。
 - BAT 共用 `build_local.ps1`。对象按工具链和编译参数保存在 `build_local/<组件>/objects/<profile>/`，完整构建和子入口复用同一缓存。`-Jobs` 默认 8，`-VerifyJobs` 默认 8，`-OutputInterval` 默认每 10 个检查文件。部署前后核对载荷，保留已有配置和队列。 [本地构建用法](../../docs/usage/BUILD.md#构建入口)
+- Local Build 在实际编译后检查源码变化。检测到变化时按依赖使相关对象失效，自动增量重试一次。再次变化则停止部署，首次日志保存在 `build_local/logs/*.log.first`。
 
 ## Windows x64 Fat GMP
 

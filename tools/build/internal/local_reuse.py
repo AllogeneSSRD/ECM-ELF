@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -91,17 +92,122 @@ def inputs(root, components):
                 yield toolkit / "lib/x64" / (library + ".lib")
 
 
+def source_input(path):
+    return path.suffix.lower() in {
+        ".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hxx", ".inl", ".inc", ".def",
+        ".cu", ".cuh", ".cl", ".asm", ".rc", ".cmake", ".in", ".js", ".css", ".html",
+        ".xml", ".json", ".py", ".ttf", ".txt",
+    }
+
+
 def fingerprint(root, components, jobs):
-    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, stderr=subprocess.DEVNULL)
-    digest = hashlib.sha256(revision)
+    try:
+        revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.CalledProcessError):
+        revision = None  # A source archive can still build but cannot certify reuse.
+    digest = hashlib.sha256(revision or b"")
     digest.update(json.dumps([sys.executable, sys.version]).encode())
     for key in ENVIRONMENT:
         digest.update(json.dumps([key, os.environ.get(key)]).encode())
+    sources = {}
     paths = sorted(set(inputs(root, components)), key=str)
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         for path, value in zip(paths, pool.map(sha256, paths)):
-            digest.update(os.fsencode(path) + b"\0" + bytes.fromhex(value))
-    return digest.hexdigest()
+            if source_input(path):
+                sources[str(path)] = value
+            else:
+                digest.update(os.fsencode(path) + b"\0" + bytes.fromhex(value))
+    return {"other": digest.hexdigest() if revision else None, "sources": sources}
+
+
+def identity(snapshot):
+    return hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
+
+
+def nmake_lines(path):
+    # CMake may emit NMake recipes (including localized /showIncludes) in the
+    # Windows ANSI code page even when compiler dependency files are UTF-8.
+    data = path.read_bytes()
+    try:
+        return data.decode("utf-8-sig").splitlines()
+    except UnicodeDecodeError:
+        return data.decode("mbcs").splitlines()
+
+
+def nmake_edges(folder):
+    # build.make includes the translation unit and explicit OBJECT_DEPENDS.
+    # The fresh MSVC .obj.d can be newer than compiler_depend.internal on a failed link.
+    for make in folder.rglob("build.make"):
+        for line in nmake_lines(make):
+            target, sep, dep = line.partition(": ")
+            if sep and not target.startswith("\t"):
+                yield target.strip('"'), dep.strip('"')
+    for depfile in folder.rglob("*.obj.d"):
+        target = depfile.with_suffix("").relative_to(folder)
+        for dep in nmake_lines(depfile):
+            if dep.strip():
+                yield target, dep.strip()
+
+
+def ninja_edges(folder):
+    # MSVC's Ninja deps log contains headers but omits the primary source.
+    manifest = (folder / "build.ninja").read_text(encoding="utf-8")
+    for line in manifest.splitlines():
+        if line.startswith("build ") and ".obj: " in line:
+            target, rule = line[6:].split(": ", 1)
+            for part in re.findall(r"(?:\$[ :$]|[^ ])+", rule.split(" || ", 1)[0])[1:]:
+                if part != "|":
+                    yield target.replace("$ ", " "), re.sub(r"\$([ :$])", r"\1", part)
+    if not (folder / ".ninja_deps").is_file():
+        return
+    ninja = read_json(folder / "profile.json")["fields"]["make_tool"]
+    deps = subprocess.check_output([ninja, "-C", str(folder), "-t", "deps"], encoding="utf-8")
+    target = ""
+    for line in deps.splitlines():
+        if not line.startswith("    "):
+            target = line.partition(": #deps ")[0]
+        elif target.endswith(".obj"):
+            yield target, line.strip()
+
+
+def affected_outputs(folder, changed):
+    # Inspect dependency graphs only on a concurrent edit. Never interpret a
+    # dependency file as permission to remove paths outside this object cache.
+    folder = folder.resolve()
+    edges = ninja_edges(folder) if (folder / "build.ninja").is_file() else nmake_edges(folder)
+
+    def key(path):
+        return os.path.normcase(os.path.normpath(os.path.join(folder, path)))
+
+    affected = {key(path) for path in changed}
+    objects = set()
+    generated = {key("v3_assets/gui_v3_web.h"), key("v3_assets/gui_v3_fields.h")}
+    consumers = set()
+    # Web resources first regenerate the embedded headers, then their consumers.
+    # The order of the build rules is not significant.
+    for target, dependency in edges:
+        source = key(dependency)
+        if source in generated and str(target).endswith(".obj"):
+            consumers.add(Path(key(target)))
+        if source not in affected:
+            continue
+        output = Path(key(target))
+        if str(output) in generated:
+            affected.update(generated)
+        elif output.suffix == ".obj":
+            objects.add(output)
+    if generated & affected:
+        objects.update(consumers)
+        objects.update(map(Path, generated))
+    for output in sorted(objects):
+        if not output.is_file():
+            continue
+        relative = output.resolve().relative_to(folder)
+        in_target = any(part.lower() == "cmakefiles" and child.endswith(".dir")
+                        for part, child in zip(relative.parts, relative.parts[1:]))
+        if output.is_symlink() or (output.suffix == ".obj" and not in_target):
+            raise ValueError(f"Unexpected local build output: {output}")
+        yield output
 
 
 def evidence(components, install, profile):
@@ -125,9 +231,29 @@ def evidence(components, install, profile):
     return state, expected
 
 
+def check_sources(before, components, jobs):
+    snapshot = read_json(before)
+    previous = snapshot["sources"]
+    paths = sorted({p for p in inputs(ROOT, components) if source_input(p)}, key=str)
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        current = dict(zip(map(str, paths), pool.map(sha256, paths)))
+    changed = {p for p in previous.keys() | current.keys() if previous.get(p) != current.get(p)}
+    if not changed:
+        return 0
+    for path in sorted(changed):
+        print(f"Changed during local build: {path}")
+    outputs = [path for folder in components.values() for path in affected_outputs(folder, changed)]
+    for output in outputs:
+        print(f"Invalidating {output}")
+        output.unlink()
+    snapshot["sources"] = current
+    before.write_text(json.dumps(snapshot), encoding="ascii")
+    return 4
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("probe", "record"))
+    parser.add_argument("action", choices=("probe", "check", "record"))
     parser.add_argument("stage", type=Path)
     parser.add_argument("install", type=Path)
     parser.add_argument("--component", nargs=2, action="append", required=True)
@@ -136,18 +262,23 @@ def main():
     args = parser.parse_args()
     components = {key: Path(path) for key, path in args.component}
     marker = args.stage / "reuse.json"
-    before = args.stage / "inputs-before.txt"
-    # The local build lock covers both calls. Only a completed, stable build
+    before = args.stage / "inputs-before.json"
+    if args.action == "check":
+        return check_sources(before, components, args.jobs)
+    # The local build lock covers all passes. Only a completed, stable build
     # publishes a marker. Neither a failed build nor a probe is a cache hit.
     probe = args.action == "probe"
-    identity = None
+    snapshot = None
     try:
-        identity = fingerprint(ROOT, components, args.jobs)
+        snapshot = fingerprint(ROOT, components, args.jobs)
+        if snapshot["other"] is None:
+            raise ValueError("no Git revision")
+        digest = identity(snapshot)
         if probe:
             if args.force or not marker.is_file():
                 raise ValueError("forced build" if args.force else "no previous verified build")
             saved = read_json(marker)
-            if saved["inputs"] != identity:
+            if saved["inputs"] != digest:
                 raise ValueError("build inputs changed")
             state, expected = evidence(components, args.install, args.stage.name)
             if state != saved["state"]:
@@ -155,16 +286,19 @@ def main():
             check_payload(args.install, expected, args.jobs, 1, expected, quiet=True)
             print(f"Local {args.stage.name} unchanged: verified {len(expected)} installed files, skipping build and deployment.")
         else:
-            if not before.is_file() or identity != before.read_text(encoding="ascii"):
+            if not before.is_file() or snapshot != read_json(before):
                 raise ValueError("inputs changed during the build")
             state, _ = evidence(components, args.install, args.stage.name)
             temporary = marker.with_suffix(".tmp")
-            temporary.write_text(json.dumps(dict(inputs=identity, state=state)), encoding="ascii")
+            temporary.write_text(json.dumps(dict(inputs=digest, state=state)), encoding="ascii")
             temporary.replace(marker)
     except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
         marker.unlink(missing_ok=True)
         if probe:
-            before.write_text(identity or "", encoding="ascii")
+            if snapshot is None:
+                print(f"Cannot snapshot local build inputs: {error}", file=sys.stderr)
+                return 1
+            before.write_text(json.dumps(snapshot), encoding="ascii")
         print(f"Local reuse unavailable: {error}")
         return 3 if probe else 0
     finally:
