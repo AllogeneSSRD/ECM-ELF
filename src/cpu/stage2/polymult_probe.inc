@@ -9,9 +9,9 @@ int benchmark_polymult(const ecm_pm::Request& r,ecm_pm::Sample* out,uint32_t cap
     if(r.bits<1024 || r.bits>1048576 || !r.threads || r.threads>256 ||
        r.repeats<3 || r.repeats>31 || !(r.repeats&1) || !r.memory_mib || r.memory_mib>1048576 ||
        r.kind>fold || r.mersenne>1 || (r.layout_count && !r.layouts) ||
-       (bounds && (bounds->b1<2 || bounds->b2<=bounds->b1 || bounds->b2>max_b2)))
+       (bounds && (bounds->b1<2 || bounds->b2<=bounds->b1 || bounds->b2>(eds?eds_max_b2:max_b2))))
         throw std::invalid_argument("Invalid CPU polymult workload");
-    if(out && (capacity<3 || s<1024 || s>4194304 || !h || h>s ||
+    if(out && (capacity<3 || s<1024 || s>eds_max_length || !h || h>s ||
        (eds?(h<2 || polymult_fft_size(s)!=s):h!=s)))
         throw std::invalid_argument("Invalid CPU polymult shape or unsupported circular length");
     Options o;

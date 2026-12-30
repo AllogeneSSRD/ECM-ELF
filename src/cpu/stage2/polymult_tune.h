@@ -76,7 +76,7 @@ inline Row decode(const std::vector<std::string>& v){
     m.seconds=real();m.prepare=real();m.min_seconds=real();m.max_seconds=real();m.roundoff=real();
     require(s.bits>=1024 && s.bits<=1048576 && s.threads && s.threads<=256 &&
         s.threads==uint64_t(row.layout.threads[0])+row.layout.threads[1] && m.fft_length &&
-        s.size>=1024 && s.size<=4194304 && s.source>=2 && s.source<=s.size &&
+        s.size>=1024 && s.size<=16777216 && s.source>=2 && s.source<=s.size &&
         (s.kind<=prepared || s.size==s.source) && m.planned_mib &&
         row.repeats>=3 && row.repeats<=31 && row.repeats%2 &&
         m.min_seconds>0 && m.min_seconds<=m.seconds && m.seconds<=m.max_seconds &&
@@ -193,7 +193,7 @@ struct PlanOptions {
     double seconds=0;
 
     void bounds(const std::string& value){
-        constexpr uint64_t cap=1000000000000000ull;
+        constexpr uint64_t cap=(uint64_t{1}<<61)-1;
         for(const auto& item:fft::fields(value,':')){
             const auto parts=fft::fields(item,'-');
             const auto first=fft::integer(parts.front(),cap),last=fft::integer(parts.back(),cap);
@@ -226,7 +226,7 @@ public:
         std::memcpy(k.layout,p.layout,sizeof(k.layout));
         std::memcpy(k.isa,p.isa,sizeof(k.isa));
         const auto include=[&](Kind kind,uint64_t size,uint64_t source,double calls){
-            if(size<1024 || size>4194304 || calls<=0)return;
+            if(size<1024 || size>16777216 || calls<=0)return;
             k.kind=kind;k.size=uint32_t(size);k.source=uint32_t(source);
             auto [it,inserted]=jobs.try_emplace(base.key());
             auto& job=it->second;
@@ -358,9 +358,9 @@ inline int run(const std::string& spec,const fs::path& directory,const fs::path&
             }else if(key=="repeat"){
                 repeats=number(value,3,31);
                 if(!(repeats%2))throw std::runtime_error("CPU polymult repeat must be odd");
-            }else if(key=="b1")options.b1=fft::integer(value,1000000000000000ull);
+            }else if(key=="b1")options.b1=fft::integer(value,(uint64_t{1}<<61)-1);
             else if(key=="b2")options.bounds(value);
-            else if(key=="d")options.d=fft::integer(value,20000000);
+            else if(key=="d")options.d=fft::integer(value,INT32_MAX);
             else if(key=="known")options.known=value;
             else if(key=="backend" && (value=="both" || value=="gwpoly" || value=="eds-gw"))options.backend=value;
             else if(key=="preview")options.preview=number(value,0,1)!=0;
@@ -375,7 +375,7 @@ inline int run(const std::string& spec,const fs::path& directory,const fs::path&
                 for(const auto& v:fft::fields(value,':')){
                     auto pair=fft::fields(v,'x');
                     if(pair.size()!=2)throw std::runtime_error("Expected eds=Lxphi[:Lxphi...]");
-                    const auto s=number(pair[0],1024,4194304),h=number(pair[1],2,s);
+                    const auto s=number(pair[0],1024,16777216),h=number(pair[1],2,s);
                     for(auto kind:{raw,prepared})shapes.emplace_back(kind,s,h);
                 }
             }else if(key=="tree"){
@@ -422,6 +422,7 @@ inline int run(const std::string& spec,const fs::path& directory,const fs::path&
                 const bool eds=kind==raw;
                 const auto* backend=eds?"eds-gw":"gwpoly";
                 if(options.backend!="both" && options.backend!=backend)continue;
+                if(!eds && b2>1000000000000000ull)continue;
                 Request request{width,native,t,repeats,memory,kind,0,0,layouts.data(),uint32_t(layouts.size())};
                 const Bounds bounds{options.b1,b2,options.d,options.known.empty()?nullptr:options.known.c_str()};
                 Geometry plan{};

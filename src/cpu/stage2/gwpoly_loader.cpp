@@ -39,6 +39,7 @@ struct Plugin {
     ecm_gw_eds_run_progress_fn eds_run_progress{};
     ecm_gw_eds_search_lanes_fn eds_search_lanes{};
     ecm_gw_eds_run_lanes_fn eds_run_lanes{};
+    ecm_gw_eds_run_checkpoint_fn eds_run_checkpoint{};
     ecm_gw_eds_clear_thread_cache_fn eds_clear_cache{};
     std::string error;
 #ifdef _WIN32
@@ -60,6 +61,7 @@ struct Plugin {
         eds_run_progress=reinterpret_cast<ecm_gw_eds_run_progress_fn>(GetProcAddress(module,"ecm_gw_eds_run_progress_v3"));
         eds_search_lanes=reinterpret_cast<ecm_gw_eds_search_lanes_fn>(GetProcAddress(module,"ecm_gw_eds_search_lanes_v3"));
         eds_run_lanes=reinterpret_cast<ecm_gw_eds_run_lanes_fn>(GetProcAddress(module,"ecm_gw_eds_run_lanes_v4"));
+        eds_run_checkpoint=reinterpret_cast<ecm_gw_eds_run_checkpoint_fn>(GetProcAddress(module,"ecm_gw_eds_run_checkpoint_v5"));
         eds_clear_cache=reinterpret_cast<ecm_gw_eds_clear_thread_cache_fn>(GetProcAddress(module,"ecm_gw_eds_clear_thread_cache_v1"));
         exchange=reinterpret_cast<ecm_pm::Exchange>(GetProcAddress(module,"ecm_gw_polymult_exchange_v1"));
         measure=reinterpret_cast<ecm_gw_stage2_measure_fn>(GetProcAddress(module,"ecm_gw_stage2_measure_v1"));
@@ -188,7 +190,14 @@ ecm_eds_result eds_stage2(mpz_ptr factor, mpz_srcptr n, mpz_srcptr x, mpz_srcptr
         o.memory_mib,modulus.data(),point.data(),curve.data(),o.stop};
     char error[512]{};
     int rc;
-    if(eds_lane_plans_available()) {
+    if(plugin().eds_run_checkpoint && !o.checkpoint_path.empty()) {
+        const ecm_gw_stage2_request_v6 planned{{request,automatic_tree,0,0},o.fft_layouts.data(),
+                                               static_cast<uint32_t>(o.fft_layouts.size())};
+        rc=plugin().eds_run_checkpoint(&planned,o.eds_lanes,o.eds_length,
+                                       o.checkpoint_path.c_str(),o.checkpoint_seconds,
+                                       output.data(),&stats,actual,
+                                       o.progress,o.progress_context,error,sizeof(error));
+    } else if(eds_lane_plans_available()) {
         const ecm_gw_stage2_request_v6 planned{{request,automatic_tree,0,0},o.fft_layouts.data(),
                                                static_cast<uint32_t>(o.fft_layouts.size())};
         rc=plugin().eds_run_lanes(&planned,o.eds_lanes,o.eds_length,output.data(),&stats,actual,

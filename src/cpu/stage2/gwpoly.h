@@ -1,6 +1,7 @@
 #pragma once
 #include <gmp.h>
 #include <cstdint>
+#include <string>
 #include <vector>
 #include "ecm/stage2_gw_abi.h"
 #include "eds.h"
@@ -29,6 +30,9 @@ using ecm_gw_eds_search_lanes_fn = int (*)(const ecm_gw_stage2_request_v6*, int3
     uint64_t, ecm_gw_eds_tune_plan*, uint32_t, char*, uint32_t);
 using ecm_gw_eds_run_lanes_fn = int (*)(const ecm_gw_stage2_request_v6*, int32_t, uint64_t,
     uint32_t*, ecm_gw_eds_stats*, ecm_gw_eds_execution*, ecm_gw_stage2_progress_fn, void*, char*, uint32_t);
+using ecm_gw_eds_run_checkpoint_fn = int (*)(const ecm_gw_stage2_request_v6*, int32_t, uint64_t,
+    const char*, uint32_t, uint32_t*, ecm_gw_eds_stats*, ecm_gw_eds_execution*,
+    ecm_gw_stage2_progress_fn, void*, char*, uint32_t);
 using ecm_gw_eds_search_fn = int (*)(const ecm_gw_stage2_request_v6*, ecm_gw_eds_tune_plan*,
                                     uint32_t, char*, uint32_t);
 using ecm_gw_eds_run_plan_fn = int (*)(const ecm_gw_stage2_request_v6*, uint64_t, uint32_t*,
@@ -64,6 +68,8 @@ inline bool reuse_source_rows(uint64_t phi,uint64_t shifts,uint64_t length,unsig
 }
 
 inline constexpr uint64_t max_b2=1000000000000000ull;
+inline constexpr uint64_t eds_max_b2=(uint64_t{1}<<61)-1;
+inline constexpr uint64_t eds_max_length=uint64_t{1}<<24;
 inline constexpr uint64_t eds_default_memory_mib=4096;
 inline constexpr unsigned eds_max_lanes=512;
 inline constexpr int eds_lanes_auto=-1, eds_lanes_enabled=-2;
@@ -86,6 +92,8 @@ struct Options {
     uint64_t eds_length=0;
     int eds_lanes=eds_lanes_auto;
     bool eds_explore_lanes=true;
+    std::string checkpoint_path;
+    uint32_t checkpoint_seconds=600;
 };
 struct Stats : ecm_gw_stage2_stats {
     ecm_gw_stage2_phases phases{};

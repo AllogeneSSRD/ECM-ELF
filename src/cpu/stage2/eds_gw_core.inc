@@ -29,6 +29,11 @@ struct eds_modulus {
     size_t parallel_chains = 0, parallel_vectors = 0, chain_replays = 0;
     double chain_seconds = 0, vector_seconds = 0;
     uint64_t poly_calls = 0;
+    std::string checkpoint_path;
+    uint32_t checkpoint_seconds = 600;
+    mpz_srcptr orig_u = nullptr, orig_a24 = nullptr;
+    uint64_t lower_bound = 0, upper_bound = 0, ckpt_exponent = 0;
+    bool resumed_from_checkpoint = false;
 };
 using mpmod_t = eds_modulus*;
 struct curve { mpres_t x, y, A; };
@@ -108,6 +113,194 @@ static void mpres_gcd(mpz_ptr out, eds_ref a, mpmod_t m) {
 static void gcd_cofactor(mpmod_t m, mpz_ptr out, eds_ref a, mpz_srcptr live) {
     export_residue(m,a);
     mpz_gcd(out,m->value.v,live);
+}
+
+static uint64_t eds_ckpt_fnv1a(std::string_view data) noexcept {
+    uint64_t h = 14695981039346656037ull;
+    for (unsigned char c : data) {
+        h ^= c;
+        h *= 1099511628211ull;
+    }
+    return h;
+}
+
+static std::string eds_mpz_hex(mpz_srcptr v) {
+    std::string s(mpz_sizeinbase(v, 16) + 2, '\0');
+    mpz_get_str(s.data(), 16, v);
+    s.resize(std::strlen(s.c_str()));
+    return s;
+}
+
+static bool eds_parse_u64_dec(std::string_view sv, uint64_t& out) noexcept {
+    if (sv.empty()) return false;
+    uint64_t v = 0;
+    const auto* end = sv.data() + sv.size();
+    const auto res = std::from_chars(sv.data(), end, v, 10);
+    if (res.ec != std::errc{} || res.ptr != end) return false;
+    out = v;
+    return true;
+}
+
+static bool eds_parse_i64_dec(std::string_view sv, int64_t& out) noexcept {
+    if (sv.empty()) return false;
+    int64_t v = 0;
+    const auto* end = sv.data() + sv.size();
+    const auto res = std::from_chars(sv.data(), end, v, 10);
+    if (res.ec != std::errc{} || res.ptr != end) return false;
+    out = v;
+    return true;
+}
+
+static bool eds_parse_u64_hex(std::string_view sv, uint64_t& out) noexcept {
+    if (sv.empty()) return false;
+    uint64_t v = 0;
+    const auto* end = sv.data() + sv.size();
+    const auto res = std::from_chars(sv.data(), end, v, 16);
+    if (res.ec != std::errc{} || res.ptr != end) return false;
+    out = v;
+    return true;
+}
+
+static bool eds_checkpoint_write(mpmod_t m, int64_t D, int64_t phi, int64_t ms, int64_t me,
+                                 int64_t next_s0, eds_ref acc, int dead_n,
+                                 mpz_srcptr dead_found, mpz_srcptr dead_R) {
+    if (!m || m->checkpoint_path.empty() || !m->orig_u || !m->orig_a24) return false;
+    export_residue(m, acc);
+    std::string body;
+    body.reserve(16384);
+    body += "ECM_EDS_S2_CKPT_V1\n";
+    body += "EXPONENT=" + std::to_string(m->ckpt_exponent) + "\n";
+    body += "LOWER=" + std::to_string(m->lower_bound) + "\n";
+    body += "UPPER=" + std::to_string(m->upper_bound) + "\n";
+    body += "D=" + std::to_string(D) + "\n";
+    body += "PHI=" + std::to_string(phi) + "\n";
+    body += "MS=" + std::to_string(ms) + "\n";
+    body += "ME=" + std::to_string(me) + "\n";
+    body += "NEXT_S0=" + std::to_string(next_s0) + "\n";
+    body += "DEAD_N=" + std::to_string(dead_n) + "\n";
+    body += "N=" + eds_mpz_hex(m->orig_modulus) + "\n";
+    body += "X=" + eds_mpz_hex(m->orig_u) + "\n";
+    body += "A24=" + eds_mpz_hex(m->orig_a24) + "\n";
+    body += "ACC=" + eds_mpz_hex(m->value.v) + "\n";
+    body += "DEAD_FOUND=" + eds_mpz_hex(dead_found) + "\n";
+    body += "DEAD_R=" + eds_mpz_hex(dead_R) + "\n";
+    char csum[32];
+    std::snprintf(csum, sizeof(csum), "CHECKSUM=%016llx\n",
+                  static_cast<unsigned long long>(eds_ckpt_fnv1a(body)));
+    body += csum;
+    const auto target = std::filesystem::u8path(m->checkpoint_path);
+    const auto tmp = std::filesystem::u8path(m->checkpoint_path + ".tmp");
+    try {
+        if (target.has_parent_path()) {
+            std::error_code ec;
+            std::filesystem::create_directories(target.parent_path(), ec);
+        }
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out) return false;
+        out.write(body.data(), static_cast<std::streamsize>(body.size()));
+        out.flush();
+        if (!out.good()) return false;
+        out.close();
+#ifdef _WIN32
+        if (!MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            std::error_code ec;
+            std::filesystem::remove(tmp, ec);
+            return false;
+        }
+#else
+        std::error_code ec;
+        std::filesystem::rename(tmp, target, ec);
+        if (ec) {
+            std::filesystem::remove(tmp, ec);
+            return false;
+        }
+#endif
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+static bool eds_checkpoint_read(mpmod_t m, int64_t D, int64_t phi, int64_t ms, int64_t me,
+                                int64_t& next_s0_out, mpz_ptr acc_out, int& dead_n_out,
+                                mpz_ptr dead_found_out, mpz_ptr dead_R_out) {
+    if (!m || m->checkpoint_path.empty() || !m->orig_u || !m->orig_a24) return false;
+    const auto target = std::filesystem::u8path(m->checkpoint_path);
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(target, ec)) return false;
+    std::ifstream in(target, std::ios::binary);
+    if (!in) return false;
+    std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (content.empty()) return false;
+    const auto pos = content.rfind("CHECKSUM=");
+    if (pos == std::string::npos || pos == 0) return false;
+    std::string_view payload(content.data(), pos);
+    std::string_view csum_line(content.data() + pos + 9, content.size() - pos - 9);
+    while (!csum_line.empty() && (csum_line.back() == '\n' || csum_line.back() == '\r'))
+        csum_line.remove_suffix(1);
+    uint64_t expected_csum = 0;
+    if (!eds_parse_u64_hex(csum_line, expected_csum) || expected_csum != eds_ckpt_fnv1a(payload))
+        return false;
+
+    uint64_t lower = 0, upper = 0;
+    int64_t fD = 0, fphi = 0, fms = 0, fme = 0, fnext = 0, fdead_n = -1;
+    std::string_view s_n, s_x, s_a24, s_acc, s_df, s_dr;
+    bool saw_header = false;
+    size_t off = 0;
+    while (off < payload.size()) {
+        size_t nl = payload.find('\n', off);
+        if (nl == std::string_view::npos) nl = payload.size();
+        std::string_view line = payload.substr(off, nl - off);
+        off = nl + 1;
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+        if (line.empty()) continue;
+        if (!saw_header) {
+            if (line != "ECM_EDS_S2_CKPT_V1") return false;
+            saw_header = true;
+            continue;
+        }
+        const size_t eq = line.find('=');
+        if (eq == std::string_view::npos) return false;
+        const std::string_view k = line.substr(0, eq), v = line.substr(eq + 1);
+        if (k == "LOWER") { if (!eds_parse_u64_dec(v, lower)) return false; }
+        else if (k == "UPPER") { if (!eds_parse_u64_dec(v, upper)) return false; }
+        else if (k == "D") { if (!eds_parse_i64_dec(v, fD)) return false; }
+        else if (k == "PHI") { if (!eds_parse_i64_dec(v, fphi)) return false; }
+        else if (k == "MS") { if (!eds_parse_i64_dec(v, fms)) return false; }
+        else if (k == "ME") { if (!eds_parse_i64_dec(v, fme)) return false; }
+        else if (k == "NEXT_S0") { if (!eds_parse_i64_dec(v, fnext)) return false; }
+        else if (k == "DEAD_N") { if (!eds_parse_i64_dec(v, fdead_n)) return false; }
+        else if (k == "N") s_n = v;
+        else if (k == "X") s_x = v;
+        else if (k == "A24") s_a24 = v;
+        else if (k == "ACC") s_acc = v;
+        else if (k == "DEAD_FOUND") s_df = v;
+        else if (k == "DEAD_R") s_dr = v;
+    }
+    if (!saw_header || lower != m->lower_bound || upper != m->upper_bound ||
+        fD != D || fphi != phi || fms != ms || fme != me ||
+        fnext <= ms || fnext >= me || fdead_n < 0 || fdead_n > 1000000 ||
+        s_n.empty() || s_x.empty() || s_a24.empty() || s_acc.empty() ||
+        s_df.empty() || s_dr.empty())
+        return false;
+    Integer pn, px, pa, prod;
+    if (mpz_set_str(pn.v, std::string(s_n).c_str(), 16) != 0 || mpz_cmp(pn.v, m->orig_modulus) != 0)
+        return false;
+    if (mpz_set_str(px.v, std::string(s_x).c_str(), 16) != 0 || mpz_cmp(px.v, m->orig_u) != 0)
+        return false;
+    if (mpz_set_str(pa.v, std::string(s_a24).c_str(), 16) != 0 || mpz_cmp(pa.v, m->orig_a24) != 0)
+        return false;
+    if (mpz_set_str(acc_out, std::string(s_acc).c_str(), 16) != 0 ||
+        mpz_sgn(acc_out) < 0 || mpz_cmp(acc_out, m->orig_modulus) >= 0)
+        return false;
+    if (mpz_set_str(dead_found_out, std::string(s_df).c_str(), 16) != 0 ||
+        mpz_set_str(dead_R_out, std::string(s_dr).c_str(), 16) != 0)
+        return false;
+    mpz_mul(prod.v, dead_found_out, dead_R_out);
+    if (mpz_cmp(prod.v, m->orig_modulus) != 0) return false;
+    next_s0_out = fnext;
+    dead_n_out = static_cast<int>(fdead_n);
+    return true;
 }
 
 // The circular wrap at length L can affect only the n-1 discarded low coefficients.
@@ -506,8 +699,8 @@ static void reset_reused_eds_context(CachedEdsContext& entry, const Options& o) 
 }
 
 void validate_eds(mpz_srcptr n,uint64_t lower,uint64_t upper,const Options& o) {
-    if(lower<2 || lower>=upper || upper>=(uint64_t{1}<<61) || o.d>INT32_MAX || o.d==1 ||
-       o.eds_length>(1u<<19) || !o.memory_mib || !o.threads || o.threads>1024 ||
+    if(lower<2 || lower>=upper || upper>eds_max_b2 || o.d>INT32_MAX || o.d==1 ||
+       o.eds_length>eds_max_length || !o.memory_mib || !o.threads || o.threads>1024 ||
        (!valid_eds_lanes(o.eds_lanes) && o.eds_lanes!=eds_lanes_auto && o.eds_lanes!=eds_lanes_enabled) ||
        mpz_cmp_ui(n,3)<=0 || mpz_even_p(n) || o.exponent>1000000000)
         throw std::invalid_argument("Invalid GWNUM EDS input");
@@ -593,7 +786,10 @@ struct EdsWorkspace {
         // bytes per residue can exceed the real allocation. Validate geometry
         // here, then enforce the full byte limit in fit_layout below.
         const bool pinned=d>1 && mod.preferred_length;
-        if (eds_plan(&plan,&mod,lo.v,hi.v,d,pinned?0:budget,1ul<<19,0,0,0))
+        // Provide a provisional spectrum size estimate during the initial pass so
+        // large-memory plans account for cached spectra before context creation.
+        if (mod.spectrum_bytes <= 0) mod.spectrum_bytes = mod.residue_bytes;
+        if (eds_plan(&plan,&mod,lo.v,hi.v,d,pinned?0:budget,static_cast<unsigned long>(eds_max_length),0,0,0))
             throw std::runtime_error("GWNUM EDS has no candidate within the memory budget");
         mod.ranked_wheels=nullptr;
         const auto cap=std::max(plan.l,plan.lb);
@@ -692,21 +888,31 @@ struct EdsWorkspace {
         const int flags=ctx.pm.cpu_flags;
         const unsigned lanes=(flags&CPU_AVX512F)?8:(flags&CPU_AVX)?4:(flags&CPU_SSE2)?2:1;
         layout.spectrum_bytes=static_cast<double>(ctx.pm.num_lines)*lanes*2*sizeof(double);
-        const auto scratch=max_polymult_scratch(ctx.pm,cap);
-        // In 31.6 the FFT term in the scratch estimate counts doubles.
         const auto threads=ctx.o.threads;
-        const auto overhead=static_cast<double>(gwmemused(&ctx.gw))+sizeof(double)*static_cast<double>(scratch)
-                            +(threads>1?24.0*threads*layout.residue_bytes:0.0);
-        if (overhead>=budget || eds_plan(&plan,&layout,lo.v,hi.v,d,budget-overhead,
-                                        static_cast<unsigned long>(cap),0,phi_cap,0))
-            return false;
-        fixed=overhead;
-        mod.context=&ctx;
-        mod.arithmetic=&ctx.gw;
-        mod.binary.resize(ctx.binary.size());
-        mod.residue_bytes=layout.residue_bytes;
-        mod.spectrum_bytes=layout.spectrum_bytes;
-        return true;
+        const double base_overhead=static_cast<double>(gwmemused(&ctx.gw))
+                                   +(threads>1?24.0*threads*layout.residue_bytes:0.0);
+        // When L is not pinned, a provisional cap from the scratch-free initial
+        // pass can demand more polymult scratch than the total memory budget.
+        // Step down the transform length cap until the full working set fits.
+        size_t try_cap=cap;
+        for (;;) {
+            const auto scratch=max_polymult_scratch(ctx.pm,try_cap);
+            // In 31.6 the FFT term in the scratch estimate counts doubles.
+            const auto overhead=base_overhead+sizeof(double)*static_cast<double>(scratch);
+            if (overhead<budget && !eds_plan(&plan,&layout,lo.v,hi.v,d,budget-overhead,
+                                             static_cast<unsigned long>(try_cap),0,phi_cap,0)) {
+                fixed=overhead;
+                mod.context=&ctx;
+                mod.arithmetic=&ctx.gw;
+                mod.binary.resize(ctx.binary.size());
+                mod.residue_bytes=layout.residue_bytes;
+                mod.spectrum_bytes=layout.spectrum_bytes;
+                return true;
+            }
+            if (length || try_cap<=64) return false;
+            const size_t smaller=gw_eds_core::middle_length(std::max<size_t>(4, try_cap*3/4));
+            try_cap=(smaller<try_cap)?smaller:(try_cap/2);
+        }
     }
 
     // Offer one cached challenger at the same D and lane count. The
@@ -866,6 +1072,14 @@ ecm_eds_result eds_stage2(mpz_ptr factor, mpz_srcptr n, mpz_srcptr u, mpz_srcptr
     if(actual)*actual={static_cast<int32_t>(execution.plan.lanes),execution.plan.cache};
     auto& ctx=*execution.context;
     auto& mod=execution.mod;
+    mod.checkpoint_path=o.checkpoint_path;
+    mod.checkpoint_seconds=o.checkpoint_seconds;
+    mod.orig_u=u;
+    mod.orig_a24=a24;
+    mod.lower_bound=lower;
+    mod.upper_bound=upper;
+    mod.ckpt_exponent=o.exponent;
+    mod.resumed_from_checkpoint=false;
     auto& gwstats=execution.gwstats;
     int result=ECM_ERROR;
     {
@@ -916,6 +1130,10 @@ ecm_eds_result eds_stage2(mpz_ptr factor, mpz_srcptr n, mpz_srcptr u, mpz_srcptr
     if (execution.cached_entry && result != ECM_ERROR &&
         gw_test_for_error(&ctx.gw) == 0 && gw_get_maxerr(&ctx.gw) <= 0.40) {
         g_eds_ctx_cache = std::move(execution.cached_entry);
+    }
+    if (!o.checkpoint_path.empty() && (result > 0 || result == ECM_NO_FACTOR_FOUND)) {
+        std::error_code ec;
+        std::filesystem::remove(std::filesystem::u8path(o.checkpoint_path), ec);
     }
     if (result>0) return ECM_EDS_FACTOR;
     return result==ECM_NO_FACTOR_FOUND?ECM_EDS_COMPLETE:ECM_EDS_ERROR;

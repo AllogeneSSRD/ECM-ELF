@@ -124,7 +124,7 @@ bool valid(const Row& row) {
            (plan.backend==Backend::gwpoly ? plan.d<=20000000 && plan.f_tree_splits<64 && !plan.eds_length &&
                                             !plan.eds_lanes && !plan.eds_cache :
               plan.d<=INT32_MAX && plan.d%4==2 && !plan.f_tree_splits && plan.eds_length>=4 &&
-              plan.eds_length<=(1u<<19) && ecm_gwpoly::valid_eds_lanes(plan.eds_lanes) &&
+              plan.eds_length<=ecm_gwpoly::eds_max_length && ecm_gwpoly::valid_eds_lanes(plan.eds_lanes) &&
               plan.eds_cache<=1) &&
            std::isfinite(plan.planned_mib) && plan.planned_mib > 0 &&
            std::isfinite(row.best_seconds) && row.best_seconds > 0 &&

@@ -2821,7 +2821,39 @@ final_shift (eds_t *E, home_t *H, int64_t ms, int64_t me, spv_size_t l,
   mpres_t *u, *A, *IA, *ker, *y;
 #ifdef ECM_EDS_GW_CORE
   middle_source source = {};
-  size_t shifts = (size_t) (me - ms);
+  int64_t start_s0 = ms;
+  long last_ckpt_wall = realtime ();
+  if (!yout && !E->mod->checkpoint_path.empty ())
+    {
+      int64_t resumed_s0 = 0;
+      int saved_dead_n = 0;
+      Integer saved_acc, saved_df, saved_dr;
+      if (eds_checkpoint_read (E->mod, D, (int64_t) n, ms, me, resumed_s0,
+                               saved_acc.v, saved_dead_n, saved_df.v, saved_dr.v))
+        {
+          start_s0 = resumed_s0;
+          mpres_set_z (acc, saved_acc.v, E->mod);
+          if (saved_dead_n > 0)
+            {
+              E->dead->n = saved_dead_n;
+              mpz_set (E->dead->found, saved_df.v);
+              mpz_set (E->dead->R, saved_dr.v);
+              Integer inv_t;
+              if (mpz_cmp_ui (E->dead->R, 1) > 0 && mpz_invert (inv_t.v, E->dead->found, E->dead->R))
+                {
+                  mpz_mul (inv_t.v, inv_t.v, E->dead->found);
+                  mpz_mod (inv_t.v, inv_t.v, E->N);
+                  mpres_set_z (E->dead->e, inv_t.v, E->mod);
+                  mpres_sub (E->dead->ome, E->one, E->dead->e, E->mod);
+                }
+            }
+          E->mod->resumed_from_checkpoint = true;
+          outputf (OUTPUT_NORMAL,
+                   "EDS GWNUM checkpoint: resumed at giant step s0=%" PRId64 " / [%" PRId64 "..%" PRId64 ") (%.1f%%)\n",
+                   start_s0, ms, me, 100.0 * (double) (start_s0 - ms) / (double) (me - ms));
+        }
+    }
+  size_t shifts = (size_t) (me - start_s0);
   long block_start = 0;
   double full_ms = 0, first_ms = 0, tail_ms = 0;
   size_t full_count = 0;
@@ -2902,8 +2934,16 @@ final_shift (eds_t *E, home_t *H, int64_t ms, int64_t me, spv_size_t l,
       const bool saved = E->saved_lag != NULL;
       if (saved)
         {
-          lag = E->saved_lag;
-          E->saved_lag = NULL;
+          if (start_s0 > ms)
+            {
+              vec_clear (E->saved_lag, n, E);
+              E->saved_lag = NULL;
+            }
+          else
+            {
+              lag = E->saved_lag;
+              E->saved_lag = NULL;
+            }
           vec_clear (E->IF, E->nIF, E);
           E->IF = NULL;
           E->nIF = 0;
@@ -2934,7 +2974,8 @@ final_shift (eds_t *E, home_t *H, int64_t ms, int64_t me, spv_size_t l,
       if (!lag)
         lag = vec_init (n, E);
       const auto seed_start = cputime ();
-      if (!E->dead->n && eds_table_skip (n, stream.lanes, ms == H->k0 + (int64_t) n) &&
+      if (!E->dead->n && start_s0 == ms &&
+          eds_table_skip (n, stream.lanes, ms == H->k0 + (int64_t) n) &&
           (saved || stream.recover_table (E, lag, n)))
         {
           stream.seed (E, lag, n);
@@ -2983,7 +3024,11 @@ final_shift (eds_t *E, home_t *H, int64_t ms, int64_t me, spv_size_t l,
 
   /* index j of A[p]: psi_{jD}, j = jbase + p; block at s0 needs
      j in [s0 - k0 - n + 1, s0 - k0 + Mb + n - 1] */
+#ifdef ECM_EDS_GW_CORE
+  for (s0 = start_s0; s0 < me && r == EDS_OK; s0 += (int64_t) Mb)
+#else
   for (s0 = ms; s0 < me && r == EDS_OK; s0 += (int64_t) Mb)
+#endif
     {
       size_t kernel_start = 0;
       if (stop_requested (E))
@@ -3137,6 +3182,33 @@ final_shift (eds_t *E, home_t *H, int64_t ms, int64_t me, spv_size_t l,
 #endif
       eds_progress (E, ECM_GW_BATCH, (uint64_t) (s0 - ms) / Mmax + 1,
                     ((uint64_t) (me - ms) + Mmax - 1) / Mmax);
+#ifdef ECM_EDS_GW_CORE
+      const int64_t next_s0 = s0 + (int64_t) Mb;
+      if (!yout && !E->mod->checkpoint_path.empty () && next_s0 < me)
+        {
+          const long now_wall = realtime ();
+          const long elapsed_sec = elltime (last_ckpt_wall, now_wall) / 1000;
+          const bool stopping = stop_requested (E) != 0;
+          if (stopping || E->mod->checkpoint_seconds == 0 ||
+              elapsed_sec >= (long) E->mod->checkpoint_seconds)
+            {
+              if (eds_checkpoint_write (E->mod, D, (int64_t) n, ms, me, next_s0,
+                                        acc, E->dead->n, E->dead->found, E->dead->R))
+                {
+                  last_ckpt_wall = now_wall;
+                  outputf (OUTPUT_VERBOSE,
+                           "EDS GWNUM checkpoint: saved at giant step s0=%" PRId64 " / [%" PRId64 "..%" PRId64 ") (%.1f%%)\n",
+                           next_s0, ms, me, 100.0 * (double) (next_s0 - ms) / (double) (me - ms));
+                }
+              if (stopping)
+                {
+                  E->status = EDS_STOP;
+                  r = EDS_STOP;
+                  break;
+                }
+            }
+        }
+#endif
     }
 #ifdef ECM_EDS_GW_CORE
   if (r == EDS_OK)

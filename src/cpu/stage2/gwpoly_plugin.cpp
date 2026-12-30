@@ -165,7 +165,8 @@ static int run_eds(
     const ecm_gw_stage2_request* request, uint32_t* factor, ecm_gw_eds_stats* stats,
     char* error, uint32_t capacity,const ecm_gw_stage2_request_v6* fft,uint64_t length,
     ecm_gw_stage2_progress_fn progress=nullptr,void* context=nullptr,
-    int32_t lanes=ecm_gwpoly::eds_lanes_auto,ecm_gw_eds_execution* actual=nullptr) noexcept {
+    int32_t lanes=ecm_gwpoly::eds_lanes_auto,ecm_gw_eds_execution* actual=nullptr,
+    const char* checkpoint_path=nullptr,uint32_t checkpoint_seconds=600) noexcept {
     return guarded(error,capacity,[&] {
         if (!request || !stats || !factor || !request->words ||
             !request->n || !request->x || !request->a24)
@@ -180,6 +181,10 @@ static int run_eds(
         settings.eds_lanes=lanes;
         settings.progress=progress;
         settings.progress_context=context;
+        if (checkpoint_path && checkpoint_path[0]) {
+            settings.checkpoint_path=checkpoint_path;
+            settings.checkpoint_seconds=checkpoint_seconds;
+        }
         const auto result=ecm_gwpoly::eds_stage2(f.v,n.v,x.v,a24.v,request->b1,request->b2,settings,*stats,actual);
         if (result==ECM_EDS_ERROR) throw std::runtime_error("GWNUM EDS calculation failed");
         if (result==ECM_EDS_FACTOR) {
@@ -214,6 +219,15 @@ extern "C" __declspec(dllexport) int ecm_gw_eds_run_lanes_v4(
     ecm_gw_eds_stats* stats,ecm_gw_eds_execution* actual,ecm_gw_stage2_progress_fn progress,void* context,
     char* error,uint32_t capacity) noexcept {
     return run_eds(request?&request->base.base:nullptr,factor,stats,error,capacity,request,length,progress,context,lanes,actual);
+}
+
+extern "C" __declspec(dllexport) int ecm_gw_eds_run_checkpoint_v5(
+    const ecm_gw_stage2_request_v6* request,int32_t lanes,uint64_t length,
+    const char* checkpoint_path,uint32_t checkpoint_seconds,uint32_t* factor,
+    ecm_gw_eds_stats* stats,ecm_gw_eds_execution* actual,ecm_gw_stage2_progress_fn progress,void* context,
+    char* error,uint32_t capacity) noexcept {
+    return run_eds(request?&request->base.base:nullptr,factor,stats,error,capacity,request,length,progress,context,
+                   lanes,actual,checkpoint_path,checkpoint_seconds);
 }
 
 extern "C" __declspec(dllexport) void ecm_gw_eds_clear_thread_cache_v1() noexcept {

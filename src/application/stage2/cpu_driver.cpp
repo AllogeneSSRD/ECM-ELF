@@ -362,7 +362,7 @@ Options options(int argc,char **argv,const ecm_stage2::LaunchConfig& launch) {
         else if(key=="--eds-interleave")o.eds_lanes=eds_interleave(value);
         else if(key=="--eds-length"){
             o.fixed_eds_length=decimal(value);
-            if(!o.fixed_eds_length || o.fixed_eds_length>(1u<<19))
+            if(!o.fixed_eds_length || o.fixed_eds_length>ecm_gwpoly::eds_max_length)
                 throw std::runtime_error("Invalid --eds-length");
         }
         else if(key=="--f-tree-splits"){
@@ -436,7 +436,9 @@ Options options(int argc,char **argv,const ecm_stage2::LaunchConfig& launch) {
     uint64_t max_b2=1000000000000ull;
     if ((o.backend=="gwpoly" || o.gw_selftest) && ecm_gwpoly::load_error())
         throw std::runtime_error(ecm_gwpoly::load_error());
-    if(o.backend=="gwpoly" || (o.backend=="auto" && !ecm_gwpoly::load_error()))max_b2=ecm_gwpoly::max_b2;
+    if(o.backend=="gwpoly")max_b2=ecm_gwpoly::max_b2;
+    else if(o.backend=="auto" && !ecm_gwpoly::load_error())
+        max_b2=ecm_gwpoly::eds_load_error()?ecm_gwpoly::max_b2:ecm_gwpoly::eds_max_b2;
     if(o.backend=="eds-gw") {
         if(const auto error=ecm_gwpoly::eds_load_error())throw std::runtime_error(error);
         if(o.eds_lanes!=ecm_gwpoly::eds_lanes_auto && !ecm_gwpoly::eds_lane_plans_available())
@@ -444,7 +446,7 @@ Options options(int argc,char **argv,const ecm_stage2::LaunchConfig& launch) {
         if(!explicit_memory)o.memory=ecm_gwpoly::eds_default_memory_mib;
     }
     if(is_eds(o.backend)) {
-        max_b2=(uint64_t{1}<<61)-1;
+        max_b2=ecm_gwpoly::eds_max_b2;
         if(o.backend=="eds" && o.save.empty())throw std::runtime_error("EDS comparison requires --save");
         if(o.d && (o.d<6 || o.d%4!=2 || o.d>INT32_MAX))
             throw std::runtime_error("EDS D must be twice an odd squarefree integer and fit int32");
@@ -834,12 +836,16 @@ bool calculate(const Options &o,const SavedCurve &r,bool queued,
     } else if(selected.backend=="auto"){
         selected.backend=ecm_gwpoly::load_error() ? (mpz_size(n.v)<=ECM_LIBECM_NTT_THRESHOLD?"ntt":"plain") : "gwpoly";
         if(selected.backend=="gwpoly" && !r.factor) {
-            try {
-                auto_choice=choose_cpu_backend(o,r,n.v,lower,cancel,tune);
-                if(auto_choice && auto_choice->plan.backend==ecm_cpu_tune::Backend::eds_gw)selected.backend="eds-gw";
-            } catch(const std::exception& error) {
-                if(cancel())return false;
-                std::cerr<<"cpu-stage2-tune: using default backend: "<<error.what()<<'\n';
+            if(o.b2>ecm_gwpoly::max_b2 && !ecm_gwpoly::eds_load_error()) {
+                selected.backend="eds-gw";
+            } else {
+                try {
+                    auto_choice=choose_cpu_backend(o,r,n.v,lower,cancel,tune);
+                    if(auto_choice && auto_choice->plan.backend==ecm_cpu_tune::Backend::eds_gw)selected.backend="eds-gw";
+                } catch(const std::exception& error) {
+                    if(cancel())return false;
+                    std::cerr<<"cpu-stage2-tune: using default backend: "<<error.what()<<'\n';
+                }
             }
         }
     }
@@ -1089,6 +1095,48 @@ bool calculate(const Options &o,const SavedCurve &r,bool queued,
                                    (o.tune_runtime?" runtime":" read-only"),false);
                 }
                 if(o.fixed_eds_length)run_plan.eds_length=o.fixed_eds_length;
+                bool had_eds_checkpoint=false;
+                if(!o.save.empty() && !o.dry && !o.gw_selftest) {
+                    gw.checkpoint_path=o.save+".eds_r"+std::to_string(r.line)+".ckpt";
+                    gw.checkpoint_seconds=600;
+                    if(const char* env_sec=std::getenv("ECM_EDS_CHECKPOINT_SECONDS"); env_sec && env_sec[0]) {
+                        uint32_t sec=0;
+                        const auto len=std::strlen(env_sec);
+                        const auto parsed=std::from_chars(env_sec,env_sec+len,sec,10);
+                        if(parsed.ec==std::errc{} && parsed.ptr==env_sec+len) gw.checkpoint_seconds=sec;
+                    }
+                    std::error_code ckpt_ec;
+                    had_eds_checkpoint=fs::is_regular_file(fs::u8path(gw.checkpoint_path),ckpt_ec);
+                    // If a matching mid-curve checkpoint exists and D is not fixed by CLI,
+                    // pin gw.d to the checkpoint's D so resume can skip completed blocks.
+                    if(had_eds_checkpoint && !o.d) {
+                        std::ifstream in(fs::u8path(gw.checkpoint_path),std::ios::binary);
+                        std::string line;
+                        uint64_t ck_lo=0,ck_hi=0,ck_d=0;
+                        bool hdr_ok=false;
+                        while(std::getline(in,line)) {
+                            if(!line.empty() && line.back()=='\r') line.pop_back();
+                            if(!hdr_ok) { if(line!="ECM_EDS_S2_CKPT_V1") break; hdr_ok=true; continue; }
+                            const auto eq=line.find('=');
+                            if(eq==std::string::npos) continue;
+                            const std::string_view k(line.data(),eq), v(line.data()+eq+1,line.size()-eq-1);
+                            auto parse_u64=[](std::string_view sv,uint64_t& dst){
+                                uint64_t val=0;
+                                const auto res=std::from_chars(sv.data(),sv.data()+sv.size(),val,10);
+                                if(res.ec==std::errc{} && res.ptr==sv.data()+sv.size()){dst=val;return true;}
+                                return false;
+                            };
+                            if(k=="LOWER") parse_u64(v,ck_lo);
+                            else if(k=="UPPER") parse_u64(v,ck_hi);
+                            else if(k=="D") { parse_u64(v,ck_d); break; }
+                        }
+                        if(hdr_ok && ck_lo==lower && ck_hi==selected.b2 && ck_d>=6 && ck_d%4==2 && ck_d<=INT32_MAX) {
+                            gw.d=ck_d;
+                            gw.eds_length=0;
+                            run_plan.d=ck_d;
+                        }
+                    }
+                }
                 run_plan.b2=selected.b2;
                 run_plan.arithmetic_bits=gw.exponent?gw.exponent:bits;
                 ecm_gw_eds_stats stats{};
@@ -1116,7 +1164,7 @@ bool calculate(const Options &o,const SavedCurve &r,bool queued,
                     if(!observation)throw;
                     tune.reject(observation->plan);
                     observation.reset();
-                    if(o.backend=="auto") {
+                    if(o.backend=="auto" && selected.b2<=ecm_gwpoly::max_b2) {
                         auto fallback=o;fallback.backend="gwpoly";
                         std::cerr<<"cpu-stage2-tune: retrying with gwpoly: "<<error.what()<<'\n';
                         return calculate(fallback,r,queued,report,json,elapsed,tune,pending,log);
@@ -1144,7 +1192,7 @@ bool calculate(const Options &o,const SavedCurve &r,bool queued,
                     if(!count || count%(stats.eds.polymult_length-stats.eds.phi+1))
                         throw std::runtime_error("EDS-GW execution did not fill the final middle-product block");
                 }
-                if((o.tune_runtime || (prepared && o.adjust_enabled)) && !stage && observation) {
+                if((o.tune_runtime || (prepared && o.adjust_enabled)) && !stage && observation && !had_eds_checkpoint) {
                     const auto& plan=observation->plan;
                     if(stats.eds.d==plan.d && stats.eds.phi==plan.poly_size &&
                        stats.eds.polymult_length==plan.eds_length && stats.gw.fft_length==plan.fft_length &&
@@ -1209,7 +1257,9 @@ bool calculate(const Options &o,const SavedCurve &r,bool queued,
 }
 
 uint64_t cpu_backend_b2_limit(const Options& cpu) {
-    if(is_eds(cpu.backend))return (uint64_t{1}<<61)-1;
+    if(is_eds(cpu.backend))return ecm_gwpoly::eds_max_b2;
+    if(cpu.backend=="auto" && !ecm_gwpoly::load_error() && !ecm_gwpoly::eds_load_error())
+        return ecm_gwpoly::eds_max_b2;
     const bool gw=cpu.backend=="gwpoly" || (cpu.backend=="auto" && !ecm_gwpoly::load_error());
     return gw?ecm_gwpoly::max_b2:1000000000000ull;
 }
@@ -2817,21 +2867,30 @@ ecm_stage2::preplan::CpuForecast ecm_stage2::preplan::forecast_gw(
         auto& row=results.rows.emplace_back();
         if(!bound.b1) row.unavailable="no standard B1 for this tier";
         else if(bound.b2 && bound.b2<=bound.b1)row.unavailable="requested B2 must exceed B1";
-        else if(bound.b2>ecm_gwpoly::max_b2)row.unavailable="GWNUM B2 limit = 1e15";
+        else if(bound.b2>(can_eds?ecm_gwpoly::eds_max_b2:ecm_gwpoly::max_b2))
+            row.unavailable=can_eds?"EDS-GW B2 limit = 2^61-1":"GWNUM B2 limit = 1e15";
         else if(unavailable)row.unavailable=unavailable;
         else try {
             curve.b1=bound.b1;
-            o.round_limit=ecm_gwpoly::max_b2;
+            o.round_limit=can_eds?ecm_gwpoly::eds_max_b2:ecm_gwpoly::max_b2;
             if(const auto t1=stage1.find(bound.b1);t1!=stage1.end()) {
                 row.stage1_seconds=t1->second;
                 row.stage1_source="edwards-tune";
             }
             CpuAutoChoice selected,tree,eds;
             if(bound.b2) {
-                selected=tree=planner.candidate(curve,bound.b2,tree_backend);
-                if(!selected.requested) {
-                    row.unavailable=o.round_b2?"no admitted whole G block within the GWNUM B2 limit":"no admitted GWNUM plan";
-                    continue;
+                if(bound.b2>ecm_gwpoly::max_b2) {
+                    selected=eds=planner.candidate(curve,bound.b2,eds_backend);
+                    if(!selected.requested) {
+                        row.unavailable="no admitted EDS-GW plan";
+                        continue;
+                    }
+                } else {
+                    selected=tree=planner.candidate(curve,bound.b2,tree_backend);
+                    if(!selected.requested) {
+                        row.unavailable=o.round_b2?"no admitted whole G block within the GWNUM B2 limit":"no admitted GWNUM plan";
+                        continue;
+                    }
                 }
             } else {
                 if(!(row.stage1_seconds>0)) {
