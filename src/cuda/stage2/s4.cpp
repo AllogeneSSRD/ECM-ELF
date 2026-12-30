@@ -18,11 +18,11 @@ void pinned_release(unsigned long long *p){(void)cudaFreeHost(p);}
 }
 unsigned long long *pin_words(unsigned long long **slot,size_t *cap,size_t words,size_t quantum)
 {
-    stage2_trace::Range trace("host.pinned_reserve");
+    ecm_cuda::trace::Range trace("host.pinned_reserve");
     return stage2_pinned::reserve(*slot,*cap,words,quantum,pinned_allocate,pinned_release);
 }
 stage2_pinned::SnapshotReserve pin_snapshot(S4OracleSlot &slot,size_t digits,size_t reduced,bool pool,size_t quantum) {
-    stage2_trace::Range trace("host.pinned_reserve");
+    ecm_cuda::trace::Range trace("host.pinned_reserve");
     return stage2_pinned::reserve_snapshot(slot,digits,reduced,pool,quantum,pinned_allocate,pinned_release);
 }
 
@@ -109,7 +109,7 @@ int s4_reduce_init(
     const std::vector<unsigned long long> &hn,
     unsigned long long ninv)
 {
-    stage2_trace::Range trace("init.S4_constants");
+    ecm_cuda::trace::Range trace("init.S4_constants");
     R.nw = (int)W;
     R.w = W;
     R.ninv = ninv;

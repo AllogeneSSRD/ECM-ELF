@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../arithmetic/goldilocks/goldilocks.cuh"
+#include "../../arithmetic/goldilocks/field.cuh"
 
 namespace ecm_cuda_ntt {
 

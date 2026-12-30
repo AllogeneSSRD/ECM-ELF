@@ -695,7 +695,7 @@ CPU容量／所有权夹具覆盖复用、视图重排、OOM精确／分离回�
 - [工具入口](../../tools/bench/README_NTT_OUTER_PLANS.md)：联合扫描、完整曲线、管理员范围追踪与空隙分解。
 - 原始证据：`data/experiments/stage2_tile_sync_20261015/`，其中`nsys_all/`为常规全API追踪，`nsys_nvtx_off/`、`nsys_nvtx_on/`、`nsys_nvtx_full/`为CPU范围追踪。
 - 汇总：`data/benchmarks/stage2_tile_sync_20261015/gaps_nvtx_full.json`；剖析和正式性能使用独立的构建身份。
-- [host_trace.h](../../src/cuda/ntt/host_trace.h)：默认关闭的范围标记；[runtime.cpp](../../src/cuda/ntt/runtime.cpp)中的 `ntt_run_passes`、`ntt_poly_mul_batch_dev` 与 [shape.cpp](../../src/cuda/ntt/shape.cpp) 的 `ntt_shape_plan` 为 NTT 范围入口。
+- [trace.h](../../src/cuda/runtime/trace.h)：默认关闭的范围标记；[runtime.cpp](../../src/cuda/ntt/runtime.cpp)中的 `ntt_run_passes`、`ntt_poly_mul_batch_dev` 与 [shape.cpp](../../src/cuda/ntt/shape.cpp) 的 `ntt_shape_plan` 为 NTT 范围入口。
 - [s4.cpp](../../src/cuda/stage2/s4.cpp)：`s4_reduce_init`；[checks.cpp](../../src/cuda/stage2/checks.cpp)：`s4_compare_snapshot`；[product.cpp](../../src/cuda/stage2/product.cpp)：`poly_mul_batch_modN`、`s4_gather_final_input`、`s4_pack_final_input`；[tree.cpp](../../src/cuda/stage2/tree.cpp)：`build_tree_flat`；[points.cpp](../../src/cuda/stage2/points.cpp)：`giant_chunk_chain`。
 - [pack.cuh](../../src/cuda/stage2/device/pack.cuh)：商余数修正及完整写入；[product.cpp](../../src/cuda/stage2/product.cpp)：`stage2_pack::launch` 分段提交，gather和contiguous接入保留形状校验及不支持时的默认路径。
 - [配置解析](../../src/application/stage2/gpu_driver.cpp)、[子进程传递](../../src/application/stage2/process.cpp)；默认值/双语说明源为[ecm_options.json:1109](../../config/ecm_options.json#L1109)，经生成器同步TOML及参考。GPU0分配范围入口为[s4.cpp](../../src/cuda/stage2/s4.cpp) 的 `pin_words`。

@@ -12,12 +12,17 @@ REFERENCE_PRIMES = (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47)
 
 def cuda_reference_files():
     """Current module files for offline report provenance, not a compiler dependency list."""
-    for family in ('src/cuda/stage2', 'src/cuda/ntt'):
+    for family in ('src/cuda/stage2', 'src/cuda/ntt', 'src/cuda/arithmetic/goldilocks'):
         paths = sorted(path for path in (ROOT / family).rglob('*')
                        if path.is_file() and path.suffix in {'.cpp', '.cu', '.h', '.cuh', '.inl'})
         if not paths:
             raise FileNotFoundError(ROOT / family)
         yield from (path.relative_to(ROOT).as_posix() for path in paths)
+    for header in ('launch.h', 'device_memory_ledger.h', 'trace.h', 'tune_device.h'):
+        path = ROOT / 'src/cuda/runtime' / header
+        if not path.is_file():
+            raise FileNotFoundError(path)
+        yield path.relative_to(ROOT).as_posix()
 
 
 def phi(n):

@@ -1,6 +1,6 @@
 #pragma once
 #include "../launch.h"
-#include "../../arithmetic/goldilocks/goldilocks.cuh"
+#include "../../arithmetic/goldilocks/field.cuh"
 namespace {
 __global__ void carry_extract_kernel(unsigned long long *c, unsigned long long *q,
                                      unsigned long long n, int bpw)

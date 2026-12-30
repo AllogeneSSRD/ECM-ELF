@@ -91,7 +91,7 @@ LL 的一次递推以一次模平方为核心。PRP 每步推进一次模平方�
 
 0.63.15 的窗口矩阵以完整的 $N=2^{16319}-1$ 运行原生 Edwards 2XY NAF（Atkin–Morain，`param = "e"`）。输入为 $B_1=B_2=4096$，只做 Stage1。每批用固定的连续 sigma 26–41，共 16 条曲线。RTX 4070 Ti 和 RTX 4060 Laptop 各测 w8、w10、w12 三次，均使用主机 GMP 建表、1024 点加权 NTT、最大 digit 宽度 16 bit 和 Graph 上限 16。相同 sigma 对应相同的曲线和基点，各窗口的 NAF 数字都表示 $48\operatorname{lcm}(1,\ldots,4096)$。见 [窗口矩阵](../performance/STAGE1_MERSENNE_NTT.md#原生-edwards-ntt-窗口矩阵)。
 
-字典在 NAF 列扫描前生成全部奇数倍点。记第 $j$ 项 $[(2j+1)]P$ 的投影分母为 $Z_j$。批量仿射化先求 $Q=\prod_{j=0}^{m-1}Z_j\bmod N$ 的逆元。若 $1<\gcd(Q,N)<N$，即可记录真因子。若 $\gcd(Q,N)=N$，代码逐项检查 $\gcd(Z_j,N)$，尝试分离真因子。对某个素因子取模时，只要有一个 $Z_j$ 化为零，便无法对该项做仿射归一化。字典会检查每一项，即使对应的奇数从未出现在本次 NAF 编码中。见 [主机建表与批量求逆](../../src/cuda/stage1/ntt/ntt_dictionary.h#L41)。
+字典在 NAF 列扫描前生成全部奇数倍点。记第 $j$ 项 $[(2j+1)]P$ 的投影分母为 $Z_j$。批量仿射化先求 $Q=\prod_{j=0}^{m-1}Z_j\bmod N$ 的逆元。若 $1<\gcd(Q,N)<N$，即可记录真因子。若 $\gcd(Q,N)=N$，代码逐项检查 $\gcd(Z_j,N)$，尝试分离真因子。对某个素因子取模时，只要有一个 $Z_j$ 化为零，便无法对该项做仿射归一化。字典会检查每一项，即使对应的奇数从未出现在本次 NAF 编码中。见 [主机建表与批量求逆](../../src/common/stage1/ntt/dictionary.h#L74)。
 
 逐项复算得到 sigma 36 的首个非单位分母来自 $[455]P$（第 228 项），sigma 35 的来自 $[2035]P$（第 1018 项）。两项的分母与 $N$ 的最大公约数均为 130553。w8、w10、w12 分别覆盖最大奇数 127、511、2047，所以两条曲线会在不同位置检出同一因子。这次复算确定的是投影分母首次失去可逆性。若要求对应有限域上的点阶，还需单独计算。
 
@@ -119,7 +119,7 @@ $$
 
 ## 内存、复用与配置
 
-标量的 GMP 对象、NAF 数字编码、奇数倍点字典是三个不同的分配。指数缓存可复用标量。NAF 编码按实际整数 $B_1$ 和窗口选择，CPU worker 保留最近一个不超过 256 MiB 的只读编码。若 `int16_t` 编码预计超过 64 MiB，优先采用打包表示。同一任务的所有 IFMA 批次、GMP 曲线共享一份编码。CGBN 在主机编码后把两份位图各上传一次，批内全部曲线及切片共同读取。不同 sigma 各有点表。固定模数、曲线、sigma 和窗口时，点表与 $B_1$ 无关，但改变 $B_1$ 会改变整个 LCM 数值，不能取旧 NAF 编码的前缀代用。生产目前没有 NAF 磁盘缓存。见 [CPU 编码及缓存](../../src/cpu/stage1/edwards/ecm_edwards_cpu.cpp#L194) 和 [CUDA 设备分配与上传](../../src/cuda/stage1/edwards/edwards_runtime.inl#L119)。
+标量的 GMP 对象、NAF 数字编码、奇数倍点字典是三个不同的分配。指数缓存可复用标量。NAF 编码按实际整数 $B_1$ 和窗口选择，CPU worker 保留最近一个不超过 256 MiB 的只读编码。若 `int16_t` 编码预计超过 64 MiB，优先采用打包表示。同一任务的所有 IFMA 批次、GMP 曲线共享一份编码。CGBN 在主机编码后把两份位图各上传一次，批内全部曲线及切片共同读取。不同 sigma 各有点表。固定模数、曲线、sigma 和窗口时，点表与 $B_1$ 无关，但改变 $B_1$ 会改变整个 LCM 数值，不能取旧 NAF 编码的前缀代用。生产目前没有 NAF 磁盘缓存。见 [CPU 编码及缓存](../../src/cpu/stage1/edwards/ecm_edwards_cpu.cpp#L194) 和 [CUDA 设备分配与上传](../../src/cuda/stage1/edwards/device_loop.inl#L119)。
 
 以下均为缓冲区逻辑字节数。设 $C$ 为曲线数，$W$ 为 CUDA 容器的字节数，$n_{52}=\lceil\operatorname{bitlen}(N)/52\rceil$。
 

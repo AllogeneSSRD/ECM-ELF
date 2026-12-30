@@ -1,7 +1,7 @@
 // End-to-end Suyama PARAM0 Stage1 driver and independent GMP oracle.
 #include "../../src/cuda/stage1/ntt/ladder.h"
 #include "../../src/cuda/stage1/ntt/pm1.h"
-#include "../../src/cuda/stage1/ntt/ntt_dictionary.h"
+#include "../../src/common/stage1/ntt/dictionary.h"
 #include "ecm/platform/program_version.h"
 #include "ecm/stage1/ntt_sizes.h"
 #include "ecm/stage1/scalar.h"

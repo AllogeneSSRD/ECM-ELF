@@ -177,7 +177,7 @@ foreach(_source include/ecm/io/results.h src/io/json.h src/io/prp_assignment.h
                 src/cuda/stage1/montgomery/workflow.cpp
                 src/cuda/stage1/edwards/workflow.cpp
                 src/cuda/stage1/edwards/checkpoint.cpp
-                src/cuda/stage1/edwards/host_math.cpp
+                src/cuda/stage1/edwards/batch.cpp
                 src/cuda/stage1/montgomery/host_math.cpp src/cuda/stage1/montgomery/checkpoint.cpp src/cuda/stage1/montgomery/output.cpp
                 src/cuda/stage1/montgomery/host_policy.cpp
                 include/ecm/io/save.h include/ecm/integer.h include/ecm/platform/program_version.h

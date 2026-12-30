@@ -1,7 +1,7 @@
 #include "../../../cuda/arithmetic/cgbn/types.cuh"
 #include "registry.cuh"
 #include "api.h"
-#include "../../../cuda/runtime/cuda_ecm_shim.h"
+#include "../../runtime/ecm_compat.h"
 #include <cuda_runtime.h>
 void cgbn_stage1_launch(cgbn_stage1_kernel_fn kernel,dim3 grid,dim3 block,
     cgbn_error_report_t *report,uint64_t scalar_bits,uint64_t start,uint64_t count,

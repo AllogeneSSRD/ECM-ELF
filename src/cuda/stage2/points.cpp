@@ -7,8 +7,8 @@
 #include "point_launch.h"
 #include "point_coop_plan.h"
 #include "point_coop_ladder_launch.h"
-#include "stage2_baby_launch.h"
-#include "stage2_baby_wheel_plan.h"
+#include "baby_launch.h"
+#include "baby_wheel_plan.h"
 #include "type20_baby.h"
 #include "ecm/integer.h"
 
@@ -291,7 +291,7 @@ void ladder_points_ws(
     std::vector<unsigned long long> &outx,
     std::vector<unsigned long long> &outz)
 {
-    stage2_trace::Range trace("Giant.ladder");
+    ecm_cuda::trace::Range trace("Giant.ladder");
     const LadderCtx &C = *W.C;
     const size_t nw = C.nw, n = js.size();
     outx.assign(n * nw, 0ull);
@@ -341,7 +341,7 @@ void ResidentGiant::prepare(
     CK(cudaGetLastError());CK(stage2_wait::copy(products.data(),groups_device,products.size()*8,cudaMemcpyDeviceToHost));
     st.group_d2h_bytes+=products.size()*8;st.group_peak_bytes=std::max(st.group_peak_bytes,8ull*(ng+GROUP+1)*w);
     std::vector<unsigned long long> all_segments;
-    if(device_gleaf_flag("NTT_DEVICE_GLEAF_CHECK")) {
+    if(stage2_env_flag("NTT_DEVICE_GLEAF_CHECK")) {
         all_segments.resize(ns*w);CK(stage2_wait::copy(all_segments.data(),segments,all_segments.size()*8,cudaMemcpyDeviceToHost));
     }
     for(size_t h=0;h<ng;++h) {
@@ -408,7 +408,7 @@ bool giant_chunk_chain(
     ResidentGiant *resident,
     bool wide_tail)
 {
-    stage2_trace::Range trace("Giant.chain");
+    ecm_cuda::trace::Range trace("Giant.chain");
     const size_t nw = C.nw;
     const unsigned long long npts = chi - clo + 1;
     const unsigned long long blocks = (npts + per_block - 1) / per_block;
@@ -875,7 +875,7 @@ bool device_baby_generate(
     unsigned long long d,
     bool baby_wheel_device)
 {
-    stage2_trace::Range trace("Baby.generate");
+    ecm_cuda::trace::Range trace("Baby.generate");
     const double begin=now_s();const size_t n=indices.size(),w=C.nw;
     if(!n)return false;
     ecm_stage2::BabyMemoryLayout layout;

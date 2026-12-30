@@ -4,15 +4,14 @@
 #include "engine.h"
 #include "options.h"
 #include "plan.h"
-#include "plan_runtime.h"
 #include "checks.h"
 #include "diagnostics.h"
 #include "point_launch.h"
 #include "../../common/stage2/planning/giant_chunk.h"
-#include "scale_plain.cuh"
+#include "plain_scale_launch.cuh"
 #include "s4_pack_state.h"
 #include "phase_gate.h"
-#include "eds/eds_engine.h"
+#include "eds/pipeline.h"
 
 int run_real(
     const char *n_str,
@@ -366,7 +365,7 @@ int run_real(
     stage2_memory::snapshot("before_baby");
     SmallPrimeBabyCache small_cache;
     unsigned actual_baby_coop=0;
-    const bool reuse_small=small_prime_flag("NTT_SMALL_PRIME_REUSE");
+    const bool reuse_small=stage2_env_flag("NTT_SMALL_PRIME_REUSE");
     if(reuse_small)small_cache.begin(C,D,b2_min?b2_min:B1,B2,baby_j);
     {
         const double t0 = now_s();
@@ -540,7 +539,7 @@ int run_real(
     if(reuse_small) {
         small_cache.ready=std::is_sorted(small_cache.js.begin(),small_cache.js.end()) &&
             std::adjacent_find(small_cache.js.begin(),small_cache.js.end())==small_cache.js.end();
-        if(small_prime_flag("NTT_SMALL_PRIME_CACHE_STALE"))++small_cache.D;
+        if(stage2_env_flag("NTT_SMALL_PRIME_CACHE_STALE"))++small_cache.D;
     }
     phase_boundaries.init_end=now_s();
     const double stage2_init_seconds=stage2_shape_seconds+(phase_boundaries.init_end-stage2_init_begin);

@@ -14,7 +14,7 @@
 #include "../../../common/stage1/sigma.h"
 #include "../../../common/curve/edwards_init.h"
 #include "../../../common/stage1/edwards/background_preparation.h"
-#include "ntt_dictionary.h"
+#include "../../../common/stage1/ntt/dictionary.h"
 #include "../../../cpu/stage1/edwards/ecm_edwards_cpu.h"
 #include "../../../common/stage1/edwards/memory.h"
 #include "../../../io/stage1_binary.h"

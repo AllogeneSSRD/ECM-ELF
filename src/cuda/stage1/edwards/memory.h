@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../../../common/stage1/edwards/memory.h"
-#include "../cuda_runtime.h"
+#include "../execution.h"
 
 namespace ecm_cuda_stage1 {
 

@@ -219,7 +219,7 @@ void s4_gmp_assemble_slow(mpz_t v,const unsigned long long *digits,unsigned long
 
 void s4_gmp_pack_check()
 {
-    stage2_trace::Range trace("check.GMP_pack");
+    ecm_cuda::trace::Range trace("check.GMP_pack");
     const int counts[] = {0, 1, 2, 3, 63, 64, 65, 502, 1024};
     const int bases[] = {1, 19, 21, 31, 32, 63, 64};
     unsigned long long seed = 0x1234fedcba987654ull, cases = 0, bad = 0;
@@ -269,7 +269,7 @@ void s4_gmp_reduce(
 
 int s4_reduce_selftest(S4Reduce &R,S4Reduce::Shape *S)
 {
-    stage2_trace::Range trace("check.S4_selftest");
+    ecm_cuda::trace::Range trace("check.S4_selftest");
     const unsigned long long cases = 96;
     const unsigned long long slot_words = S->slot_words;
     const int bpw = S->bpw;
@@ -491,7 +491,7 @@ void s4_compare_snapshot(
     const unsigned long long *digbuf,
     const unsigned long long *redbuf)
 {
-    stage2_trace::Range trace("check.GMP_snapshot");
+    ecm_cuda::trace::Range trace("check.GMP_snapshot");
     const double t0 = now_s();
     mpz_t want, mine;
     mpz_inits(want, mine, nullptr);
@@ -709,7 +709,7 @@ int mont_selftest(
     const mpz_t N,
     const mpz_t R)
 {
-    stage2_trace::Range trace("check.Montgomery");
+    ecm_cuda::trace::Range trace("check.Montgomery");
     const bool requested=fuse_env_ull("NTT_POINT_MERSENNE",0)!=0;
     const int bits=(int)mpz_sizeinbase(N,2);
     const bool exact_shape=bits>=2 && mpz_popcount(N)==(mp_bitcnt_t)bits && (size_t)((bits+63)/64)==nw;
@@ -843,7 +843,7 @@ int xadd_selftest(
     const mpz_t N,
     const mpz_t R)
 {
-    stage2_trace::Range trace("check.xADD");
+    ecm_cuda::trace::Range trace("check.xADD");
     const char *flag=std::getenv("NTT_XADD6_TEST");
     if(!flag || !*flag || !std::atoi(flag)) return 0;
     const int cases=128; // 64 ordinary-domain inputs + their 64 Montgomery images

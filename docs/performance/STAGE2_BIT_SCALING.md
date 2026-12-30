@@ -798,9 +798,9 @@ RTX4060 Laptop／GPU1、目标1500MHz，CUDA13.3、sm89、GMP依赖同完整曲�
 
 分阶段公式另由当前生产`request_program`、`baby_memory_layout`、`fold_owner_layout`作CPU描述查询，对照52次冻结调用，逐项核对F/G／inverse／fold／下降卷积数、全部NTT长度分布、归约系数数和baby／fold字节数。日志实记的baby／fold payload及baby各项传输量也与公式一致；单点候选NTT表的精确性界通过整数计算。证据为`data/experiments/stage2_bit_complexity_20261101/formula_audit/result_v2.json`，辅助程序保留同目录。这验证当前主路径的工作预测，不是新内核性能测量，也不覆盖失败重放。
 
-- [point.cuh](../../src/cuda/stage2/device/point.cuh)：109行共享归约、140行`s2g_mont_mul`、174行`s2g_xdbl`、211行`s2g_xadd`；[point_square.cuh](../../src/cuda/stage2/device/point_square.cuh)：专用平方；[point_mersenne.cuh](../../src/cuda/stage2/device/point_mersenne.cuh)：6行起的线性折叠／旋转。
+- [point.cuh](../../src/cuda/stage2/device/point.cuh) 包含共享归约、一般模乘、倍点与差分加法。专用路径见 [平方](../../src/cuda/stage2/device/point.cuh#L158) 和 [梅森折叠与旋转](../../src/cuda/stage2/device/point.cuh#L42)。
 - [point_launch.h](../../src/cuda/stage2/point_launch.h)：4行起的容量分派、39行起的ladder启动、77／94行的真实线程块选择；[giant_chain.cuh](../../src/cuda/stage2/device/giant_chain.cuh)：6行起的一线程一链、私有坐标和串行循环。
-- [stage2_scalar.cuh](../../src/cuda/stage2/stage2_scalar.cuh)：45行普通长除法、102行梅森系数折叠；[shape.cpp](../../src/cuda/ntt/shape.cpp)：97行`choose_cfg`、283行`ntt_shape_query`，包含精确packing、digit与长度选择。行号按本报告对应的源码核对，后续修改以入口名定位。
+- [scalar.cuh](../../src/cuda/stage2/scalar.cuh)：45行普通长除法、102行梅森系数折叠；[shape.cpp](../../src/cuda/ntt/shape.cpp)：97行`choose_cfg`、283行`ntt_shape_query`，包含精确packing、digit与长度选择。行号按本报告对应的源码核对，后续修改以入口名定位。
 - [product.cpp](../../src/cuda/stage2/product.cpp)：`print_ntt_lengths`的逻辑变换／蝶形计数；[phase_times.h](../../src/common/stage2/phase_times.h)：引擎互斥计时边界。外层读档／选型不在此拟合中。
 - [requests.h](../../src/common/stage2/planning/requests.h)：59／68／78行的树、fold和完整请求拓扑；[initial_memory.h](../../src/common/stage2/planning/initial_memory.h)：12行`baby_memory_layout`；[geometry.h](../../src/common/stage2/geometry.h)：`fold_owner_layout`与分块策略。
 - [points.cpp](../../src/cuda/stage2/points.cpp)：628行baby生成／目标环求逆、262行驻留giant准备、339行chain；[remainder.cpp](../../src/cuda/stage2/remainder.cpp)：122行级数逆、`descent_scaled`及fold；[batch.cpp](../../src/cuda/stage2/batch.cpp)：52行小素数复用、922行积块／GCD。

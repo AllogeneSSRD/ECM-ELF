@@ -35,8 +35,8 @@
 
 **本仓库的适配位置：**
 
-- CUDA [`outer_fwd_kernel`](../../src/ecm/cuda/ntt/device/tile.cuh#L57) 的 `x[2^M]` 已使用编译期 M 和展开；逆向还有 `tbv[M]`。值得检查高 M 下地址、根和所有 x 是否过早同时存活，而不是假定多加 pragma 一定更快。
-- CUDA [`outer_coop_kernel`](../../src/ecm/cuda/ntt/device/outer_coop.cuh#L15) 已把大 radix 轴放在 shared，避免每线程拥有庞大 `x[2^M]`；它不是遗漏了寄存器化。候选应是小 Q 的寄存器局部蝶形、根的就地生成和局部存活期，而非将整块 shared 数组强行搬到寄存器。
+- CUDA [`outer_fwd_kernel`](../../src/cuda/ntt/device/tile.cuh#L57) 的 `x[2^M]` 已使用编译期 M 和展开；逆向还有 `tbv[M]`。值得检查高 M 下地址、根和所有 x 是否过早同时存活，而不是假定多加 pragma 一定更快。
+- CUDA [`outer_coop_kernel`](../../src/cuda/ntt/device/outer_coop.cuh#L15) 已把大 radix 轴放在 shared，避免每线程拥有庞大 `x[2^M]`；它不是遗漏了寄存器化。候选应是小 Q 的寄存器局部蝶形、根的就地生成和局部存活期，而非将整块 shared 数组强行搬到寄存器。
 - OpenCL [`ecm_ntt_tile`](../../src/ecm/opencl/resources/ntt/transform.cl#L42) 仍通过 local 数组逐层交换，内外循环含运行时方向。可以比较前向/逆向专门化、固定 radix 小寄存器块，减少寻址与同步；同时保留当前 local 实现作为资源受限回退。
 - 对 Stage1 CGBN 或 Stage2 协作点算术，可以借鉴相同的临时量管理，但它们不是 PFA，不能直接搬入旋转算法或 OPAQUE 宏。
 
@@ -58,7 +58,7 @@ PFA 原本在小数组中做运行时旋转，成本约为 PFA·ceil(log₂PFA) 
 
 `2beba2a` 让反向结果直接写入 LDS 转置的目标行。对应 [`SHUFFLE_ROW`](../../.refactor/gpuowl/src/cl/fft-middle.cl#L83) 和输出 middleShuffle，省掉一次寄存器选择网络。变换、索引及结果布局需要成套修改，不能只更改其中一边。
 
-**本仓库的适配：**CUDA [`tile_kernel`](../../src/ecm/cuda/ntt/device/tile.cuh#L158) 和 [`goldilocks_tile.cuh`](../../src/ecm/cuda/arithmetic/goldilocks/goldilocks_tile.cuh) 已通过 DIF/DIT 和 warp-tail 的读写布局消除显式位逆序。因此没有一个尚待删除的全局 bit-reversal pass。可继续检查局部 warp/shared 交换或 pack/gather 能否与已有加载、最终写回合并；不存在同类选择网络的地方就没有这项直接收益。
+**本仓库的适配：**CUDA [`tile_kernel`](../../src/cuda/ntt/device/tile.cuh#L158) 和 [`tile.cuh`](../../src/cuda/arithmetic/goldilocks/tile.cuh) 已通过 DIF/DIT 和 warp-tail 的读写布局消除显式位逆序。因此没有一个尚待删除的全局 bit-reversal pass。可继续检查局部 warp/shared 交换或 pack/gather 能否与已有加载、最终写回合并；不存在同类选择网络的地方就没有这项直接收益。
 
 gpuowl 另有 [`middleShuffleIdx`](../../.refactor/gpuowl/src/cl/fft-middle.cl#L61) 对角式 local 布局，值得作为 bank-conflict 分析范例；它是此快照的配套机制，不据此声明也是本周新增。移植时需按 NVIDIA/AMD、wave32/64、32/64 位元素重新模拟和计数。64 位访问本来需要更多 bank 事务，不能把正常多事务全称为冲突。
 
@@ -78,7 +78,7 @@ gpuowl 另有 [`middleShuffleIdx`](../../.refactor/gpuowl/src/cl/fft-middle.cl#L
 
 这是结构估算，不含根表、pointwise 的另一输入、pack/carry/S4，不等于真实 DRAM 流量；缓存、索引代价和新 kernel 资源会改变实测结果，也不代表完整 Stage2 快三倍。实际 tile_bits 必须用所选计划，示例不替代运行回执。
 
-CUDA 已有 [`outer_coop_kernel`](../../src/ecm/cuda/ntt/device/outer_coop.cuh) 及自动层数表，适合作为项目内语义基线；移植时仍保留 OpenCL 原生资源查询和不同设备的回退，而不是直接复制 CUDA 专用操作。
+CUDA 已有 [`outer_coop_kernel`](../../src/cuda/ntt/device/outer_coop.cuh) 及自动层数表，适合作为项目内语义基线；移植时仍保留 OpenCL 原生资源查询和不同设备的回退，而不是直接复制 CUDA 专用操作。
 
 ## 5 新域运算优化的可迁移范围
 
@@ -86,7 +86,7 @@ CUDA 已有 [`outer_coop_kernel`](../../src/ecm/cuda/ntt/device/outer_coop.cuh) 
 
 最新 `cb560c9` 在 [`fft4Core`](../../.refactor/gpuowl/src/cl/fft4.cl#L176)、`fft8.cl` 先给部分输入共享补加若干 M61，再做蝶形，最终调用约减，减少逐输出的补偿加法。辅助函数在 [`addq`](../../.refactor/gpuowl/src/cl/math.cl#L1408)。其价值在于逐步证明中间范围，再调整补偿的位置。
 
-但 M61=2⁶¹−1 在 64 位机器字中约有 3 位余量，允许多个 M61 倍数的冗余表示。本仓库 q=2⁶⁴−2³²+1 接近机器字上限，2q 已超过 64 位；[`gl_sub_canonical_ptx`](../../src/ecm/cuda/arithmetic/goldilocks/goldilocks_sub.cuh#L5) 明确依赖规范输入，不能直接传入任意冗余残数。
+但 M61=2⁶¹−1 在 64 位机器字中约有 3 位余量，允许多个 M61 倍数的冗余表示。本仓库 q=2⁶⁴−2³²+1 接近机器字上限，2q 已超过 64 位；[`gl_sub_canonical_ptx`](../../src/cuda/arithmetic/goldilocks/field.cuh#L108) 明确依赖规范输入，不能直接传入任意冗余残数。
 
 因此可借鉴“把范围证明与蝶形代码一同维护、共享补偿”的方法，不能直接采用 M61 的常数、折叠公式或取消本项目的规范化。若为 Goldilocks 引入冗余表示，需要额外 carry/宽度或有证明的不同表示，并重新比较收益；目前不是低成本的首选项。
 
@@ -96,7 +96,7 @@ CUDA 已有 [`outer_coop_kernel`](../../src/ecm/cuda/ntt/device/outer_coop.cuh) 
 
 [`modM31`](../../.refactor/gpuowl/src/cl/math.cl#L729) 的 unsigned-min 用减法加 min 代替其他条件约减；代码也注明 sm120 上并未显著胜出。M31 的特殊输入条件和范围不能移植到 q64。
 
-本仓库 CUDA 已使用 [`gl_mul`](../../src/ecm/cuda/arithmetic/goldilocks/goldilocks.cuh#L54) 和专用 PTX 归约。更相关的是 OpenCL [`goldilocks.clh`](../../src/ecm/opencl/resources/ntt/goldilocks.clh#L9)：已有 portable `mul_hi` 与 `split_multiply` 两种形式，应该按设备和编译器比较实际指令、carry 链和资源。不要根据高层表达更短就判断更快；不能把 gpuowl 针对有界 61 位乘积省略的进位照搬到完整 64 位 Goldilocks 乘积。
+本仓库 CUDA 已使用 [`gl_mul`](../../src/cuda/arithmetic/goldilocks/field.cuh#L170) 和专用 PTX 归约。更相关的是 OpenCL [`goldilocks.clh`](../../src/ecm/opencl/resources/ntt/goldilocks.clh#L9)：已有 portable `mul_hi` 与 `split_multiply` 两种形式，应该按设备和编译器比较实际指令、carry 链和资源。不要根据高层表达更短就判断更快；不能把 gpuowl 针对有界 61 位乘积省略的进位照搬到完整 64 位 Goldilocks 乘积。
 
 ## 6 调优方法比一个全局最优参数更值得借鉴
 

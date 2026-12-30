@@ -9,8 +9,8 @@
 #include "checks.h"
 #include "point_launch.h"
 #include "../../common/stage2/planning/giant_chunk.h"
-#include "stage2_baby_launch.h"
-#include "scale_plain.cuh"
+#include "baby_launch.h"
+#include "plain_scale_launch.cuh"
 
 char g_last_state[512] = "none";
 

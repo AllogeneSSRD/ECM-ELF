@@ -1,5 +1,5 @@
 #pragma once
-#include "../stage2_scalar.cuh"
+#include "../scalar.cuh"
 
 // One warp per coefficient. Shared remainders replace dynamically indexed
 // per-thread local arrays; each quotient still has the original exact estimate.

@@ -1,6 +1,6 @@
 #include "tune.h"
 #include "common/stage1/ntt/adaptive_tune.h"
-#include "../../tune_device.h"
+#include "../../runtime/tune_device.h"
 #include "crt_edwards.h"
 #include "edwards_tune_store.h"
 #include "common/stage1/ntt/batch_timing.h"
@@ -16,7 +16,7 @@
 #include "ladder.h"
 #include "ecm/stage1/scalar.h"
 #include "../../../common/stage1/execution.h"
-#include "ntt_dictionary.h"
+#include "../../../common/stage1/ntt/dictionary.h"
 #include "dictionary_layout.h"
 #include <set>
 #include "ecm/stage1/ntt_sizes.h"

@@ -33,7 +33,7 @@
 */
 
 #include "../experiments/cuda/stage2_bsgs/cgbn_stage2_cuda.h"
-#include "../../src/cuda/runtime/cuda_ecm_shim.h"
+#include "../../src/cuda/runtime/ecm_compat.h"
 
 #include <gmp.h>
 

@@ -32,13 +32,14 @@ def check_consumer(path, name):
         if target.parent != STAGE2 / 'device' and not (
             target.parent == STAGE2
             and target.name
-            in {'json_quote.h', 'plain_scale.h', 'stage2_scalar.cuh', 'launch.h', 'ntt_counts.h'}
+            in {'json_quote.h', 'plain_scale_stats.h', 'scalar.cuh', 'launch.h'}
         ):
             raise AssertionError(('private host dependency', path, name))
 
 
 class CudaBoundaries(unittest.TestCase):
-    def test_stage1_modules(self):
+    @classmethod
+    def setUpClass(cls):
         with tempfile.TemporaryDirectory() as folder:
             out = Path(folder).resolve()
             (out / '.gitignore').write_text('*\n', encoding='ascii')
@@ -54,7 +55,50 @@ class CudaBoundaries(unittest.TestCase):
                 cwd=out,
                 check=True,
             )
-            groups = json.loads(read(inventory))['groups']
+            cls.groups = json.loads(read(inventory))['groups']
+
+    def test_production_sources(self):
+        declared = {
+            name
+            for group in ('STAGE1_CUDA', 'STAGE1_PRAC', 'STAGE1_PRAC_DISABLED', 'STAGE2_PRODUCTION')
+            for name in self.groups[group]
+            if name.startswith('src/cuda/')
+        }
+        # PRPLL builds its Windows adapter in its own target, outside sources.cmake.
+        adapter = 'prpll_nvrtc_win.cpp'
+        prpll = read(ROOT / 'third_party/prpll/CMakeLists.txt')
+        self.assertRegex(prpll, rf'target_sources\(ecm_prpll_builder\s+PRIVATE\s+"[^"]*/{re.escape(adapter)}"\s*\)')
+        declared.add('src/cuda/stage1/ntt/' + adapter)
+        actual = {p.relative_to(ROOT).as_posix() for p in CUDA.rglob('*') if p.suffix in ('.cpp', '.cu')}
+        self.assertEqual(actual, declared)
+
+    def test_eds_dispatch(self):
+        eds = STAGE2 / 'eds'
+        prototypes = re.compile(r'\bvoid\s+(launch_eds_\w+)\s*\(')
+        expected = prototypes.findall(mask(read(eds / 'types.h')))
+        self.assertTrue(expected)
+        self.assertCountEqual(expected, prototypes.findall(mask(read(eds / 'coop_dispatch.cpp'))))
+        for path in eds.glob('*.cpp'):
+            self.assertNotRegex(mask(read(path)), r'__global__|__device__|<<<', path)
+        self.assertEqual(
+            {p.name for p in eds.glob('*.cu')},
+            {f'coop_tier_{tier}.cu' for tier in ('low', 'mid', 'high')},
+        )
+
+    def test_stage1_modules(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder).resolve()
+            (out / '.gitignore').write_text('*\n', encoding='ascii')
+            scripts = ROOT / 'tools/build/internal'
+            groups = self.groups
+            probe = groups['STAGE1_EDWARDS_CGBN']
+            self.assertEqual(
+                [source for source in probe if source.startswith(('src/cuda/', 'kernels/cuda/'))],
+                ['src/cuda/stage1/edwards/runtime.cpp', 'src/cuda/stage1/edwards/device.cu'],
+            )
+            self.assertEqual(len(probe), len(set(probe)))
+            self.assertIn('src/io/save.cpp', probe)
+            self.assertTrue(set(probe) <= set(groups['STAGE1_COMMON'] + groups['STAGE1_CUDA']))
             sources = groups['STAGE1_CUDA'] + groups['STAGE1_PRAC']
             self.assertEqual(len(sources), len(set(sources)))
             for source in sources:
@@ -107,7 +151,7 @@ class CudaBoundaries(unittest.TestCase):
                             target.is_relative_to(STAGE1)
                             and (
                                 target.suffix == '.cuh'
-                                or target.name in {'launch.h', 'naf.h', 'domain.h', 'host_wait.h', 'api.h'}
+                                or target.name in {'launch.h', 'domain.h', 'host_wait.h', 'api.h'}
                             )
                         ),
                         (path, target),
@@ -131,7 +175,7 @@ class CudaBoundaries(unittest.TestCase):
 
     def test_stage2_dependencies(self):
         for path in STAGE2.iterdir():
-            if path.suffix not in ('.cpp', '.h', '.cuh') or path.name == 'stage2_scalar.cuh':
+            if path.suffix not in ('.cpp', '.h', '.cuh') or path.name == 'scalar.cuh':
                 continue
             with self.subTest(module=path.name):
                 text = read(path)
@@ -163,7 +207,7 @@ class CudaBoundaries(unittest.TestCase):
             paths = [p for p in (base / 'device').iterdir() if p.is_file()]
             self.assertTrue(paths, base)
             if base == STAGE2:
-                paths.append(base / 'stage2_scalar.cuh')
+                paths.append(base / 'scalar.cuh')
             for path in paths:
                 self.assertNotRegex(mask(read(path)), r'\b(?:mpz_\w*|gmp_\w*|checkpoint\w*)\b', path)
                 text = read(path)
@@ -189,7 +233,7 @@ class CudaBoundaries(unittest.TestCase):
         }
         # Only these two adapters load a specific private implementation directly.
         adapters = {
-            'test/support/adapters/edwards_host_wait.cu': STAGE1 / 'edwards/edwards_runtime.inl',
+            'test/support/adapters/edwards_host_wait.cu': STAGE1 / 'edwards/device_loop.inl',
             'tools/experiments/cuda/stage2_point_routes_host.cpp': STAGE2 / 'options.cpp',
         }
         for folder in ('tools/experiments', 'test', 'tools/bench'):
@@ -206,16 +250,16 @@ class CudaBoundaries(unittest.TestCase):
                     if (path.parent / name).resolve() != adapters.get(relative):
                         check_consumer(path, name)
         for path, name in [
-            ('tools/experiments/bad.cuh', '../../src/cuda/stage2/scale_plain.cuh'),
+            ('tools/experiments/bad.cuh', '../../src/cuda/stage2/plain_scale_launch.cuh'),
             ('test/bad.cu', '../tools/experiments/cuda/ntt_variants/main.cu'),
-            ('test/bad.cu', '../src/cuda/stage1/edwards/edwards_runtime.inl'),
+            ('test/bad.cu', '../src/cuda/stage1/edwards/device_loop.inl'),
         ]:
             with self.assertRaises(AssertionError):
                 check_consumer(ROOT / path, name)
 
     def test_probe_interfaces(self):
         adapter = read(ROOT / 'test/support/adapters/edwards_host_wait.cu')
-        self.assertEqual(adapter.count('#include "../../../src/cuda/stage1/edwards/edwards_runtime.inl"'), 1)
+        self.assertEqual(adapter.count('#include "../../../src/cuda/stage1/edwards/device_loop.inl"'), 1)
         self.assertIn(
             '{n,scalar,states,count,done,snapshot_cursor,chunk,nullptr,nullptr,&plan,doubling,metrics,nullptr,false}',
             adapter,
@@ -249,7 +293,7 @@ class CudaBoundaries(unittest.TestCase):
             )
             return [token for token in tokens if not token.startswith(('//', '/*'))]
 
-        self.assertEqual(policy(STAGE2 / 'scale_plain.cuh'), policy(experiment / 'plain_scale.cuh'))
+        self.assertEqual(policy(STAGE2 / 'plain_scale_launch.cuh'), policy(experiment / 'plain_scale.cuh'))
 
 
 if __name__ == '__main__':

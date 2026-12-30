@@ -3,7 +3,7 @@
 #include "host_wait.h"
 #include "../../common/stage2/active_clock.h"
 #include "../../common/stage2/schedule_policy.h"
-#include "../../cuda/ntt/host_trace.h"
+#include "../runtime/trace.h"
 #include <charconv>
 #include <optional>
 #include <string_view>
@@ -22,7 +22,7 @@ inline unsigned gate_bit(Work work) {
 }
 
 struct Options {
-    bool trace = stage2_wait::option("ECM_STAGE2_PHASE_TRACE", false) || stage2_trace::enabled();
+    bool trace = stage2_wait::option("ECM_STAGE2_PHASE_TRACE", false) || ecm_cuda::trace::enabled();
     unsigned mask = 0;
     std::string mutex_name;
 
@@ -118,7 +118,7 @@ public:
 class Phases {
     using Clock = std::chrono::steady_clock;
     const Options& options_ = options();
-    std::optional<stage2_trace::Range> range_;
+    std::optional<ecm_cuda::trace::Range> range_;
     const char* name_ = nullptr;
     Clock::time_point queued_, started_;
 #ifdef _WIN32
@@ -133,7 +133,7 @@ class Phases {
             const auto status = cudaEventCreateWithFlags(&drained_, cudaEventBlockingSync | cudaEventDisableTiming);
             if (status != cudaSuccess) throw std::runtime_error(cudaGetErrorString(status));
         }
-        const stage2_trace::Range waiting("stage2.phase.wait");
+        const ecm_cuda::trace::Range waiting("stage2.phase.wait");
         const auto started=Clock::now();
         const auto status = WaitForSingleObject(mutex_, INFINITE);
         ecm_stage2::timing::record_lock_wait(started);

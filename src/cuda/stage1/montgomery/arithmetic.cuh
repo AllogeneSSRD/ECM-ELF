@@ -8,7 +8,7 @@
      - the per-TPI kernel translation units (cgbn_stage1_kernels_tpi*.cu), which
        instantiate the __global__ kernel_double_add template for a subset of
        (TPI, BITS);
-     - the host TU (src/cuda/stage1/montgomery.cu), which only references the
+     - the host TU (src/cuda/stage1/montgomery/runtime.cu), which only references the
        typedefs and calls the dispatch functions (no kernel instantiation).
 
    The includer must have already #included <gmp.h> then <cgbn.h> (in that
@@ -98,7 +98,7 @@
 //
 // Tunables (docs/performance/STAGE1.md).  Both are COMPILE-TIME on purpose:
 // CGBN's shuffles assume the block really is params::TPB threads wide, so the launch
-// config in src/cuda/stage1/montgomery.cu reads the same constant.  Override with
+// config in src/cuda/stage1/montgomery/runtime.cu reads the same constant.  Override with
 // -DECM_TPB=<n> / -DECM_MAX_ROTATION=<n> to sweep them.
 //
 // Defaults changed 2026-09-25 from 256/4 after a measured sweep (M511 and M761, 8192
@@ -161,7 +161,7 @@
 //
 // This macro switches the WHOLE suyama kernel family (param0 and param2) to the
 // fold domain, which is only valid for a Mersenne N.  A fold build therefore
-// REFUSES to run anything else (src/cuda/stage1/montgomery.cu checks N and errors
+// REFUSES to run anything else (src/cuda/stage1/montgomery/runtime.cu checks N and errors
 // out), and `--gpu-param 3` is rejected as well.  When ECM_MERS_FOLD = 0 (default)
 // the generated code is bit-identical to the historical Montgomery kernel.
 //

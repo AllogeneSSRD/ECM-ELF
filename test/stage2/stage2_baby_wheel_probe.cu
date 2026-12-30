@@ -5,7 +5,7 @@
 #include "../../kernels/cuda/stage2_baby_wheel.cuh"
 #include "../../src/cuda/stage2/device/point_coop_ladder.cuh"
 #include "../../src/cuda/stage2/point_coop_plan.h"
-#include "../../src/cuda/stage2/stage2_baby_wheel_plan.h"
+#include "../../src/cuda/stage2/baby_wheel_plan.h"
 #include <algorithm>
 #include <chrono>
 #include <iostream>

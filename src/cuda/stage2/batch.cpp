@@ -34,7 +34,7 @@ BatchedRun run_batched(
     }
     const bool fold_flat_enabled=g_fold_flat && L.s4;
     BatchedRun R;R.groot_balanced=balanced_groot;
-    R.fold_device.root_requested=fold_device_flag("NTT_GROOT_TO_FOLD");
+    R.fold_device.root_requested=stage2_env_flag("NTT_GROOT_TO_FOLD");
     R.fold_flat.enabled=fold_flat_enabled;
     R.P = P;
     R.giant_points = imax;
@@ -57,9 +57,9 @@ BatchedRun run_batched(
        exact baby normalization proof; missing p (including p|D) uses the original ladder. */
     {
         const double ts=now_s();
-        const bool requested=small_prime_flag("NTT_SMALL_PRIME_REUSE");
+        const bool requested=stage2_env_flag("NTT_SMALL_PRIME_REUSE");
         const bool matched=requested && baby_cache && baby_cache->matches(C,SP);
-        const bool check=small_prime_flag("NTT_SMALL_PRIME_CHECK");
+        const bool check=stage2_env_flag("NTT_SMALL_PRIME_CHECK");
         const unsigned long long half=(D<2)?1:D/2;
         std::vector<unsigned long long> smalljs,missing;
         std::vector<size_t> cached;
@@ -87,7 +87,7 @@ BatchedRun run_batched(
                 baby_cache->gcd_at(cached[k],pg);
                 if(check) {
                     words_to_mpz(z,cz.data()+k*W,W);mpz_gcd(expected,z,L.target());
-                    if(small_prime_flag("NTT_SMALL_PRIME_TEST_BAD") && checked==0)mpz_add_ui(expected,expected,1);
+                    if(stage2_env_flag("NTT_SMALL_PRIME_TEST_BAD") && checked==0)mpz_add_ui(expected,expected,1);
                     if(mpz_cmp(pg,expected))++bad;
                     ++checked;
                 }
@@ -194,7 +194,7 @@ BatchedRun run_batched(
        unless the mandatory one-P working set itself exceeds the budget. */
     const char *point_kb_env=std::getenv("NTT_GIANT_POINT_BUDGET_KB");
     const unsigned long long point_kb=point_kb_env?std::strtoull(point_kb_env,nullptr,10):262144ull;
-    const bool point_floor=fold_device_flag("NTT_GIANT_CHUNK_FLOOR");
+    const bool point_floor=stage2_env_flag("NTT_GIANT_CHUNK_FLOOR");
     const auto point_plan=stage2_giant_chunk::plan(P,C.nw,
         point_kb<=std::numeric_limits<unsigned long long>::max()/1024?point_kb*1024:0,point_floor);
     if(!point_plan.valid){std::fprintf(stderr,"FATAL: invalid giant point chunk budget/shape\n");std::exit(3);}
@@ -215,7 +215,7 @@ BatchedRun run_batched(
     // range/capacity, so a replay never depends on a smaller point budget.
     const char *rebalance_hostpack=std::getenv("NTT_S4_HOSTPACK");
     const auto resident_limit=fuse_env_ull("NTT_DEVICE_GLEAF_MAX_MB",512)*1048576ull;
-    const bool rebalance_resident=device_gleaf_flag("NTT_DEVICE_GLEAF") && g_groot_device &&
+    const bool rebalance_resident=stage2_env_flag("NTT_DEVICE_GLEAF") && g_groot_device &&
         g_s4_groot_only && L.s4 && g_s4_pack_direct && !g_s4_final_readback && g_gfinv_seg_exact &&
         !(rebalance_hostpack && std::atoi(rebalance_hostpack)) && 16ull*pts_per_chunk*W<=resident_limit;
     const auto rebalance_min=g_giant_seed_device && rebalance_resident?
@@ -223,7 +223,7 @@ BatchedRun run_batched(
             fuse_env_ull("NTT_DEVICE_GLEAF_MAX_MB",512)*1048576ull):
         fuse_env_ull("NTT_GIANT_CHAIN_MIN",32768);
     const auto borrow=ecm_stage2::giant_tail_borrow(imax,pts_per_chunk,P,rebalance_min,
-        (range.active || ecm_stage2::giant_tail_balance_requested()) && rebalance_resident && !fold_device_flag("NTT_GIANT_LADDER"));
+        (range.active || ecm_stage2::giant_tail_balance_requested()) && rebalance_resident && !stage2_env_flag("NTT_GIANT_LADDER"));
     const bool balance_active=borrow!=0;
     R.giant_tail_balance=balance_active && !range.active;
     stage2_log::print(stage2_log::debug,"giant_point_policy: tail_balance=%d chain_block=%llu requested_tail_balance=%d borrow_points=%llu\n",
@@ -300,7 +300,7 @@ BatchedRun run_batched(
         ResidentGiant resident;
         const char *hp=std::getenv("NTT_S4_HOSTPACK"),*mb=std::getenv("NTT_DEVICE_GLEAF_MAX_MB");
         const unsigned long long maxbytes=(mb?std::strtoull(mb,nullptr,10):512ull)*1048576ull;
-        const bool requested=device_gleaf_flag("NTT_DEVICE_GLEAF");
+        const bool requested=stage2_env_flag("NTT_DEVICE_GLEAF");
         if(requested)++R.device_leaf.requested_chunks;
         const bool device_leaf=requested && g_groot_device && g_s4_groot_only && L.s4 &&
             g_s4_pack_direct && !g_s4_final_readback && !(hp && std::atoi(hp)) && g_gfinv_seg_exact &&
@@ -583,8 +583,8 @@ BatchedRun run_batched(
                     CK(stage2_wait::copy(out+2*start*W,words.data(),words.size()*8,cudaMemcpyHostToDevice));
                     R.device_leaf.patch_words+=words.size();
                 }
-                if(device_gleaf_flag("NTT_DEVICE_GLEAF_TEST_BAD")){CK(cudaMemset(out,0xff,8));}
-                if(device_gleaf_flag("NTT_DEVICE_GLEAF_CHECK")) {
+                if(stage2_env_flag("NTT_DEVICE_GLEAF_TEST_BAD")){CK(cudaMemset(out,0xff,8));}
+                if(stage2_env_flag("NTT_DEVICE_GLEAF_CHECK")) {
                     std::vector<unsigned long long> x(count*W),z(count*W),actual(count*2*W),expected(2*W);
                     CK(stage2_wait::copy(x.data(),resident.x+first*W,x.size()*8,cudaMemcpyDeviceToHost));
                     CK(stage2_wait::copy(z.data(),resident.z+first*W,z.size()*8,cudaMemcpyDeviceToHost));

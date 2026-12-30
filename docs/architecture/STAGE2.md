@@ -9,7 +9,9 @@
 `src/cuda/stage2/` 是生产 Stage2 的普通 C++ 主机模块，私有头声明模块间合同，不包含整段引擎实现。公共入口仍为 `src/common/stage2/gpu_engine.h`。
 
 - `engine.cpp` 接入一条存档曲线，编排初始化、relocation 试算/重放、检查收尾和结果；`batch.cpp` 执行单次区间的 giant 批循环、fold/下降阶段和因子扫描。
-- `plan.cpp` 维护 D 选择、设备/形状/请求/预算查询及计划报告。执行与查询复用 `prepare_stage2_plan`；查询直接使用模数上下文，不进入曲线入口或算术自检。`plan_runtime.h` 保存计划结果及其寿命；纯 giant 坐标分块公式位于 `src/common/stage2/planning/giant_chunk.h`。D 扫描继续使用 `legacy_56_1` 公式；`NTT_D_MODEL` 的解析及禁用原因输出保留，冻结的候选速率表只供实验使用。规划仍在原边界预热实际 NTT 设备策略缓存。
+- `plan.cpp` 维护 D 选择、设备/形状/请求/预算查询及计划报告。执行与查询复用 `prepare_stage2_plan`；查询直接使用模数上下文，不进入曲线入口或算术自检。[plan.h](../../src/cuda/stage2/plan.h) 声明计划查询和主机侧结果；纯 giant 坐标分块公式位于 `src/common/stage2/planning/giant_chunk.h`。D 扫描继续使用 `legacy_56_1` 公式；`NTT_D_MODEL` 的解析及禁用原因输出保留，冻结的候选速率表只供实验使用。规划仍在原边界预热实际 NTT 设备策略缓存。
+- [EDS 主机流程](../../src/cuda/stage2/eds/pipeline.cpp) 使用同目录的 `device_context` 与 `middle_product`。`coop_dispatch.cpp` 按字数选择 `coop_tier_low.cu`、`coop_tier_mid.cu` 或 `coop_tier_high.cu`，三组设备实例分别编译。
+- `context.h` 维护主机上下文与 NTT 计数。`options.cpp` 的 `stage2_env_flag` 只用于非零整数表示启用的开关。默认开启与只允许 0 或 1 的读法各自保留。
 - `points.cpp` 维护 baby/giant 生成、分段与分组逆、单位性恢复及 baby 复用缓存。`tree.cpp` 维护 F/G 树布局、实际次数、空位、根选择和子节点释放。
 - `product.cpp` 维护普通/批量多项式乘法、输入打包、输出窗口、驻留输入合同与 NTT/S4 计数；不负责树遍历或 GCD。有限的打包启动帮助函数在 `pack_launch.h`，位索引在 `src/cuda/stage2/device/pack_index.cuh`。`remainder.cpp` 维护 Newton 逆、fold、scaled root/frontier 和下降。
 - `s4.cpp` 准备模数/shape 并执行归约 hook；`checks.cpp` 维护必需自检、GMP 抽样、异步快照、carry/归约检查及排空。`factors.cpp` 负责块积读回和目标 N 上的真因子记录。
@@ -23,7 +25,7 @@
 
 `S4ResidentOwner` 持有独立分配，`S4DeviceBatch` 显式携带 owner、范围和元数据，fold/frontier 只借用合同允许的存储。pinned 输入/输出槽及快照事件仍使用原有等待和释放顺序；资源拆分不增加同步。每个成功结果及 relocation 决策前排空检查，reducer 析构时先排空依赖 shape/N 的快照，再释放 shape、设备/主机缓冲和事件。
 
-`src/cuda/stage2/device/arithmetic_kernels.cu` 维护点与系数算术的显式实例清单。`point.cuh`/`point_mersenne.cuh` 处理点算术，`giant_chain.cuh` 处理相邻 seed 和 chain，`baby_giant.cuh` 处理 baby 归一化，`s4_reduce.cuh` 处理系数归约，`pack.cuh` 处理输入打包，`coefficient_ops.cuh` 与 `plain_scale.cuh` 处理系数搬运和缩放；不使用 RDC。
+`src/cuda/stage2/device/arithmetic_kernels.cu` 维护点与系数算术的显式实例清单。[point.cuh](../../src/cuda/stage2/device/point.cuh) 集中点运算、梅森归约和专用平方，`giant_chain.cuh` 处理相邻 seed 和 chain，`baby_giant.cuh` 处理 baby 归一化，`s4_reduce.cuh` 处理系数归约，`pack.cuh` 处理输入打包，`coefficient_ops.cuh` 与 `plain_scale.cuh` 处理系数搬运和缩放；不使用 RDC。
 
 可选协作 giant 链由 `point_coop_kernels.cu` 独立实例化，host 启动接口位于 `src/cuda/stage2/launch.h`。可选 baby ladder 由 `point_coop_ladder_kernels.cu` 实例化，经 `point_coop_ladder_launch.h` 接入。两者共享 `point_coop_field.cuh` 的 CGBN 适配、Montgomery radix 与规范余数合同。`point_coop_plan.h` 集中定义有限容量分档，执行日志与必需自检使用同一分档。公共 CGBN 入口为 `include/ecm/cuda/cgbn.h`，第三方实现位于 `third_party/cgbn/`。
 
@@ -234,7 +236,7 @@ Windows CUDA 父任务用同一进程接口驱动一个或两个 GPU 槽，每�
 - [生产引擎](../../src/cuda/stage2/engine.cpp)：`run_real`、relocation 和 [完整计时输出](../../src/cuda/stage2/engine.cpp#L607)；[批次流程](../../src/cuda/stage2/batch.cpp)：`run_batched`；[规划](../../src/cuda/stage2/plan.cpp)：`prepare_stage2_plan`、`ecm_gpu_stage2_plan`。
 - [模数上下文](../../src/common/stage2/modulus.h#L28)：`configure`，目标/承载资格。
 - [请求程序](../../src/common/stage2/planning/requests.h#L78)：`request_program`；[F树组](../../src/common/stage2/geometry.h#L147)：`tree_multiply_groups`；[G树布局/分组与选择](../../src/common/stage2/giant_tree.h)：`giant_tree_balanced`、`giant_tree_layout`、`giant_tree_multiply_groups`。
-- [点模乘](../../src/cuda/stage2/device/point.cuh)、[梅森点算术](../../src/cuda/stage2/device/point_mersenne.cuh)、[NTT](NTT.md)、[内存](MEMORY.md)。
+- [点模乘与梅森归约](../../src/cuda/stage2/device/point.cuh)、[NTT](NTT.md)、[内存](MEMORY.md)。
 - 固定资料：[多项式数学](../reference/ECM_STAGE2_MATH.md)、[Prime95 Poly](../reference/PRIME95_STAGE2.md)、[PrMers ECM](../reference/PRMERS_ECM.md)。
 
 ## 进度与文件机制的接口

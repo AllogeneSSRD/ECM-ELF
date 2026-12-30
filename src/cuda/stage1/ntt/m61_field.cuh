@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../arithmetic/goldilocks/goldilocks.cuh"
+#include "../../arithmetic/goldilocks/field.cuh"
 #include <stdexcept>
 
 namespace ecm_mersenne_ntt::m61_field {

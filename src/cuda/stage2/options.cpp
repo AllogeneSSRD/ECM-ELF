@@ -55,34 +55,28 @@ struct ProductionDefaults {
 } production_defaults;
 }
 
+bool stage2_env_flag(const char* name) {
+    const char* value = std::getenv(name);
+    return value && std::atoi(value) != 0;
+}
+
 ecm_stage2::ShortNttBatchPolicy g_short_ntt_batches;
 
-const bool g_fold_flat = [] {
-    const char *e=std::getenv("NTT_FOLD_FLAT");
-    return e && *e && std::atoi(e)!=0;
-}();
+const bool g_fold_flat = stage2_env_flag("NTT_FOLD_FLAT");
 
 const bool g_gfinv_seg_exact = [] {
     const char *e=std::getenv("NTT_GFINV_SEG_EXACT");return !e || std::atoi(e)!=0;
 }();
 
-const bool g_gfinv_seg_check = [] {
-    const char *e=std::getenv("NTT_GFINV_SEG_CHECK");return e && std::atoi(e)!=0;
-}();
+const bool g_gfinv_seg_check = stage2_env_flag("NTT_GFINV_SEG_CHECK");
 
-const bool g_giant_seed_device = [] {
-    const char *e=std::getenv("NTT_GIANT_SEED_DEVICE");return e && std::atoi(e)!=0;
-}();
+const bool g_giant_seed_device = stage2_env_flag("NTT_GIANT_SEED_DEVICE");
 
-const bool g_giant_seed_check = [] {
-    const char *e=std::getenv("NTT_GIANT_SEED_CHECK");return e && std::atoi(e)!=0;
-}();
+const bool g_giant_seed_check = stage2_env_flag("NTT_GIANT_SEED_CHECK");
 
 GiantSeedStats g_giant_seed;
 
-const bool g_gfinv_batch = [] {
-    const char *e=std::getenv("NTT_GFINV_BATCH"); return e && std::atoi(e)!=0;
-}();
+const bool g_gfinv_batch = stage2_env_flag("NTT_GFINV_BATCH");
 
 GfinvStats g_gfinv;
 
@@ -130,17 +124,11 @@ const bool g_s4_pack_direct = !opt_off("NTT_S4_PACK_DIRECT");
 
 const bool g_s4_flat_direct = !opt_off("NTT_S4_FLAT_DIRECT");
 
-const bool g_s4_output_window = [] {
-    const char *e=std::getenv("NTT_S4_OUTPUT_WINDOW");
-    return e && *e && std::atoi(e)!=0;
-}();
+const bool g_s4_output_window = stage2_env_flag("NTT_S4_OUTPUT_WINDOW");
 
 OutputWindowStats g_output_window;
 
-const bool g_s4_final_readback = [] {
-    const char *e=std::getenv("NTT_S4_FINAL_READBACK");
-    return e && *e && std::atoi(e)!=0;
-}();
+const bool g_s4_final_readback = stage2_env_flag("NTT_S4_FINAL_READBACK");
 
 FinalReadbackStats g_final_readback;
 
@@ -148,18 +136,11 @@ const bool g_s4_chunk_output = !opt_off("NTT_S4_CHUNK_OUTPUT");
 
 ChunkOutputStats g_chunk_output;
 
-const bool g_scaled_check = [] {
-    const char *v=std::getenv("NTT_SCALED_CHECK");
-    return v && std::atoi(v)!=0;
-}();
+const bool g_scaled_check = stage2_env_flag("NTT_SCALED_CHECK");
 
-const bool g_groot_device = [] {
-    const char *v=std::getenv("NTT_GROOT_DEVICE");return v && std::atoi(v)!=0;
-}();
+const bool g_groot_device = stage2_env_flag("NTT_GROOT_DEVICE");
 
-const bool g_groot_device_check = [] {
-    const char *v=std::getenv("NTT_GROOT_DEVICE_CHECK");return v && std::atoi(v)!=0;
-}();
+const bool g_groot_device_check = stage2_env_flag("NTT_GROOT_DEVICE_CHECK");
 
 GDeviceStats g_gdevice;
 
@@ -177,27 +158,18 @@ const bool g_s4_groot_only = !opt_off("NTT_S4_GROOT_ONLY");
 
 GRootStats g_groot;
 
-const bool g_s4_carry_batch = [] {
-    const char *e = std::getenv("NTT_S4_CARRY_BATCH");
-    return e && *e && std::atoi(e) != 0;
-}();
+const bool g_s4_carry_batch = stage2_env_flag("NTT_S4_CARRY_BATCH");
 
 const unsigned long long g_s4_chunk_max = [] {
     const char *e = std::getenv("NTT_S4_CHUNK_MAX");
     return e && *e ? std::strtoull(e, nullptr, 10) : 0ull;
 }();
 
-const bool g_s4_carry_test_bad = [] {
-    const char *e = std::getenv("NTT_S4_CARRY_TEST_BAD");
-    return e && *e && std::atoi(e) != 0;
-}();
+const bool g_s4_carry_test_bad = stage2_env_flag("NTT_S4_CARRY_TEST_BAD");
 
 bool g_s4_carry_injected = false;
 
-const bool g_s4_carry_trace = [] {
-    const char *e = std::getenv("NTT_S4_CARRY_TRACE");
-    return e && *e && std::atoi(e) != 0;
-}();
+const bool g_s4_carry_trace = stage2_env_flag("NTT_S4_CARRY_TRACE");
 
 unsigned long long g_carry_output_hash = 1469598103934665603ull, g_carry_output_words = 0;
 
@@ -207,10 +179,7 @@ double g_pin_raw_wait = 0.0;
 
 unsigned long long g_pin_raw_used = 0, g_pin_out_used = 0, g_pin_fallbacks = 0;
 
-const bool g_s4_oracle_async = [] {
-    const char *e = std::getenv("NTT_S4_ORACLE_ASYNC");
-    return e && *e && std::atoi(e) != 0;
-}();
+const bool g_s4_oracle_async = stage2_env_flag("NTT_S4_ORACLE_ASYNC");
 
 const bool g_s4_oracle_pack = !opt_off("NTT_S4_ORACLE_PACK");
 
@@ -297,11 +266,6 @@ bool opt_off(const char *name)
     return e && *e && std::atoi(e) == 0;
 }
 
-bool fold_device_flag(const char *key)
-{
-    const char *v=std::getenv(key);return v && std::atoi(v)!=0;
-}
-
 bool gscale_flag(const char *key)
 {
     const char *v=std::getenv(key);if(!v)return false;
@@ -322,16 +286,6 @@ long long name_max(void)
 bool s3_compact_products_requested()
 {
     const char *e=std::getenv("NTT_S3_COMPACT_PRODUCTS");return !e || std::atoi(e)!=0;
-}
-
-bool device_gleaf_flag(const char *name)
-{
-    const char *e=std::getenv(name);return e && std::atoi(e)!=0;
-}
-
-bool small_prime_flag(const char *name)
-{
-    const char *e=std::getenv(name);return e && std::atoi(e)!=0;
 }
 
 bool initial_memory_diagnostics_requested()
@@ -499,8 +453,8 @@ int ecm_gpu_stage2_check_configuration()
             std::fprintf(stderr,"production Stage2 requires %s=0 or 1\n",key);return 2;
         }
     }
-#if !ECM_STAGE2_NVTX_AVAILABLE
-    if(stage2_trace::enabled()) {std::fprintf(stderr,"NTT_HOST_TRACE requires CUDA NVTX3 headers\n");return 2;}
+#if !ECM_CUDA_NVTX_AVAILABLE
+    if(ecm_cuda::trace::enabled()) {std::fprintf(stderr,"NTT_HOST_TRACE requires CUDA NVTX3 headers\n");return 2;}
 #endif
     for(const auto &pair:{std::pair<const char*,const char*>("NTT_GSCALE_DEVICE_TEST_BAD","NTT_GSCALE_DEVICE_CHECK"),
                          std::pair<const char*,const char*>("NTT_SCALED_ROOT_TEST_BAD","NTT_SCALED_ROOT_CHECK"),

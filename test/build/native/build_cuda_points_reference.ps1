@@ -17,10 +17,9 @@ if(-not $VcVars){$VcVars=Get-ChildItem 'C:/Program Files*/Microsoft Visual Studi
 $profile="$repo`n$Cuda`n$VcVars"
 if((Test-Path -LiteralPath $marker) -and (Get-Content -LiteralPath $marker -Raw) -ne $profile){throw 'CUDA reference build profile mismatch'}
 [IO.File]::WriteAllText($marker,$profile)
-$paths=@('test/backend/cuda/cuda_points_reference.cu','test/backend/cuda/cuda_points_reference.h',
-    'src/cuda/stage2/device/point.cuh','src/cuda/stage2/device/point_mersenne.cuh',
-    'src/cuda/stage2/launch.h','src/cuda/runtime/launch.h','src/cuda/dispatch/tiers.def',
-    'test/build/native/build_cuda_points_reference.ps1')
+. (Join-Path $repo 'tools/build/internal/cuda_build_state.ps1')
+$paths = @(Get-EcmSourceClosure $repo @('test/backend/cuda/cuda_points_reference.cu') @('src')) +
+    @('test/build/native/build_cuda_points_reference.ps1', 'tools/build/internal/cuda_build_state.ps1')
 $hashes=[ordered]@{};foreach($p in $paths){$hashes[$p]=(Get-FileHash -LiteralPath (Join-Path $repo $p)).Hash}
 $nvcc=Join-Path $Cuda 'bin/nvcc.exe';$dll=Join-Path $Build 'cuda_points_reference.dll'
 $commands=@('@echo off',('call "{0}" >nul 2>&1' -f $VcVars),'if errorlevel 1 exit /b 1',

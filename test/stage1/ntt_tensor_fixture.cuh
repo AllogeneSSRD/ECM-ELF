@@ -2,7 +2,7 @@
 #include <algorithm>
 #include "../../src/platform/compute_log.h"
 #include "../../src/cuda/ntt/runtime.h"
-#include "../../src/cuda/arithmetic/goldilocks/goldilocks_tile.cuh"
+#include "../../src/cuda/arithmetic/goldilocks/tile.cuh"
 #else
 #include "../../tools/experiments/cuda/ntt_variants/engine.cuh"
 #endif

@@ -4,7 +4,7 @@
 #include "remainder.h"
 #include "options.h"
 #include "diagnostics.h"
-#include "scale_plain.cuh"
+#include "plain_scale_launch.cuh"
 
 std::vector<unsigned long long> cp_zero(size_t W)
 {
@@ -323,10 +323,10 @@ bool FoldDeviceState::init(
     FoldFlatStats &fs,
     bool descent_only)
 {
-    layer=&L;stats=&st;flat=&fs;st.requested=fold_device_flag("NTT_FOLD_DEVICE");
+    layer=&L;stats=&st;flat=&fs;st.requested=stage2_env_flag("NTT_FOLD_DEVICE");
     if(!st.requested)return false;
     const double begin=now_s();W=L.W;P=F.size()/W-1;host_F=&F;
-    check=fold_device_flag("NTT_FOLD_DEVICE_CHECK");
+    check=stage2_env_flag("NTT_FOLD_DEVICE_CHECK");
     const char *hostpack=std::getenv("NTT_S4_HOSTPACK");
     if(!g_fold_flat || !L.s4 || !L.arena || !g_s4_pack_direct || g_s4_final_readback ||
        g_s4_carry_trace || (hostpack && std::atoi(hostpack))) {st.fallback="backend";return false;}
@@ -347,7 +347,7 @@ bool FoldDeviceState::init(
             if(P+1<=stage2_two_axis::max_input_rows) {
                 two_axis_limit=size_t(two_axis_mib)<<20;
                 two_axis_cache_mask=unsigned(fuse_env_ull("NTT_S4_FOLD_TWO_AXIS_CACHE",3)&3);
-                two_axis_check=fold_device_flag("NTT_S4_FOLD_TWO_AXIS_CHECK");
+                two_axis_check=stage2_env_flag("NTT_S4_FOLD_TWO_AXIS_CHECK");
                 st.two_axis_status="pending";
             }
         }
@@ -374,7 +374,7 @@ bool FoldDeviceState::init(
     const size_t target=(size_t)buffers*qN*8,current=L.arena->workspace.words*8;
     const size_t growth=target>current?target-current:0;
     const size_t future_reserve=1ull<<30;
-    if(fold_device_flag("NTT_OWNER_TRIM_FUSE"))
+    if(stage2_env_flag("NTT_OWNER_TRIM_FUSE"))
         ntt_trim_fuse_headroom(L.arena,qN,bytes+growth+future_reserve,"inverse_to_fold",available);
     const bool fits=bytes<=available && available-bytes>=growth+future_reserve;
     stage2_log::print(stage2_log::debug,
@@ -382,7 +382,7 @@ bool FoldDeviceState::init(
         (unsigned long long)available,bytes,buffers,(unsigned long long)target,
         (unsigned long long)current,(unsigned long long)growth,(unsigned long long)future_reserve,(int)fits);
     if(!fits) {st.fallback="headroom";return false;}
-    if(fold_device_flag("NTT_FOLD_DEVICE_ALLOC_FAIL")){st.fallback="allocation_fixture";return false;}
+    if(stage2_env_flag("NTT_FOLD_DEVICE_ALLOC_FAIL")){st.fallback="allocation_fixture";return false;}
     memory.words[0]=layout.source_words;memory.words[1]=layout.result_words;
     for(int i=0;i<2;++i) {
         const auto error=cudaMalloc(&memory.data[i],memory.words[i]*8);
@@ -441,11 +441,11 @@ void FoldDeviceState::accept_device_root(const unsigned long long *src,size_t co
        (src!=layer->s4->d_rawA && src!=layer->s4->d_rawB) || count*W>layer->s4->raw_capacity(src)) {
         std::fprintf(stderr,"FATAL: root-to-fold source is not a live bounded raw lease\n");std::exit(3);
     }
-    const bool verify=fold_device_flag("NTT_GROOT_TO_FOLD_CHECK");
+    const bool verify=stage2_env_flag("NTT_GROOT_TO_FOLD_CHECK");
     if(verify && P>64){std::fprintf(stderr,"FATAL: root-to-fold check limited to P<=64\n");std::exit(3);}
     const double begin=now_s();const size_t dest=seed_root?h:g,words=count*W;
     const bool borrow=!seed_root && direct_operands() && !verify &&
-        !fold_device_flag("NTT_GROOT_TO_FOLD_TEST_BAD");
+        !stage2_env_flag("NTT_GROOT_TO_FOLD_TEST_BAD");
     std::vector<unsigned long long> expected;
     if(verify) {
         expected.resize(words);CK(stage2_wait::copy(expected.data(),src,words*8,cudaMemcpyDeviceToHost));
@@ -456,7 +456,7 @@ void FoldDeviceState::accept_device_root(const unsigned long long *src,size_t co
         borrowed_root=src;
         ++stats->root_borrowed;stats->root_copy_avoided+=words*8;
     } else CK(cudaMemcpyAsync(memory.data[0]+dest,src,words*8,cudaMemcpyDeviceToDevice));
-    if(fold_device_flag("NTT_GROOT_TO_FOLD_TEST_BAD") && !stats->root_device_trees)
+    if(stage2_env_flag("NTT_GROOT_TO_FOLD_TEST_BAD") && !stats->root_device_trees)
         CK(cudaMemsetAsync(memory.data[0]+dest,0xff,8));
     if(verify) {
         auto actual=read(dest,count);stats->root_checked_words+=2*words;
@@ -584,7 +584,7 @@ void FoldDeviceState::step(const std::vector<unsigned long long> &G)
 
 void FoldDeviceState::step_loaded(size_t ng,const std::vector<unsigned long long> *host_G)
 {
-    stage2_trace::Range trace("Fold.resident_step");
+    ecm_cuda::trace::Range trace("Fold.resident_step");
     ++stats->folds;++flat->folds;
     const auto *device_G=borrowed_root;
     borrowed_root=nullptr;
@@ -637,7 +637,7 @@ void FoldDeviceState::step_loaded(size_t ng,const std::vector<unsigned long long
         hcount=std::max((size_t)1,(size_t)n);stats->d2h_bytes+=8;stats->sub_coeffs+=P;flat->sub_coeffs+=P;
         stats->t_subtract+=now_s()-begin;flat->t_subtract+=now_s()-begin;
     }
-    if(fold_device_flag("NTT_FOLD_DEVICE_TEST_BAD"))CK(cudaMemset(memory.data[0]+h,0xff,8));
+    if(stage2_env_flag("NTT_FOLD_DEVICE_TEST_BAD"))CK(cudaMemset(memory.data[0]+h,0xff,8));
     if(check) {
         auto actual=read(h,hcount);stats->checked_words+=actual.size();
         if(actual!=expected){std::fprintf(stderr,"FATAL: device fold GMP mismatch P=%llu\n",(unsigned long long)P);std::exit(3);}
@@ -1053,12 +1053,12 @@ void ScaledFrontierDevice::upload_siblings(
     size_t mb,
     size_t w)
 {
-    stage2_trace::Range trace("Frontier.upload_siblings");
+    ecm_cuda::trace::Range trace("Frontier.upload_siblings");
     const double begin=now_s();const size_t slice=mb*w,words=group.size()*slice;
     bool available[2]={false,false},used[2]={false,false};
     if(g_s4_async)for(int i=0;i<2;++i)available[i]=g_pin_out[i] && g_pin_out_cap[i] && g_pin_ev[i];
     auto copy=[&](unsigned long long *out,size_t first,size_t count) {
-        stage2_trace::Range pack_trace("Frontier.pack_host");
+        ecm_cuda::trace::Range pack_trace("Frontier.pack_host");
         while(count) {
             const size_t s=first/slice,offset=first%slice,take=std::min(count,slice-offset);
             const auto &f=Ft[(nbase+group[s].second)^1];
@@ -1071,13 +1071,13 @@ void ScaledFrontierDevice::upload_siblings(
         while(offset<words) {
             size_t i=turn++&1;if(!available[i])i^=1;
             {
-                stage2_trace::Range wait_trace("Frontier.wait_slot");
+                ecm_cuda::trace::Range wait_trace("Frontier.wait_slot");
                 CK(stage2_wait::event_sync(g_pin_ev[i],stage2_wait::Kind::upload));
             }
             const size_t take=std::min(words-offset,g_pin_out_cap[i]);
             copy(g_pin_out[i],offset,take);
             {
-                stage2_trace::Range submit_trace("Frontier.H2D_submit");
+                ecm_cuda::trace::Range submit_trace("Frontier.H2D_submit");
                 CK(cudaMemcpyAsync(dst+offset,g_pin_out[i],take*8,cudaMemcpyHostToDevice));
                 CK(cudaEventRecord(g_pin_ev[i]));
             }
@@ -1085,7 +1085,7 @@ void ScaledFrontierDevice::upload_siblings(
             pinned_borrow_peak_bytes=std::max(pinned_borrow_peak_bytes,8ull*take);
         }
         for(int i=0;i<2;++i)if(used[i]) {
-            stage2_trace::Range wait_trace("Frontier.wait_upload");
+            ecm_cuda::trace::Range wait_trace("Frontier.wait_upload");
             CK(stage2_wait::event_sync(g_pin_ev[i],stage2_wait::Kind::upload));
         }
     } else {

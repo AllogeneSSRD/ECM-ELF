@@ -3,7 +3,7 @@
 #include "../runtime/device_memory_ledger.h"
 #include "parameters.h"
 #include "launch.h"
-#include "../arithmetic/goldilocks/goldilocks.cuh"
+#include "../arithmetic/goldilocks/field.cuh"
 #include <gmp.h>
 #include <chrono>
 #include <cmath>
@@ -15,7 +15,7 @@
 #include <map>
 #include <vector>
 #include <algorithm>
-#include "host_trace.h"
+#include "../runtime/trace.h"
 #include "../../../kernels/cuda/stage2_ntt_weighted.cuh"
 inline void ntt_cuda_check_failed(cudaError_t error) {
 #if defined(ECM_HAS_CUDA_STAGE1) && ECM_HAS_CUDA_STAGE1

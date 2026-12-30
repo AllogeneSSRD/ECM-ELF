@@ -304,7 +304,7 @@ bool ntt_shape_query(unsigned long long P, int S, unsigned long long *N_out, int
 int ntt_shape_plan(unsigned long long P, int S, int device, NttArena *arena,
                           FuseCtx &fc, NttShape &sh, int force_bpw)
 {
-    stage2_trace::Range trace("NTT.plan");
+    ecm_cuda::trace::Range trace("NTT.plan");
     static std::vector<NttShapeCacheEntry> memo;
     for (const NttShapeCacheEntry &e : memo) {
         if (e.P == P && e.S == S && e.device == device && e.force_bpw == force_bpw) {

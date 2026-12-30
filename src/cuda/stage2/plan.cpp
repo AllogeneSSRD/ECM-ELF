@@ -2,7 +2,6 @@
 // Bounds, D selection, memory/request queries and plan reporting. No curve execution.
 #include "plan.h"
 #include "options.h"
-#include "plan_runtime.h"
 #include "json_quote.h"
 #include <sstream>
 #include <iomanip>
@@ -289,7 +288,7 @@ int prepare_stage2_plan(ecm_stage2::ModulusContext &L,size_t nw,
         s4_policy.trim_raw=gscale_flag("NTT_PHASE_TRIM_RAW");s4_policy.trim_output=gscale_flag("NTT_PHASE_TRIM_OUTPUT");
         p.s4_memory->policy=s4_policy;
         const bool resident_policy=p.tree_payload_model_supported && g_groot_device && g_s4_groot_only &&
-            fold_device_flag("NTT_FOLD_FLAT") && fold_device_flag("NTT_FOLD_DEVICE") &&
+            stage2_env_flag("NTT_FOLD_FLAT") && stage2_env_flag("NTT_FOLD_DEVICE") &&
             !opt_off("NTT_SCALED_FRONTIER_DEVICE");
         if(!resident_policy)p.s4_memory->reason="unsupported_resident_policy";
         else if(!ecm_stage2::s4_program_plan(p.requests->program,(int)L.S,
@@ -328,21 +327,21 @@ int prepare_stage2_plan(ecm_stage2::ModulusContext &L,size_t nw,
         if(giant_policy.short_block)giant_policy.short_block=std::min(64ull,std::max(4ull,giant_policy.short_block));
         giant_policy.short_max=std::min(1ull<<20,fuse_env_ull("NTT_GIANT_CHAIN_SMALL_MAX",8192));
         giant_policy.chain_min=fuse_env_ull("NTT_GIANT_CHAIN_MIN",32768);
-        giant_policy.force_ladder=fold_device_flag("NTT_GIANT_LADDER");
+        giant_policy.force_ladder=stage2_env_flag("NTT_GIANT_LADDER");
         giant_policy.seed_device=g_giant_seed_device;giant_policy.seed_pair=g_giant_seed_pair;
         giant_policy.exact_segments=g_gfinv_seg_exact;
-        giant_policy.resident_requested=device_gleaf_flag("NTT_DEVICE_GLEAF");
+        giant_policy.resident_requested=stage2_env_flag("NTT_DEVICE_GLEAF");
         giant_policy.resident_eligible=g_groot_device && g_s4_groot_only && s4_on &&
             g_s4_pack_direct && !g_s4_final_readback && !host_pack;
         const auto leaf_mb=fuse_env_ull("NTT_DEVICE_GLEAF_MAX_MB",512);
         const auto point_kb=fuse_env_ull("NTT_GIANT_POINT_BUDGET_KB",262144);
-        const bool diagnostic=fold_device_flag("NTT_GIANT_CHAIN_CHECK") || g_giant_seed_check ||
-            g_gfinv_seg_check || small_prime_flag("NTT_SMALL_PRIME_CHECK") ||
-            small_prime_flag("NTT_SMALL_PRIME_CACHE_STALE") || fold_device_flag("NTT_S3_PRODUCTS_TEST");
+        const bool diagnostic=stage2_env_flag("NTT_GIANT_CHAIN_CHECK") || g_giant_seed_check ||
+            g_gfinv_seg_check || stage2_env_flag("NTT_SMALL_PRIME_CHECK") ||
+            stage2_env_flag("NTT_SMALL_PRIME_CACHE_STALE") || stage2_env_flag("NTT_S3_PRODUCTS_TEST");
         // Conditional on the normal baby proof cache matching this curve. The
         // actual small-prime loop then ladders only primes dividing D. Without
         // reuse, count its bounded interval directly, never use a guessed cap.
-        const bool reuse_small=small_prime_flag("NTT_SMALL_PRIME_REUSE");
+        const bool reuse_small=stage2_env_flag("NTT_SMALL_PRIME_REUSE");
         const auto half=D/2,lo=std::min(b2_min?b2_min:B1,half),hi=std::min(B2,half);
         bool small_supported=true;
         if(reuse_small) {
@@ -367,7 +366,7 @@ int prepare_stage2_plan(ecm_stage2::ModulusContext &L,size_t nw,
                 giant_policy.wide_tail_chain=giant_policy.chain_min<fuse_env_ull("NTT_GIANT_CHAIN_MIN",32768);
             }
             const auto giant_chunk=stage2_giant_chunk::plan(P_baby,nw,point_bytes,
-                fold_device_flag("NTT_GIANT_CHUNK_FLOOR"));
+                stage2_env_flag("NTT_GIANT_CHUNK_FLOOR"));
             giant_policy.tail_balance=ecm_stage2::giant_tail_balance_requested() && !giant_policy.force_ladder &&
                 giant_policy.seed_device && giant_policy.resident_requested && giant_policy.resident_eligible &&
                 giant_policy.exact_segments && giant_chunk.coordinate_bytes<=giant_policy.resident_limit_bytes &&
@@ -688,7 +687,7 @@ int ecm_gpu_stage2_plan(
         json<<",\"giant_memory\":{\"version\":2,\"valid\":"<<(m.valid?"true":"false")
             <<",\"reason\":"<<stage2_tune::quote(m.reason)
             <<",\"process_peak_complete\":false,\"admission_model\":false"
-            <<",\"small_prime_cache_assumed\":"<<(small_prime_flag("NTT_SMALL_PRIME_REUSE")?"true":"false")
+            <<",\"small_prime_cache_assumed\":"<<(stage2_env_flag("NTT_SMALL_PRIME_REUSE")?"true":"false")
             <<",\"chunk_points\":"<<m.chunk_points<<",\"point_chunks\":"<<m.point_chunks
             <<",\"initial_bytes\":"<<m.initial_bytes<<",\"after_giant_bytes\":"<<m.after_giant_bytes
             <<",\"accumulation_bytes\":"<<m.accumulation_bytes<<",\"peak_bytes\":"<<m.peak_bytes

@@ -5,7 +5,7 @@
 #include "ecm/io/save.h"
 #include "../../../io/stage1_checkpoint.h"
 #include "cuda/stage1/montgomery/checkpoint.h"
-#include "../../../cuda/runtime/cuda_ecm_shim.h"
+#include "../../runtime/ecm_compat.h"
 #include "runtime.h"
 #include "host_policy.h"
 #include <cmath>

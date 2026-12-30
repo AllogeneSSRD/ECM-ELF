@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../../cuda/arithmetic/goldilocks/goldilocks.cuh"
+#include "../../arithmetic/goldilocks/field.cuh"
 #include "ecm/stage1/ntt_length.h"
 #include "ecm/stage1/ntt_coefficient_bound.h"
 #include <algorithm>

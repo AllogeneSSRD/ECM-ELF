@@ -1,6 +1,6 @@
 #pragma once
 #include "../launch.h"
-#include "../../arithmetic/goldilocks/goldilocks.cuh"
+#include "../../arithmetic/goldilocks/field.cuh"
 #include "tile_pass.cuh"
 __global__ void build_tile_table_kernel(unsigned long long *tbl, int k, int t,
                                         unsigned long long root)

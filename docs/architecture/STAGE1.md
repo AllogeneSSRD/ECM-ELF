@@ -121,7 +121,7 @@ task 的默认构造从 [生成默认值](../../src/platform/generated/configura
 
 - **Edwards NAF** 的 `columns` 每步推进一列。每列先倍点，非零列再查表加点。原生 CUDA NTT 的零列为 $4M+3S$，非零列为 $12M+3S$。CPU 和 CGBN 使用各自的公式与字典，按对应计数换算。 [NAF 点算术与非零列换算](NAF.md#点字典与执行成本)
 - **Montgomery ladder／NTT x-only** 的 `bits` 每步推进一个标量位，常规步骤做一次差分加点和一次倍点。固定归一化差点时，逻辑成本为 $6M+4S$，其中曲线常数乘法计作一次 $M$。使用投影差点时为 $7M+4S$。初始化另计。Edwards 映射到 Montgomery x-only 后沿用这一口径。 [Montgomery 公式](../reference/ECM_MONTGOMERY_MATH.md#1-曲线与差分点) · [CUDA NTT 阶梯](../../src/cuda/stage1/ntt/ladder.cu#L1265)
-- **Montgomery PRAC** 的 CUDA 进度标为 `M-equiv`，按实际计划累计 $5D+6A$，其中 $D$ 是差分链倍点次数，$A$ 是差分加点次数。这是链计划以模乘和模平方等权计算的代价，单位与标量 bit 及 NAF 列不同。 [PRAC 成本模型](PRAC.md#搜索耗时与执行成本) · [CUDA 进度累计](../../src/cuda/stage1/montgomery/prac/runtime.cu#L248)
+- **Montgomery PRAC** 的 CUDA 进度标为 `M-equiv`，按实际计划累计 $5D+6A$，其中 $D$ 是差分链倍点次数，$A$ 是差分加点次数。这是链计划以模乘和模平方等权计算的代价，单位与标量 bit 及 NAF 列不同。 [PRAC 成本模型](PRAC.md#搜索耗时与执行成本) · [CUDA 进度累计](../../src/cuda/stage1/montgomery/prac/runtime.cu#L326)
 
 CUDA NTT 的 `stage1_ntt_progress` 用共享游标计算单条活动曲线的列/s 或 bit/s。调优表的 `iter/s` 则以整批的曲线列数或曲线位数为分子。完整生产观测用有效曲线数乘已执行步数除以设备时间。比较日志、调优表或性能图时先对齐曲线数、单位和计时区间。 [生产进度](../../src/cuda/stage1/ntt/workflow.cpp#L701) · [生产观测](../../src/cuda/stage1/ntt/tune.cpp#L2304) · [调优采样](../usage/TUNE.md#采样与吞吐)
 
@@ -185,7 +185,7 @@ NTT 生产选批按候选批量和 NAF 窗口选择建表方式。GPU 建表的�
 
 ## CUDA 故障与构造期结果
 
-[Montgomery runtime](../../src/cuda/stage1/montgomery/runtime.h)返回完成、主动停止、采样截止或失败；[运行结果合同](../../src/cuda/stage1/cuda_runtime.h)区分实际失败来源。旧 C 入口只负责兼容适配。CUDA/CGBN 检查通过异常返回运行边界，设备缓冲、事件、报告、诊断文件和主机数组由 [资源拥有者](../../src/cuda/stage1/montgomery/resources.cuh)释放。调用方不假定设备错误后的 context 可以继续使用。Edwards 的已有缓冲、报告及事件拥有者禁止复制，设备错误同样回到任务层。
+[Montgomery runtime](../../src/cuda/stage1/montgomery/runtime.h)返回完成、主动停止、采样截止或失败；[运行结果合同](../../src/cuda/stage1/execution.h)区分实际失败来源。旧 C 入口只负责兼容适配。CUDA/CGBN 检查通过异常返回运行边界，设备缓冲、事件、报告、诊断文件和主机数组由 [资源拥有者](../../src/cuda/stage1/montgomery/resources.cuh)释放。调用方不假定设备错误后的 context 可以继续使用。Edwards 的已有缓冲、报告及事件拥有者禁止复制，设备错误同样回到任务层。
 
 PARAM0/PARAM2 构造遇到模逆失败时计算 GCD：真因子校验后记录为该曲线的factor结果，随整批最终结果发布；GCD=N 作为退化构造拒绝。设备批次不压紧索引：已找到因子的通道使用无害恒等状态，末点处理读取已保存的真因子，不能将该通道当作可用于 Stage2 的点。恢复时重新推导构造期因子元数据；旧载荷格式不变。有效曲线的公式与 sigma 身份不受影响；PARAM2 低层也拒绝 sigma<2，而不改用另一 sigma。
 
@@ -205,7 +205,7 @@ CUDA PARAM0 构造对公共分母 $16u^3v^3$ 做一次求逆，同时求出 $A_{
 
 [checkpoint.cpp](../../src/cuda/stage1/montgomery/checkpoint.cpp)持有 ladder V5 与 resident/PRAC 的编码、读取、校验及保存路径；[checkpoint.h](../../src/cuda/stage1/montgomery/checkpoint.h)声明接口与载荷布局。[output.cpp](../../src/cuda/stage1/montgomery/output.cpp)持有 TTY/screen、节流显示判断与 CSV，output.h 只声明输出接口。两种曲线的生产恢复使用 Missing、Resumed、AlreadyComputed、Incompatible、Corrupt、IoFailure；离线 decode 不读取文件或发布结果。外层候选通过本后端校验后才提交种子和载荷，详见 [Checkpoint](CHECKPOINT.md)。
 
-Edwards [batch.h](../../src/cuda/stage1/edwards/batch.h)只描述主机状态；[host_math.cpp](../../src/cuda/stage1/edwards/host_math.cpp)负责构造；[checkpoint.cpp](../../src/cuda/stage1/edwards/checkpoint.cpp)负责 V3 和旧文本读取及状态资格。GMP 数组拥有权和点不变量属于 [核心曲线数学](../../src/common/curve/edwards.h)，批次模型不再引入 save/文件实现。workflow 直接调用实际 save 发布函数。
+Edwards 的 [batch.h](../../src/cuda/stage1/edwards/batch.h) 声明批次状态、构造回调和初始化入口。[batch.cpp](../../src/cuda/stage1/edwards/batch.cpp) 调用共享曲线构造，并按原编号发布构造结果。[checkpoint.cpp](../../src/cuda/stage1/edwards/checkpoint.cpp) 校验二进制与旧文本载荷。GMP 数组与点不变量见 [核心曲线数学](../../src/common/curve/edwards.h)。批次模型不依赖文件与发布实现。
 
 CUDA workflow 按[恢复规则](SIGMA.md#恢复与-android)确定 sigma 后构造曲线。恢复校验所需的基点重建使用存档 sigma，结果、日志和 PARAM2/3 save 使用实际采用的 sigma。
 
@@ -217,15 +217,15 @@ CUDA workflow 按[恢复规则](SIGMA.md#恢复与-android)确定 sigma 后构�
 
 ### CUDA 模块边界
 
-Montgomery resident/PRAC 的设备协作位于独立的 `src/cuda/stage1/montgomery/prac/runtime.cu`，依赖通过私有 runtime.h、registry.cuh 和各主机模块接口显式声明；不依靠父翻译单元先定义函数。catalogue/query 与 tier dispatch 留在 registry.cu，资源拥有者留在 resources.cuh。
+Montgomery 的 [PRAC 运行时](../../src/cuda/stage1/montgomery/prac/runtime.cu) 管理常驻资源、窗口执行和恢复。位宽查询与分派位于 `registry.cu`，设备资源由 `resources.cuh` 管理。PRAC 的 `kernel.cuh` 和 `single_add.cuh` 保持独立，单加法模板只编入选用它的实例。
 
-CUDA 的发射描述、设备类型与位宽清单均为 `src/cuda/` 内的私有实现；其中 `dispatch/tiers.def` 唯一维护位宽。公开任务与选择合同位于 `include/ecm/stage1/`。`src/cuda/factory.cpp` 负责后端能力查询；`src/cuda/stage1/montgomery/` 与 `src/cuda/stage1/edwards/` 分别负责各曲线的 GMP 编解码、分配释放、错误检查、切片、回调、计时和恢复。Montgomery 驱动为该曲线目录下的 `runtime.cu`；Edwards 的参数、规范状态、档位选择及错误适配统一位于 `runtime.cpp`，生产 workflow 直接调用 execute_edwards_batch；binary/NAF 旧入口仅为独立算术探针兼容。设备准备位于 `edwards_runtime.cu`，两种执行模式的主机循环保持独立。
+[factory.cpp](../../src/cuda/factory.cpp) 负责 CUDA 设备准备与后端能力查询。Stage1 的 [执行合同](../../src/cuda/stage1/execution.h) 与 [切片控制](../../src/cuda/stage1/slices.h) 供两种曲线使用。Montgomery 驱动在 `montgomery/runtime.cu`。Edwards 的 `api.h` 声明二进制与 NAF 探针入口，`runtime.cpp` 负责档位选择和错误适配，生产流程直接调用 `execute_edwards_batch`。`device.cu` 准备设备，`device_loop.inl` 由生产入口与主机等待探针共用。
 
-设备算术与薄发射器位于各曲线目录，独立实例放在对应 `instances/`。Montgomery 的 PARAM0/2/3 各有七组实例；Edwards binary/NAF 共用七组实例。设备实例闭包不包含项目主机驱动，也不接收 GMP 对象、进度回调或 checkpoint 对象。第三方 CGBN 在 NVCC 主机解析阶段需要 GMP 类型，由 `src/cuda/arithmetic/cgbn/types.cuh` 的主机条件包含适配，设备运算接口仍使用原始缓冲和标量。
+两个曲线目录各自以 `instances.cuh` 提供实例模板。`dispatch/tiers.def` 是唯一位宽清单。生成的实例只接收原始缓冲和标量，不持有 GMP 对象、进度回调或检查点。第三方 CGBN 在 NVCC 主机解析阶段所需的 GMP 类型由 [types.cuh](../../src/cuda/arithmetic/cgbn/types.cuh) 按编译条件引入。
 
-local/dev/release 共用构建生成的实例排布，由 `tools/build/internal/cuda_modules.cmake` 从 `tiers.def` 派生 32 个 Edwards 容器模块和 31×3 个 Montgomery 参数化／容器模块。默认编译的 PRAC 目标使用同一生成器，为标准几何及少数候选变体生成独立入口与工厂表。源码只保留实际设备模板，内核及辅助函数在同一编译单元可见，普通 Montgomery 分派直接按 param/容器查找工厂。全档枚举读取纯元数据，任务选定宽度后才调用工厂并查询 occupancy。Edwards binary/NAF 共用容器模块，sigma 仍为运行时参数。旧 NVCC 的普通 Montgomery 编译单元保持 56/128/255 预算。生成清单、PRAC 寄存器预算及按需 JIT 限制见 [构建与发布](../usage/BUILD.md#默认策略)。
+本地、开发与发布构建共用实例生成规则，由 `tools/build/internal/cuda_modules.cmake` 从 `tiers.def` 派生 32 个 Edwards 容器模块和 31×3 个 Montgomery 参数化／容器模块。默认编译的 PRAC 目标使用同一生成器，为标准几何及少数候选变体生成独立入口与工厂表。源码只保留实际设备模板，内核及辅助函数在同一编译单元可见，普通 Montgomery 分派直接按 param/容器查找工厂。全档枚举读取纯元数据，任务选定宽度后才调用工厂并查询 occupancy。Edwards binary/NAF 共用容器模块，sigma 仍为运行时参数。旧 NVCC 的普通 Montgomery 编译单元保持 56/128/255 预算。生成清单、PRAC 寄存器预算及按需 JIT 限制见 [构建与发布](../usage/BUILD.md#默认策略)。
 
-依赖方向为：任务/旧执行适配 → CUDA 私有 API → CUDA 主机实现 → 私有发射接口 → 设备实例/算术；主机与设备都可读取 `tiers.def`。实际编译源由 `tools/build/internal/sources.cmake` 维护。PRAC 主机计划和描述符位于 `src/common/stage1/montgomery/prac/`。CUDA PRAC 设备和运行时在 `src/cuda/stage1/montgomery/prac/`，仅在启用 CUDA PRAC 时链接 `ecm_cuda_prac` 对象目标。Stage2 的主机、算术、NTT 及实验边界见 [Stage2 模块职责](STAGE2.md#cuda-模块边界)。主机等待探针通过 `src/cuda/stage1/edwards/host_wait.h` 与唯一测试适配调用真实 Edwards 运行时，探针入口不再包含私有主机实现。生产闭包禁止反向包含工具与实验源码。
+依赖方向为：任务/旧执行适配 → CUDA 私有 API → CUDA 主机实现 → 私有发射接口 → 设备实例/算术；主机与设备都可读取 `tiers.def`。实际编译源由 `tools/build/internal/sources.cmake` 维护。PRAC 主机计划和描述符位于 `src/common/stage1/montgomery/prac/`。CUDA PRAC 设备和运行时在 `src/cuda/stage1/montgomery/prac/`，仅在启用 CUDA PRAC 时链接 `ecm_cuda_prac` 对象目标。Stage2 的主机、算术、NTT 及实验边界见 [Stage2 模块职责](STAGE2.md#cuda-模块边界)。主机等待探针通过 `src/cuda/stage1/edwards/host_wait.h` 与唯一测试适配调用真实 Edwards 运行时，探针入口不再包含私有主机实现。生产闭包禁止反向包含工具与实验源码。独立与发布 Edwards 探针从 `STAGE1_EDWARDS_CGBN` 取得运行时、标量和存档依赖。线程工作流及其设备入口由完整 Worker 链接。
 
 Montgomery 默认 ladder 按 s 的比特进行差分加法和倍点，状态由相邻点及固定差点组成。GPU 以切片推进，避免一个超长 kernel 占用整段 B1。每曲线的末点先解码、检查，求 Z 与 N 的 GCD；可逆时归一化 X=X/Z mod N，再输出 save。
 
@@ -255,7 +255,7 @@ Stage1 的 Edwards 日志和因子行携带 `curve_model=ed`，省略 Montgomery
 
 `arithmetic api_seconds` 覆盖标量编码、设备初始化/分配、字典、切片、快照及进度回调，排除之前的指数/曲线构造和之后的 GCD/归一化/save。`dictionary_gpu_ms` 与 `loop_gpu_ms` 是 CUDA event 区间，可能包含首次模块加载或主机发射间隙，不能当作 profiler 的纯 kernel 时间。`loop_gpu_ms` 排除独立的快照内核。`GPU Edwards NAF snapshots` 记录本次调用实际导出次数。已完成档补发布走主机验证，导出次数为零。这些计时存在嵌套，不能与进程 wall 重复相加。
 
-GPU Edwards 的 live 计时从设备准备回调开始，已恢复的累计位置只作为基准。每个完成切片产生推进量/毫秒样本，取最近最多 50 个样本的速度算术平均。每曲线耗时等于总工作量除以平均速度和曲线数，剩余时间等于未完成工作量除以平均速度。速度样本包含进入进度回调之前的设备工作，排除回调中的周期检查点导出、写入及进度输出。`elapsed` 覆盖准备完成后的完整循环墙钟。NAF 使用列，binary 使用标量位。Montgomery 与 Edwards 共用 [GPU 文本格式](../../include/ecm/stage1/progress.h)。Edwards 的计时和发布入口为 [Progress / prepared / progress](../../src/cuda/stage1/edwards/workflow.cpp)，设备准备边界位于 [binary/NAF 主机循环](../../src/cuda/stage1/edwards/edwards_runtime.inl)。
+GPU Edwards 的 live 计时从设备准备回调开始，已恢复的累计位置只作为基准。每个完成切片产生推进量/毫秒样本，取最近最多 50 个样本的速度算术平均。每曲线耗时等于总工作量除以平均速度和曲线数，剩余时间等于未完成工作量除以平均速度。速度样本包含进入进度回调之前的设备工作，排除回调中的周期检查点导出、写入及进度输出。`elapsed` 覆盖准备完成后的完整循环墙钟。NAF 使用列，binary 使用标量位。Montgomery 与 Edwards 共用 [GPU 文本格式](../../include/ecm/stage1/progress.h)。Edwards 的计时和发布入口为 [Progress / prepared / progress](../../src/cuda/stage1/edwards/workflow.cpp)，设备准备边界位于 [binary/NAF 主机循环](../../src/cuda/stage1/edwards/device_loop.inl)。
 
 GPU Edwards 在已完成的提交窗口边界更新进度，GUI 管道可读取百分比。窗口确定后，NAF 与二进制都只在保存检查点、停止或完成时读取点状态。窗口调度与 Montgomery 共用 [CUDA CGBN 切片提交](#cuda-cgbn-切片提交)。当前32档构建的三曲线族同exe数据见[性能依据](../performance/STAGE1.md#gpu-edwards-细分实例三曲线族对照)，32档CPU末点、旧检查点跨容器恢复及Stage2交接见[细分实例验收](../development/GPU_EDWARDS_FINE_TIERS_DRAFT.md#2026-10-16完整正确性门禁)。冻结七档的binary/NAF、窗口/倍点对照及大界限证据分别见[性能参考](../performance/STAGE1.md#gpu-edwards-初始基准与-naf-对照)和[窗口优化草稿](../development/GPU_EDWARDS_STAGE1_NAF_DRAFT.md)。
 
@@ -281,7 +281,7 @@ CUDA CGBN 的 Montgomery ladder、resident、PRAC，以及 Edwards NAF 和 binar
 
 主机确认事件并检查 CGBN 错误后才推进已完成游标。周期检查点到期或收到停止请求后暂停补片，回收在途切片并从已确认的游标读回坐标。滚动槽使用固定页主机内存，后续切片在设备运行时仍可读取最旧切片的错误快照。Montgomery 调试 dump 和 PRAC 限时采样保留单片边界，Edwards 独立算术调用保留逐片回调粒度。
 
-提交实现见 [cuda_slices.h](../../src/cuda/stage1/cuda_slices.h)，调用点见 [Montgomery ladder](../../src/cuda/stage1/montgomery/runtime.cu)、[Montgomery PRAC 和 resident](../../src/cuda/stage1/montgomery/prac/runtime.cu) 和 [Edwards CUDA](../../src/cuda/stage1/edwards/edwards_runtime.inl)。两张卡的 M4423 对照见 [Stage1 性能依据](../performance/STAGE1.md#cuda-cgbn-切片深度与低-cpu-模式)，停止恢复证据见 [切片提交窗口开发草稿](../development/GPU_STAGE1_SLICE_PIPELINE_DRAFT.md)。
+提交实现见 [slices.h](../../src/cuda/stage1/slices.h)，调用点见 [Montgomery ladder](../../src/cuda/stage1/montgomery/runtime.cu)、[Montgomery PRAC 和 resident](../../src/cuda/stage1/montgomery/prac/runtime.cu) 和 [Edwards CUDA](../../src/cuda/stage1/edwards/device_loop.inl)。两张卡的 M4423 对照见 [Stage1 性能依据](../performance/STAGE1.md#cuda-cgbn-切片深度与低-cpu-模式)，停止恢复证据见 [切片提交窗口开发草稿](../development/GPU_STAGE1_SLICE_PIPELINE_DRAFT.md)。
 
 ## 位宽与资源
 
@@ -318,10 +318,10 @@ Stage1 各后端共用二进制批次外壳和原子轮换写入，载荷保留�
 - [ecm_stage1_legacy_gpu.h](../../src/cuda/stage1/montgomery/checkpoint.cpp)：旧 CUDA ladder V5 导入及逐 lane 模数校验。
 - [checkpoint.cpp](../../src/cuda/stage1/edwards/checkpoint.cpp)：GPU Edwards 二进制/旧文本载荷及状态验证。
 - [runtime.cu](../../src/cuda/stage1/montgomery/runtime.cu)：设备调度、同步及回读；[host_math.cpp](../../src/cuda/stage1/montgomery/host_math.cpp)负责曲线布局与归一化，[checkpoint.cpp](../../src/cuda/stage1/montgomery/checkpoint.cpp)负责保存点，output.cpp 负责输出。
-- [arithmetic.cuh](../../src/cuda/stage1/montgomery/arithmetic.cuh)、[instances.cuh](../../src/cuda/stage1/montgomery/instances/instances.cuh)、[registry.cu](../../src/cuda/stage1/montgomery/registry.cu)：设备 ladder、按组实例及薄发射器。
-- [edwards_runtime.inl](../../src/cuda/stage1/edwards/edwards_runtime.inl)、[instances.cuh](../../src/cuda/stage1/edwards/instances/instances.cuh)：Edwards 主机循环与设备实例。
+- [arithmetic.cuh](../../src/cuda/stage1/montgomery/arithmetic.cuh)、[instances.cuh](../../src/cuda/stage1/montgomery/instances.cuh)、[registry.cu](../../src/cuda/stage1/montgomery/registry.cu)：设备 ladder、按组实例及薄发射器。
+- [device_loop.inl](../../src/cuda/stage1/edwards/device_loop.inl)、[instances.cuh](../../src/cuda/stage1/edwards/instances.cuh)：Edwards 主机循环与设备实例。
 - [PRAC runtime.cu](../../src/cuda/stage1/montgomery/prac/runtime.cu)：计划、策略、切片及恢复。
-- [cgbn_stage1_prac_single_add.cuh](../../src/cuda/stage1/montgomery/prac/cgbn_stage1_prac_single_add.cuh)：专用链规则。
+- [single_add.cuh](../../src/cuda/stage1/montgomery/prac/single_add.cuh)：专用链规则。
 - [cgbn_edwards_point.cuh](../../src/cuda/stage1/edwards/point.cuh)：GPU Edwards 扩展坐标算术，由批量 worker 与独立探针共用。
 - [ecm_mont_cpu.cpp](../../src/cpu/stage1/montgomery/ecm_mont_cpu.cpp)、[ecm_edwards_cpu.cpp](../../src/cpu/stage1/edwards/ecm_edwards_cpu.cpp)：CPU 实现。
 

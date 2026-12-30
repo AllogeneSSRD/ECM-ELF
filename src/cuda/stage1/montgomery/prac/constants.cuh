@@ -1,8 +1,8 @@
 #pragma once
 #include "../../../../cuda/arithmetic/cgbn/types.cuh"
 #include "../arithmetic.cuh"
-#include "cgbn_stage1_prac_kernel.cuh"
-#include "cgbn_stage1_prac_single_add.cuh"
+#include "kernel.cuh"
+#include "single_add.cuh"
 
 // Match the single-compact/cap168 body, with a runtime control in the same TU.
 // INIT/EXPORT remain the ordinary kernels: R, layout and checkpoint ABI agree.

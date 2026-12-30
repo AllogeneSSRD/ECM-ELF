@@ -280,7 +280,7 @@ CPU Edwards 的外层任务身份仍使用原请求窗口，部分记录的 `dic
 
 next/total 对 ladder 表示位进度，对 PRAC 表示素数计划位置。内层 checksum 仅为 data 的标准 FNV-1a 64，初值14695981039346656037；N/S 的 hash 按低 limb 到高 limb 的 GMP 本机 limb 字节计算，因此不构成跨 ABI 的规范数值摘要。模数、指数和计划身份通过头字段比对，外层 CRC 保护整个载荷。恢复要求版本、算法、域、N/S/计划 hash、B1、总长、BITS/TPI、曲线数及 torsion 等匹配。PRAC window 局部采样不产生完整 Stage1 save 或 checkpoint。
 
-来源：[ResidentCheckpoint 与恢复](../../src/cuda/stage1/montgomery/prac/runtime.cu#L18)、[window 范围](../../src/cuda/stage1/montgomery/prac/prac_window.inl#L70)。
+来源：[ResidentCheckpoint 与恢复](../../src/cuda/stage1/montgomery/prac/runtime.cu#L130)、[window 范围](../../src/cuda/stage1/montgomery/prac/runtime.cu#L52)。
 
 ### 4.6 CUDA NTT 单批算术快照
 

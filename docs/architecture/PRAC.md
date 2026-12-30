@@ -21,7 +21,7 @@ Stage1 将 $S=\tau\operatorname{lcm}(1,\ldots,B_1)$ 分解为逐素数的乘法�
 
 例如第一条将 $B$ 更新成 $A+B$，差点随之变成旧 $B$ 的 $X:Z$，所以可继续做差分加法。取 $p=5,r=3$，初始系数是 $(1,2)$。先交换两系数和两点，再做一次减法规则，得到系数 $(1,1)$ 与点 $[2]P,[3]P$。此时差点是 $P$ 的 $X:Z$，最后相加得到 $[5]P$。
 
-合法素数种子满足 $\gcd(d,e)=1$，各分支保持互素。系数相等时 $d=e=1$，最后再做一次 xADD。黄金比例附近的拆分容易先连续使用较便宜的减法规则。Prime95 和本仓库采用表中的简化规则，原稿还列出了含除以 3 的变换。固定曲线、参数化、sigma 和标量时，换链保持目标点的数学含义。见 [Prime95 `lucas_cost` 与 `lucas_mul`](../../.refactor/p95v3106b01.source/ecm.cpp#L2645)、[CPU 执行器](../../src/cpu/stage1/montgomery/simd_mont_curve.cpp#L302) 和 [CUDA 执行器](../../src/cuda/stage1/montgomery/prac/cgbn_stage1_prac_kernel.cuh#L135)。
+合法素数种子满足 $\gcd(d,e)=1$，各分支保持互素。系数相等时 $d=e=1$，最后再做一次 xADD。黄金比例附近的拆分容易先连续使用较便宜的减法规则。Prime95 和本仓库采用表中的简化规则，原稿还列出了含除以 3 的变换。固定曲线、参数化、sigma 和标量时，换链保持目标点的数学含义。见 [Prime95 `lucas_cost` 与 `lucas_mul`](../../.refactor/p95v3106b01.source/ecm.cpp#L2645)、[CPU 执行器](../../src/cpu/stage1/montgomery/simd_mont_curve.cpp#L302) 和 [CUDA 执行器](../../src/cuda/stage1/montgomery/prac/kernel.cuh#L135)。
 
 ## 搜索强度与重现性
 
@@ -71,7 +71,7 @@ $B_1=2.6$ 亿时，同为 7 档的 v2 读取数据量从 227.13 MB 降到 56.78 
 
 ### Lucas 链码与 PRAC 种子的表示和展开
 
-两种离线表示都为素数 $p$ 给出计算 $[p]P$ 所需的差分链。Lucas 链码保存压缩后的运算和操作数偏移。解码从标量倍数 $1,2,3$ 开始，恢复 xDBL 或 xADD 的输入及差点，按目标素数补齐省略的最大增长步。PRAC 种子保存初始拆分 $r$。固定规则从 $(d,e)=(2r-p,p-r)$ 迭代，重现点角色交换及 xDBL/xADD 序列。校验和执行会用到同一规则，加载过程无需重新搜索候选。 [解码及最大延伸](../../.refactor/ecm/ecm.c#L549) · [GMP-ECM 环形点数组执行](../../.refactor/ecm/ecm.c#L1214) · [PRAC 主机回放](../../src/common/stage1/montgomery/prac/ecm_prac_plan.cpp#L374) · [CUDA 规则执行](../../src/cuda/stage1/montgomery/prac/cgbn_stage1_prac_kernel.cuh#L135)
+两种离线表示都为素数 $p$ 给出计算 $[p]P$ 所需的差分链。Lucas 链码保存压缩后的运算和操作数偏移。解码从标量倍数 $1,2,3$ 开始，恢复 xDBL 或 xADD 的输入及差点，按目标素数补齐省略的最大增长步。PRAC 种子保存初始拆分 $r$。固定规则从 $(d,e)=(2r-p,p-r)$ 迭代，重现点角色交换及 xDBL/xADD 序列。校验和执行会用到同一规则，加载过程无需重新搜索候选。 [解码及最大延伸](../../.refactor/ecm/ecm.c#L549) · [GMP-ECM 环形点数组执行](../../.refactor/ecm/ecm.c#L1214) · [PRAC 主机回放](../../src/common/stage1/montgomery/prac/ecm_prac_plan.cpp#L374) · [CUDA 规则执行](../../src/cuda/stage1/montgomery/prac/kernel.cuh#L135)
 
 链码可指定较早的中间点。例：$p=919$ 的链码 `0x678` 在允许回收死亡输入的模型下需要 4 个活跃点。现有 PRAC 规则按三点角色推进。$p=89$ 则可用链码 `0x7` 或 PRAC 种子 $r=55$ 重构同一串倍数 $1,2,3,5,8,13,21,34,55,89$，均为 1D、8A、53W。文件表示与选链结果是两个独立因素。
 

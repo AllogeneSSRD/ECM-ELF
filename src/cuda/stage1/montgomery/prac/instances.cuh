@@ -1,7 +1,7 @@
 #pragma once
 #include "../../../../cuda/arithmetic/cgbn/types.cuh"
 #include "../arithmetic.cuh"
-#include "cgbn_stage1_prac_kernel.cuh"
+#include "kernel.cuh"
 
 cgbn_stage1_kernel_fn ECM_PRAC_FACTORY(uint32_t bits, uint32_t *tpi, int mode) {
     if (bits != ECM_PRAC_BITS) {

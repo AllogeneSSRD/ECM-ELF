@@ -13,7 +13,7 @@ std::vector<std::vector<unsigned long long>> build_tree_flat(
     int cat,
     bool keep_children)
 {
-    stage2_trace::Range trace("Tree.host_driver");
+    ecm_cuda::trace::Range trace("Tree.host_driver");
     const size_t W = L.W;
     const size_t n = leaf.size();
     size_t pad = 1;
@@ -209,7 +209,7 @@ std::vector<std::vector<unsigned long long>> build_groot_device(
     const std::function<void(const unsigned long long*,size_t)> &root_sink,
     bool balanced)
 {
-    stage2_trace::Range trace("GTree.build");
+    ecm_cuda::trace::Range trace("GTree.build");
     const size_t W=L.W,n=fill?device_n:leaf.size();
     ecm_stage2::GiantTreeLayout layout;
     if(!ecm_stage2::giant_tree_layout(n,layout)){std::fprintf(stderr,"FATAL: G tree layout overflow\n");std::exit(3);}
@@ -373,7 +373,7 @@ std::vector<std::vector<unsigned long long>> build_groot_device(
     auto *host_meta=metadata.pinned ? metadata.pinned : metadata.pageable.data();
     size_t meta_offset=0,level_index=0;
     for(size_t base=frontier/2; base; base/=2) {
-        stage2_trace::Range level_trace("GTree.level");
+        ecm_cuda::trace::Range level_trace("GTree.level");
         const double level_start=now_s();
         std::vector<unsigned long long> target;
         GrootMetadata::Level built;

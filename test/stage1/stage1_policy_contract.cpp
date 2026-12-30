@@ -1,5 +1,5 @@
 #include "cuda/stage1/montgomery/host_policy.h"
-#include "cuda/runtime/cuda_ecm_shim.h"
+#include "cuda/runtime/ecm_compat.h"
 #include "io/exponent_cache.h"
 #include <cmath>
 #include <algorithm>

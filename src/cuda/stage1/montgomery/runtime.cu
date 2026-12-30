@@ -33,7 +33,7 @@ http://www.gnu.org/licenses/ or write to the Free Software Foundation, Inc.,
 #include "output.h"
 #include "host_policy.h"
 #include "../../../common/stage1/sigma.h"
-#include "../cuda_slices.h"
+#include "../slices.h"
 using namespace ecm_cuda_mont_host;
 
 #include <cassert>
@@ -42,16 +42,14 @@ using namespace ecm_cuda_mont_host;
 #include <vector>
 #include <memory>
 
-// GMP import must proceed cgbn.h
+// GMP declarations must precede the CGBN types.
 #include <gmp.h>
 #include "../../../cuda/arithmetic/cgbn/types.cuh"
 #include <cuda.h>
 
 #include "launch.h"  // device templates + per-TPI dispatch seam
 
-#include "../../../cuda/runtime/cudacommon.h"
 #include "resources.cuh"
-#undef CUDA_CHECK
 #define CUDA_CHECK(action) ecm_cuda_stage1::check_cuda(action,#action)
 
 // progress-bar colour helpers (ANSI code / reset)
@@ -60,7 +58,7 @@ using namespace ecm_cuda_mont_host;
 // MPA-OpenCl port: replaces GMP-ECM's "ecm.h"/"ecm-gpu.h". Provides OUTPUT_*,
 // outputf/test_verbose shims, ECM_GPU_* constants, and pulls in the project's
 // ECM_* return codes (include/ecm.h).
-#include "../../../cuda/runtime/cuda_ecm_shim.h"
+#include "../../runtime/ecm_compat.h"
 #include "../../../io/stage1_checkpoint.h"
 #include "ecm/stage1/progress.h"
 #include "common/stage1/execution_details.h"

@@ -1,7 +1,7 @@
 #include "crt_edwards.h"
 #include "crt32.cuh"
 #include "../../../common/stage1/edwards/memory.h"
-#include "ntt_dictionary.h"
+#include "../../../common/stage1/ntt/dictionary.h"
 #include "tune.h"
 
 #include <array>

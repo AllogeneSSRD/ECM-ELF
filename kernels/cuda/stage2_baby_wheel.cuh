@@ -1,5 +1,5 @@
 #pragma once
-#include "../../src/cuda/stage2/stage2_baby_wheel_launch.h"
+#include "../../src/cuda/stage2/baby_wheel_launch.h"
 #if !defined(ECM_STAGE2_BABY_WHEEL_COOP_ONLY) && !defined(ECM_STAGE2_BABY_WHEEL_SCALAR_ONLY)
 #include "../../src/cuda/stage2/device/point.cuh"
 #endif

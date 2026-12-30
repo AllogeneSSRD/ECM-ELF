@@ -2,7 +2,7 @@
 #include "io/stage1_checkpoint_identity.h"
 #include "cuda/stage1/montgomery/checkpoint.h"
 #include "../../src/cuda/stage1/edwards/checkpoint.h"
-#include "../../src/cuda/stage1/edwards/host_math.h"
+#include "../../src/cuda/stage1/edwards/batch.h"
 #include "ecm/io/save.h"
 #include "io/stage1_binary.h"
 #include "io/files.h"
@@ -162,7 +162,7 @@ static void container(ecm_stage1_checkpoint::Context& checkpoint, const fs::path
     check(!fs::exists(p),"completion cleanup");
 }
 static void edwards(ecm_stage1_checkpoint::Context& checkpoint, const fs::path &dir,const fs::path &audit,bool naf=true) {
-    using namespace ed_gpu_driver;fs::create_directories(dir);
+    using namespace ecm_cuda_stage1::edwards;fs::create_directories(dir);
     const auto p=(dir/".e_s1_test.ckpt").string();
     ecm_edwards::Integer n,scalar;
     std::string identity,payload;uint32_t count=4;uint64_t b1=1000;
@@ -181,8 +181,8 @@ static void edwards(ecm_stage1_checkpoint::Context& checkpoint, const fs::path &
         std::ostringstream old;
         if(naf)old<<"ECM_GPU_EDWARDS_NAF_V2\n6 4\n";
         else old<<"ECM_GPU_EDWARDS_BINARY_V1\n";
-        old<<hex(n.v)<<'\n'<<hex(scalar.v)<<"\n1000 "<<count<<" 0\n";
-        for(unsigned i=0;i<count;++i){old<<initial.sigmas[i]<<' '<<initial.hit[i]<<' '<<hex(initial.factors[i]);for(unsigned j=0;j<9;++j)old<<' '<<hex(initial.state[size_t(i)*9+j]);old<<'\n';}
+        old<<ecm_edwards::hex(n.v)<<'\n'<<ecm_edwards::hex(scalar.v)<<"\n1000 "<<count<<" 0\n";
+        for(unsigned i=0;i<count;++i){old<<initial.sigmas[i]<<' '<<initial.hit[i]<<' '<<ecm_edwards::hex(initial.factors[i]);for(unsigned j=0;j<9;++j)old<<' '<<ecm_edwards::hex(initial.state[size_t(i)*9+j]);old<<'\n';}
         payload=old.str();payload+="CHECKSUM "+std::to_string(ecm_io::fingerprint(payload))+'\n';
     }
     std::vector<uint64_t> sigmas(count,0);std::vector<std::string> records(count);records[0]=payload;
@@ -202,9 +202,9 @@ static void edwards(ecm_stage1_checkpoint::Context& checkpoint, const fs::path &
     checkpoint.close(false);
 }
 static void deferred_restore(ecm_stage1_checkpoint::Context& checkpoint, const fs::path &dir) {
-    using namespace ed_gpu_driver;using namespace ecm_stage1_checkpoint;
+    using namespace ecm_cuda_stage1::edwards;using namespace ecm_stage1_checkpoint;
     fs::create_directories(dir);const auto p=(dir/"pending.ckpt").string();
-    Integer n,scalar;mpz_ui_pow_ui(n.v,2,127);mpz_sub_ui(n.v,n.v,1);mpz_set_ui(scalar.v,12345);
+    ecm_edwards::Integer n,scalar;mpz_ui_pow_ui(n.v,2,127);mpz_sub_ui(n.v,n.v,1);mpz_set_ui(scalar.v,12345);
     checkpoint.set_path(p);checkpoint.begin("r5|ed",2,true,26);
     Batch initial(2);for(uint32_t i=0;i<2;++i)initial.sigmas[i]=checkpoint.sigma(i,26+i);
     std::string error;check(initialize(initial,n.v,error),"R5 curve setup");
@@ -249,14 +249,14 @@ static void deferred_restore(ecm_stage1_checkpoint::Context& checkpoint, const f
     std::cout<<"deferred_restore=PASS math_backup=1 seed_visibility=1 write_rollback=1 import_rollback=1 invalid_only=1 gpu_runs=0\n";
 }
 static void construction_publication(ecm_stage1_checkpoint::Context& checkpoint, const fs::path& dir) {
-    using namespace ed_gpu_driver;
-    Integer n, scalar, d, x, y, a24, factor;
+    using namespace ecm_cuda_stage1::edwards;
+    ecm_edwards::Integer n, scalar, d, x, y, a24, factor;
     mpz_set_ui(n.v, 137 * 1009);
     mpz_set_ui(scalar.v, 12345);
-    check(construct(d.v, x.v, y.v, a24.v, factor.v, 677, n.v) == Setup::Factor &&
+    check(ecm_edwards::construct(d.v, x.v, y.v, a24.v, factor.v, 677, n.v) == ecm_edwards::Setup::Factor &&
           mpz_cmp_ui(factor.v, 137) == 0, "missing construction factor fixture");
     for (uint64_t sigma : {679, 680}) {
-        check(construct(d.v, x.v, y.v, a24.v, factor.v, sigma, n.v) == Setup::Degenerate &&
+        check(ecm_edwards::construct(d.v, x.v, y.v, a24.v, factor.v, sigma, n.v) == ecm_edwards::Setup::Degenerate &&
               mpz_cmp(factor.v, n.v) == 0, "missing mathematical degeneracy fixture");
     }
     Batch batch(5);
@@ -272,7 +272,7 @@ static void construction_publication(ecm_stage1_checkpoint::Context& checkpoint,
             return true;
         }, workers), "construction degenerate lane stopped the batch");
         check(published == std::vector<uint32_t>{0, 4}, "construction factor callbacks missing or unordered");
-        check(construct(d.v, x.v, y.v, a24.v, factor.v, 681, n.v) == Setup::Ready &&
+        check(ecm_edwards::construct(d.v, x.v, y.v, a24.v, factor.v, 681, n.v) == ecm_edwards::Setup::Ready &&
               !mpz_cmp(attempt.state[27], d.v) && !mpz_cmp(attempt.state[28], x.v) &&
               !mpz_cmp(attempt.state[29], y.v), "valid curve after degeneracy changed");
     }

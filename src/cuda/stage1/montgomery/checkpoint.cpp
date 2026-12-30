@@ -1,6 +1,6 @@
 #include "checkpoint.h"
 #include "construction.h"
-#include "../../../cuda/runtime/cuda_ecm_shim.h"
+#include "../../runtime/ecm_compat.h"
 #include "../../../io/stage1_checkpoint.h"
 #include <cstring>
 #include <cstdlib>

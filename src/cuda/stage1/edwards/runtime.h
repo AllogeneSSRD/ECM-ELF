@@ -1,5 +1,5 @@
 #pragma once
-#include "naf.h"
+#include "api.h"
 #include <functional>
 
 namespace ecm_cuda_stage1 {

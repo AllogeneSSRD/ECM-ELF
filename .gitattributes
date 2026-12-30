@@ -34,18 +34,12 @@ docs/ECM_TOML_REFERENCE.en.md text eol=lf
 docs/ECM_TOML_REFERENCE.zh-CN.md text eol=lf
 tools/gen/generate_ecm_config.py text eol=lf
 tools/build/internal/check_ecm_config.cmake text eol=lf
-tools/build/internal/cuda_sources.cmake text eol=lf
+# CUDA generation and source fingerprints must see the same bytes on all hosts.
+tools/build/internal/sources.cmake text eol=lf
+tools/build/internal/cuda_modules.cmake text eol=lf
 include/ecm/cuda/** text eol=lf
-kernels/cuda/stage1/** text eol=lf
-kernels/cuda/optional/** text eol=lf
-kernels/cuda/shared/** text eol=lf
-src/cuda/stage1/** text eol=lf
-src/cuda/common/** text eol=lf
-src/cuda/backend.cpp text eol=lf
-kernels/cuda/stage2/** text eol=lf
-kernels/cuda/ntt/** text eol=lf
-src/cuda/ntt/** text eol=lf
-src/cuda/stage2/*.h text eol=lf
+kernels/cuda/** text eol=lf
+src/cuda/** text eol=lf
 src/core/ecm_toml.h text eol=lf
 src/core/generated/*.h text eol=lf
 
@@ -84,8 +78,6 @@ test/stage2/test_stage2_seed_pair_native.py text eol=lf
 tools/bench/profile_stage2_seed_ncu.py text eol=lf
 tools/bench/profile_stage2_reduce_ncu.py text eol=lf
 tools/bench/stage2_giant_base_host.cuh text eol=lf
-src/cuda/ecm_cuda_stage2.cu text eol=lf
-src/cuda/stage2/*.cuh text eol=lf
 src/core/ecm_stage2_logging.h text eol=lf
 src/core/ecm_cuda_stage2.h text eol=lf
 src/core/ecm_expr.cpp -text diff whitespace=cr-at-eol
@@ -122,7 +114,6 @@ test/tools/test_ecm_cost_coverage.py text eol=lf
 test/stage2/test_stage2_wide_native.py text eol=lf
 
 tools/bench/bench_stage2_gscale.py text eol=lf
-src/cuda/stage2/scale_plain.cuh text eol=lf
 test/stage2/test_stage2_scaled_root_reverse.py text eol=lf
 test/stage2/test_stage2_production_root.py text eol=lf
 tools/bench/profile_stage2_ntt_ncu.py text eol=lf
@@ -181,9 +172,6 @@ src/core/ecm_stage2_tune_portable.h text eol=lf
 src/core/ecm_stage2_width_prediction.h text eol=lf
 test/stage2/stage2_runtime_tune_fixture.cpp text eol=lf
 test/stage2/test_stage2_runtime_tune.py text eol=lf
-
-# Production CUDA implementation and dispatch stay private under src.
-src/ecm/backend/cuda/** text eol=lf
 
 # Stable public contracts and relocated generated configuration.
 include/ecm/** text eol=lf

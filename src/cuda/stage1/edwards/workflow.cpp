@@ -1,46 +1,45 @@
-#include "ecm/stage1/bounds.h"
-#include "ecm/stage1/progress.h"
-#include "common/stage1/execution_details.h"
-#include "../../../io/files.h"
-#include "ecm/io/results.h"
+#include "api.h"
+#include "batch.h"
+#include "checkpoint.h"
+#include "memory.h"
+#include "runtime.h"
+
+#include "../../../common/stage1/edwards/background_preparation.h"
 #include "../../../common/stage1/execution.h"
 #include "../../../common/stage1/sigma.h"
-#include "ecm/io/save.h"
+#include "../../../io/files.h"
+#include "../../../io/stage1_binary.h"
 #include "../../../io/stage1_checkpoint.h"
+#include "common/stage1/execution_details.h"
+#include "ecm/io/results.h"
+#include "ecm/io/save.h"
 #include "ecm/platform/logging.h"
+#include "ecm/stage1/bounds.h"
+#include "ecm/stage1/progress.h"
+#include "ecm/stage1/scalar.h"
 #include "platform/generated/configuration_defaults.h"
+
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
-using ecm_stage1::ComputationResult;
-using ecm_stage1::compute_batch_s;
-using ecm_stage1::CurveKind;
-using ecm_io::ensure_dir;
-using ecm_save::format_name;
-using ecm_stage1::CurveSigmas;
-using ecm_stage1::stage1_now_ms;
-using ecm_stage1::Stage1Options;
-using ecm_stage1::stdout_is_tty_local;
-using ecm_stage1::validate_stage1_factor;
-#include "api.h"
-#include "naf.h"
-#include "runtime.h"
-#include "memory.h"
-#include "ecm/stage1/scalar.h"
-#include "ecm/io/save.h"
-#include "../../../io/stage1_binary.h"
 #include <iterator>
-#include <cmath>
 #include <stdexcept>
 #include <thread>
 
-#include "checkpoint.h"
-#include "host_math.h"
-#include "../../../common/stage1/edwards/background_preparation.h"
+using ecm_io::ensure_dir;
+using ecm_save::format_name;
+using ecm_stage1::ComputationResult;
+using ecm_stage1::CurveKind;
+using ecm_stage1::CurveSigmas;
+using ecm_stage1::Stage1Options;
+using ecm_stage1::compute_batch_s;
+using ecm_stage1::stdout_is_tty_local;
+using ecm_stage1::validate_stage1_factor;
 
-namespace ed_gpu_driver {
+namespace ecm_cuda_stage1::edwards {
 struct Progress {
     ecm_stage1_checkpoint::Context& checkpoint;
     using Clock = std::chrono::steady_clock;
@@ -184,7 +183,7 @@ static bool progress(Progress& p, uint32_t done, const ecm_cuda_stage1::EdwardsS
     return done == p.total || !stop;
 }
 
-} // namespace ed_gpu_driver
+} // namespace ecm_cuda_stage1::edwards
 
 ecm_stage1::ComputationResult
 ecm_cuda_stage1::run_edwards_stage1(const ecm_stage1::Stage1Request& request,
@@ -196,7 +195,7 @@ ecm_cuda_stage1::run_edwards_stage1(const ecm_stage1::Stage1Request& request,
     const auto& n_expr = request.expression;
     ComputationResult result;
 
-    using namespace ed_gpu_driver;
+    using namespace ecm_cuda_stage1::edwards;
     if (!curves) {
         result.fail(ecm_stage1::FailureSource::Preparation);
         return result;
@@ -222,7 +221,7 @@ ecm_cuda_stage1::run_edwards_stage1(const ecm_stage1::Stage1Request& request,
                                      std::to_string(host_preparation) + " bytes, usable " +
                                      std::to_string(available_host) + " bytes); use a smaller curve batch");
         result.curves.resize(curves);
-        Integer scalar;
+        ecm_edwards::Integer scalar;
         if (!compute_batch_s(scalar.v, b1, 48, opt.persistence.exponent_cache_dir))
             throw std::runtime_error("cannot build Edwards exponent");
         if (!opt.persistence.tmp_dir.empty() && !ensure_dir(opt.persistence.tmp_dir))
@@ -472,7 +471,7 @@ ecm_cuda_stage1::run_edwards_stage1(const ecm_stage1::Stage1Request& request,
         }
         phase = ecm_stage1::FailureSource::Execution;
         // Collect owned factor/point/no-point outcomes from the final layout.
-        Integer x, z, g, inv;
+        ecm_edwards::Integer x, z, g, inv;
         bool found = false;
         for (uint32_t i = 0; i < curves; ++i) {
             if (batch.degenerate(i)) {
@@ -484,7 +483,7 @@ ecm_cuda_stage1::run_edwards_stage1(const ecm_stage1::Stage1Request& request,
             auto* s = batch.state.data() + size_t(i) * 9;
             bool hit = batch.hit[i] != 0;
             if (!hit) {
-                if (!point_valid(n, s[0], s + 5))
+                if (!ecm_edwards::point_valid(n, s[0], s + 5))
                     throw std::runtime_error("invalid GPU Edwards final point");
                 mpz_add(x.v, s[7], s[6]);
                 mpz_mod(x.v, x.v, n);

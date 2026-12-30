@@ -1,5 +1,5 @@
 #pragma once
-#include "../../arithmetic/goldilocks/goldilocks_tile.cuh"
+#include "../../arithmetic/goldilocks/tile.cuh"
 
 template<bool WarpTail>
 __device__ __forceinline__ void ntt_tile_finish_forward(unsigned long long* out,

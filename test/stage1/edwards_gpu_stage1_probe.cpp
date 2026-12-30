@@ -1,5 +1,4 @@
 #include "../../src/cuda/stage1/edwards/api.h"
-#include "../../src/cuda/stage1/edwards/naf.h"
 #include "common/curve/edwards.h"
 #include "../../src/cpu/stage1/edwards/ecm_edwards_cpu.h"
 #include "ecm/io/save.h"

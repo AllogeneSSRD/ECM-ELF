@@ -1,7 +1,7 @@
 #pragma once
 #include "../../../io/stage1_checkpoint.h"
 
-#include "../cuda_runtime.h"
+#include "../execution.h"
 #include <gmp.h>
 namespace ecm_cuda_mont_host {struct MontRequestedSpec;}
 

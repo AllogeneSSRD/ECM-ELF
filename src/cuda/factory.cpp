@@ -1,21 +1,10 @@
+// CUDA device selection, Stage1 entry points and GMP-ECM logging adapters.
 #include "../io/stage1_checkpoint.h"
-/* ecm_cuda_backend.cu — CUDA implementation of the ECM backend seam.
-
-   Linked only into the `ecm_cuda` executable. Provides:
-     - the GMP-ECM logging shims (outputf / test_verbose) that
-       src/cuda/stage1/montgomery.cu expects, routed to the project's timestamped
-       logger (ecm_ts_vfprintf);
-     - ecm_cuda_print_ptx_version (runtime PTX/SM version report);
-     - the three backend hooks (print_kernels / prepare / stage1), with device
-       enumeration + selection done here (the .cu never calls cudaSetDevice).
-*/
-
+#include "ecm/platform/logging.h"
 #include "ecm/stage1/gpu_backend.h"
+#include "runtime/ecm_compat.h"
 #include "stage1/montgomery/api.h"
-#include "stage1/montgomery/runtime.h"   /* native cgbn_ecm_stage1 */
-#include "runtime/cuda_ecm_shim.h"      /* OUTPUT_*, outputf/test_verbose/ecm_cuda_set_verbose */
-#include "runtime/cudacommon.h"         /* kernel_info declaration */
-#include "ecm/platform/logging.h"     /* ecm_ts_vfprintf / ecm_ts_fprintf */
+#include "stage1/montgomery/runtime.h"
 
 #include <cuda_runtime.h>
 
@@ -23,7 +12,7 @@
 #include <cstdio>
 #include <cstring>
 
-/* ── Verbose threshold + logging shims (used by cgbn_stage1.cu) ──────────── */
+/* ── Verbose threshold + logging shims (used by stage1/montgomery/runtime.cu) ──────────── */
 
 /* Default to OUTPUT_NORMAL so informative "GPU:" lines show; ecm_backend_stage1
    overrides this from the driver's -v flag before the run. */
@@ -59,7 +48,7 @@ extern "C" void outputf(int verbosity, const char *format, ...) {
     fflush(stream);
 }
 
-/* ── PTX version report (used once by cgbn_stage1.cu) ────────────────────── */
+/* ── PTX version report (used once by stage1/montgomery/runtime.cu) ────────────────────── */
 
 /* Prints, at runtime, the PTX ISA version the kernel was compiled to and the
    SM/cubin binary version it targets. cudaFuncAttributes encodes both as
@@ -210,7 +199,7 @@ extern "C" int ecm_backend_prepare(size_t n_log2, int verbose, int device_index,
    1's kernel would report numbers for the wrong GPU. Nothing is launched and
    nothing is written, so -d 1 --gpu-info remains safe to run at any time.
 
-   Montgomery tiers/occupancy are queried from cgbn_stage1.cu. Edwards tiers
+   Montgomery tiers/occupancy are queried from stage1/montgomery/runtime.cu. Edwards tiers
    use the same include list as its dispatch path. */
 #if defined(ECM_CUDA_STAGE1_NO_CGBN)
 extern "C" int ecm_backend_query_gpu(int, int, int, uint32_t, ecm_backend_gpu_info*, const char** err) {
@@ -241,7 +230,7 @@ extern "C" int ecm_backend_query_gpu(int device_index, int gpu_param, int edward
         return ECM_BACKEND_QUERY_FAILED;
     }
     if (fold && gpu_param == 3) {
-        /* Exactly what the run path refuses: see the fold checks in cgbn_stage1.cu. */
+        /* Exactly what the run path refuses: see the fold checks in stage1/montgomery/runtime.cu. */
         snprintf(reason, sizeof(reason),
                  "this binary was built with the Mersenne fold (-DECM_MERS_FOLD=1) and "
                  "only carries fold kernels for gpu_param 0 and 2; gpu_param=3 needs the "

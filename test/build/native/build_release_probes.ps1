@@ -20,7 +20,7 @@ $objects=@();$sources=@()
 if($Stage -eq 'stage1') {
     Assert-Stage1BuildIdentity $repo $record.build $manifest
     $gmp=$manifest.gmp
-    $wanted=@($inventory.groups.STAGE1_EDWARDS|Where-Object {$_ -notmatch '/instances/'} )+@('src/common/stage1/scalar.cpp')
+    $wanted=@($inventory.groups.STAGE1_EDWARDS_CGBN)
     foreach($entry in @(Get-EcmTargetCompileEntries $record.build ecm_cuda)) {
         $key=Get-EcmSourceKey $repo $entry.file
         if($key -in $wanted -or $entry.file.Replace('\','/') -match '/cuda_modules/stage1/edwards_\d+\.cu$') {

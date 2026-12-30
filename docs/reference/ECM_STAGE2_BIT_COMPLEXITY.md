@@ -30,9 +30,9 @@ M_{mersenne}(W)&=W^2+O(W).
 \end{aligned}
 $$
 
-这是主导部分积／MAC的计数，不是GPU周期公式；加减、进位、地址计算、私有数组访问和同步另计。两条路径都仍为\(\Theta(W^2)\)。当前实现入口为[point.cuh](../../src/ecm/stage2/cuda/device/point.cuh)140行的`s2g_mont_mul`及[point_mersenne.cuh](../../src/ecm/stage2/cuda/device/point_mersenne.cuh)6行的`s2g_mersenne_mont_reduce`。schoolbook的乘法复杂度也可对照[GMP基例乘法](https://gmplib.org/manual/Basecase-Multiplication)。
+这是主导部分积／MAC的计数，不是GPU周期公式；加减、进位、地址计算、私有数组访问和同步另计。两条路径都仍为\(\Theta(W^2)\)。当前实现入口为[point.cuh](../../src/cuda/stage2/device/point.cuh#L131)中的`s2g_mont_mul`及[point.cuh](../../src/cuda/stage2/device/point.cuh#L42)中的`s2g_mersenne_mont_reduce`。schoolbook的乘法复杂度也可对照[GMP基例乘法](https://gmplib.org/manual/Basecase-Multiplication)。
 
-当前六模乘xADD包含4次一般乘法、2次平方；xdbl包含3次一般乘法、2次平方。一个普通ladder位步合计7M+4S。关闭专用平方时S调用一般模乘；启用`NTT_POINT_SQUARE=1`时，`point_square.cuh::s2g_mont_sqr`只计算严格上三角、统一倍增后加入对角线，完整乘积部分积数为W(W+1)/2，原归约保持不变：
+当前六模乘xADD包含4次一般乘法、2次平方；xdbl包含3次一般乘法、2次平方。一个普通ladder位步合计7M+4S。关闭专用平方时S调用一般模乘；启用`NTT_POINT_SQUARE=1`时，`point.cuh::s2g_mont_sqr`只计算严格上三角、统一倍增后加入对角线，完整乘积部分积数为W(W+1)/2，原归约保持不变：
 
 $$
 S_{ordinary}(W)=\tfrac32W^2+O(W),\qquad
@@ -96,7 +96,7 @@ $$
 mu(2^b-1)^2<q,\qquad q=2^{64}-2^{32}+1.
 $$
 
-来源为[shape.cpp](../../src/ecm/cuda/ntt/shape.cpp)97行的`choose_cfg`、283行的`ntt_shape_query`。b由实际形状选择，不能在全范围默认为31。给定b后，L相对\(m(s+\log m)/b\)只多幂次取整常数，但实际取整会形成台阶。
+来源为[shape.cpp](../../src/cuda/ntt/shape.cpp)97行的`choose_cfg`、283行的`ntt_shape_query`。b由实际形状选择，不能在全范围默认为31。给定b后，L相对\(m(s+\log m)/b\)只多幂次取整常数，但实际取整会形成台阶。
 
 一次卷积需要两个正变换和一个逆变换。其NTT工作量为\(O(L\log L)\)，不是\(O(L^2)\)。解包后的系数仍须对ECM模数归约：设系数暂存有U个64-bit limbs，通常\(U=2W+O(\log m/64+1)\)，则
 
@@ -110,7 +110,7 @@ $$
 R_{mersenne}=O(U+W)=O(W+\log m/64).
 $$
 
-来源为[stage2_scalar.cuh](../../src/ecm/stage2/cuda/stage2_scalar.cuh)的`s4_div_rem`、`s4_mersenne_rem`及[s4_reduce.cuh](../../src/ecm/stage2/cuda/device/s4_reduce.cuh)。长除法的商位数×除数长度成本可对照[GMP基例除法](https://gmplib.org/manual/Basecase-Division)。
+来源为[scalar.cuh](../../src/cuda/stage2/scalar.cuh)的`s4_div_rem`、`s4_mersenne_rem`及[s4_reduce.cuh](../../src/cuda/stage2/device/s4_reduce.cuh)。长除法的商位数×除数长度成本可对照[GMP基例除法](https://gmplib.org/manual/Basecase-Division)。
 
 一次多项式乘法的实用参数化上界因此是
 

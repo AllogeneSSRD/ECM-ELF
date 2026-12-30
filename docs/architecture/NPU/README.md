@@ -123,7 +123,7 @@ CIOS 内部 Montgomery 基数是 `R = B^L`。512 位的 35 个 15-bit limb 给�
 | **大整数的精确线性卷积** | 用一个或多个小素数求卷积，在 carry 前重建真实整数系数，再恢复完整乘积或做整数模约简。 | 已实测单模、双模及三模。继续验证多列并行和 CRT、进位、目标模数约简的联合成本。 |
 | **现有 ECM NTT** | CUDA 当前包含 Goldilocks 域，以及 Stage1 的加权或多素数路径，Stage2 有多项式/Kronecker 布局。索引、幂根、系数界、逆变换和原模数归约属于一个合同。 | 先做 Goldilocks 单算子与 NTT tile 对照。大尺寸和跨列、跨 DDR 方案放在可部署的小尺寸路线之后，保留 CUDA 作为对照。 |
 
-[仓库 NTT 架构](../NTT.md) · [Goldilocks 域算术](../../../src/cuda/arithmetic/goldilocks/goldilocks.cuh) · [Stage1 NTT 实测口径](../../performance/STAGE1_MERSENNE_NTT.md) · [Tensor NTT 固定参考](../../reference/TENSOR_NTT_MATH.md)
+[仓库 NTT 架构](../NTT.md) · [Goldilocks 域算术](../../../src/cuda/arithmetic/goldilocks/field.cuh) · [Stage1 NTT 实测口径](../../performance/STAGE1_MERSENNE_NTT.md) · [Tensor NTT 固定参考](../../reference/TENSOR_NTT_MATH.md)
 
 ### 4.2 小域内核和 CRT
 
@@ -157,7 +157,7 @@ PARAM3 NTT Stage1 原型用同一组曲线和标量比较 16 位双模 SIMD、31
 
 ### 4.4 迁移 Goldilocks 的关键成本
 
-Goldilocks `q = 2^64−2^32+1`。令 `x=2^32`，则 `x² ≡ x−1`、`x³ ≡ −1 (mod q)`。把 64 位域元素拆成两个 32 位字，先用四个 32×32 部分乘建立精确的模乘原型。中间交叉和可能达到 65 位，务必记录额外的进位。再试 32→16 或 byte 片的乘加重组，并依据上述同余折叠。不能用 `acc64` 的低 64 位截断代替 `64×64→128`。对根 `1`、`−1` 或可表示为少量移位组合的固定根，可用专用精确归约消掉一部分通用乘法。先用 GMP 和当前 `gl_mul` 路径对照每个域操作。[Goldilocks 归约代码](../../../src/cuda/arithmetic/goldilocks/goldilocks_reduce.cuh) · [稀疏根与宽乘重构推导](../../reference/TENSOR_NTT_MATH.md)
+Goldilocks `q = 2^64−2^32+1`。令 `x=2^32`，则 `x² ≡ x−1`、`x³ ≡ −1 (mod q)`。把 64 位域元素拆成两个 32 位字，先用四个 32×32 部分乘建立精确的模乘原型。中间交叉和可能达到 65 位，务必记录额外的进位。再试 32→16 或 byte 片的乘加重组，并依据上述同余折叠。不能用 `acc64` 的低 64 位截断代替 `64×64→128`。对根 `1`、`−1` 或可表示为少量移位组合的固定根，可用专用精确归约消掉一部分通用乘法。先用 GMP 和当前 `gl_mul` 路径对照每个域操作。[Goldilocks 归约代码](../../../src/cuda/arithmetic/goldilocks/field.cuh) · [稀疏根与宽乘重构推导](../../reference/TENSOR_NTT_MATH.md)
 
 将多个短 DFT 合成矩阵乘可能提高低位乘加单元利用率。`8×8×8` 窄矩阵操作只覆盖 byte 平面，每个原始 Goldilocks 域元素需要多平面重组。完整的小 tile 成本包含布局转换、窄 MAC、宽累加与模归约、写回及后续外层。仓库已有 CUDA Tensor NTT 的精确重构和性能口径可作为对照。对于生产加权梅森卷积，根表、去权、折叠和线性组合系数界共同决定正确性。采用窄域 CRT 时，须重新证明加权和重建满足相同的整数卷积合同。[现有加权 NTT 与系数界](../NTT.md) · [CUDA Tensor NTT 实测](../../performance/NTT_TENSOR.md)
 

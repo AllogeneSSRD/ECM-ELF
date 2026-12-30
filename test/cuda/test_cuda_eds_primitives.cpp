@@ -1,4 +1,4 @@
-#include "../../src/cuda/stage2/eds/eds_context.h"
+#include "../../src/cuda/stage2/eds/device_context.h"
 #include "../../src/cpu/stage2/eds.h"
 
 #include <cuda_runtime.h>
@@ -342,7 +342,7 @@ int main(int argc, char** argv) {
             if (!run_modulus_suite(tc, true, 1)) return 1;
         }
     }
-    // Multi-curve batching sanity check (4 curves on M1019 with carrier).
+    // Run the same M1279 case with four curves and its carrier enabled.
     if (!run_modulus_suite(cases[2], true, 4)) return 1;
     if (!test_nonunit_detection()) return 1;
 

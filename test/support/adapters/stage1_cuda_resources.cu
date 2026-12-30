@@ -19,7 +19,7 @@ cudaError_t release_event(cudaEvent_t p){--event_live;delete reinterpret_cast<in
 #undef cudaFree
 #undef cgbn_error_report_free
 #undef cudaEventDestroy
-#include "cuda/stage1/cuda_slices.h"
+#include "cuda/stage1/slices.h"
 
 int main() {
     using namespace ecm_cuda_stage1;

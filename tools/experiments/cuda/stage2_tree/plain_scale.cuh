@@ -1,6 +1,6 @@
 #pragma once
 #include "../../../../src/cuda/stage2/launch.h"
-#include "../../../../src/cuda/stage2/plain_scale.h"
+#include "../../../../src/cuda/stage2/plain_scale_stats.h"
 
 // Included after s2g_mont_mul and S2G_DISPATCH. Coefficients stay in the plain
 // domain: Mont(h, factor*R mod N) = h*factor mod N, R = 2^(64*nw).

@@ -2,7 +2,7 @@
 
 #include "product.h"
 
-#include "plain_scale.h"
+#include "plain_scale_stats.h"
 #include "two_axis.h"
 
 struct FoldFlatStats {

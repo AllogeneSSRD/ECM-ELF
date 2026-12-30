@@ -163,15 +163,18 @@ $inventory = Get-EcmCudaInventory $repo (Join-Path $out 'cuda_sources.json')
 $ntt=@('src/cuda/ntt/shape.cpp','src/cuda/ntt/runtime.cpp','src/cuda/ntt/graph.cpp','src/cuda/ntt/checks.cpp','src/cuda/ntt/device/transform_kernels.cu')
 $arithmetic=@('arithmetic_kernels','point_coop_kernels','point_coop_ladder_kernels') |
     ForEach-Object { 'src/cuda/stage2/device/'+$_+'.cu' }
+$arithmetic += @('low','mid','high') | ForEach-Object { "src/cuda/stage2/eds/coop_tier_$_.cu" }
 Check (@($inventory.groups.STAGE2_NTT).Count -eq 5 -and
     @(Compare-Object ($inventory.groups.STAGE2_NTT|Sort-Object) ($ntt|Sort-Object)).Count -eq 0 -and
-    @($inventory.groups.STAGE2_ARITHMETIC).Count -eq 3 -and
+    @($inventory.groups.STAGE2_ARITHMETIC).Count -eq 6 -and
     @(Compare-Object $inventory.groups.STAGE2_ARITHMETIC $arithmetic -SyncWindow 0).Count -eq 0) 'Stage2 arithmetic and NTT module membership'
 $expectedProduction=@($inventory.groups.STAGE2_ENGINE)+@($inventory.groups.STAGE2_ARITHMETIC)+@($inventory.groups.STAGE2_NTT)
 $engine=@('constants','context','host_wait','options','resources','plan','engine','batch','points','product','tree','remainder','s4','factors','checks','diagnostics','tune') | ForEach-Object { 'src/cuda/stage2/'+$_+'.cpp' }
 $engine += 'src/cuda/ntt/module_dispatch.cpp'
 $engine += @('src/cuda/stage2/device/two_axis.cu','src/cuda/stage2/device/type20_baby.cu')
-Check (@($inventory.groups.STAGE2_ENGINE).Count -eq 20 -and
+$engine += @('device_context','coop_dispatch','middle_product','pipeline') |
+    ForEach-Object { 'src/cuda/stage2/eds/'+$_+'.cpp' }
+Check (@($inventory.groups.STAGE2_ENGINE).Count -eq 24 -and
     @(Compare-Object ($inventory.groups.STAGE2_ENGINE|Sort-Object) ($engine|Sort-Object)).Count -eq 0) 'Stage2 host module membership'
 $expectedProduction=@($expectedProduction|Where-Object {$_})
 $production=@($inventory.groups.STAGE2_PRODUCTION)
@@ -184,7 +187,7 @@ $set = Get-EcmStage2SourceSet $repo $inventory production @('include','src','src
 Check (-not @($set.Dependencies | Where-Object { $_ -match '^(test/|tools/(bench|experiments|test)/)' }).Count) 'actual production Stage2 source closure isolated'
 Check (@($set.Dependencies | Where-Object { $_ -like '*.def' }).Count -ge 2) 'Stage2 definition tables present in source identity'
 $stage1 = Get-Stage1ReleaseSources $repo
-foreach ($name in @('src/cuda/dispatch/tiers.def','src/cuda/stage1/edwards/edwards_runtime.inl','src/cuda/stage1/edwards/workflow.cpp')) {
+foreach ($name in @('src/cuda/dispatch/tiers.def','src/cuda/stage1/edwards/device_loop.inl','src/cuda/stage1/edwards/workflow.cpp')) {
     Check ($stage1.Contains($name)) "Stage1 release records $name"
 }
 $enabled = Get-Stage1ReleaseSources $repo -EnablePrac $true

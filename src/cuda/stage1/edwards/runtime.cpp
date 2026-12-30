@@ -1,5 +1,5 @@
 #include "runtime.h"
-#include "edwards_internal.h"
+#include "internal.h"
 #include "memory.h"
 #include "common/curve/edwards.h"
 #include <memory>

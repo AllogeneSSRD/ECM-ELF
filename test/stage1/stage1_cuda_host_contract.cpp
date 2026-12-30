@@ -2,7 +2,7 @@
 #include "../../src/common/stage1/execution.h"
 #include "../../src/common/stage1/sigma.h"
 #include "../../src/cuda/stage1/edwards/runtime.h"
-#include "../../src/cuda/stage1/edwards/edwards_internal.h"
+#include "../../src/cuda/stage1/edwards/internal.h"
 #include "../../src/cuda/stage1/edwards/memory.h"
 #include "../../src/common/curve/edwards.h"
 #include <cstdio>

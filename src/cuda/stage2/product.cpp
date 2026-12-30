@@ -387,7 +387,7 @@ void poly_mul_batch_modN(
     size_t count,
     const S4DeviceBatch *resident)
 {
-    stage2_trace::Range trace("S4.request");
+    ecm_cuda::trace::Range trace("S4.request");
     const size_t W = L.W;
     const size_t full_nc=ma+mb-1;
     if(count==(size_t)-1) count=full_nc;

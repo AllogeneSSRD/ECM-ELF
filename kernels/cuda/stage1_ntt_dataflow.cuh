@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../src/cuda/arithmetic/goldilocks/goldilocks.cuh"
+#include "../../src/cuda/arithmetic/goldilocks/field.cuh"
 #include "../../src/cuda/ntt/device/tile_pass.cuh"
 
 template<unsigned Count>

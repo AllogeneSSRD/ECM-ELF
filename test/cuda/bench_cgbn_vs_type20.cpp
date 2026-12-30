@@ -1,4 +1,4 @@
-#include "../../src/cuda/stage2/eds/eds_context.h"
+#include "../../src/cuda/stage2/eds/device_context.h"
 #include "../../src/cuda/stage2/type20_baby.h"
 
 #include <cuda_runtime.h>

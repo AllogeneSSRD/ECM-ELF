@@ -16,7 +16,7 @@ cudaError_t hook_elapsed(float *ms,cudaEvent_t start,cudaEvent_t stop){return ac
 #define cudaMemcpy hook_memcpy
 #define cudaGetLastError hook_last_error
 #define cudaEventElapsedTime hook_elapsed
-#include "../../../src/cuda/stage1/edwards/edwards_runtime.inl"
+#include "../../../src/cuda/stage1/edwards/device_loop.inl"
 #undef cudaEventCreate
 #undef cudaEventRecord
 #undef cudaEventSynchronize

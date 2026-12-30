@@ -43,6 +43,12 @@ Stage2 宿主解析阶段和后端选择，将冻结的命令参数与 TOML 快�
 
 CPU、CUDA 和 OpenCL 的实现各归自己的目录，目录内按阶段组织。共享曲线、阶段任务和调优格式位于 `src/common/`。公开接口按领域归入 `include/ecm/`，私有协作头、模板、设备发射和 OpenCL 运行资源位于 `src/`。
 
+CUDA 私有文件按目录内的职责命名，文件与函数用 `snake_case`，类型用 `PascalCase`。保留 DLL 导出、内核标识、环境键和第三方接口的原有约定。主机接口与设备模板分别维护，私有头不导出整组命名空间。仅在独立编译、复用或探针验证需要时分离实现。
+
+两阶段共用的 [设备发现与调优接入](../../src/cuda/runtime/tune_device.h) 和 [NVTX 跟踪](../../src/cuda/runtime/trace.h) 位于 `runtime/`。[Stage1](STAGE1.md#cuda-模块边界) 和 [Stage2](STAGE2.md#cuda-模块边界) 分别说明设备实例与主机职责。
+
+调整 CUDA 目录后，按 [源码清单](../../tools/build/internal/sources.cmake) 核对独立目标、生成模板和编译顺序。比较 [Stage1 生成器](../../tools/build/internal/cuda_modules.cmake) 与 [Stage2/NTT 生成器](../../tools/build/internal/generate_cuda_modules.py) 的模块标识、参数、注册数量与顺序。格式整理时保留宏展开顺序和生成器识别的实例行。运行 [架构与构建检查](../../test/README.md) 中的 `architecture.cuda` 和 `build.cuda.identity`，另用真实 CUDA 构建和设备验证。
+
 ```text
 include/ecm/
 ├── integer.h                       共享 GMP 拥有类型
@@ -60,8 +66,11 @@ src/
 │   └── gwnum/                      初始化、算术适配与 FFT 调优
 ├── cuda/
 │   ├── stage1/{edwards,montgomery,ntt}/ 曲线路径、批次与点乘
-│   ├── stage2/                     CUDA 多项式续算引擎
-│   └── ntt/                        跨阶段变换、Graph 和运行时
+│   ├── stage2/                     主机计划、执行、device/ 算术和 eds/ 协作实例
+│   ├── ntt/                        跨阶段变换与 Graph
+│   ├── arithmetic/                 CGBN 类型、Goldilocks 域运算与 tile
+│   ├── dispatch/                   设备位宽清单
+│   └── runtime/                    共享发射描述、设备发现、内存记录与跟踪
 ├── opencl/
 │   ├── stage1/{edwards,montgomery}/ 曲线路径
 │   ├── stage2/                     OpenCL 多项式续算引擎

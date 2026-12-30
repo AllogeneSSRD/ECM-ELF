@@ -1,6 +1,6 @@
 #pragma once
 #include "../launch.h"
-#include "../../arithmetic/goldilocks/goldilocks.cuh"
+#include "../../arithmetic/goldilocks/field.cuh"
 namespace {
 __global__ void pointwise_twiddle_kernel(unsigned long long *a, const unsigned long long *b,
                                          unsigned long long n, unsigned long long omega,

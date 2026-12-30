@@ -44,7 +44,7 @@ def main():
         ('configuration_write', 'src/io/toml_file.cpp', 'bool TomlFile::save('),
         ('curve_cpu_math', 'src/cuda/stage1/montgomery/host_math.cpp', 'void to_mpz('),
         ('sigma_generation', 'src/common/stage1/sigma.cpp', 'uint64_t random_sigma53('),
-        ('curve_parameterization', 'src/cuda/stage1/edwards/host_math.cpp', 'bool initialize('),
+        ('curve_parameterization', 'src/cuda/stage1/edwards/batch.cpp', 'bool initialize('),
         ('runtime_selection', 'src/cuda/stage1/montgomery/host_policy.cpp', 'const char *stage1_algorithm('),
         ('curve_results', 'src/common/stage1/computation.cpp', 'void LegacyExecutionResult::validate_curves('),
         ('checkpoint', 'src/io/stage1_checkpoint.cpp', 'bool Context::State::commit('),

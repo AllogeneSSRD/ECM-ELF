@@ -1,5 +1,5 @@
 #include "host_policy.h"
-#include "../../../cuda/runtime/cuda_ecm_shim.h"
+#include "../../runtime/ecm_compat.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>

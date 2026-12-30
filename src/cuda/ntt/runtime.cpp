@@ -1191,14 +1191,14 @@ NttPassResult ntt_run_passes(const NttShape &sh, const FuseCtx &fc,
                                     bool need_hout, bool defer_res, NttArena *arena,
                                     NttRightSpectrum right_spectrum, bool pfa5)
 {
-    stage2_trace::Range trace("NTT.submit");
+    ecm_cuda::trace::Range trace("NTT.submit");
     // Physical batch after chunking. Keep the existing submit range for
     // consumers of older traces; format the inner label only when tracing.
     char shape_label[80]{};
-    if(stage2_trace::enabled())
+    if(ecm_cuda::trace::enabled())
         std::snprintf(shape_label,sizeof(shape_label),"NTT.shape %llu %llu",
                       pfa5 ? (unsigned long long)ntt_pfa5_length : sh.N,nbatch);
-    stage2_trace::Range shape_trace(shape_label);
+    ecm_cuda::trace::Range shape_trace(shape_label);
     NttPassResult r;
     const unsigned long long N = sh.N, out_slots = sh.out_slots;
     const bool weighted = sh.pack_weights.fine != nullptr;
@@ -1666,7 +1666,7 @@ int ntt_poly_mul_batch_dev(unsigned long long P, int S, int device, unsigned lon
                            unsigned long long **digits_out, int force_bpw,
                            bool defer_carry, const NttInputHook *input)
 {
-    stage2_trace::Range trace("NTT.request");
+    ecm_cuda::trace::Range trace("NTT.request");
     if (nbatch == 0) {
         std::fprintf(stderr, NTT_PROBE_NAME ": batch of zero slices\n");
         return 2;

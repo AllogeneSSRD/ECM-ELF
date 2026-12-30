@@ -86,7 +86,7 @@ python -B test/run.py standard --bin build_local/bin
 | [`gui.v2.prebuild`](gui/v2/test_gui_v2_prebuild.py) | 检查 GUI 偏好和默认值，用模拟生成器验证同步顺序、构建工作目录和异常退出 | 在解析依赖或冻结输入后才生成配置，从构建目录运行时找错文件，生成器失败后仍继续后续步骤 | 支持 |
 | [`io.toml`](io/test_ecm_toml.ps1) | 用 MSVC 编译 [C++ 夹具](io/ecm_toml_fixture.cpp)，读取完整参考和注释示例，校验内嵌模板、CPU 和 GPU 根配置与示例模板的单 Worker 默认值和两阶段硬件选择、全局与 Worker 覆盖、两阶段专用硬件键优先级、通用 hardware 回退、阶段隔离、旧键兼容、非法输入及编辑后重读 | Stage2 设置污染 Stage1，同一表中旧键压过新键，小数或空路径丢失，非法 CPU 分片被接受，编辑器覆盖另一处无关修改 | — |
 | [`primenet.simulation`](primenet/test_primenet.py) | 用本机宿主和模拟响应验证工作分配、队列、离线状态、回执、重复提交、恢复和积压控制 | 离线模式仍尝试通信，恢复后重复领任务，未完成的曲线计作完成，提交归属冲突，积压保护不能正常解除 | 支持 |
-| [`architecture.cuda`](backend/cuda/test_cuda_boundaries.py) | 通过 CMake 生成模块清单，检查 Stage1 实例、主机分派、Stage2 依赖、设备头、使用方隔离和探针接口 | 模块漏注册或重复，主机代码包含设备私有实现，生产目标混入实验代码，探针绕开约定的模块接口 | 支持 |
+| [`architecture.cuda`](backend/cuda/test_cuda_boundaries.py) | 通过 CMake 生成模块清单，对照 CUDA 目录的编译单元与 PRPLL 独立目标，核对 Stage1 实例、主机分派、Stage2 依赖、EDS 发射接口和三个编译档、设备头、使用方隔离及探针接口 | 模块漏注册或重复，主机代码包含设备私有实现，生产目标混入实验代码，探针绕开约定的模块接口 | 支持 |
 | [`build.directories`](build/test_build_directory.ps1) | 在独立 Git 仓库创建、复用和修复构建目录，检查忽略行为、源码保护及构建身份校验 | 编译产物出现在 Git 状态中，补写 `.gitignore` 破坏已有文件，脚本允许忽略源码根目录，仅凭忽略文件就接受错误的构建配置 | — |
 | [`build.local.reuse`](build/test_local_build_output.py) | 变更输入内容、成员、环境和组件，模拟构建途中变化、记录损坏、部署验证失败，检查空目录并行安装、路径越界拦截、五种 local 入口的精简配置、完整参考和示例模板的部署与缺失检测、示例队列隔离、升级保留、Ninja 查找和诊断输出 | 首次安装误报路径越界，文件增删后错误复用，损坏产物被视为有效，校验未完成就替换安装文件，工作数据被覆盖，错误流中的中文诊断丢失 | 支持 |
 | [`packaging.contracts`](packaging/) | 通过 unittest 发现 `test/packaging/test_*.py` 中的用例，使用测试输入验证构建约定、资源、包结构与生成顺序 | 遗漏 DLL、许可证或模块，`resource/` 与 `localization/` 放错位置，混用运行库，源码包误收私有测试输出 | 支持 |
@@ -133,7 +133,7 @@ python -B test/run.py standard --bin build_local/bin
 | 任务 | 具体检查 | 能发现的问题举例 | `--match` |
 |---|---|---|---|
 | [`build.defaults`](build/test_build_output_defaults.ps1) | 用 Windows PowerShell 解析测试脚本、可用的本机开发脚本和构建入口的参数声明，检查默认构建目录 | 脚本语法错误，默认输出落在未允许的构建目录。动态拼出的路径需另查 | — |
-| [`build.cuda.identity`](build/test_cuda_build_identity.ps1) | 在 Windows 上用 CMake 和 CPU 夹具模拟增量构建，改变源码、间接依赖、响应文件、命令与对象内容 | 时间戳相同就误用旧对象，漏掉间接依赖，对象被改写仍命中缓存，依赖记录不可信时继续复用。此项不运行 GPU | — |
+| [`build.cuda.identity`](build/test_cuda_build_identity.ps1) | 在 Windows 上用 CMake 和 CPU 夹具模拟增量构建，核对 Stage2 主机、EDS 和 NTT 编译清单，改变源码、间接依赖、响应文件、命令与对象内容 | 时间戳相同就误用旧对象，漏掉间接依赖，对象被改写仍命中缓存，依赖记录不可信时继续复用。此项不运行 GPU | — |
 | [`build.linux.identity`](build/test_linux_release_identity.py) | 用 Linux、CMake、Make 和 C 编译器构建小工程，复跑、保留时间戳修改源码、破坏对象并缩减目标 | 未变化时重复编译，改动后漏编或重编无关对象，删减目标后还交付旧文件 | 支持 |
 | [`io.worktodo.sections`](io/worktodo_sections_test.cpp) | `worktodo_sections_test.exe` 逐行解析[示例队列](../config/worktodo.example.txt)的四种任务，校验每组指数的数量、范围、重复项和已知因子，检查分区、空行、注释和异常标题，按优先级选取任务，标记或移除指定行 | 任务被分给错误 Worker，空分区读到其他分区的任务，更新一行时误删标题、注释或相邻任务 | — |
 | [`gui.legacy.generator`](gui/legacy/gen_test.cpp) | `ecm_gui_gen_test.exe` 用模拟设备资料检查任务生成、选择与覆盖，核对引号、FFT2、AID 和文件名 | 生成重复任务，带引号的字段错位，覆盖选项丢失，空输入或非法设置被接受 | — |

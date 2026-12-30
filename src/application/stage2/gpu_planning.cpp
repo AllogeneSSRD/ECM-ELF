@@ -6,7 +6,7 @@
 #include <windows.h>
 #ifndef ECM_STAGE2_OPENCL
 #include <cuda_runtime_api.h>
-#include "cuda/tune_device.h"
+#include "cuda/runtime/tune_device.h"
 #endif
 #include "common/stage2/gpu_engine.h"
 #include "gpu_policy.h"

@@ -1,4 +1,4 @@
-#include "../../src/cuda/stage2/eds/eds_engine.h"
+#include "../../src/cuda/stage2/eds/pipeline.h"
 #include "../../src/cpu/stage2/eds.h"
 
 #include <cuda_runtime.h>

@@ -23,7 +23,7 @@ if($IncludeGpuHost){
         'src/cuda/stage1/montgomery/workflow.cpp',
         'src/cuda/stage1/edwards/workflow.cpp',
         'src/cuda/stage1/edwards/checkpoint.cpp',
-        'src/cuda/stage1/edwards/host_math.cpp',
+        'src/cuda/stage1/edwards/batch.cpp',
         'src/cuda/stage1/edwards/runtime.cpp')
 }
 if($IncludeMontgomeryHost){

@@ -1,6 +1,6 @@
 #pragma once
 #include "../launch.h"
-#include "../stage2_scalar.cuh"
+#include "../scalar.cuh"
 #include "s4_warp_reduce.cuh"
 
 // Host policy is dynamic: worker configuration is applied after static startup.
