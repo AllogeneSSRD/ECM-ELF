@@ -85,6 +85,54 @@ class CudaBoundaries(unittest.TestCase):
             {f'coop_tier_{tier}.cu' for tier in ('low', 'mid', 'high')},
         )
 
+    def test_stage1_host_sharing(self):
+        workflow = 'src/application/stage1/pm1_workflow.cpp'
+        self.assertEqual(self.groups['STAGE1_CUDA_NTT'].count(workflow), 1)
+        opencl = re.search(r'set\(_ecm_opencl_stage1_sources\s+([^)]*)\)', read(ROOT / 'CMakeLists.txt'))
+        self.assertIsNotNone(opencl)
+        self.assertEqual(opencl[1].split().count(workflow), 1)
+        self.assertNotRegex(read(ROOT / workflow), r'#include "cuda/[^"]*(?:crt|prpll|ladder)')
+        shared = ROOT / 'src/common/stage1/ntt'
+        self.assertIn('pm1.h', includes(shared / 'pm1_replay.h'))
+        for backend in ('cuda', 'opencl'):
+            api = ROOT / f'src/{backend}/stage1/ntt/pm1.h'
+            self.assertIn('common/stage1/ntt/pm1.h', includes(api))
+            self.assertNotRegex(mask(read(api)), r'\bstruct\s+Pm1(?:Boundary|Progress|BatchPlan)\b')
+
+    def test_tuning_units(self):
+        group = self.groups['STAGE1_NTT_TUNING']
+        self.assertEqual(group, [f'src/cuda/stage1/ntt/{name}.cpp'
+                                 for name in ('tune', 'tune_curves', 'tune_pm1', 'selection')])
+        for key in ('STAGE1_CUDA_NTT', 'STAGE1_CUDA'):
+            self.assertEqual([name for name in self.groups[key] if name in group], group)
+        for name in group:
+            self.assertNotRegex(mask(read(ROOT / name)), r'__global__|__device__|<<<', name)
+        for path in (STAGE1 / 'ntt').iterdir():
+            if path.suffix in ('.h', '.cuh', '.cu', '.cpp') and 'tune_internal.h' in includes(path):
+                self.assertTrue(path.relative_to(ROOT).as_posix() in group or path.name == 'tune_prpll.h', path)
+        self.assertNotRegex(read(STAGE1 / 'ntt/tune_internal.h'), r'#include\s+[<"][^">]*cuda_runtime')
+
+    def test_ntt_probe_inventory(self):
+        probe = self.groups['STAGE1_NTT_PROBE']
+        self.assertEqual(len(probe), len(set(probe)))
+        worker = self.groups['STAGE1_CUDA_NTT']
+        self.assertEqual([src for src in probe if src in self.groups['STAGE1_NTT_TUNING']],
+                         self.groups['STAGE1_NTT_TUNING'])
+        for src in worker:
+            if src.startswith('src/cuda/stage1/ntt/') and not src.endswith('/workflow.cpp'):
+                self.assertIn(src, probe)
+        for src in ('src/io/exponent_cache.cpp', 'src/platform/stop.cpp'):
+            self.assertIn(src, probe)
+        self.assertFalse(set(probe).intersection(self.groups['CUDA_NTT']))
+        self.assertFalse([src for src in probe if src.startswith(('src/application/', 'src/cpu/'))])
+        self.assertNotIn('src/main.cpp', probe)
+        self.assertNotIn('src/common/stage1/task.cpp', probe)
+        self.assertIn('common/stage1/cached_scalar.h', includes(STAGE1 / 'ntt/tune.cpp'))
+        build = read(ROOT / 'test/build/native/build_ntt_probe.ps1')
+        mersenne = re.search(r"'stage1_mersenne_ntt'\s*\{(.*?)\n    \}", build, re.S)
+        self.assertIsNotNone(mersenne)
+        self.assertIn('src/platform/stop.cpp', mersenne[1])
+
     def test_stage1_modules(self):
         with tempfile.TemporaryDirectory() as folder:
             out = Path(folder).resolve()
@@ -194,7 +242,7 @@ class CudaBoundaries(unittest.TestCase):
                                     value[:80],
                                 )
         self.assertNotRegex(
-            mask(read(STAGE2 / 'plan.cpp')), r'\b(?:run_real|run_batched|PolyLayer|LadderCtx|mont_selftest)\b'
+            mask(read(STAGE2 / 'plan.cpp')), r'\b(?:run_real|run_batched|run_polynomial_stage2|run_giant_batches|PolyLayer|LadderCtx|mont_selftest)\b'
         )
 
     def test_device_dependencies(self):

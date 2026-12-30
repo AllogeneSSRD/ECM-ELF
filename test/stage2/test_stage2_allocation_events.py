@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-from stage2_native_source import NTT_FILES, arena_source, block, native_view
+from stage2_native_source import NTT_FILES, STAGE2, arena_source, block, function, native_view
 from stage2_probe import ROOT, clean_env, fresh_dir, run_logged, sha256, write_json
 
 HERE = Path(__file__).resolve().parent
@@ -102,12 +102,13 @@ def extract_s4(text):
     # fixture isolates allocations, so host/GMP member destruction is omitted.
     shape_destructor = block(text, '~Shape()')
     reducer_destructor = block(text, '~S4Reduce()')
-    if 'if (dy) cudaFree(dy);' not in shape_destructor:
+    if not re.search(r'\bif\s*\(dy\)\s*cudaFree\(dy\);\s*dt_destroy\(\);', shape_destructor):
         raise ValueError('shape destructor changed')
     if not (reducer_destructor.index('delete s') < reducer_destructor.index('cudaFree(dn)') <
             reducer_destructor.index('cudaFree(dbad)')):
         raise ValueError('reducer destruction order changed')
-    if text.index('S4Ctx s4;') >= text.index('S4Reduce red;'):
+    engine = function((STAGE2 / 'engine.cpp').read_text(encoding='utf-8-sig'), 'run_polynomial_stage2')
+    if engine.index('S4Ctx s4;') >= engine.index('S4Reduce red;'):
         raise ValueError('context declaration order changed')
     return dict(
         NATIVE_CTX=ctx,

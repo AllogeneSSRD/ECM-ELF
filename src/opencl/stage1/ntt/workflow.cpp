@@ -1,4 +1,5 @@
 #include "workflow.h"
+#include "common/stage1/cached_scalar.h"
 #include "point.h"
 #include "point_tile.h"
 #include "tune.h"
@@ -241,7 +242,7 @@ ComputationResult run_ntt_stage1(const Stage1Request& request, ExecutionOptions&
         Integer scalar;
         const unsigned torsion = edwards ? 48 :
             options.execution.selection.scalar_construction == ScalarConstruction::PrimePowerLcmTimes12 ? 12 : 1;
-        if (!compute_batch_s(scalar.v, request.b1, torsion, options.persistence.exponent_cache_dir))
+        if (!prepare_cached_scalar(scalar.v, request.b1, torsion, options.persistence.exponent_cache_dir))
             throw std::runtime_error("cannot compute the OpenCL NTT Stage1 scalar");
         const size_t scalar_bits = mpz_sizeinbase(scalar.v, 2);
         if (scalar_bits >= UINT32_MAX - 1)

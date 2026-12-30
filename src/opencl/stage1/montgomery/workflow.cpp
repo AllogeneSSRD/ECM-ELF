@@ -1,4 +1,5 @@
 #include "workflow.h"
+#include "common/stage1/cached_scalar.h"
 #include "engine.h"
 #include "tune.h"
 #include "../../../common/stage1/sigma.h"
@@ -29,7 +30,7 @@ ComputationResult run_mont_stage1(const Stage1Request& request, ExecutionOptions
     const unsigned multiplier =
         selection.scalar_construction == ScalarConstruction::PrimePowerLcmTimes12 ? 12u : 1u;
     ecm_edwards::Integer scalar;
-    if (!compute_batch_s(scalar.v, request.b1, multiplier, opt.persistence.exponent_cache_dir)) {
+    if (!prepare_cached_scalar(scalar.v, request.b1, multiplier, opt.persistence.exponent_cache_dir)) {
         std::cerr << "Failed to compute batch_s\n";
         return result;
     }

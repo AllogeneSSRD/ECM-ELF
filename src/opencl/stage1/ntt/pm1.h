@@ -1,6 +1,6 @@
 #pragma once
 
-#include "cuda/stage1/ntt/pm1.h"
+#include "common/stage1/ntt/pm1.h"
 #include "opencl/ntt/mersenne.h"
 
 namespace ecm_opencl_stage1 {
@@ -38,14 +38,7 @@ ecm_mersenne_ntt::Pm1Progress run_pm1(const ecm_stage1::Stage1Options&, unsigned
     const std::function<bool(const ecm_mersenne_ntt::Pm1Progress&)>& verified,
     const std::vector<uint32_t>* extension_base, const std::function<void(const std::string&)>& ready);
 
-struct Pm1BatchPlan {
-    unsigned batch = 1;
-    unsigned available = 1;
-    ecm_stage1::Stage1NttOptions ntt;
-    std::function<bool(unsigned)> accepts;
-    std::string selection;
-};
-Pm1BatchPlan select_opencl_pm1_batch(const ecm_stage1::Stage1Options&,
+ecm_mersenne_ntt::Pm1BatchPlan select_opencl_pm1_batch(const ecm_stage1::Stage1Options&,
     const std::vector<unsigned>& exponents, uint64_t b1, bool select_type);
 
 } // namespace ecm_opencl_stage1

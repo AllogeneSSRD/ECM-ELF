@@ -283,7 +283,7 @@ template<class Query,class Describe> bool workspace_memory_plan(
     if(giant_policy && !giant.accumulate())return fail(giant.reason);
     if(!save())return fail("payload_overflow");
     if(giant_policy && !giant.close())return fail(giant.reason);
-    // run_real destroys reducer/context before NttArena; release in that order.
+    // run_polynomial_stage2 destroys reducer/context before NttArena; release in that order.
     if(!s4.close() || !ntt.close())return fail("release_failed");
     if(overflow || !add(ntt.live.total,s4.live.total,plan.released_bytes))return fail("payload_overflow");
     plan.valid=plan.finished=true;plan.reason="ok";return true;

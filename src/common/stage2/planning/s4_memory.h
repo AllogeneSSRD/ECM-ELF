@@ -132,7 +132,7 @@ public:
             if(!refresh("reducer.shape",false,bytes))return false;
         }
         shapes.clear();
-        // run_real declares S4Ctx before S4Reduce: reducer is destroyed first,
+        // run_polynomial_stage2 declares S4Ctx before S4Reduce: reducer is destroyed first,
         // then S4Ctx frees output, raw A/B and temporary packed A/B.
         return release(live.modulus,"reducer.modulus") && release(live.canonical_counter,"reducer.canonical") &&
             output_release() && raw_release() && release(live.pack_a,"pack.A") && release(live.pack_b,"pack.B");

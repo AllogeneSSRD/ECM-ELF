@@ -27,7 +27,7 @@ try {
 }
 ```
 
-[点后端解析](../../src/application/stage2/gpu_policy.cpp#L44) · [递推与显存准入](../../src/cuda/stage2/points.cpp#L688) · [Baby 路径与回退](../../src/cuda/stage2/points.cpp#L829) · [设备资格](../../src/cuda/stage2/plan.cpp#L410) · [ladder 上限](../../src/cuda/stage2/options.cpp#L283)
+[点后端解析](../../src/application/stage2/gpu_policy.cpp#L44) · [递推与显存准入](../../src/cuda/stage2/points.cpp#L745) · [Baby 路径与回退](../../src/cuda/stage2/points.cpp#L865) · [设备资格](../../src/cuda/stage2/plan.cpp#L410) · [ladder 上限](../../src/cuda/stage2/options.cpp#L266)
 
 ## CUDA Giant 点
 
@@ -44,7 +44,7 @@ try {
 | `NTT_GIANT_CHAIN_MIN` | `32768` | chain 的最低点块规模。生产显式值只能为 32768，合格的尾部策略可调整有效门槛。开发引擎可以改门槛，`0` 允许小块直接尝试 chain。 |
 | `NTT_GIANT_CHAIN_SMALL_BLOCK`、`NTT_GIANT_CHAIN_SMALL_MAX` | `0`、`8192` | 短块专用链长及最大点数。生产要求前者为 0。开发引擎中，非零链长钳制到 4–64，后者上限为 1048576。 |
 
-`--giant-backend`／`--seed-backend`、对应 TOML、对应协作环境变量依次优先。承载路径以承载模数的实际算术位宽判断资格。链形状和尾部策略见 [Stage2 点块与链长](STAGE2.md#cuda点块与链长选项)。[点后端与链策略解析](../../src/application/stage2/gpu_policy.cpp#L44) · [点块预算](../../src/common/stage2/planning/giant_chunk.h#L14) · [运行时链选择](../../src/cuda/stage2/batch.cpp#L236)
+`--giant-backend`／`--seed-backend`、对应 TOML、对应协作环境变量依次优先。承载路径以承载模数的实际算术位宽判断资格。链形状和尾部策略见 [Stage2 点块与链长](STAGE2.md#cuda点块与链长选项)。[点后端与链策略解析](../../src/application/stage2/gpu_policy.cpp#L44) · [点块预算](../../src/common/stage2/planning/giant_chunk.h#L14) · [运行时链选择](../../src/cuda/stage2/batch.cpp#L319)
 
 以下值由生产引擎固定。显式传入不同值会在配置检查时报错。开发引擎可用这些变量对照算法，构建入口为 [`build_stage2_dev.ps1`](../../tools/build/build_stage2_dev.ps1)。
 
@@ -57,7 +57,7 @@ try {
 | `NTT_POINT_MERSENNE` | 显式值须为 `1` | 允许符合资格的点算术使用梅森归约。采用固定 PTX 模式 3 的构建默认设置为 1，实际启用仍取决于模数和内核。 |
 | `NTT_XADD6` | `1` | 使用六乘版本的差分加点。开发引擎可设 `0` 对照通用公式。 |
 
-生产 `NTT_D_MODEL` 默认 `1`，它只记录 CUDA 引擎内旧 D 成本模型的请求状态，当前生产实现始终报告 `enabled=0`。需要固定 D 时使用 `--d` 或 TOML 的 `d`。旧测量成本文件的环境校验可拒绝不同的点后端、等待、诊断设置，并把 `NTT_D_MODEL` 设置为 0。[生产固定项](../../src/cuda/stage2/options.cpp#L410) · [编译期点算术策略](../../src/cuda/stage2/context.h#L49) · [D 模型状态](../../src/cuda/stage2/plan.cpp#L88) · [旧成本文件条件](../../src/application/stage2/gpu_planning.cpp#L2457) · [开发引擎读取](../../tools/experiments/cuda/stage2_tree/engine.cuh#L398)
+生产 `NTT_D_MODEL` 默认 `1`，它只记录 CUDA 引擎内旧 D 成本模型的请求状态，当前生产实现始终报告 `enabled=0`。需要固定 D 时使用 `--d` 或 TOML 的 `d`。旧测量成本文件的环境校验可拒绝不同的点后端、等待、诊断设置，并把 `NTT_D_MODEL` 设置为 0。[生产固定项](../../src/cuda/stage2/options.cpp#L478) · [编译期点算术策略](../../src/cuda/stage2/context.h#L49) · [D 模型状态](../../src/cuda/stage2/plan.cpp#L88) · [旧成本文件条件](../../src/application/stage2/gpu_planning.cpp#L2457) · [开发引擎读取](../../tools/experiments/cuda/stage2_tree/engine.cuh#L398)
 
 ### 点生成检查与故障注入
 
@@ -75,7 +75,7 @@ try {
 | `NTT_XADD6_TEST` | 启动时对 128 组普通域和 Montgomery 域输入进行差分加点对照。 |
 | `NTT_XADD6_TEST_BAD` | 配合 `NTT_XADD6_TEST=1` 损坏候选输出，用于验证测试能报错。 |
 
-[设备 Baby 对照](../../src/cuda/stage2/points.cpp#L931) · [Giant seed 对照](../../src/cuda/stage2/points.cpp#L395) · [Giant 链对照](../../src/cuda/stage2/batch.cpp#L328) · [xADD 对照](../../src/cuda/stage2/checks.cpp#L845)
+[设备 Baby 对照](../../src/cuda/stage2/points.cpp#L999) · [Giant seed 对照](../../src/cuda/stage2/points.cpp#L465) · [Giant 链对照](../../src/cuda/stage2/batch.cpp#L323) · [xADD 对照](../../src/cuda/stage2/checks.cpp#L839)
 
 ## CUDA 主机等待与进度
 
@@ -87,7 +87,7 @@ try {
 | `NTT_S4_TIMING_FIFO` | `1` | `0\|1`。使用 FIFO 回收 S4 计时事件，独立于上述等待模式。 |
 | `NTT_NO_PROGRESS` | `0` | `1` 关闭 CUDA 引擎的 S4 批进度，其他阶段及结果的显示仍由日志级别决定。 |
 
-显式设置 `--low-cpu-wait` 或 `low_cpu_wait` 会重写前三项。启用时写入 `4 / 1 / 0`，禁用时写入 `0 / 0 / 0`。要单项对照，两处都应省略。调试输出包括 `stage2_host_wait_stats`。由 CUDA 驱动处理的外部变量 `CUDA_LAUNCH_BLOCKING` 也参与旧成本文件校验，旧文件要求未设置或 `0`。[等待策略优先级](../../src/application/stage2/gpu_policy.cpp#L135) · [事件等待实现](../../src/cuda/stage2/host_wait.h#L12) · [进度开关](../../src/cuda/stage2/engine.cpp#L988)
+显式设置 `--low-cpu-wait` 或 `low_cpu_wait` 会重写前三项。启用时写入 `4 / 1 / 0`，禁用时写入 `0 / 0 / 0`。要单项对照，两处都应省略。调试输出包括 `stage2_host_wait_stats`。由 CUDA 驱动处理的外部变量 `CUDA_LAUNCH_BLOCKING` 也参与旧成本文件校验，旧文件要求未设置或 `0`。[等待策略优先级](../../src/application/stage2/gpu_policy.cpp#L135) · [事件等待实现](../../src/cuda/stage2/host_wait.h#L12) · [进度开关](../../src/cuda/stage2/engine.cpp#L1591)
 
 ## CUDA 队列调度
 

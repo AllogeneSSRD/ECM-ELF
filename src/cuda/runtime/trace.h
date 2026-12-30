@@ -3,7 +3,7 @@
 #include <cstring>
 #ifdef _WIN32
 // NVTX's Windows loader includes windows.h. Keep optional RPC/dialog macros
-// (notably small and scr2) out of the arithmetic/planning headers.
+// such as small out of arithmetic and planning headers.
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif

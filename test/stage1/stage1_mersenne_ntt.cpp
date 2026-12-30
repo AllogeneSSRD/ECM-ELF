@@ -1,5 +1,6 @@
 // End-to-end Suyama PARAM0 Stage1 driver and independent GMP oracle.
 #include "../../src/cuda/stage1/ntt/ladder.h"
+#include "../../src/cuda/stage1/ntt/dictionary_layout.h"
 #include "../../src/cuda/stage1/ntt/pm1.h"
 #include "../../src/common/stage1/ntt/dictionary.h"
 #include "ecm/platform/program_version.h"
@@ -178,9 +179,95 @@ int check_carries(int device, unsigned p, bool weighted, unsigned length, unsign
     if (dataflow) std::printf("stage1_ntt_dataflow: requested=%u actual=%u\n",dataflow,graph.dataflow);
     return 0;
 }
+
+// The current CLI limits total memory. Exercise the independent byte limit at its native API.
+void check_dictionary_budgets() {
+    using namespace ecm_mersenne_ntt;
+    const auto require = [](bool ok, const char* message) {
+        if (!ok)
+            throw std::runtime_error(message);
+    };
+    const auto check = [&](unsigned p, unsigned curves, unsigned window, size_t spectra, size_t extra,
+                           size_t limit, bool fits, bool fallback) {
+        const unsigned words = (p + 31) / 32;
+        const size_t stride = size_t(curves) * words;
+        const size_t entries = size_t(1) << (window - 2);
+        Z n, x, y, d, a24, factor;
+        mpz_setbit(n.v, p);
+        mpz_sub_ui(n.v, n.v, 1);
+        require(ecm_edwards::construct(d.v, x.v, y.v, a24.v, factor.v, 26, n.v) == ecm_edwards::Setup::Ready,
+                "dictionary fixture seed");
+        std::vector<uint32_t> seed(3 * stride);
+        for (unsigned i = 0; i < curves; ++i) {
+            auto* lane = seed.data() + size_t(i) * words;
+            mpz_export(lane, nullptr, -1, sizeof(uint32_t), 0, 0, x.v);
+            mpz_export(lane + stride, nullptr, -1, sizeof(uint32_t), 0, 0, y.v);
+            mpz_export(lane + 2 * stride, nullptr, -1, sizeof(uint32_t), 0, 0, d.v);
+        }
+        const std::vector<int16_t> digits{1, 0, 0, 0, 1};
+        EdwardsNaf naf{window, digits, seed, 0, true};
+        ecm_stage1::Stage1NttOptions options;
+        options.convolution = ecm_stage1::NttConvolution::Weighted;
+        options.length = 2560;
+        const auto run = [&] { return edwards_naf(0, p, curves, seed, naf, options, Control{}); };
+        std::printf("dictionary budget p=%u window=%u curves=%u limit=%zu\n", p, window, curves, limit);
+        const auto ref = run();
+        require(!ref.stopped && ref.completed_bits == digits.size() && ref.points.size() == 3 * stride,
+                "incomplete dictionary reference");
+        require(ref.dictionary_built_on_gpu && ref.dictionary_spectra_bytes == spectra &&
+                    ref.dictionary_workspace_bytes == extra, "unlimited dictionary layout");
+        naf.dictionary_budget = limit;
+        bool accepted = false;
+        try {
+            const auto candidate = run();
+            accepted = true;
+            require(candidate.points == ref.points, "bounded dictionary endpoint");
+        } catch (const BudgetError& error) {
+            require(std::string(error.what()) == "Edwards NTT dictionary exceeds its VRAM budget",
+                    "unexpected budget rejection");
+        }
+        require(accepted == fits, "dictionary admission");
+        if (fallback) {
+            naf.host_fallback = [&](Run& status) {
+                std::vector<uint32_t> table(4 * entries * stride);
+                status.dictionary_status.assign(curves, 0);
+                status.dictionary_factors.assign(stride, 0);
+                for (unsigned i = 0; i < curves; ++i)
+                    require(ecm_edwards::ntt::affine_dictionary(table, curves, i, words, window, x.v, y.v, d.v,
+                                                               n.v, factor.v) == ecm_edwards::Setup::Ready,
+                            "host dictionary fallback");
+                return table;
+            };
+            const auto host = run();
+            require(!host.dictionary_built_on_gpu && host.dictionary_spectra_bytes == spectra &&
+                        !host.dictionary_workspace_bytes &&
+                        host.dictionary_fallback_host_bytes == 4 * entries * stride * sizeof(uint32_t) &&
+                        host.points == ref.points, "host fallback layout or endpoint");
+        }
+        std::puts("PASS dictionary budget");
+    };
+    check(64553, 2, 6, 1966080, 0, 2000000, true, false);
+    check(65521, 2, 6, 2621440, 0, 2000000, false, false);
+    check(65521, 1, 6, 1310720, 0, 2000000, true, false);
+    check(65521, 6, 3, 983040, 393216, 1000000, false, true);
+    check(64553, 8, 4, 1966080, 1033216, 2000000, false, false);
+    const auto words = (64553 + 31) / 32;
+    const auto mib = (1u << 20) / sizeof(uint32_t);
+    require(host_dictionary_capacity(mib, 4, words, 8) == 0 &&
+                host_dictionary_capacity(2 * mib, 4, words, 8) >= 1, "host fallback capacity");
+}
 } // namespace
 
 int main(int argc,char** argv) {
+    if (argc == 2 && !std::strcmp(argv[1], "--check-dictionary-budgets")) {
+        try {
+            check_dictionary_budgets();
+            return 0;
+        } catch (const std::exception& error) {
+            std::fprintf(stderr, "dictionary budget: %s\n", error.what());
+            return 1;
+        }
+    }
     if (argc == 4 && !std::strcmp(argv[1], "--check-pm1")) {
         using namespace ecm_mersenne_ntt;
         const unsigned p = unsigned(num(argv[2],ecm_stage1::stage1_ntt_min_exponent,ecm_stage1::stage1_ntt_max_exponent));

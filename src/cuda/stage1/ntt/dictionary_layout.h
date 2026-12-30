@@ -19,4 +19,11 @@ struct DictionaryLayout {
     size_t extra() const { return overlays() ? 0 : scratch(); }
 };
 
+// Host fallback keeps the table and all status factors live while each worker builds one lane.
+inline size_t host_dictionary_capacity(size_t limit_words, size_t entries, size_t words, size_t curves) {
+    const size_t reserved = (4 * entries + 1) * curves * words;
+    const size_t scratch = 8 * entries * words;
+    return limit_words > reserved && scratch ? (limit_words - reserved) / scratch : 0;
+}
+
 } // namespace ecm_mersenne_ntt

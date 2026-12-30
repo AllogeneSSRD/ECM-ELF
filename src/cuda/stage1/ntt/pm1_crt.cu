@@ -1,6 +1,6 @@
 #include "pm1_crt.h"
 #include "m61_field.cuh"
-#include "pm1_replay.h"
+#include "common/stage1/ntt/pm1_replay.h"
 #include "ladder.h"
 #include "cuda/ntt/runtime.h"
 #include "cuda/ntt/device/tile_pass.cuh"

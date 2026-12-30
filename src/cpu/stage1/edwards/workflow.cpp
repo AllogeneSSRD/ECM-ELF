@@ -1,3 +1,4 @@
+#include "common/stage1/cached_scalar.h"
 #include "cpu/stage1/cpu_runtime.h"
 #include "platform/cpu_affinity.h"
 #include "common/stage1/execution.h"
@@ -44,7 +45,7 @@
 
 namespace ecm_cpu_stage1 {
 using ecm_stage1::ComputationResult;
-using ecm_stage1::compute_batch_s;
+using ecm_stage1::prepare_cached_scalar;
 using ecm_stage1::CurveKind;
 using ecm_stage1::CurveOutcome;
 using ecm_io::ensure_dir;
@@ -1472,7 +1473,7 @@ ComputationResult run_edwards_stage1(const ecm_stage1::Stage1Request& request,
     // lcm(12,16)=48 torsion factor, matching Prime95 ecm_calc_exp.)
     ecm_edwards::Integer scalar;
     auto* s = scalar.v;
-    if (!compute_batch_s(s, B1, 1, opt.persistence.exponent_cache_dir)) {
+    if (!prepare_cached_scalar(s, B1, 1, opt.persistence.exponent_cache_dir)) {
         std::cerr << "Failed to compute Edwards stage-1 exponent" << std::endl;
 
         return result;

@@ -20,6 +20,8 @@ PRPLL 71 在 GPU 生成字典后，若归一化保留了原批次的全部有效
 
 对于满足短进位条件的原位 71 配方，调优还会实测 PRPLL 的四路频域倍点内核。该路径复用 E/F/G/H 的中间谱，并可在一个切片内按至多四次倍点成组提交，让中间无加点的 XYZ 留在变换布局中。切片边界仍能导出规范坐标。生产可从有效的调优记录选用这一布局。 [原生倍点](../../src/opencl/ntt/prpll_vendor.inc) · [标量分组](../../src/opencl/stage1/ntt/point_prpll.cpp) · [调优候选](../../src/opencl/stage1/ntt/tune.cpp)
 
+P−1 的队列领取、进度与存档由 [应用层工作流](../../src/application/stage1/pm1_workflow.cpp) 协调。[OpenCL 执行](../../src/opencl/stage1/ntt/pm1.cpp) 与 CUDA 共用 [批量计划](../../src/common/stage1/ntt/pm1.h) 和 [重放规则](../../src/common/stage1/ntt/pm1_replay.h)，单独构建设备程序。
+
 ## Stage1 曲线执行
 
 ### Montgomery PARAM3

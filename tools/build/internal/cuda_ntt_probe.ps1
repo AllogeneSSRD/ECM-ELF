@@ -6,7 +6,7 @@ function Invoke-EcmNttProbeBuild {
           [string]$WorkerBuild='',[string]$ModuleBuild='',[string]$Gmp='third_party/gmp-fat/dist',
           [ValidateSet('STAGE2_NTT','STAGE2_ARITHMETIC')][string]$ModuleGroup='STAGE2_NTT',
           [string[]]$AdditionalProductionSources=@(),[string[]]$ExtraSources=@(),[string[]]$Defines=@(),
-          [string[]]$LocalDefines=@(),[switch]$LocalConformingPreprocessor,[ValidateRange(1,64)][int]$SplitCompile=1)
+          [string[]]$LocalDefines=@(),[switch]$LocalConformingPreprocessor,[switch]$Stage1Selector,[ValidateRange(1,64)][int]$SplitCompile=1)
     . (Join-Path $PSScriptRoot 'cuda_toolchain.ps1')
     . (Join-Path $PSScriptRoot 'cuda_build_state.ps1')
     $cuda=Resolve-EcmCudaToolkit -Archs $Arch
@@ -28,6 +28,13 @@ function Invoke-EcmNttProbeBuild {
     }
     $deps+=@('tools/build/internal/cuda_ntt_probe.ps1','tools/build/internal/sources.cmake',
              'tools/build/internal/cuda_build_state.ps1','tools/build/internal/cuda_toolchain.ps1','tools/build/internal/build_directory.ps1')
+    if($Stage1Selector) {
+        $deps+=@('CMakeLists.txt','third_party/prpll/CMakeLists.txt','tools/build/internal/bundle_prpll.py',
+                 'src/cuda/stage1/ntt/prpll_nvrtc_win.cpp','tools/build/internal/nmake_host_dependencies.cmake',
+                 'test/build/native/build_ntt_probe.ps1','tools/build/internal/local_backend.ps1')
+        $deps+=@(Get-ChildItem -LiteralPath (Join-Path $Repo 'third_party/prpll/src') -Recurse -File |
+            ForEach-Object { Get-EcmSourceKey $Repo $_.FullName })
+    }
     $hashes=Get-EcmSourceHashes $Repo $deps
     . (Join-Path $PSScriptRoot 'build_directory.ps1')
     Initialize-EcmBuildDirectory $Build
@@ -74,33 +81,74 @@ function Invoke-EcmNttProbeBuild {
         }
         $sources=@($Source)+$ExtraSources
     }
-    $names=Get-EcmObjectNames $sources
-    foreach($src in $sources) {
-        $obj=Join-Path $Build ($names[$src]+'.obj')
-        $unitDefines=@($Defines)
-        $localFlags=''
-        if($src -notin $moduleSources){
-            $unitDefines+=@($LocalDefines)
-            if($LocalConformingPreprocessor){$localFlags='-Xcompiler /Zc:preprocessor'}
-        }else{$moduleObjects[$src]=$obj}
-        $compile+=('"'+$cuda.Nvcc+'" -ccbin "'+$vc.Compiler+'" -std=c++17 -O3 --default-stream '+$DefaultStream+
-            ' --split-compile='+$SplitCompile+' -arch='+$Arch+' -DNTT_GL_FIXED_MODE=3 -DNTT_GL_ADD_SUB_MASK=1 -DNTT_OUTER_UNROLL_U=0'+
-            ' '+(($unitDefines|ForEach-Object {'-D'+$_}) -join ' ')+
-            ' -I "'+$Repo+'/include" -I "'+$Repo+'/src" -I "'+$Gmp+'/include" -Xcompiler /utf-8 -Xcompiler /wd4819 '+$localFlags+' -c "'+$src+'" -o "'+$obj+'"')
-        $compile+='if errorlevel 1 exit /b 1';$objects+=('"'+$obj+'"')
-    }
     $exe=Join-Path $Build ($Name+'.exe')
-    $compile+=('"'+$cuda.Nvcc+'" -ccbin "'+$vc.Compiler+'" '+($objects -join ' ')+' -L "'+$Gmp+'/lib" -lgmp -o "'+$exe+'"')
-    $batch=Join-Path $Build 'compile.cmd';$log=Join-Path $Build 'build.log'
-    [IO.File]::WriteAllText($batch,("@echo off`r`n$($vc.Setup)`r`nif errorlevel 1 exit /b 1`r`n"+($compile -join "`r`n")+"`r`n"),[Text.UTF8Encoding]::new($false))
-    . (Join-Path $PSScriptRoot 'cuda_timing.ps1')
-    Enable-EcmNvccBatchTiming $batch $Build
-    & cmd.exe /d /c $batch 2>&1 | Out-File $log -Encoding utf8
-    if($LASTEXITCODE -ne 0){Get-Content $log -Tail 40;throw "NTT consumer build failed: $Source"}
     $compiledObjects=[ordered]@{}
-    foreach($src in $sources) {
-        $obj=Join-Path $Build ($names[$src]+'.obj')
-        $compiledObjects[$obj]=(Get-FileHash $obj).Hash
+    if ($Stage1Selector) {
+        # The selector also reaches runtime tuning, the scalar cache and the PRPLL builder.
+        # Use the NTT-only worker inventory and its private CMake dependencies.
+        . (Join-Path $PSScriptRoot 'local_backend.ps1')
+        $ninja=Get-EcmLocalNinja '' $vc
+        if(-not $ninja){throw 'The standalone selector needs Ninja'}
+        Assert-EcmCmakeToolchain $Build $cuda $vc
+        $cachedObjects=($moduleObjects.Values -join ';').Replace('\','/')
+        $flags=@('-G','Ninja',"-DCMAKE_MAKE_PROGRAM=$ninja",'-DCMAKE_BUILD_TYPE=Release',
+            '-DCMAKE_TRY_COMPILE_CONFIGURATION=Release','-DCMAKE_EXPORT_COMPILE_COMMANDS=ON',
+            '-DECM_STAGE1_DLL_PILOT=ON','-DECM_ENABLE_CUDA=ON','-DECM_CUDA_STAGE1_BACKENDS=ntt',
+            '-DECM_CUDA_NTT_PROBE_ONLY=ON','-DECM_BUILD_TOOLS=OFF','-DECM_BUILD_TESTS=OFF',
+            '-DECM_BUILD_GUI=OFF','-DECM_BUILD_GUI_V2=OFF',"-DECM_WINDOWS_GMP_ROOT=$Gmp",
+            "-DCMAKE_C_COMPILER=$($vc.Compiler)","-DCMAKE_CXX_COMPILER=$($vc.Compiler)",
+            "-DCMAKE_CUDA_COMPILER=$($cuda.Nvcc)","-DCMAKE_CUDA_HOST_COMPILER=$($vc.Compiler)",
+            "-DCMAKE_CUDA_FLAGS=--split-compile=$SplitCompile","-DECM_CUDA_ARCHITECTURES=$($Arch.Substring(3))",
+            "-DECM_NTT_PROBE_OBJECTS=$cachedObjects")
+        $argsText=($flags | ForEach-Object {'"'+$_+'"'}) -join ' '
+        $batch=Join-Path $Build 'compile.cmd'
+        $log=Join-Path $Build 'build.log'
+        $commands=@('@echo off','set VSLANG=1033',$vc.Setup,'if errorlevel 1 exit /b 1',
+            ('cmake -S "'+$Repo+'" -B "'+$Build+'" '+$argsText),'if errorlevel 1 exit /b 1',
+            ('cmake --build "'+$Build+'" --target '+$Name+' --parallel 6'))
+        [IO.File]::WriteAllLines($batch,$commands,[Text.UTF8Encoding]::new($false))
+        & cmd.exe /d /c $batch 2>&1 | Out-File $log -Encoding utf8
+        if($LASTEXITCODE -ne 0){Get-Content $log -Tail 20;throw "Selector build failed: $Source"}
+        $units=Get-Content (Join-Path $Build 'compile_commands.json') -Raw | ConvertFrom-Json
+        $built=@{}
+        foreach($unit in $units) {
+            if($unit.output.Replace('\','/') -notmatch "CMakeFiles/($Name|ecm_prpll_builder)\.dir/"){continue}
+            $src=Get-EcmSourceKey $Repo (Resolve-EcmSourcePath $unit.directory $unit.file)
+            $obj=Resolve-EcmSourcePath $unit.directory $unit.output
+            $compiledObjects[$obj]=(Get-FileHash -LiteralPath $obj).Hash
+            $built[$src]=$obj
+            if($src -in $moduleSources){$moduleObjects[$src]=$obj}
+        }
+        foreach($src in $sources) {
+            if(-not $built[$src]){throw "Missing selector unit: $src"}
+        }
+    } else {
+        $names=Get-EcmObjectNames $sources
+        foreach($src in $sources) {
+            $obj=Join-Path $Build ($names[$src]+'.obj')
+            $unitDefines=@($Defines)
+            $localFlags=''
+            if($src -notin $moduleSources){
+                $unitDefines+=@($LocalDefines)
+                if($LocalConformingPreprocessor){$localFlags='-Xcompiler /Zc:preprocessor'}
+            }else{$moduleObjects[$src]=$obj}
+            $compile+=('"'+$cuda.Nvcc+'" -ccbin "'+$vc.Compiler+'" -std=c++17 -O3 --default-stream '+$DefaultStream+
+                ' --split-compile='+$SplitCompile+' -arch='+$Arch+' -DNTT_GL_FIXED_MODE=3 -DNTT_GL_ADD_SUB_MASK=1 -DNTT_OUTER_UNROLL_U=0'+
+                ' '+(($unitDefines|ForEach-Object {'-D'+$_}) -join ' ')+
+                ' -I "'+$Repo+'/include" -I "'+$Repo+'/src" -I "'+$Gmp+'/include" -Xcompiler /utf-8 -Xcompiler /wd4819 '+$localFlags+' -c "'+$src+'" -o "'+$obj+'"')
+            $compile+='if errorlevel 1 exit /b 1';$objects+=('"'+$obj+'"')
+        }
+        $compile+=('"'+$cuda.Nvcc+'" -ccbin "'+$vc.Compiler+'" '+($objects -join ' ')+' -L "'+$Gmp+'/lib" -lgmp -o "'+$exe+'"')
+        $batch=Join-Path $Build 'compile.cmd';$log=Join-Path $Build 'build.log'
+        [IO.File]::WriteAllText($batch,("@echo off`r`n$($vc.Setup)`r`nif errorlevel 1 exit /b 1`r`n"+($compile -join "`r`n")+"`r`n"),[Text.UTF8Encoding]::new($false))
+        . (Join-Path $PSScriptRoot 'cuda_timing.ps1')
+        Enable-EcmNvccBatchTiming $batch $Build
+        & cmd.exe /d /c $batch 2>&1 | Out-File $log -Encoding utf8
+        if($LASTEXITCODE -ne 0){Get-Content $log -Tail 40;throw "NTT consumer build failed: $Source"}
+        foreach($src in $sources) {
+            $obj=Join-Path $Build ($names[$src]+'.obj')
+            $compiledObjects[$obj]=(Get-FileHash $obj).Hash
+        }
     }
     foreach($dep in $hashes.Keys){if((Get-FileHash (Resolve-EcmSourcePath $Repo $dep)).Hash -ne $hashes[$dep]){throw "Source changed: $dep"}}
     foreach($obj in $objectHashes.Keys){if((Get-FileHash $obj).Hash -ne $objectHashes[$obj]){throw "Production object changed: $obj"}}

@@ -144,7 +144,7 @@ python tools/test/prp_cf_reference.py 7331 458072843161
 | `src/opencl/ntt/mersenne.cpp:887–913` | `MersennePlan::square_repeat` 执行连续平方。PRPLL 计划支持批量重复接口，其余路径可逐次调用。type 74 的 guard 单独检查 |
 | `src/opencl/stage1/ntt/pm1.cpp:45–91,107–144` | 看原位平方、回读、写入和 guard 失败后的回退方式。纯平方不需构造整张幂表 |
 | `src/cuda/stage1/ntt/pm1_prpll.cpp:125–195,304–352` | 使用零位模式的平方、图边界、解码、校验和及规范化回读。非图模式每次只执行一个位步骤 |
-| `src/cuda/stage1/ntt/pm1_replay.h:35–115` | CUDA 和 OpenCL 共用的分块验证、重试和已验证回调，可抽取通用循环 |
+| `src/common/stage1/ntt/pm1_replay.h:35–115` | CUDA 和 OpenCL 共用的分块验证、重试和已验证回调，可抽取通用循环 |
 
 最小验证路线可以把二进制指数设为 $2^p$，按低字在前的 32 位字数组只置第 $p$ 位。现有 `replay` 用“已消费的指数位数”计数，最高位 1 已由初值 3 消费，故 **起始 `k=1`，结束 `k=p+1`，实际做 $p$ 次平方**。余下位全是零。只复用算术层，不走 P−1 指数生成、终点判定或 P−1 存档。若改用专门的纯平方循环，可直接以 $i=0\ldots p$ 记录完成的平方数，省去显式指数和窗口扫描。
 

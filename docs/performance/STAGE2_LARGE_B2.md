@@ -200,7 +200,7 @@ M10267 的10232-bit Edwards余因子使用同一保存点和10267-bit梅森承�
 
 同预算下，D只增加0.53%，P增加15%，G树批数减少15个，引擎少17.18s（5.74%）。固定D时，396MiB刚低于所需的415466344字节，回退使引擎多31.15s（10.41%），其中fold增加25.38s。这个差异包含驻留路径的树根交接、数据移动和执行准备。三格共有偏小的arena，两个驻留格各记录585和674次overflow，结论适用于该预算和host frontier。证据为 `b2_boundary_v3`。汇总在 `data/benchmarks/stage2_s4_capacity_20261103/final.json`。
 
-原始曲线、追踪、按物理形状归属的时间与算子结果均位于 `data/experiments/stage2_s4_capacity_20261103/`。追踪范围见 [runtime.cpp](../../src/cuda/ntt/runtime.cpp#L1096) 和 [remainder.cpp](../../src/cuda/stage2/remainder.cpp#L461)，汇总由 [analyze_stage2_tree_trace.py](../../tools/bench/analyze_stage2_tree_trace.py) 生成。
+原始曲线、追踪、按物理形状归属的时间与算子结果均位于 `data/experiments/stage2_s4_capacity_20261103/`。追踪范围见 [runtime.cpp](../../src/cuda/ntt/runtime.cpp#L1445) 和 [remainder.cpp](../../src/cuda/stage2/remainder.cpp#L461)，汇总由 [analyze_stage2_tree_trace.py](../../tools/bench/analyze_stage2_tree_trace.py) 生成。
 
 ## 证据与复现
 

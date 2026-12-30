@@ -5,7 +5,7 @@
 #include "pm1.h"
 #include "point.h"
 #include "point_tile.h"
-#include "cuda/stage1/ntt/pm1_replay.h"
+#include "common/stage1/ntt/pm1_replay.h"
 #include "common/tune/sections.h"
 #include "common/tune/tune_matrix_text.h"
 #include "common/stage1/ntt/dictionary.h"

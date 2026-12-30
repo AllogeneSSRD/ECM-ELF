@@ -28,7 +28,7 @@ PARAM3 固定 $x_0=2$，取 $a=4\sigma/2^{32}-2$。按原表的 $q$ 顺序，用
 
 ## PARAM3 点公式和计算成本
 
-**PARAM3 的主要优势是无需窗口字典、建曲线简单。** 在 CGBN 上，以平方与全宽模乘等价计，$B_1=10^6$ 时主循环的全宽运算只比 AM w8 少 1.36%，每位还要一次单字特乘。对 type20，同长下这里的通用 PARAM3 方案比 AM 多 9.30% 变换。值得实测的情形是字典限制并发，或较松的 CRT 界允许用更短的变换。下述 NTT 方案只经过 Python 数值验证，[CUDA NTT 入口](../../src/cuda/stage1/ntt/workflow.cpp#L349) 尚不接受 PARAM3。
+**PARAM3 的主要优势是无需窗口字典、建曲线简单。** 在 CGBN 上，以平方与全宽模乘等价计，$B_1=10^6$ 时主循环的全宽运算只比 AM w8 少 1.36%，每位还要一次单字特乘。对 type20，同长下这里的通用 PARAM3 方案比 AM 多 9.30% 变换。值得实测的情形是字典限制并发，或较松的 CRT 界允许用更短的变换。下述 NTT 方案只经过 Python 数值验证，[CUDA NTT 入口](../../src/cuda/stage1/ntt/workflow.cpp#L374) 尚不接受 PARAM3。
 
 ### 起点与阶梯不变量
 
@@ -104,7 +104,7 @@ $$
 
 ### CGBN 与 AM 的同口径计数
 
-令 $K=\operatorname{lcm}(1,\ldots,B_1)$。[Montgomery](../../src/cuda/stage1/montgomery/workflow.cpp#L50) 默认用 $K$，可选 $12K$。研究对照另算 $48K$。在 $B_1=10^6$ 时三者分别执行 1442098、1442102、1442104 个阶梯位。AM 用 $48K$，w8 有 $L=1442100$ 列，$H=160094$ 列非零。[CGBN NAF](../../src/cuda/stage1/edwards/naf.cuh#L72) 的非零列恢复 $T$ 用 $1M$，[字典缓存加点](../../src/cuda/stage1/edwards/point.cuh#L70) 用 $9M$。表中未加零列恰逢切片末尾时的 $1M$、建表和域转换。
+令 $K=\operatorname{lcm}(1,\ldots,B_1)$。[Montgomery](../../src/cuda/stage1/montgomery/workflow.cpp#L53) 默认用 $K$，可选 $12K$。研究对照另算 $48K$。在 $B_1=10^6$ 时三者分别执行 1442098、1442102、1442104 个阶梯位。AM 用 $48K$，w8 有 $L=1442100$ 列，$H=160094$ 列非零。[CGBN NAF](../../src/cuda/stage1/edwards/naf.cuh#L72) 的非零列恢复 $T$ 用 $1M$，[字典缓存加点](../../src/cuda/stage1/edwards/point.cuh#L70) 用 $9M$。表中未加零列恰逢切片末尾时的 $1M$、建表和域转换。
 
 在上述边界下，PARAM3 的主循环计作 $b_s(4M+4S+D_{32})$，AM 2XY 为 $(4L+10H)M+3LS$，AM HWCD 为 $(3L+10H)M+4LS$。按 [NAF 字典公式](../architecture/NAF.md)，w8 有 $m=2^{8-2}=64$ 项，CGBN 建表另用 $(10m-4)M+4S=636M+4S$。
 

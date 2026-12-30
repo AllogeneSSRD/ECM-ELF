@@ -1,5 +1,5 @@
 // Exercise rollback and subblock exponent sums with a small independent ring.
-#include "../../src/cuda/stage1/ntt/pm1_replay.h"
+#include "../../src/common/stage1/ntt/pm1_replay.h"
 #include <array>
 #include <cstdio>
 

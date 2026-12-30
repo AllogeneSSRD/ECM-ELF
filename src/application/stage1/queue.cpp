@@ -29,7 +29,7 @@
 #include "cuda/stage1/ntt/tune.h"
 #endif
 #if ECM_HAS_CUDA_STAGE1 || defined(ECM_HAS_OPENCL_STAGE1_NTT)
-#include "cuda/stage1/pm1_workflow.h"
+#include "pm1_workflow.h"
 #include "io/pm1_saves.h"
 #endif
 #if defined(ECM_HAS_OPENCL_STAGE1_NTT)

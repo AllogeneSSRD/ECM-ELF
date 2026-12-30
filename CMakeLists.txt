@@ -16,7 +16,7 @@ add_custom_target(ecm_config_check ALL
     COMMENT "Checking generated ECM configuration")
 
 # The banner, results, tuning and PrimeNet identities share the public version.
-set_property(SOURCE src/main.cpp src/application/stage1/driver.cpp src/application/stage1/queue.cpp src/io/results.cpp src/cuda/stage1/ntt/tune.cpp src/opencl/stage1/ntt/tune.cpp
+set_property(SOURCE src/main.cpp src/application/stage1/driver.cpp src/application/stage1/queue.cpp src/io/results.cpp src/cuda/stage1/ntt/selection.cpp src/opencl/stage1/ntt/tune.cpp
     src/primenet/machine.cpp src/primenet/protocol.cpp src/primenet/sync.cpp src/primenet/https.cpp
     APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/include/ecm/platform/program_version.h")
 
@@ -34,6 +34,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 option(ECM_STAGE1_DLL_PILOT "Use the experimental Windows Stage1/Stage2 DLL host" OFF)
 option(ECM_BUILD_OPENCL_STAGE1_MODULE "Build the experimental OpenCL Stage1/Stage2 DLL" OFF)
+option(ECM_CUDA_NTT_PROBE_ONLY "Build the NTT selector probe in place of the CUDA worker" OFF)
 option(ECM_BUILD_CUDA_STAGE1_MODULE "Build the experimental CUDA Stage1/Stage2 DLL" OFF)
 option(ECM_BUILD_TOOLS "Build benchmark and disassembly helpers" ON)
 option(ECM_BUILD_TESTS "Build the native test suite in test/" ${ECM_BUILD_TOOLS})
@@ -143,7 +144,9 @@ foreach(_source IN LISTS ECM_STAGE1_COMMON_SOURCES)
 endforeach()
 foreach(_source include/ecm/io/results.h src/io/json.h src/io/prp_assignment.h
                 src/common/prpcf/chain.h src/common/prpcf/prpcf.h include/ecm/stage1/prp_power.h
-                include/ecm/stage1/prp_proof_progress.h src/cuda/stage1/pm1_workflow.h
+                include/ecm/stage1/prp_proof_progress.h src/application/stage1/pm1_workflow.h
+                src/application/stage1/pm1_workflow.cpp src/common/stage1/ntt/pm1.h
+                src/common/stage1/ntt/pm1_replay.h src/common/stage1/cached_scalar.h
                 src/application/worker_dispatch.h include/ecm/platform/gpu_worker.h
                 include/ecm/platform/worker_process.h
                 src/common/group_order/group_order.h src/common/group_order/backends.h
@@ -197,7 +200,7 @@ function(ecm_stage1_identity_sidecar target)
 endfunction()
 
 set(_ecm_opencl_stage1_sources
-    src/cuda/stage1/pm1_workflow.cpp
+    src/application/stage1/pm1_workflow.cpp
     src/io/pm1_saves.cpp
     src/common/stage1/ntt/batches.cpp
     src/opencl/stage1/ntt/pm1.cpp
@@ -787,7 +790,22 @@ if(ECM_ENABLE_CUDA OR ECM_BUILD_CUDA_STAGE1_MODULE)
     find_package(CUDAToolkit REQUIRED)
     add_subdirectory(third_party/prpll)
 
-    if(ECM_ENABLE_CUDA)
+    # A dedicated test build uses the same NTT device inventory and PRPLL builder.
+    # Keep its NVCC-compatible static CRT separate from the worker and module builds.
+    if(ECM_CUDA_NTT_PROBE_ONLY)
+        if(NOT ECM_CUDA_STAGE1_BACKENDS STREQUAL "ntt")
+            message(FATAL_ERROR "The standalone selector probe needs ECM_CUDA_STAGE1_BACKENDS=ntt")
+        endif()
+        set(_probe_ntt ${ECM_CUDA_NTT_SOURCES})
+        if(ECM_NTT_PROBE_OBJECTS)
+            set(_probe_ntt ${ECM_NTT_PROBE_OBJECTS})
+        endif()
+        add_executable(stage1_ntt_auto_probe test/stage1/stage1_ntt_auto_probe.cpp
+            ${ECM_STAGE1_NTT_PROBE_SOURCES} ${_probe_ntt})
+        set_property(TARGET stage1_ntt_auto_probe ecm_prpll_builder PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)
+        ecm_configure_cuda_stage1(stage1_ntt_auto_probe)
+        add_dependencies(stage1_ntt_auto_probe ecm_config_check)
+    elseif(ECM_ENABLE_CUDA)
         add_executable(ecm_cuda
             ${ECM_STAGE1_COMMON_SOURCES}
             ${ECM_STAGE1_CUDA_SOURCES})

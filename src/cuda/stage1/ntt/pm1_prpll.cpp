@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "pm1_prpll.h"
-#include "pm1_replay.h"
+#include "common/stage1/ntt/pm1_replay.h"
 #include "prpll_builtin.h"
 #include "prpll_cache.h"
 #include "prpll_plan_runtime.h"

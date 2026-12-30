@@ -23,9 +23,17 @@ def sha(p):
 
 
 def replace_one(text, old, new):
-    if text.count(old) != 1:
-        raise ValueError('native annotation anchor is not unique: '+old)
-    return text.replace(old, new)
+    # Keep the full extracted function exact. For short C++ anchors, indentation
+    # and pointer spacing may change while the operation must still occur once.
+    pattern = re.escape(old)
+    if '\n' not in old:
+        tokens = re.findall(r'\w+|::|->|\S', old)
+        pattern = r'(?<!\w)' + r'\s*'.join(map(re.escape, tokens))
+    matches = list(re.finditer(pattern, text))
+    if len(matches) != 1:
+        raise ValueError('native annotation anchor is not unique: ' + old)
+    match = matches[0]
+    return text[:match.start()] + new + text[match.end():]
 
 
 def extract():
@@ -38,7 +46,7 @@ def extract():
     if removed != 6:
         raise ValueError('native fuse launch count changed')
     for field, site in [('tblF', 'NttBaseTileF'), ('tblI', 'NttBaseTileI'),
-                        ('scr', 'NttBaseScratch'), ('scr2', 'NttBaseRadix')]:
+                        ('coarse_scratch', 'NttBaseScratch'), ('radix_scratch', 'NttBaseRadix')]:
         anchor='fuse_base_allocate(&c.'+field+','
         fuse=replace_one(fuse, anchor, 'native_site='+site+';native_index=0;'+anchor)
     for field, site in [('passF', 'NttTablePassF'), ('radF', 'NttTableRadF'),

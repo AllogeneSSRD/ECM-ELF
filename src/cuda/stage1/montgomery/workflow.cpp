@@ -1,3 +1,4 @@
+#include "common/stage1/cached_scalar.h"
 #include "../../../common/stage1/execution.h"
 #include "../../../common/stage1/sigma.h"
 #include "ecm/stage1/gpu_backend.h"
@@ -49,7 +50,7 @@ ecm_stage1::ComputationResult run_mont_stage1(const ecm_stage1::Stage1Request& r
 
         ecm_edwards::Integer owned_scalar;
         auto* batch_s = owned_scalar.v;
-        if (!compute_batch_s(batch_s, B1,
+        if (!prepare_cached_scalar(batch_s, B1,
                              opt.execution.selection.scalar_construction ==
                                      ecm_stage1::ScalarConstruction::PrimePowerLcmTimes12
                                  ? 12u

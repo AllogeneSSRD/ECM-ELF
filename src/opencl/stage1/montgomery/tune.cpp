@@ -1,4 +1,5 @@
 #include "tune.h"
+#include "common/stage1/cached_scalar.h"
 #include "tune_profile.h"
 #include "common/stage1/ntt/batch_policy.h"
 #include "common/stage1/ntt/tune_spec.h"
@@ -432,7 +433,7 @@ int tune(const Stage1Options& options, const string& spec, unsigned bits, double
         const auto cached = profile::load(exec.ntt.tune_file);
         if (!configureOpenclDeviceIndex(exec.device_index,true)) throw std::runtime_error("invalid device");
         ecm_edwards::Integer scalar;
-        if (!ecm_stage1::compute_batch_s(scalar.v,b1,scalar_multiplier(options),options.persistence.exponent_cache_dir))
+        if (!ecm_stage1::prepare_cached_scalar(scalar.v,b1,scalar_multiplier(options),options.persistence.exponent_cache_dir))
             throw std::runtime_error("failed to build LCM");
         auto settings = exec.ntt;
         settings.batch_policy.apply(grid.scoring);

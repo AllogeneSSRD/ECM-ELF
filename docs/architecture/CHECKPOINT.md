@@ -47,7 +47,7 @@ param 为 0、2、3，CPU Montgomery 使用 0；bits 为实际模数位数，B1 
 | `主文件名.queue` | ECM 队列归属信息，格式 `QUEUE1`。保留断点时一并保留 |
 | `主文件名.lock` | 批次独占锁；Windows 使用无共享打开、关闭时删除；POSIX 使用非阻塞 flock |
 
-来源：[驱动命名](../../src/common/stage1/task.cpp#L252)、[备份及锁](../../src/io/stage1_checkpoint.cpp)。
+来源：[驱动命名](../../src/common/stage1/task.cpp#L232)、[备份及锁](../../src/io/stage1_checkpoint.cpp)。
 
 ## 3. 共享信息和曲线记录
 

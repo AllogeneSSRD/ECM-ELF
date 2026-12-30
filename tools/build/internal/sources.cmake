@@ -83,23 +83,41 @@ set(ECM_CUDA_NTT_SOURCES
 
 set(ECM_STAGE2_NTT_SOURCES ${ECM_CUDA_NTT_SOURCES})
 
-set(ECM_STAGE1_CUDA_NTT_SOURCES
-    ${ECM_CUDA_NTT_SOURCES}
-    src/io/pm1_saves.cpp
-    src/cuda/stage1/pm1_workflow.cpp
+# Keep the production selector and host-side tuning components in link order.
+set(ECM_STAGE1_NTT_TUNING_SOURCES
+    src/cuda/stage1/ntt/tune.cpp
+    src/cuda/stage1/ntt/tune_curves.cpp
+    src/cuda/stage1/ntt/tune_pm1.cpp
+    src/cuda/stage1/ntt/selection.cpp)
+
+set(ECM_STAGE1_NTT_BACKEND_SOURCES
     src/cuda/stage1/ntt/ladder.cu
     src/cuda/stage1/ntt/crt_edwards.cu
     src/cuda/stage1/ntt/pm1_crt.cu
     src/cuda/stage1/ntt/pm1_crt32.cu
     src/cuda/stage1/ntt/pm1_prpll.cpp
     src/cuda/stage1/ntt/prpll_cache.cpp
-    src/cuda/stage1/ntt/edwards_prpll.cu
+    src/cuda/stage1/ntt/edwards_prpll.cu)
+
+set(ECM_STAGE1_CUDA_NTT_SOURCES
+    ${ECM_CUDA_NTT_SOURCES}
+    src/io/pm1_saves.cpp
+    src/application/stage1/pm1_workflow.cpp
+    ${ECM_STAGE1_NTT_BACKEND_SOURCES}
     src/common/stage1/ntt/batches.cpp
     src/cuda/stage1/ntt/workflow.cpp
-    src/cuda/stage1/ntt/tune.cpp
+    ${ECM_STAGE1_NTT_TUNING_SOURCES}
     src/common/runtime_config.cpp
     src/cuda/factory.cpp
     src/cuda/stage1/montgomery/host_math.cpp)
+# Link the actual selector and supported device implementations without the queue or CPU worker.
+set(ECM_STAGE1_NTT_PROBE_SOURCES
+    ${ECM_STAGE1_NTT_BACKEND_SOURCES}
+    ${ECM_STAGE1_NTT_TUNING_SOURCES}
+    src/common/stage1/options.cpp src/common/stage1/scalar.cpp
+    src/io/exponent_cache.cpp src/io/files.cpp src/platform/logging.cpp
+    src/platform/stop.cpp src/common/runtime_config.cpp)
+
 set(ECM_STAGE1_CUDA_SOURCES
     ${ECM_STAGE1_CUDA_NTT_SOURCES}
     src/cuda/stage1/montgomery/workflow.cpp
@@ -192,7 +210,7 @@ set(ECM_EXPERIMENT_NTT_SOURCES tools/experiments/cuda/ntt_variants/main.cu)
 set(ECM_EXPERIMENT_CUFFT_SOURCES tools/experiments/cuda/ntt_variants/cufft_probe.cu)
 set(ECM_EXPERIMENT_GIANT_SOURCES tools/experiments/cuda/stage2_tree/giant_variant.cu)
 set(ECM_CUDA_SOURCE_GROUPS
-    STAGE1_COMMON STAGE1_CUDA STAGE1_CUDA_NTT STAGE1_EDWARDS STAGE1_EDWARDS_CGBN STAGE1_MONT STAGE1_PRAC STAGE1_PRAC_DISABLED STAGE1_TEMPLATES STAGE1_PRAC_TEMPLATES
+    STAGE1_COMMON STAGE1_CUDA STAGE1_CUDA_NTT STAGE1_NTT_TUNING STAGE1_NTT_PROBE STAGE1_EDWARDS STAGE1_EDWARDS_CGBN STAGE1_MONT STAGE1_PRAC STAGE1_PRAC_DISABLED STAGE1_TEMPLATES STAGE1_PRAC_TEMPLATES
     STAGE2_HOST STAGE2_PRODUCTION STAGE2_DEVELOPMENT STAGE2_ENGINE STAGE2_ARITHMETIC STAGE2_NTT CUDA_NTT
     EXPERIMENT_STAGE2_BSGS EXPERIMENT_STAGE2_TREE EXPERIMENT_NTT EXPERIMENT_CUFFT EXPERIMENT_GIANT)
 set(ECM_CUDA_BUILD_INPUTS

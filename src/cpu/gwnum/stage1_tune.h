@@ -1,4 +1,5 @@
 #pragma once
+#include "common/stage1/cached_scalar.h"
 #include "stage1_profile.h"
 #include "gwnum_curve.h"
 #include "common/stage1/execution.h"
@@ -482,7 +483,7 @@ inline void sweep(const Grid& grid, const fs::path& path, const std::string& aff
                 continue;
             }
             ecm_edwards::Integer s;
-            if (!ecm_stage1::compute_batch_s(s.v, b1, ed ? 48 : 1, {}))
+            if (!ecm_stage1::prepare_cached_scalar(s.v, b1, ed ? 48 : 1, {}))
                 throw std::runtime_error("cannot create Stage1 scalar");
             const size_t scalar_bits = mpz_sizeinbase(s.v, 2);
             const auto chunk = edwards_chunk_bits(scalar_bits, exponent, true);

@@ -4,7 +4,7 @@ NAF 是 **Non-Adjacent Form**（非相邻形式）。窗口 NAF 把标量的二�
 
 ## 从标量到点乘
 
-ECM-ELF 对 Edwards 构造同一个整数标量 $s=48\operatorname{lcm}(1,\ldots,B_1)$。实际进 Stage1 的模数 $N$、曲线参数 $d$ 和 sigma 决定基点及点算术，标量和编码可在不同曲线间共用。若 $L=\operatorname{bitlen}(s)$，则 $L\approx B_1/\ln 2$。精确位数由实际 LCM 决定。见 [共用标量入口](../../src/common/stage1/task.cpp#L20)、[CPU Edwards 构造标量](../../src/cpu/stage1/edwards/workflow.cpp#L918) 和 [CUDA Edwards 构造标量](../../src/cuda/stage1/edwards/workflow.cpp#L207)。
+ECM-ELF 对 Edwards 构造同一个整数标量 $s=48\operatorname{lcm}(1,\ldots,B_1)$。实际进 Stage1 的模数 $N$、曲线参数 $d$ 和 sigma 决定基点及点算术，标量和编码可在不同曲线间共用。若 $L=\operatorname{bitlen}(s)$，则 $L\approx B_1/\ln 2$。精确位数由实际 LCM 决定。见 [共用标量入口](../../src/common/stage1/cached_scalar.h#L13)、[CPU Edwards 构造标量](../../src/cpu/stage1/edwards/workflow.cpp#L1476) 和 [CUDA Edwards 构造标量](../../src/cuda/stage1/edwards/workflow.cpp#L226)。
 
 给定宽度 $w$，非零数字 $d_i$ 为满足 $|d_i|<2^{w-1}$ 的奇数，标量值为 $s=\sum_i d_i2^i$。标准窗口编码从低位处理。当前剩余值为奇数时，取模 $2^w$ 的有符号代表，减掉该数字，再除以 2。这个代表的选择使接下来的 $w-1$ 列为零。实际执行从高列向低列扫描，初始点为恒等点，每列先做 $R\gets[2]R$，若 $d_i\ne0$ 再做 $R\gets R+[d_i]P$。例如 $31=2^5-1$，w3 的从高到低数字为 `1,0,0,0,0,-1`，依次得到 $P,2P,4P,8P,16P,31P$。字典只存正奇数倍点，负点在使用时按 Edwards 坐标规则取反。见 [点和坐标公式](../reference/ECM_EDWARDS_MATH.md#3-naf-标量乘法)、[CUDA 编码](../../src/common/stage1/scalar.cpp#L394) 和 [CPU 编码](../../src/cpu/stage1/edwards/ecm_edwards_cpu.cpp#L214)。
 
@@ -43,11 +43,11 @@ $S$ 和 $M$ 分别代表一次模平方和模乘，表中未计模加减、坐�
 
 两条 CUDA 路径只在主循环中求 $E$ 时分支。HWCD 的 $(X+Y)^2-X^2-Y^2$ 在已有 $X^2$、$Y^2$ 的基础上执行一次模加、一次模平方和两次模减。2XY 的 $2(XY)$ 执行一次模乘和一次模加。默认 CGBN 模平方和模乘调用同一个 Montgomery 乘法核心，只有平方的两个输入相同。2XY 在源码层面省去两次模减，实际收益还受编译后的关键路径和寄存器分配影响。建字典时两条路径都用 HWCD。见 [CGBN Montgomery 算术](../../third_party/cgbn/include/cgbn/impl_cuda.cu#L1027) 和 [两卡配对基准](../performance/STAGE1.md#cuda-edwards-倍点-hwcd-与-2xy)。
 
-`[stage1] edwards_doubling` 配置新 CUDA CGBN Edwards NAF 批次。0 为 HWCD，日志显示 `doubling=4`。1 为 2XY（默认），日志显示 `doubling=5`。TOML 省略此项时，旧环境变量 `ECM_EDWARDS_DBL_ALGO=4|5` 仍可选用原内部编号。TOML 设置只用于新批次，断点续跑读取已存编号。显式设置旧环境变量时仍会检查它与存档是否匹配。CPU、CUDA NTT 和 Edwards binary 路径不使用此 TOML 键。见 [配置参考](../ECM_TOML_REFERENCE.zh-CN.md#edwards_doubling) 和 [运行时选择](../../src/cuda/stage1/edwards/workflow.cpp#L214)。
+`[stage1] edwards_doubling` 配置新 CUDA CGBN Edwards NAF 批次。0 为 HWCD，日志显示 `doubling=4`。1 为 2XY（默认），日志显示 `doubling=5`。TOML 省略此项时，旧环境变量 `ECM_EDWARDS_DBL_ALGO=4|5` 仍可选用原内部编号。TOML 设置只用于新批次，断点续跑读取已存编号。显式设置旧环境变量时仍会检查它与存档是否匹配。CPU、CUDA NTT 和 Edwards binary 路径不使用此 TOML 键。见 [配置参考](../ECM_TOML_REFERENCE.zh-CN.md#edwards_doubling) 和 [运行时选择](../../src/cuda/stage1/edwards/workflow.cpp#L341)。
 
 CPU 建表做批量模逆以得到仿射项，GMP 每条曲线、IFMA 每个 lane 各处理自身分母，非单位分母需检查因子或走已有回退路径。CGBN 的字典留在投影坐标，预存 $dT$ 使每次加点省掉一乘。对 $m>1$，CGBN 建表中的点算术为一次完整倍点、一次 $2P$ 的 $dT$ 预乘、$m-1$ 次缓存加点及 $m$ 次写入字典前的预乘，合计 $4S+(10m-4)M$，另计 Montgomery 域转换。$w=2$ 只需基点一项，准备核跳过 $2P$ 的构造。见 [CUDA 字典核](../../src/cuda/stage1/edwards/naf.cuh#L6) 和 [CPU IFMA 建表](../../src/cpu/stage1/edwards/simd_edwards.cpp#L767)。
 
-原生 CUDA NTT 的 2XY 倍点先算 $X^2$、$Y^2$、$Z^2$ 和 $XY$，再做三个输出乘法。非零列额外算一个输出乘法以得到 $T$，再做 7 次字典混合加点乘法，其中 4 次使用预计算的字典频谱。字典已把曲线参数 $d$ 乘入，主循环使用该字典项完成乘法。频域融合可改变实际指令数和变换调度，这里按点公式统计逻辑模运算。 [NTT 倍点与加点](../../src/cuda/stage1/ntt/ladder.cu#L1289) · [字典构造](../../src/cuda/stage1/ntt/ladder.cu#L1472)
+原生 CUDA NTT 的 2XY 倍点先算 $X^2$、$Y^2$、$Z^2$ 和 $XY$，再做三个输出乘法。非零列额外算一个输出乘法以得到 $T$，再做 7 次字典混合加点乘法，其中 4 次使用预计算的字典频谱。字典已把曲线参数 $d$ 乘入，主循环使用该字典项完成乘法。频域融合可改变实际指令数和变换调度，这里按点公式统计逻辑模运算。 [NTT 倍点与加点](../../src/cuda/stage1/ntt/ladder.cu#L2591) · [字典构造](../../src/cuda/stage1/ntt/ladder.cu#L2626)
 
 ### 按 NAF 列换算算术吞吐
 
@@ -55,12 +55,12 @@ NAF 从低位编码。写入非零列时，当前奇数 $x$ 减去选出的带�
 
 模乘 $M$ 和模平方 $S$ 各计作 1 MAD。设 $L_w$ 为实际 NAF 列数，$A_w$ 为非零列数，$\rho=A_w/L_w$。
 
-- **w0 (无 NAF)** 使用 Montgomery x-only 阶梯，每 bit 固定为 $6M+4S=10$ MAD。最高位用于初始化，表中统计其余 bit 及其中的置位数。置位率不影响每 bit 的成本。 [阶梯成本](STAGE1.md#迭代口径与算术计数) · [生产 bit 计数](../../src/cuda/stage1/ntt/workflow.cpp#L366)
-- **原生 Edwards NAF** 每 iter 处理一列，平均成本为 $4M+3S+8\rho M$，即 $7+8\rho$ MAD/iter。w8 的 $\rho\approx 1/9$，因此约为 **7.89 MAD/iter**。每曲线主循环共计 $3L_w S+(4L_w+8A_w)M$。 [NTT 倍点与加点](../../src/cuda/stage1/ntt/ladder.cu#L1289)
+- **w0 (无 NAF)** 使用 Montgomery x-only 阶梯，每 bit 固定为 $6M+4S=10$ MAD。最高位用于初始化，表中统计其余 bit 及其中的置位数。置位率不影响每 bit 的成本。 [阶梯成本](STAGE1.md#迭代口径与算术计数) · [生产 bit 计数](../../src/cuda/stage1/ntt/workflow.cpp#L411)
+- **原生 Edwards NAF** 每 iter 处理一列，平均成本为 $4M+3S+8\rho M$，即 $7+8\rho$ MAD/iter。w8 的 $\rho\approx 1/9$，因此约为 **7.89 MAD/iter**。每曲线主循环共计 $3L_w S+(4L_w+8A_w)M$。 [NTT 倍点与加点](../../src/cuda/stage1/ntt/ladder.cu#L2591)
 
 以 PRP 或 P−1 Stage1 主循环的一次模平方为 1 MAD，排除校验、建表等额外开销，**原生 Edwards NAF w8 每 iter 的逻辑模运算量约为一次模平方的 7.89 倍**。实测耗时还取决于模乘和模平方的相对成本、频谱复用与批量并行。
 
-将聚合的曲线·列/s 乘以平均 MAD/列，可得逻辑模运算/s。完整生产标量从 `stage1_ntt_edwards_naf` 读 `additions / columns`，tune 样本用 `sample_nonzero / block_steps`，组内重复同一块时比例相同。 [生产列统计](../../src/cuda/stage1/ntt/workflow.cpp#L637) · [调优块统计](../../src/cuda/stage1/ntt/tune.cpp#L448)
+将聚合的曲线·列/s 乘以平均 MAD/列，可得逻辑模运算/s。完整生产标量从 `stage1_ntt_edwards_naf` 读 `additions / columns`，tune 样本用 `sample_nonzero / block_steps`，组内重复同一块时比例相同。 [生产列统计](../../src/cuda/stage1/ntt/workflow.cpp#L732) · [调优块统计](../../src/cuda/stage1/ntt/tune.cpp#L358)
 
 下表使用 $B_1=1{,}000{,}000$ 的生产 Edwards 标量 $48\operatorname{lcm}(1,\ldots,B_1)$。最后一列以同一标量的 w0 主循环总运算量为 100%，按各窗口的 $7L_w+8A_w$ 除以 w0 总运算量。
 
@@ -101,7 +101,7 @@ LL 的一次递推以一次模平方为核心。PRP 每步推进一次模平方�
 | w10 | Stage1 末点 | 字典归一化 | 15 |
 | w12 | 字典归一化 | 字典归一化 | 14 |
 
-主机建表命中后，该 sigma 直接进入 Stage1 因子结果。其余曲线运行到末点，计算 Montgomery 映射分母 $Z-Y$ 与 $N$ 的 GCD。18 次运行逐 sigma 一致，sigma 27 和 31 返回 270811405193137，其余 14 条返回 130553，两个数均经整除验证。窗口改变了运行中的分母检查点，三个窗口都在 Stage1 返回同一组结果。比较主循环时须使用实际发射曲线数。见 [建表结果分派](../../src/cuda/stage1/ntt/workflow.cpp#L315) 和 [末点检查](../../src/cuda/stage1/ntt/workflow.cpp#L526)。
+主机建表命中后，该 sigma 直接进入 Stage1 因子结果。其余曲线运行到末点，计算 Montgomery 映射分母 $Z-Y$ 与 $N$ 的 GCD。18 次运行逐 sigma 一致，sigma 27 和 31 返回 270811405193137，其余 14 条返回 130553，两个数均经整除验证。窗口改变了运行中的分母检查点，三个窗口都在 Stage1 返回同一组结果。比较主循环时须使用实际发射曲线数。见 [建表结果分派](../../src/cuda/stage1/ntt/workflow.cpp#L1013) 和 [末点检查](../../src/cuda/stage1/ntt/workflow.cpp#L1024)。
 
 逐项复算见 `data/experiments/stage1_ntt_naf_windows_06315/verify_m16319.log`。原始运行证据为同目录下 `full/gpu{0,1}/a0-p16319-l1024-c16-w{8,10,12}-s0-r{0,1,2}/` 内的 `driver.log` 和 `point.save`。
 
@@ -119,7 +119,7 @@ $$
 
 ## 内存、复用与配置
 
-标量的 GMP 对象、NAF 数字编码、奇数倍点字典是三个不同的分配。指数缓存可复用标量。NAF 编码按实际整数 $B_1$ 和窗口选择，CPU worker 保留最近一个不超过 256 MiB 的只读编码。若 `int16_t` 编码预计超过 64 MiB，优先采用打包表示。同一任务的所有 IFMA 批次、GMP 曲线共享一份编码。CGBN 在主机编码后把两份位图各上传一次，批内全部曲线及切片共同读取。不同 sigma 各有点表。固定模数、曲线、sigma 和窗口时，点表与 $B_1$ 无关，但改变 $B_1$ 会改变整个 LCM 数值，不能取旧 NAF 编码的前缀代用。生产目前没有 NAF 磁盘缓存。见 [CPU 编码及缓存](../../src/cpu/stage1/edwards/ecm_edwards_cpu.cpp#L194) 和 [CUDA 设备分配与上传](../../src/cuda/stage1/edwards/device_loop.inl#L119)。
+标量的 GMP 对象、NAF 数字编码、奇数倍点字典是三个不同的分配。指数缓存可复用标量。NAF 编码按实际整数 $B_1$ 和窗口选择，CPU worker 保留最近一个不超过 256 MiB 的只读编码。若 `int16_t` 编码预计超过 64 MiB，优先采用打包表示。同一任务的所有 IFMA 批次、GMP 曲线共享一份编码。CGBN 在主机编码后把两份位图各上传一次，批内全部曲线及切片共同读取。不同 sigma 各有点表。固定模数、曲线、sigma 和窗口时，点表与 $B_1$ 无关，但改变 $B_1$ 会改变整个 LCM 数值，不能取旧 NAF 编码的前缀代用。生产目前没有 NAF 磁盘缓存。见 [CPU 编码及缓存](../../src/cpu/stage1/edwards/ecm_edwards_cpu.cpp#L289) 和 [CUDA 设备分配与上传](../../src/cuda/stage1/edwards/device_loop.inl#L119)。
 
 以下均为缓冲区逻辑字节数。设 $C$ 为曲线数，$W$ 为 CUDA 容器的字节数，$n_{52}=\lceil\operatorname{bitlen}(N)/52\rceil$。
 
@@ -133,7 +133,7 @@ $$
 | IFMA 持久字典，每个八路 worker 批次 | $3\cdot8\cdot8\cdot n_{52}m$ |
 | GMP 定长投影和仿射两表，同时持有 | $7\cdot(10240/8)m$ |
 
-实际 GPU 预算还要计入点状态和快照缓冲。CGBN NAF 的基础设备缓冲为 $CW(14+4m)+8(\lfloor(L+32)/32\rfloor+1)+32$ B，最后的 32 B 为 CGBN 报告；CUDA 上下文、并行切片元数据和分配器消耗由空闲显存与预留覆盖。CPU 预检另为进程内其他批次状态、线程、模逆和域算术工作区留出预算。见 [设备预估](../../src/cuda/stage1/edwards/memory.h#L10) 与 [CPU 工作区预估](../../src/cpu/stage1/edwards/workflow.cpp#L790)。
+实际 GPU 预算还要计入点状态和快照缓冲。CGBN NAF 的基础设备缓冲为 $CW(14+4m)+8(\lfloor(L+32)/32\rfloor+1)+32$ B，最后的 32 B 为 CGBN 报告；CUDA 上下文、并行切片元数据和分配器消耗由空闲显存与预留覆盖。CPU 预检另为进程内其他批次状态、线程、模逆和域算术工作区留出预算。见 [设备预估](../../src/cuda/stage1/edwards/memory.h#L10) 与 [CPU 工作区预估](../../src/cpu/stage1/edwards/workflow.cpp#L1248)。
 
 ### CPU GWNUM 自动窗口
 

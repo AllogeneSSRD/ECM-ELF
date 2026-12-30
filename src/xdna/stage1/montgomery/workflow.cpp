@@ -1,5 +1,6 @@
 #include "ecm/platform/resources.h"
 #include "workflow.h"
+#include "common/stage1/cached_scalar.h"
 
 #include "ecm/platform/stop.h"
 #include "ecm/platform/worker_process.h"
@@ -172,7 +173,7 @@ ComputationResult run_param3(const Stage1Request& request, ExecutionOptions& opt
         ecm_edwards::Integer scalar;
         const unsigned torsion = options.execution.selection.scalar_construction ==
                                  ScalarConstruction::PrimePowerLcmTimes12 ? 12 : 1;
-        if (!compute_batch_s(scalar.v, request.b1, torsion, options.persistence.exponent_cache_dir))
+        if (!prepare_cached_scalar(scalar.v, request.b1, torsion, options.persistence.exponent_cache_dir))
             throw std::runtime_error("cannot construct the XDNA Stage1 scalar");
         if (ecm_stage1_stop_requested()) { result.stop(); return result; }
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
-#include "cuda/stage1/ntt/pm1_replay.h"
+#include "common/stage1/ntt/pm1_replay.h"
 
 namespace ecm_prpcf {
 using Words = std::vector<uint32_t>;

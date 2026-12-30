@@ -5,7 +5,7 @@
 #include "options.h"
 #include "checks.h"
 #include "point_launch.h"
-#include "point_coop_plan.h"
+#include "../../common/stage2/point_capacity.h"
 #include "point_coop_ladder_launch.h"
 #include "baby_launch.h"
 #include "baby_wheel_plan.h"
@@ -563,7 +563,7 @@ bool giant_chunk_chain(
         const int bits=(int)mpz_sizeinbase(L.N,2);
         const int mersenne_bits=fuse_env_ull("NTT_POINT_MERSENNE",0) &&
             mpz_popcount(L.N)==(mp_bitcnt_t)bits ? bits : 0;
-        const int tpi=giant_coop_tpi(),capacity_bits=64*s2g_coop_capacity_words((int)nw,tpi);
+        const int tpi=giant_coop_tpi(),capacity_bits=64*ecm_stage2::cooperative_capacity_words((int)nw,tpi);
         g_giant_seed.cooperative_tpi=unsigned(tpi);
         const unsigned int threads=64,grid=(unsigned int)((blocks*tpi+threads-1)/threads);
         ecm_launch_s2g_coop_chain_kernel(EcmCudaLaunch{grid,threads},tpi,W.dn,C.ninv,(int)nw,ddx,ddz,
@@ -924,7 +924,7 @@ bool device_baby_generate(
     if(coop) {
         st.cooperative_tpi=32;
         if(!wheel_used)stage2_log::print(stage2_log::debug,"baby_coop: tpi=32 nw=%llu capacity_bits=%d mersenne_bits=%d points=%llu chunks=%llu normal_output=0\n",
-            (unsigned long long)w,64*s2g_coop_capacity_words((int)w,32),ladder.mersenne_bits,
+            (unsigned long long)w,64*ecm_stage2::cooperative_capacity_words((int)w,32),ladder.mersenne_bits,
             (unsigned long long)n,(unsigned long long)((n+g_ladder_cap-1)/g_ladder_cap));
     }
     CK(cudaGetLastError());CK(cudaDeviceSynchronize());st.ladder_seconds=now_s()-begin;

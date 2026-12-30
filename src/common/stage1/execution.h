@@ -131,9 +131,6 @@ struct TaskDependencies {
     bool (*resolve_cpu_policy)(const Stage1Request&, Selection&) = nullptr;
 };
 
-// Shared scalar/cache/log preparation; implementations live with task.
-bool compute_batch_s(mpz_t, double, unsigned torsion = 1, const std::string &cache_dir = {});
-
 bool validate_stage1_factor(mpz_srcptr modulus, mpz_srcptr factor) noexcept;
 
 #if defined(ECM_HAS_CUDA_STAGE1) && ECM_HAS_CUDA_STAGE1

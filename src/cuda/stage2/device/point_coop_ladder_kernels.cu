@@ -2,7 +2,7 @@
 #include <gmp.h>
 #include <ecm/cuda/cgbn.h>
 #include "../point_coop_ladder_launch.h"
-#include "../point_coop_plan.h"
+#include "../../../common/stage2/point_capacity.h"
 #include "point_coop_ladder.cuh"
 
 void ecm_launch_s2g_coop_ladder_kernel(EcmCudaLaunch cfg,const unsigned long long *n,
@@ -12,7 +12,7 @@ void ecm_launch_s2g_coop_ladder_kernel(EcmCudaLaunch cfg,const unsigned long lon
 {
 #define S2G_LADDER_RUN(W) stage2_coop_ladder<W,32><<<cfg.grid,cfg.block,cfg.shared,cfg.stream>>>( \
     n,ninv,nw,qx,qz,a24,mone,scalars,points,mersenne_bits,normal_output,out_x,out_z)
-    switch(s2g_coop_capacity_words(nw,32)) {
+    switch(ecm_stage2::cooperative_capacity_words(nw,32)) {
         case 160: S2G_LADDER_RUN(160);break;
         case 192: S2G_LADDER_RUN(192);break;
         case 224: S2G_LADDER_RUN(224);break;
@@ -30,7 +30,7 @@ void ecm_launch_s2g_coop_seed_pair_kernel(EcmCudaLaunch cfg,const unsigned long 
 {
 #define S2G_SEED_RUN(W) stage2_coop_seed_pair<W,32><<<cfg.grid,cfg.block,cfg.shared,cfg.stream>>>( \
     n,ninv,nw,hx,hz,a24,mone,clo,npts,per_block,blocks,offset,count,mersenne_bits,out_x,out_z)
-    switch(s2g_coop_capacity_words(nw,32)) {
+    switch(ecm_stage2::cooperative_capacity_words(nw,32)) {
         case 160:S2G_SEED_RUN(160);break;
         case 192:S2G_SEED_RUN(192);break;
         case 224:S2G_SEED_RUN(224);break;

@@ -61,7 +61,7 @@ int build_summands(int64_t D, Summand* sm) {
     return ns;
 }
 
-int64_t eulerphi_D(int64_t D) {
+int64_t wheel_totient(int64_t D) {
     int64_t ps[32];
     const int np = odd_primes(D, ps);
     if (np <= 0) return -1;
@@ -70,7 +70,7 @@ int64_t eulerphi_D(int64_t D) {
     return ph;
 }
 
-int64_t zmax_D(int64_t D) {
+int64_t wheel_zmax(int64_t D) {
     Summand sm[64];
     const int ns = build_summands(D, sm);
     if (ns < 0) return -1;
@@ -85,8 +85,8 @@ int64_t home_window_k0(size_t n) {
 
 void compute_giant_bounds(int64_t D, uint64_t B2min, uint64_t B2, int64_t& m0, int64_t& m1) {
     const int64_t h = D / 2;
-    const int64_t phi = eulerphi_D(D);
-    const int64_t zmax = zmax_D(D);
+    const int64_t phi = wheel_totient(D);
+    const int64_t zmax = wheel_zmax(D);
     const int64_t kmin = home_window_k0(static_cast<size_t>(phi));
     // Exact floor((B2min - zmax - h) / D), clamped >= window(phi)
     const int64_t lo_num = static_cast<int64_t>(B2min) - zmax - h;
@@ -820,7 +820,7 @@ int gpu_eds_stage2_weierstrass(mpz_ptr out_product, mpz_ptr factor_out,
     if (out_product) mpz_set_ui(out_product, 0);
     if (stats) *stats = {};
 
-    const int64_t phi = eulerphi_D(D);
+    const int64_t phi = wheel_totient(D);
     if (phi <= 0) return -1;
     if (stats) {
         stats->D = static_cast<uint64_t>(D);
@@ -1084,12 +1084,12 @@ int gpu_eds_stage2_weierstrass(mpz_ptr out_product, mpz_ptr factor_out,
     return ret;
 }
 
-bool is_valid_eds_wheel_D(int64_t D) {
+bool is_valid_wheel(int64_t D) {
     Summand sm[64];
     return build_summands(D, sm) > 0;
 }
 
-int64_t select_gpu_eds_wheel_D(size_t arith_bits, uint64_t B2min, uint64_t B2,
+int64_t select_wheel(size_t arith_bits, uint64_t B2min, uint64_t B2,
                                size_t memory_limit_bytes) {
     // Candidate squarefree EDS wheels spanning small to deep B2 (2 * odd squarefree > 1).
     static constexpr int64_t kCandidates[] = {
@@ -1100,8 +1100,8 @@ int64_t select_gpu_eds_wheel_D(size_t arith_bits, uint64_t B2min, uint64_t B2,
     int64_t best_D = 0;
     double best_cost = 1e300;
     for (int64_t D : kCandidates) {
-        if (!is_valid_eds_wheel_D(D)) continue;
-        const int64_t phi = eulerphi_D(D);
+        if (!is_valid_wheel(D)) continue;
+        const int64_t phi = wheel_totient(D);
         if (phi <= 0) continue;
         int64_t m0 = 0, m1 = 0;
         compute_giant_bounds(D, B2min, B2, m0, m1);
@@ -1147,7 +1147,7 @@ int gpu_eds_stage2_montgomery(mpz_ptr out_product, mpz_ptr factor_out,
     if (D <= 0) {
         const size_t bits = carrier_exponent > 0 ? static_cast<size_t>(carrier_exponent)
                                                  : mpz_sizeinbase(target_n, 2);
-        D = select_gpu_eds_wheel_D(bits, B2min, B2, memory_limit_bytes);
+        D = select_wheel(bits, B2min, B2, memory_limit_bytes);
     }
     int64_t m0 = 0, m1 = 0;
     compute_giant_bounds(D, B2min, B2, m0, m1);

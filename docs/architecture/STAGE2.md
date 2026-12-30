@@ -8,7 +8,7 @@
 
 `src/cuda/stage2/` 是生产 Stage2 的普通 C++ 主机模块，私有头声明模块间合同，不包含整段引擎实现。公共入口仍为 `src/common/stage2/gpu_engine.h`。
 
-- `engine.cpp` 接入一条存档曲线，编排初始化、relocation 试算/重放、检查收尾和结果；`batch.cpp` 执行单次区间的 giant 批循环、fold/下降阶段和因子扫描。
+- [engine.cpp](../../src/cuda/stage2/engine.cpp) 的 `ecm_gpu_stage2_run` 检查输入并分派到 EDS 或多项式路径。文件内的 `run_polynomial_stage2` 负责初始化、relocation 试算与重放、检查收尾和结果。 [batch.cpp](../../src/cuda/stage2/batch.cpp) 的 `run_giant_batches` 执行单次区间的 giant 批循环、fold、下降和因子扫描。
 - `plan.cpp` 维护 D 选择、设备/形状/请求/预算查询及计划报告。执行与查询复用 `prepare_stage2_plan`；查询直接使用模数上下文，不进入曲线入口或算术自检。[plan.h](../../src/cuda/stage2/plan.h) 声明计划查询和主机侧结果；纯 giant 坐标分块公式位于 `src/common/stage2/planning/giant_chunk.h`。D 扫描继续使用 `legacy_56_1` 公式；`NTT_D_MODEL` 的解析及禁用原因输出保留，冻结的候选速率表只供实验使用。规划仍在原边界预热实际 NTT 设备策略缓存。
 - [EDS 主机流程](../../src/cuda/stage2/eds/pipeline.cpp) 使用同目录的 `device_context` 与 `middle_product`。`coop_dispatch.cpp` 按字数选择 `coop_tier_low.cu`、`coop_tier_mid.cu` 或 `coop_tier_high.cu`，三组设备实例分别编译。
 - `context.h` 维护主机上下文与 NTT 计数。`options.cpp` 的 `stage2_env_flag` 只用于非零整数表示启用的开关。默认开启与只允许 0 或 1 的读法各自保留。
@@ -27,7 +27,7 @@
 
 `src/cuda/stage2/device/arithmetic_kernels.cu` 维护点与系数算术的显式实例清单。[point.cuh](../../src/cuda/stage2/device/point.cuh) 集中点运算、梅森归约和专用平方，`giant_chain.cuh` 处理相邻 seed 和 chain，`baby_giant.cuh` 处理 baby 归一化，`s4_reduce.cuh` 处理系数归约，`pack.cuh` 处理输入打包，`coefficient_ops.cuh` 与 `plain_scale.cuh` 处理系数搬运和缩放；不使用 RDC。
 
-可选协作 giant 链由 `point_coop_kernels.cu` 独立实例化，host 启动接口位于 `src/cuda/stage2/launch.h`。可选 baby ladder 由 `point_coop_ladder_kernels.cu` 实例化，经 `point_coop_ladder_launch.h` 接入。两者共享 `point_coop_field.cuh` 的 CGBN 适配、Montgomery radix 与规范余数合同。`point_coop_plan.h` 集中定义有限容量分档，执行日志与必需自检使用同一分档。公共 CGBN 入口为 `include/ecm/cuda/cgbn.h`，第三方实现位于 `third_party/cgbn/`。
+可选协作 giant 链由 `point_coop_kernels.cu` 独立实例化，host 启动接口位于 `src/cuda/stage2/launch.h`。可选 baby ladder 由 `point_coop_ladder_kernels.cu` 实例化，经 `point_coop_ladder_launch.h` 接入。两者共享 `point_coop_field.cuh` 的 CGBN 适配、Montgomery radix 与规范余数合同。[point_capacity.h](../../src/common/stage2/point_capacity.h) 定义容量分档，主机规划、设备实例、执行日志与必需自检共用同一规则。[point_backend.h](../../src/common/stage2/point_backend.h) 负责主机端的名称和配置解析。公共 CGBN 入口为 `include/ecm/cuda/cgbn.h`，第三方实现位于 `third_party/cgbn/`。
 
 位宽清单仍由 `src/cuda/dispatch/tiers.def` 统一维护。标量Stage2容量为4/8/16/32/64/128/256个64-bit字，按实际W选择最小可容纳档；循环、Montgomery radix和梅森尾位使用实际W/S。local/dev/release默认聚合标量算术与NTT，协作点核使用独立翻译单元；支持的工具链通过nvcc内部并行优化。生产引擎可显式选择 `KernelLayout=isolated`，由 `tools/build/internal/generate_cuda_modules.py` 从原显式实例、设备定义和薄启动器派生176个独立模块，不改写算术表达式或另建容量表。两种布局通过编译参数和构建profile隔离。
 
@@ -57,7 +57,7 @@ Edwards记录要求方法、版本、48LCM标量约定、状态及校验齐全�
 
 完整tune可按成本与联合显存比较普通/合法承载，允许配置跨条件复用及宽度/B2估算，详见[Auto B2/tune](AUTO_B2.md)。合法梅森worktodo结合已知因子和save验证后提供承载指数；仅save不猜指数。显式`--carrier-exponent 0`锁定普通模数。N本身为完整梅森数时，默认归约路径仍可使用梅森快速归约。
 
-承载路径直接接入save的仿射X及Z=1，不重跑Stage1、不再次应用可选的12倍标量。逆元、单位性与最终GCD均针对目标N；承载增加的是Stage2算术位宽，合法性并不保证性能更优。依据：[save解析](../../src/common/stage2/input.cpp)、[承载校验](../../src/common/stage2/modulus.h#L28)、[坐标接入](../../src/cuda/stage2/engine.cpp#L110)。
+承载路径直接接入save的仿射X及Z=1，不重跑Stage1、不再次应用可选的12倍标量。逆元、单位性与最终GCD均针对目标N；承载增加的是Stage2算术位宽，合法性并不保证性能更优。依据：[save解析](../../src/common/stage2/input.cpp)、[承载校验](../../src/common/stage2/modulus.h#L28)、[坐标接入](../../src/cuda/stage2/engine.cpp#L103)。
 
 设备点坐标使用 Montgomery 域，NTT digit 在 Goldilocks 域，多项式系数归约后为普通规范整数。不同表示不能直接相乘或判断数学相等。
 
@@ -233,7 +233,7 @@ Windows CUDA 父任务用同一进程接口驱动一个或两个 GPU 槽，每�
 
 ## 代码依据
 
-- [生产引擎](../../src/cuda/stage2/engine.cpp)：`run_real`、relocation 和 [完整计时输出](../../src/cuda/stage2/engine.cpp#L607)；[批次流程](../../src/cuda/stage2/batch.cpp)：`run_batched`；[规划](../../src/cuda/stage2/plan.cpp)：`prepare_stage2_plan`、`ecm_gpu_stage2_plan`。
+- [生产引擎](../../src/cuda/stage2/engine.cpp)：`run_polynomial_stage2`、relocation 和 [完整计时输出](../../src/cuda/stage2/engine.cpp#L1027)；[批次流程](../../src/cuda/stage2/batch.cpp)：`run_giant_batches`；[规划](../../src/cuda/stage2/plan.cpp)：`prepare_stage2_plan`、`ecm_gpu_stage2_plan`。
 - [模数上下文](../../src/common/stage2/modulus.h#L28)：`configure`，目标/承载资格。
 - [请求程序](../../src/common/stage2/planning/requests.h#L78)：`request_program`；[F树组](../../src/common/stage2/geometry.h#L147)：`tree_multiply_groups`；[G树布局/分组与选择](../../src/common/stage2/giant_tree.h)：`giant_tree_balanced`、`giant_tree_layout`、`giant_tree_multiply_groups`。
 - [点模乘与梅森归约](../../src/cuda/stage2/device/point.cuh)、[NTT](NTT.md)、[内存](MEMORY.md)。

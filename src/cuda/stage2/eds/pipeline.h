@@ -70,10 +70,10 @@ int gpu_eds_stage2_montgomery(mpz_ptr out_product, mpz_ptr factor_out,
                               size_t memory_limit_bytes, GpuEdsStats* stats = nullptr);
 
 // Automatic GPU EDS wheel selector (returns 2 * odd squarefree > 1, or 0 if none fits).
-int64_t select_gpu_eds_wheel_D(size_t arith_bits, uint64_t B2min, uint64_t B2,
+int64_t select_wheel(size_t arith_bits, uint64_t B2min, uint64_t B2,
                                size_t memory_limit_bytes);
 
 // Check whether D is a valid EDS wheel (2 * odd squarefree > 1).
-bool is_valid_eds_wheel_D(int64_t D);
+bool is_valid_wheel(int64_t D);
 
 }  // namespace ecm_cuda_eds

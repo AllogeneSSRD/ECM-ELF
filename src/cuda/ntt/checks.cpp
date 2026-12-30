@@ -448,7 +448,7 @@ void ntt_fuse_capacity_check(int device)
                 for(size_t j=0;j<n*nbatch;++j){if(got[j]!=expected[j]) ++bad;} words+=n*nbatch;
                 ++cases;
             }
-            if(compact && fc.nms==0 && (fc.scr || fc.scr2 || fc.scrWords || fc.scr2Words)) ++bad;
+            if(compact && fc.nms==0 && (fc.coarse_scratch || fc.radix_scratch || fc.coarse_words || fc.radix_words)) ++bad;
             fuse_release(fc);
         }
         if(extended && k==12) {
@@ -564,7 +564,7 @@ void ntt_fuse_coop_check(int device)
                 for(size_t j=0;j<n*nbatch;++j){if(got[j]!=expected[j]) ++bad;} words+=n*nbatch;
                 ++cases;
             }
-            if(compact && fc.nms==0 && (fc.scr || fc.scr2 || fc.scrWords || fc.scr2Words)) ++bad;
+            if(compact && fc.nms==0 && (fc.coarse_scratch || fc.radix_scratch || fc.coarse_words || fc.radix_words)) ++bad;
             fuse_release(fc);
         }
         if(extended && k==17) {

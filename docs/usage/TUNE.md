@@ -237,7 +237,7 @@ CUDA 调优看 `stage1_ntt_recommendation`，OpenCL 调优看 `stage1_opencl_ntt
 
 ECM 和 P−1 读取同一份 Stage1 配置。候选先按显式长度、位宽和布局约束筛选。固定 profile 补齐未指定的布局，当前设备和任务再检查候选的算术与显存条件。P−1 Graph 设置至多为 4，并应用 P−1 的批量上限。[布局与 Graph 规则](../../src/cuda/stage1/ntt/profiles.h)
 
-调优重跑按实际分派匹配记录，包括卷积、点数、digit 位宽、前后向分解、tile、outer、Graph、warp 尾和内部融合。生产可把适用于当前指数的历史记录用作布局和批量参考。P−1 同批任务的 digit 位宽随各自指数计算。 [选型与记录匹配](../../src/cuda/stage1/ntt/tune.cpp)
+调优重跑按实际分派匹配记录，包括卷积、点数、digit 位宽、前后向分解、tile、outer、Graph、warp 尾和内部融合。生产可把适用于当前指数的历史记录用作布局和批量参考。P−1 同批任务的 digit 位宽随各自指数计算。 [选型与记录匹配](../../src/cuda/stage1/ntt/selection.cpp)
 
 后续设计见 [Stage1 NTT 配置评审](../web/stage1-ntt-config-review.html)。
 
@@ -249,19 +249,19 @@ ECM 和 P−1 读取同一份 Stage1 配置。候选先按显式长度、位宽�
 .\build_local\cuda\bin\ecm.exe --param e -d 1 -tune 'ntt,type=21,exp=6653,naf=6,batch=128,time=1,repeat=2:4' 256
 ```
 
-`type=13`、`type=20` 将命令限定到对应 CRT 后端。给定 `exp` 时比较能覆盖所给指数范围的长度，指定单一指数可生成生产直接复用的记录。也可用 `length` 搜索对应长度的代表指数。设置 `ntt_length` 可进一步固定形状。显式 `batch` 在精调阶段测量范围内每个整数批量，省略时测量倍增批量和容量端点。 [CRT 命令入口](../../src/cuda/stage1/ntt/tune.cpp)
+`type=13`、`type=20` 将命令限定到对应 CRT 后端。给定 `exp` 时比较能覆盖所给指数范围的长度，指定单一指数可生成生产直接复用的记录。也可用 `length` 搜索对应长度的代表指数。设置 `ntt_length` 可进一步固定形状。显式 `batch` 在精调阶段测量范围内每个整数批量，省略时测量倍增批量和容量端点。 [CRT 命令入口](../../src/cuda/stage1/ntt/tune.cpp#L1859) · [CRT 测量](../../src/cuda/stage1/ntt/tune_curves.cpp#L1538)
 
-`type=13:20` 同时调优两种 CRT。ECM 的类型列表用冒号分隔，支持 0、1、13、20、21、71、74。显式列表覆盖本次命令的 `ntt_convolution` 选择，长度、digit 位宽和内存约束继续参与候选筛选。省略 `type` 时沿用配置。`auto` 默认合并 type0、1、13、20 和满足融合门槛的 type21，宽档使用 FFT3161。混合网格按 `max_exp` 升序调优，`stage1_ntt_entry` 报告类型、长度、表项上限和代表指数。 [候选生成与顺序](../../src/cuda/stage1/ntt/tune.cpp)
+`type=13:20` 同时调优两种 CRT。ECM 的类型列表用冒号分隔，支持 0、1、13、20、21、71、74。显式列表覆盖本次命令的 `ntt_convolution` 选择，长度、digit 位宽和内存约束继续参与候选筛选。省略 `type` 时沿用配置。`auto` 默认合并 type0、1、13、20 和满足融合门槛的 type21，宽档使用 FFT3161。混合网格按 `max_exp` 升序调优，`stage1_ntt_entry` 报告类型、长度、表项上限和代表指数。 [候选生成与顺序](../../src/cuda/stage1/ntt/tune_curves.cpp)
 
-对同一长度 $L$，type21 仅在 $p_{20,\mathrm{fused}}(L)<p\le p_{21,\mathrm{fused}}(L)$ 时参加调优。两端都应用配置的 `ntt_bits_per_word`。256 点的默认区间为 6639–6676 bit。区间搜索取落在请求范围内的最高合格指数。即使只写 `type=21,length=256`，也会在同一指数测量 type20 的最短合法方案和首个合法融合长度，后者可超出命令的 `length` 扫描范围。配置的 `ntt_length` 仍同时限制双方。`stage1_ntt_crt21_compare` 报告各自最快的方案，同吞吐时取 type20。 [容量表](../architecture/NTT.md#crt-长度与最大指数) · [候选门槛与对照](../../src/cuda/stage1/ntt/tune.cpp)
+对同一长度 $L$，type21 仅在 $p_{20,\mathrm{fused}}(L)<p\le p_{21,\mathrm{fused}}(L)$ 时参加调优。两端都应用配置的 `ntt_bits_per_word`。256 点的默认区间为 6639–6676 bit。区间搜索取落在请求范围内的最高合格指数。即使只写 `type=21,length=256`，也会在同一指数测量 type20 的最短合法方案和首个合法融合长度，后者可超出命令的 `length` 扫描范围。配置的 `ntt_length` 仍同时限制双方。`stage1_ntt_crt21_compare` 报告各自最快的方案，同吞吐时取 type20。 [容量表](../architecture/NTT.md#crt-长度与最大指数) · [候选门槛与对照](../../src/cuda/stage1/ntt/tune_curves.cpp)
 
 同一长度可以有多个 `max_exp`。type20 按连续上界选代表指数。以 768 点为例，普通乘积、三频谱加点、四路倍点融合的上限分别是 20058、19674、19290。记录取启用功能中最低的上限。M18959 的实测 `bpw=25`，三频谱加点配分离倍点时可复用到 19674，配四路融合时到 19290。若配置 `ntt_bits_per_word=25`，两者都降至 19200。`bpw` 是可省略的测量信息，执行时重新计算。 [各长度容量表](../architecture/NTT.md#crt-长度与最大指数)
 
 省略 `naf` 时，CRT 对每个长度和代表指数粗测 w6、w8、w10、w12，沿用最小批量、内部批量和容量端点的少量测量，使用 `repeat=A:B` 中的 `A` 组。按实测通过的最大批量分档，每档选窗口最大的 NAF，各档分别进入精调。未入选窗口只保存用于续跑和选型的代表批量粗测记录。显式 `naf` 范围或 `--tune-exhaustive` 精调所有可运行的窗口。
 
-CRT 批量扫描默认采用合法的四路融合，精测使用 `repeat=A:B` 中的 `B` 组。随后在峰值批量复用 Goldilocks 的 Graph 扫描。自动模式以 16 为基线，比较 0、8、32，视结果加测 4 或 64。固定 `ntt_window_bits` 或 `ntt_profile` 时使用对应配置。显式 `find=N` 复用二分搜索，补测批量以找到超过峰值 N% 的较小档位。省略 `find` 时从实测档位选 95% 档。 [Graph 与批量搜索](../../src/cuda/stage1/ntt/tune.cpp)
+CRT 批量扫描默认采用合法的四路融合，精测使用 `repeat=A:B` 中的 `B` 组。随后在峰值批量复用 Goldilocks 的 Graph 扫描。自动模式以 16 为基线，比较 0、8、32，视结果加测 4 或 64。固定 `ntt_window_bits` 或 `ntt_profile` 时使用对应配置。显式 `find=N` 复用二分搜索，补测批量以找到超过峰值 N% 的较小档位。省略 `find` 时从实测档位选 95% 档。 [Graph 与批量搜索](../../src/cuda/stage1/ntt/tune_curves.cpp)
 
-type13 和 type20 在最小、最大、峰值和 `find` 命中档比较分离路径，type21 只测四路融合。角色重合时只比较一次。每轮用与 Goldilocks 相同的结果表输出 `Single` 或 `Min`、`Max`、`Best` 和目标百分比。历史库为每个角色批量记录本轮赢家，复跑可直接复用。生产表再按下文的指数区间合并选优。每次精测内部仍试跑短块，以确定正式回放量。 [批量结果与发布](../../src/cuda/stage1/ntt/tune.cpp) · [短块试跑](../../src/cuda/stage1/ntt/crt_edwards.cu)
+type13 和 type20 在最小、最大、峰值和 `find` 命中档比较分离路径，type21 只测四路融合。角色重合时只比较一次。每轮用与 Goldilocks 相同的结果表输出 `Single` 或 `Min`、`Max`、`Best` 和目标百分比。历史库为每个角色批量记录本轮赢家，复跑可直接复用。生产表再按下文的指数区间合并选优。每次精测内部仍试跑短块，以确定正式回放量。 [批量结果与发布](../../src/cuda/stage1/ntt/tune_curves.cpp) · [短块试跑](../../src/cuda/stage1/ntt/crt_edwards.cu)
 
 type20 在已选批量上联合比较加点、倍点和提交方式。`stage1_ntt_crt_joint` 报告三个维度各自的选项数。三频谱界内比较三、四频谱，四路倍点界外还可比较 `CRT_DOUBLE_SHARED`。两条曲线起比较单流、逐窗同步双流和异步双流。每个批量先测最多 12 个合法组合，复用已测基线，预算不足时跳过对应组合。
 
@@ -314,7 +314,7 @@ type20 在已选批量上联合比较加点、倍点和提交方式。`stage1_nt
 
 **运行时补测。** 启用 `[stage2] tune_runtime_enabled` 后，type13 和 type20 缺少匹配记录时短测最短合法长度的分离与四路融合，必要时加测首个更长的融合长度。type20 的缓存赢家为分离倍点时，若同长度四路融合合法且缺少记录，沿用其 Graph 和调度配置补测。type21 只在符合门槛时与最快的 type20 比较，缺失的 type20 对照形状会补测。为避免重复测量，可以继续检查低速候选是否已覆盖这些形状。恢复时使用检查点编码的 NAF。
 
-**核对日志。** 开启 `--ntt-diagnostics` 后，同类型有多条候选且命中缓存时，`stage1_ntt_crt_cache` 显示初筛条数 `candidates`、实际准入检查数 `checked` 和缓存赢家的测量来源。`iter_per_s` 来自历史测量。最终执行方案看 `stage1_ntt_selection`、`dataflow` 和 `uses`。[选型与记录匹配](../../src/cuda/stage1/ntt/tune.cpp)
+**核对日志。** 开启 `--ntt-diagnostics` 后，同类型有多条候选且命中缓存时，`stage1_ntt_crt_cache` 显示初筛条数 `candidates`、实际准入检查数 `checked` 和缓存赢家的测量来源。`iter_per_s` 来自历史测量。最终执行方案看 `stage1_ntt_selection`、`dataflow` 和 `uses`。[选型与记录匹配](../../src/cuda/stage1/ntt/selection.cpp)
 
 <a id="pm1-stage1-tune"></a>
 
@@ -346,7 +346,7 @@ Edwards 和 P−1 都比较 `FAST_BARRIER`、`TAIL_TRIGS31/61`、`TABMUL_CHAIN31
 
 `LOADS` 从个位到万位依次编码 FFT 主数据、进位中转、频繁复用的三角表、少量复用的三角表和仅使用一次的三角表。`STORES` 的个位和十位分别编码 FFT 主数据和进位中转。以 `LOADS=30040` 为例，`load0` 到 `load5` 编译为 `30040` 到 `30045`，保留三角表和进位中转的设置。Edwards 的零列组可以在组内融合进位，进位中转读写的专用扫描轴目前用于 P−1。 [PRPLL 编码](../../third_party/prpll/src/cl/base.cl#L907)
 
-`[pm1.stage1]` 保存可重建的 `fft` 和 `prpll_uses` 配方。`prpll_build_kernel` 标识本次测量指数的缓存产物。多任务 PRPLL 记录支持旧格式 27 和按型号发布的格式 30，`ntt_type` 使用整数。省略 `ntt_type_pm1` 时，生产比较当前 GPU 上适用的加权 Goldilocks、71 和 74 测量，并在缺少适用测量时使用加权 Goldilocks。PRPLL 以各批量最接近当前指数的兼容测量估算吞吐，再按[自动选批策略](#ntt-自动选批)选择并行宽度。固定长度的测量可跨参考指数复用，逐任务检查调优记录的容量、FFT 配方和显存，生成各自的权重与调用序列。缓存默认为 `cache/kernel/prpll-plans`，可用 `ECM_PRPLL_KERNEL_CACHE_DIR` 指定编译缓存。 [选型与日志](../../src/cuda/stage1/ntt/tune.cpp)
+`[pm1.stage1]` 保存可重建的 `fft` 和 `prpll_uses` 配方。`prpll_build_kernel` 标识本次测量指数的缓存产物。多任务 PRPLL 记录支持旧格式 27 和按型号发布的格式 30，`ntt_type` 使用整数。省略 `ntt_type_pm1` 时，生产比较当前 GPU 上适用的加权 Goldilocks、71 和 74 测量，并在缺少适用测量时使用加权 Goldilocks。PRPLL 以各批量最接近当前指数的兼容测量估算吞吐，再按[自动选批策略](#ntt-自动选批)选择并行宽度。固定长度的测量可跨参考指数复用，逐任务检查调优记录的容量、FFT 配方和显存，生成各自的权重与调用序列。缓存默认为 `cache/kernel/prpll-plans`，可用 `ECM_PRPLL_KERNEL_CACHE_DIR` 指定编译缓存。 [选型与日志](../../src/cuda/stage1/ntt/selection.cpp)
 
 ### 采样和生产选型
 
@@ -432,7 +432,7 @@ Edwards 调优从射影中性点 `(0:u:u)` 开始。u 由固定种子生成，�
 
 调优 `iter/s` 统计整批曲线。原生 Edwards 每步对应一列 NAF，单位是曲线·列/s。x-only 每步对应一个标量位，单位是曲线·bit/s。原生 Edwards 按正式组的总列数与总设备时间计算 `iter_per_s = 1000 × batch × timed_steps × repeats / total_device_ms`。x-only 按每组步数与组时间的中位数计算 `1000 × batch × timed_steps / median_ms`。 [进度与吞吐单位](../architecture/STAGE1.md#迭代口径与算术计数) · [GPU 回放和计时](../../src/cuda/stage1/ntt/ladder.cu)
 
-`sample_pool_steps` 是采样池步数。`block_steps` 是一个回放块的步数，`timed_steps` 是每曲线每个正式组的步数，`repeats` 是正式组数。原生 Edwards 还保存完整标量列数 `naf_columns`、每块的非零列数 `sample_nonzero` 和正式组 CUDA event 总时间 `total_device_ms`。用 `sample_nonzero / block_steps` 可按本次计时的非零列比例换算逻辑算术吞吐。`median_ms` 和标准差可用来观察波动。控制台在 `iter/s` 后依次列出 `graph_steps`、`GPU ms`、`steps`、`steps/block`，最后一列是 `pipeline`。诊断模式在 `pipeline` 前列出 `dataflow`。`GPU ms` 是计算吞吐时使用的每组设备时间，`steps` 和 `steps/block` 分别是每曲线在一组和一个回放块中的步数，两者相除得到每组回放块数。每组目标时长保存在 `sample_target_ms`。 [非零列比例换算](../architecture/NAF.md#点字典与执行成本) · [候选和采样](../../src/cuda/stage1/ntt/tune.cpp)
+`sample_pool_steps` 是采样池步数。`block_steps` 是一个回放块的步数，`timed_steps` 是每曲线每个正式组的步数，`repeats` 是正式组数。原生 Edwards 还保存完整标量列数 `naf_columns`、每块的非零列数 `sample_nonzero` 和正式组 CUDA event 总时间 `total_device_ms`。用 `sample_nonzero / block_steps` 可按本次计时的非零列比例换算逻辑算术吞吐。`median_ms` 和标准差可用来观察波动。控制台在 `iter/s` 后依次列出 `graph_steps`、`GPU ms`、`steps`、`steps/block`，最后一列是 `pipeline`。诊断模式在 `pipeline` 前列出 `dataflow`。`GPU ms` 是计算吞吐时使用的每组设备时间，`steps` 和 `steps/block` 分别是每曲线在一组和一个回放块中的步数，两者相除得到每组回放块数。每组目标时长保存在 `sample_target_ms`。 [非零列比例换算](../architecture/NAF.md#点字典与执行成本) · [曲线采样](../../src/cuda/stage1/ntt/tune.cpp#L358) · [P−1 采样](../../src/cuda/stage1/ntt/tune_pm1.cpp#L169)
 
 ### NTT 形状编码
 
@@ -646,7 +646,7 @@ Edwards 的 `edwards_naf_window_bits=0` 在当前 GPU 的兼容记录中优先�
 
 `stage1_ntt_batch_probe` 记录开始短测的批量和参考 Best，`stage1_ntt_batch_probe_done` 给出实测吞吐。默认策略还报告峰值、门槛和决定。其他策略把短测结果和其余候选一起评分。`stage1_ntt_runtime_tune` 表示位宽补测，`stage1_ntt_naf_selection` 表示自动选窗，`stage1_ntt_batch_selection` 和 `stage1_ntt_selection` 给出批量和卷积来源。生产样本的 `curves_per_s` 包含标量准备至归一化，部分恢复批次不进入完整排名。
 
-恢复原生 Edwards NAF 批次时，保留断点中的曲线、NAF 窗口和游标。自动选型且运行时调优开启时，缺少当前批量实测的 NTT 类型可以从同设备、同窗口和适用指数的邻近批量借用形状。`stage1_ntt_resume_probe` 将这些候选和已有当前批量候选放在一起，按实际批量执行同一份 NAF 片段，两组各以 100 ms 为目标，按设备吞吐选型。测量写回当前批量，后续恢复可直接查表。 [恢复短测的组目标时间](../../src/cuda/stage1/ntt/tune.cpp#L4270) · [默认粗测组数](../../include/ecm/stage1/ntt_length.h#L19)
+恢复原生 Edwards NAF 批次时，保留断点中的曲线、NAF 窗口和游标。自动选型且运行时调优开启时，缺少当前批量实测的 NTT 类型可以从同设备、同窗口和适用指数的邻近批量借用形状。`stage1_ntt_resume_probe` 将这些候选和已有当前批量候选放在一起，按实际批量执行同一份 NAF 片段，两组各以 100 ms 为目标，按设备吞吐选型。测量写回当前批量，后续恢复可直接查表。 [恢复短测的组目标时间](../../src/cuda/stage1/ntt/selection.cpp#L991) · [默认粗测组数](../../include/ecm/stage1/ntt_length.h#L19)
 
 以活跃批量 B、指数 p、NTT 长度 L 计，主数组需要 `88·B·L + 92·B·ceil(p/32)` 字节，此外还有标量、NTT 常量表和加权表。申请前核算显式分配，Graph 上传后及同步执行后用 `cudaMemGetInfo` 采样空闲显存差；两者较大值写为 `peak_bytes`。观测值以 CUDA 上下文就绪后的空闲显存为基准，受同设备其他进程和驱动分配粒度影响。
 
@@ -654,7 +654,7 @@ Edwards 的 `edwards_naf_window_bits=0` 在当前 GPU 的兼容记录中优先�
 
 下表按各长度的连续位宽上限划分区间。x-only 和关闭收紧界的原生 NAF 使用保守界。原生 Edwards 开启收紧界时采用连续的原生区间，自动选型和显式指定长度都检查该上限。例如 20,480 点的上限为 497,665，497,666 位起使用 32,768 点，497,680 位也归入这一档。[生产选长](../../src/cuda/stage1/ntt/ladder.cu) · [连续上限](../../include/ecm/stage1/ntt_sizes.h)
 
-768 至 393216 点之间的 `3×2^k` 使用三平面加权卷积，P−1 还支持 786432 点。可用 `-tune "ntt,length=6144"` 调优 ECM，或用 `-tune "pm1,length=6144"` 调优 P−1，也可设 `ntt_convolution = "weighted"` 和 `ntt_length = 6144` 固定长度。原生 Edwards 自动选型从 13,313、26,113、63,489 位起加入前三档。6144 至 196608 点在前一档 radix-5 超过连续上限后进入常规候选。启用紧界时，[相邻长度竞争](#相邻长度与交错复测)还可提前引入这些长度。393216 点可显式选用或调优。位宽上限由所用系数界决定。[选型](../../src/cuda/stage1/ntt/tune.cpp) · [三平面卷积](../architecture/NTT.md#stage1-三平面加权卷积)
+768 至 393216 点之间的 `3×2^k` 使用三平面加权卷积，P−1 还支持 786432 点。可用 `-tune "ntt,length=6144"` 调优 ECM，或用 `-tune "pm1,length=6144"` 调优 P−1，也可设 `ntt_convolution = "weighted"` 和 `ntt_length = 6144` 固定长度。原生 Edwards 自动选型从 13,313、26,113、63,489 位起加入前三档。6144 至 196608 点在前一档 radix-5 超过连续上限后进入常规候选。启用紧界时，[相邻长度竞争](#相邻长度与交错复测)还可提前引入这些长度。393216 点可显式选用或调优。位宽上限由所用系数界决定。[选型](../../src/cuda/stage1/ntt/selection.cpp) · [三平面卷积](../architecture/NTT.md#stage1-三平面加权卷积)
 
 共享调优表含有 6144 点及以上的 radix-3 行时，读取该表的 worker 需支持这些长度。
 
@@ -698,7 +698,7 @@ RTX 4070 Ti 的两列实测峰值按 tune 记录的卷积类型（`stage1_linear
 
 线性卷积从 31 到 16 选择最大可用 digit 位宽 `b`，令 `c = ceil(p/b)`，要求 `c·(2^b−1)² < q`，再取覆盖 `2c+1` 的最小二次幂。加权卷积依次检查二次幂与表中的七个混合长度，要求 `N ≤ p`、`b = ceil(p/N) ≤ 31`。保守界为 `2N·(2^b−1)² < q`，原生 Edwards 还能使用规范乘积的 `U(p,N) < q`。这里 `q = 2^64−2^32+1`。长短 digit 的周期随 `gcd(p,N)` 变化，因此个别超出连续上限的指数仍可单独通过系数界。涉及 2XY 频域组合时另查 `4U < q`。[整数系数判定](../../src/cuda/ntt/shape.cpp#L2) · [2XY 融合条件](../architecture/NTT.md#edwards-2xy-第一层频域融合)
 
-`ntt_convolution="auto"` 通常还会比较线性、加权二次幂及能缩短变换的加权混合候选。原生 NAF 的最短档若依赖收紧界，仍与其余合法计划按 NAF 列吞吐比较。混合长度均可采用 radix-5 分解，PFA 是同一长度的互素分解实现；可比较传统 twiddle 与 PFA 的置换成本。显式长度、digit 位宽或 tile 会改变准入条件。[生产候选](../../src/cuda/stage1/ntt/tune.cpp) · [radix-5 实现](../../kernels/cuda/stage1_ntt_radix5.cuh)
+`ntt_convolution="auto"` 通常还会比较线性、加权二次幂及能缩短变换的加权混合候选。原生 NAF 的最短档若依赖收紧界，仍与其余合法计划按 NAF 列吞吐比较。混合长度均可采用 radix-5 分解，PFA 是同一长度的互素分解实现；可比较传统 twiddle 与 PFA 的置换成本。显式长度、digit 位宽或 tile 会改变准入条件。[生产候选](../../src/cuda/stage1/ntt/selection.cpp) · [radix-5 实现](../../kernels/cuda/stage1_ntt_radix5.cuh)
 
 ## CPU Stage2 大型卷积
 

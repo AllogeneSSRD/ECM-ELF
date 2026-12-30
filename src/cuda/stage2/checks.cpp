@@ -3,7 +3,7 @@
 #include "checks.h"
 #include "options.h"
 #include "point_launch.h"
-#include "point_coop_plan.h"
+#include "../../common/stage2/point_capacity.h"
 
 void s4_oracle_reset(S4Reduce &R)
 {
@@ -728,11 +728,11 @@ int mont_selftest(
     const int coop_tpi=giant_coop_tpi();
     const bool coop_enabled=coop_tpi && nw>128 && nw<=256;
     stage2_log::print(stage2_log::debug,"giant_coop_mode: requested=%d eligible=%d nw=%llu capacity_bits=%d\n",
-        coop_tpi,(int)coop_enabled,(unsigned long long)nw,64*s2g_coop_capacity_words((int)nw,coop_tpi));
+        coop_tpi,(int)coop_enabled,(unsigned long long)nw,64*ecm_stage2::cooperative_capacity_words((int)nw,coop_tpi));
     const bool baby_enabled=baby_coop_tpi() && nw>128 && nw<=256;
     const bool seed_enabled=seed_coop_tpi() && nw>128 && nw<=256;
     stage2_log::print(stage2_log::debug,"baby_coop_mode: requested=%d eligible=%d nw=%llu capacity_bits=%d\n",
-        baby_coop_tpi(),(int)baby_enabled,(unsigned long long)nw,64*s2g_coop_capacity_words((int)nw,32));
+        baby_coop_tpi(),(int)baby_enabled,(unsigned long long)nw,64*ecm_stage2::cooperative_capacity_words((int)nw,32));
     const int cases = 2048;
     std::vector<unsigned long long> ha((size_t)cases * nw, 0ull), hb((size_t)cases * nw, 0ull);
     uint64_t s = 0x2468ace13579bdfull;

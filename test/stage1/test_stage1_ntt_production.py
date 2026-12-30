@@ -1310,25 +1310,28 @@ def main():
             assert "backend=gpu" in log
         work, cmd = fixture("edwards_dictionary_budget", extra="edwards_naf_window_bits = 12\nnaf_memory_mb = 1\n", model="ed")
         call, data = direct(work, cmd, 4253, 40, 26, 2)
-        assert "dictionary exceeds" in run(work, call, text=data, ok=False)
+        # The legacy decimal cap is migrated to total CPU and GPU MiB, including the dictionary.
+        log = run(work, call, text=data, ok=False)
+        assert "exceed the total VRAM budget" in log, log
+        migrated = tomllib.loads((work / "ecm.toml").read_text(encoding="utf-8"))["stage1"]
+        assert migrated["stage1_cpu_memory_mib"] == migrated["stage1_gpu_memory_mib"] == 1
+        assert "naf_memory_mb" not in migrated
         budget_save = work / "out.save"
         assert not budget_save.exists() or budget_save.stat().st_size == 0
 
-        # With the same 2560-point layout, 2U fits only for the first
-        # exponent. The three-field table is the only one that fits 2 MB.
+        # Compare both layouts with the same two live curves. The separate 2 MB dictionary
+        # admission boundary is exercised by stage1_mersenne_ntt --check-dictionary-budgets.
         for exponent, fields in ((64553, 3), (65521, 4)):
             for builder in ("host", "gpu"):
                 extra = ('edwards_naf_window_bits = 6\nntt_convolution = "weighted"\n'
-                         'ntt_length = 2560\nnaf_memory_mb = 2\n')
+                         'ntt_length = 2560\nstage1_gpu_memory_mib = 16\n')
                 work, cmd = fixture(f"mixed_{exponent}_{builder}", model="ed", extra=extra)
                 call, data = direct(work, cmd, exponent, 64, 26, 2)
                 log = run(work, call, text=data, env_override=dict(env, ECM_EDWARDS_NTT_DICTIONARY=builder))
-                if fields == 4:
-                    assert "EDWARDS_MIXED_3=1" not in log and log.count("ntt_batch=1 ") == 2, log
-                    assert log.count("dictionary_spectra_bytes=1310720 dictionary_workspace_bytes=0") == 2
-                else:
-                    assert "EDWARDS_MIXED_3=1" in log and log.count("ntt_batch=2 ") == 1, log
-                    assert "dictionary_spectra_bytes=1966080 dictionary_workspace_bytes=0" in log
+                assert ("EDWARDS_MIXED_3=1" in log) == (fields == 3), log
+                assert log.count("ntt_batch=2 ") == 1 and "budget_bytes=16777216" in log, log
+                spectra = 1966080 if fields == 3 else 2621440
+                assert f"dictionary_spectra_bytes={spectra} dictionary_workspace_bytes=0" in log
                 result = saved_points(work / "out.save", exponent, 64, True)
                 if builder == "host":
                     mixed_reference = result
@@ -1336,7 +1339,7 @@ def main():
                     _, x, z = edwards_stage1(modulus, 26, 64)
                     assert result[26] == x * pow(z, -1, modulus) % modulus
                 assert result == mixed_reference and set(result) == {26,27}
-        print("PASS mixed addition 2U admission, tight budget and signed endpoint", flush=True)
+        print("PASS mixed addition 2U admission, explicit total budget and signed endpoint", flush=True)
 
         # The projective triples fit in the final 4-field table at w6.
         # Keep a second case with a small table that still needs separate scratch.
@@ -1353,9 +1356,9 @@ def main():
             assert set(points) == {26} and (reference is None or reference == points)
             reference = points
         dictionary_config = 'edwards_naf_window_bits = 6\nntt_convolution = "weighted"\nntt_length = 2560\n'
-        for limit in (0, 3):
-            work, cmd = fixture(f"overlay_{limit}mb", model="ed",
-                                extra=dictionary_config + f"naf_memory_mb = {limit}\n")
+        for limit in (0, 16):
+            work, cmd = fixture(f"overlay_{limit}mib", model="ed",
+                                extra=dictionary_config + f"stage1_gpu_memory_mib = {limit}\n")
             call, data = direct(work, cmd, 65521, 20, 26, 2)
             log = run(work, call, text=data, env_override=dict(automatic, ECM_EDWARDS_NTT_DICTIONARY="gpu"))
             assert "backend=gpu root_inverse_ms=" in log
@@ -1368,43 +1371,42 @@ def main():
 
         dictionary_config = dictionary_config.replace("bits = 6", "bits = 3")
         expected = None
-        for limit, builder, workspace in ((0, "gpu", 393216), (1, "host", 0)):
-            work, cmd = fixture(f"edwards_auto_dictionary_{limit}mb", model="ed",
-                                extra=dictionary_config + f"naf_memory_mb = {limit}\n")
+        for mode, builder, workspace in (("auto", "gpu", 393216), ("host", "host", 0)):
+            work, cmd = fixture(f"edwards_dictionary_{mode}", model="ed", extra=dictionary_config)
             call, data = direct(work, cmd, 65521, 20, 26, 6)
-            log = run(work, call, text=data, env_override=automatic)
+            settings = automatic if mode == "auto" else dict(automatic, ECM_EDWARDS_NTT_DICTIONARY=mode)
+            log = run(work, call, text=data, env_override=settings)
             assert re.findall(r"stage1_ntt_edwards_dictionary: [^\r\n]*\bbackend=(\w+)", log) == [builder]
             assert f"dictionary_spectra_bytes=983040 dictionary_workspace_bytes={workspace}" in log
-            assert ("GPU dictionary workspace exceeds the VRAM budget, building on the host" in log) == bool(limit)
             points = saved_points(work / "out.save", 65521, 20, True)
-            assert set(points) == set(range(26,32))
-            if expected is None:
-                expected = points
-            else:
-                assert points == expected
-        # At w4 the three-field table fits 2 MB but needs separate scratch.
-        # Eight GPU seeds fit 1 MiB of host memory. The fallback table does not.
+            assert set(points) == set(range(26, 32)) and (expected is None or points == expected)
+            expected = points
+
+        # At w4 the eight GPU seeds fit the 1 MiB host limit. A host table needs smaller batches.
         limited = dict(automatic, ECM_EDWARDS_NTT_HOST_LIMIT_MIB="1")
-        for limit in (0, 2):
-            work, cmd = fixture(f"naf_host_limit_{limit}", model="ed",
-                                extra=dictionary_config.replace("bits = 3", "bits = 4") + f"naf_memory_mb = {limit}\n")
+        for builder in ("gpu", "host"):
+            work, cmd = fixture(f"naf_host_limit_{builder}", model="ed",
+                                extra=dictionary_config.replace("bits = 3", "bits = 4"))
             call, data = direct(work, cmd, 64553, 20, 26, 8)
-            log = run(work, call, text=data, ok=not limit, env_override=limited)
-            if limit:
-                assert "host fallback exceeds available host memory" in log
-                assert not (work / "out.save").exists() or not (work / "out.save").stat().st_size
+            settings = dict(limited, ECM_EDWARDS_NTT_DICTIONARY=builder)
+            log = run(work, call, text=data, env_override=settings)
+            batches = [int(value) for value in re.findall(r"\bntt_batch=(\d+) ", log)]
+            points = saved_points(work / "out.save", 64553, 20, True)
+            assert set(points) == set(range(26, 34))
+            if builder == "gpu":
+                assert batches == [8] and "dictionary_spectra_bytes=1966080 dictionary_workspace_bytes=1033216" in log
+                reference = points
             else:
-                assert "dictionary_spectra_bytes=1966080 dictionary_workspace_bytes=1033216" in log
-                assert set(saved_points(work / "out.save", 64553, 20, True)) == set(range(26, 34))
-        work, cmd = fixture("edwards_forced_gpu_dictionary_1mb", model="ed",
-                            extra=dictionary_config + "naf_memory_mb = 1\n")
+                assert len(batches) > 1 and sum(batches) == 8 and points == reference, log
+        work, cmd = fixture("edwards_forced_gpu_dictionary_1mib", model="ed",
+                            extra=dictionary_config + "stage1_gpu_memory_mib = 1\n")
         call, data = direct(work, cmd, 65521, 20, 26, 6)
         log = run(work, call, text=data, ok=False,
                   env_override=dict(automatic, ECM_EDWARDS_NTT_DICTIONARY="gpu"))
-        assert "dictionary exceeds its VRAM budget" in log
+        assert "exceeds the total VRAM budget" in log, log
         budget_save = work / "out.save"
         assert not budget_save.exists() or budget_save.stat().st_size == 0
-        print("PASS Edwards NTT table reuse and independent small-window fallback", flush=True)
+        print("PASS Edwards NTT table reuse, small-window builders and total budget refusal", flush=True)
 
         p, b1, sigma, curves = 63487, 4096, 26, 1
         ref, ref_cmd = fixture("edwards_naf_resume_reference", model="ed")

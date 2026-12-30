@@ -1,11 +1,11 @@
 #include "execution.h"
+#include "cached_scalar.h"
 #include "edwards/memory.h"
 #include "../../cpu/stage1/edwards/ecm_edwards_cpu.h"
 #include "../../io/stage1_checkpoint.h"
 #include "../../io/stage2_migration.h"
 #include <iomanip>
 #include "../../io/stage1_checkpoint_identity.h"
-#include "ecm/stage1/bounds.h"
 #include "ecm/stage1/selection.h"
 #include "ecm/stage1/ntt_target.h"
 #include "ecm/io/save.h"
@@ -22,32 +22,11 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
-#include "../../io/exponent_cache.h"
 #include <sstream>
 #include <cstring>
-#include <cmath>
 #include "../../io/files.h"
 
 namespace ecm_stage1 {
-bool compute_batch_s(mpz_t s, double B1, unsigned torsion, const std::string &cache_dir) {
-    if (B1 < 2.0) {
-        mpz_set_ui(s, torsion);
-        return true;
-    }
-    const uint64_t limit64 = (uint64_t)std::floor(B1 + 0.0001);
-    if (limit64 < 2 || limit64 > ecm_stage1::max_b1) {
-        return false;
-    }
-    /* The exponent is cached on disk (validated on load, see ecm_stage1_exp_cache.h): at
-       B1 = 260e6 building it costs ~10 s and every task in a worktodo would repeat that. */
-    std::string status;
-    if (!ecm_build_lcm_exponent_cached(s, limit64, torsion, cache_dir, &status)) {
-        return false;
-    }
-    ecm_ts_fprintf(stdout, "stage1 exponent built: %s (torsion=%u)\n", status.c_str(), torsion);
-    return true;
-}
-
 ecm_save::Naming save_naming(const Stage1Options &opt) {
     ecm_save::Naming naming;
     naming.curve = ecm_save::curve_prefix(opt.execution.selection.curve == CurveModel::Edwards,
@@ -221,7 +200,7 @@ static std::string encode_saved_batch(const Stage1Request& request,
             if (factor && curve.endpoint.x.empty()) {
                 // Construction and dictionary hits have no final endpoint.
                 // Replay only the surviving cofactor, with the original curve.
-                if (!mpz_sgn(scalar.v) && !compute_batch_s(
+                if (!mpz_sgn(scalar.v) && !prepare_cached_scalar(
                         scalar.v, request.b1, 48, request.options.persistence.exponent_cache_dir))
                     throw std::runtime_error("cannot rebuild Edwards scalar for cofactor endpoint");
                 ecm_edwards::Integer cofactor, x, z, hit;

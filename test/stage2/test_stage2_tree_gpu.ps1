@@ -325,7 +325,7 @@ if($ReferenceChecksOnly) {
 # shape needed room while earlier shapes still held thousands of MB, the arena refused, the run fell
 # back to per-call cudaMalloc and died with "out of memory" at the production shape.
 # evict_other_shapes() now frees every other shape's caches before refusing, and THIS IS THE ONLY
-# TEST THAT EXERCISES IT (every other group goes through --check-F, which never enters run_real).
+# TEST THAT EXERCISES IT (every other group goes through --check-F, which never enters run_polynomial_stage2).
 # THE CAP IS CALIBRATED FROM MEASUREMENT: at the frozen N with D=1231230 (P=115200) the run reaches
 # 439 MB of arena; the cap below is 342 MB, so the cached sum does not fit and the allocator must
 # evict.  `arena_overflow=0` is the assertion -- without eviction this run refuses and counts

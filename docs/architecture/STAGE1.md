@@ -30,7 +30,7 @@ Montgomery IFMA 二进制 ladder 的每一位同时执行倍点与差分加点�
 
 GWNUM 31.6 支持 Montgomery PARAM0 二进制 ladder 和 Edwards 分块 NAF。每个 worker 一次处理一条曲线，DLL 使用单线程 FFT。宿主按批次验证梅森载体，按实际目标模数保存检查点和发布结果。见 [CPU Stage1 算术与结果边界](GWNUM.md#cpu-stage1-算术与结果边界) 和 [DLL 接口](../../include/ecm/stage1/gwnum_abi.h)。
 
-`SimdIbdwt` 在 `src/cpu/arithmetic/ibdwt/` 提供与曲线无关的跨曲线 SIMD 实数 IBDWT 算术层，无新增外部依赖。变换采用平滑实长度 $N = 2m\cdot 2^a$（$m\in\{1,3\}$ 覆盖 $2^a\ge 4$，$m\in\{5,7,9\}$ 覆盖 $2^a\ge 16$，总范围 $8\le N\le 262144$），字宽上限按 $\mathrm{clamp}(23.18 - 0.25\log_2 N - \text{margin},\, 13.5,\, 21.0)$ 与单字最大 21 位校准（并满足最坏循环卷积上界 $< 2^{52}$）。通过独立编译单元分别启用 AVX2+FMA（每批 4 曲线 `f64x4`）与 AVX-512F/DQ（每批 8 曲线 `f64x8`），运行时由 [ibdwt_dispatch.cpp](../../src/cpu/arithmetic/ibdwt/ibdwt_dispatch.cpp) 结合 `--cpu-isa`、CPUID 与 OS XCR0 选择最高可用宽度（亦可用环境变量 `ECM_IBDWT_ISA=avx2|avx512` 覆盖）。内层实现采用零溢出 DIF/DIT `fft16`、批量 `fft16_rows`/`fft32_rows` 与展开的 256/512 点基 4 级联，跳过 $j=0$ 单位旋转因子；逆变换将 $m\in\{3,5,7,9\}$ 的素因子短变换（`radix3`、Winograd `radix5`、寄存器驻留 `radix7` 与 $3\times 3$ `radix9`）与按中国剩余定理列重排的单趟 $m$ 带进位归一融合（$m=1$ 为 4 带并行进位），使用 IEEE-754 FMA `MAGIC`（$3\cdot 2^{51}$）偏置进位链与打包 `NormTap` 参数流替代 `vrndscalepd`/`vroundpd`。Edwards 倍点与混合加点直接消费原始频谱，将 `ed_dbl` 的频谱相减融合进 `prepare_sub_into`，并在 `ed_madd` 中以 $Z_3 = Z^2 - C^2$ 融合计算（将动态范围与舍入误差减半）。当前为无扭曲 Edwards（$a=+1$）提供 Stage 1 实现：复用 Atkin–Morain 曲线构造、$48\,\mathrm{lcm}(1\dots B_1)$ 标量与只读 `EdwardsNafPlan`，默认自动窗口由 `ibdwt_edwards_auto_window`（[ibdwt_edwards.cpp](../../src/cpu/stage1/edwards/ibdwt_edwards.cpp#L43-L78)）按 `B1`、FFT 长度、通道数、并发 worker 数与内存预算（[workflow.cpp](../../src/cpu/stage1/edwards/workflow.cpp#L1395-L1415)）共同选型：默认保持单曲线 `≤ 8 MiB`（8 路 AVX-512 为 `64 MiB`，4 路 AVX2 为 `32 MiB`）与全进程字典 `≤ 224 MiB` 的缓存友好软限，同时受 `stage1_cpu_memory_mib`（默认 `512 MiB`，`0` 为不设静态上限仅看运行时剩余空闲内存）和 `stage1_cpu_curve_memory_mib`（单曲线浮点 MiB，多通道自动乘以 `lanes`）硬约束；显式 `naf_w` 与自动窗口超预算时统一降窗（最低至 `w=3`）并输出告警；通过 `mersenne_arithmetic_bits` 支持完整梅森数及经验证梅森余因子（$13\le p\le 65536$，余因子满足 $p\le \lfloor 1.5\cdot\mathrm{bitlen}(N)\rfloor$）；环算术运行在完整 $M_p=2^p-1$ 上，字典分母批量求逆、退化判定及最终 $(Z+Y:Z-Y)$ 投影与 GCD 均在目标 $N$ 上执行。建表分母遇非单位时回退标量逐曲线完成，不丢因子；运行中按步监控舍入误差（单步 `< 0.25`）与有限性，越界时自动沿长度表升档重试（最多 3 档）。底层环乘/平方与 DWT 计划接口与曲线解耦，为后续 Montgomery 或 P−1 扩展预留；性能依据见 [CPU Stage1 后端交叉点与 auto 选型实测](../performance/STAGE1.md#cpu-stage1-后端交叉点与-auto-选型实测6165521-位) 与 [CPU simd_ibdwt 多核扩展与 NAF 窗口实测](../performance/STAGE1.md#cpu-simd_ibdwt-多核扩展与-naf-窗口实测1p--4p--4p8e)。见 [ibdwt_plan.h](../../src/cpu/arithmetic/ibdwt/ibdwt_plan.h)、[ibdwt_plan.cpp](../../src/cpu/arithmetic/ibdwt/ibdwt_plan.cpp)、[ibdwt_kernel_impl.inl](../../src/cpu/arithmetic/ibdwt/ibdwt_kernel_impl.inl) 与 [ibdwt_edwards.cpp](../../src/cpu/stage1/edwards/ibdwt_edwards.cpp)。
+`SimdIbdwt` 在 `src/cpu/arithmetic/ibdwt/` 提供与曲线无关的跨曲线 SIMD 实数 IBDWT 算术层，无新增外部依赖。变换采用平滑实长度 $N = 2m\cdot 2^a$（$m\in\{1,3\}$ 覆盖 $2^a\ge 4$，$m\in\{5,7,9\}$ 覆盖 $2^a\ge 16$，总范围 $8\le N\le 262144$），字宽上限按 $\mathrm{clamp}(23.18 - 0.25\log_2 N - \text{margin},\, 13.5,\, 21.0)$ 与单字最大 21 位校准（并满足最坏循环卷积上界 $< 2^{52}$）。通过独立编译单元分别启用 AVX2+FMA（每批 4 曲线 `f64x4`）与 AVX-512F/DQ（每批 8 曲线 `f64x8`），运行时由 [ibdwt_dispatch.cpp](../../src/cpu/arithmetic/ibdwt/ibdwt_dispatch.cpp) 结合 `--cpu-isa`、CPUID 与 OS XCR0 选择最高可用宽度（亦可用环境变量 `ECM_IBDWT_ISA=avx2|avx512` 覆盖）。内层实现采用零溢出 DIF/DIT `fft16`、批量 `fft16_rows`/`fft32_rows` 与展开的 256/512 点基 4 级联，跳过 $j=0$ 单位旋转因子；逆变换将 $m\in\{3,5,7,9\}$ 的素因子短变换（`radix3`、Winograd `radix5`、寄存器驻留 `radix7` 与 $3\times 3$ `radix9`）与按中国剩余定理列重排的单趟 $m$ 带进位归一融合（$m=1$ 为 4 带并行进位），使用 IEEE-754 FMA `MAGIC`（$3\cdot 2^{51}$）偏置进位链与打包 `NormTap` 参数流替代 `vrndscalepd`/`vroundpd`。Edwards 倍点与混合加点直接消费原始频谱，将 `ed_dbl` 的频谱相减融合进 `prepare_sub_into`，并在 `ed_madd` 中以 $Z_3 = Z^2 - C^2$ 融合计算（将动态范围与舍入误差减半）。当前为无扭曲 Edwards（$a=+1$）提供 Stage 1 实现：复用 Atkin–Morain 曲线构造、$48\,\mathrm{lcm}(1\dots B_1)$ 标量与只读 `EdwardsNafPlan`，默认自动窗口由 `ibdwt_edwards_auto_window`（[ibdwt_edwards.cpp](../../src/cpu/stage1/edwards/ibdwt_edwards.cpp#L43-L78)）按 `B1`、FFT 长度、通道数、并发 worker 数与内存预算（[workflow.cpp](../../src/cpu/stage1/edwards/workflow.cpp#L1383-L1398)）共同选型：默认保持单曲线 `≤ 8 MiB`（8 路 AVX-512 为 `64 MiB`，4 路 AVX2 为 `32 MiB`）与全进程字典 `≤ 224 MiB` 的缓存友好软限，同时受 `stage1_cpu_memory_mib`（默认 `512 MiB`，`0` 为不设静态上限仅看运行时剩余空闲内存）和 `stage1_cpu_curve_memory_mib`（单曲线浮点 MiB，多通道自动乘以 `lanes`）硬约束；显式 `naf_w` 与自动窗口超预算时统一降窗（最低至 `w=3`）并输出告警；通过 `mersenne_arithmetic_bits` 支持完整梅森数及经验证梅森余因子（$13\le p\le 65536$，余因子满足 $p\le \lfloor 1.5\cdot\mathrm{bitlen}(N)\rfloor$）；环算术运行在完整 $M_p=2^p-1$ 上，字典分母批量求逆、退化判定及最终 $(Z+Y:Z-Y)$ 投影与 GCD 均在目标 $N$ 上执行。建表分母遇非单位时回退标量逐曲线完成，不丢因子；运行中按步监控舍入误差（单步 `< 0.25`）与有限性，越界时自动沿长度表升档重试（最多 3 档）。底层环乘/平方与 DWT 计划接口与曲线解耦，为后续 Montgomery 或 P−1 扩展预留；性能依据见 [CPU Stage1 后端交叉点与 auto 选型实测](../performance/STAGE1.md#cpu-stage1-后端交叉点与-auto-选型实测6165521-位) 与 [CPU simd_ibdwt 多核扩展与 NAF 窗口实测](../performance/STAGE1.md#cpu-simd_ibdwt-多核扩展与-naf-窗口实测1p--4p--4p8e)。见 [ibdwt_plan.h](../../src/cpu/arithmetic/ibdwt/ibdwt_plan.h)、[ibdwt_plan.cpp](../../src/cpu/arithmetic/ibdwt/ibdwt_plan.cpp)、[ibdwt_kernel_impl.inl](../../src/cpu/arithmetic/ibdwt/ibdwt_kernel_impl.inl) 与 [ibdwt_edwards.cpp](../../src/cpu/stage1/edwards/ibdwt_edwards.cpp)。
 
 ## 方法选择与输入校验
 
@@ -120,10 +120,10 @@ task 的默认构造从 [生成默认值](../../src/platform/generated/configura
 `iter` 的单位由标量链决定。记 $M$ 为一次模乘，$S$ 为一次模平方。
 
 - **Edwards NAF** 的 `columns` 每步推进一列。每列先倍点，非零列再查表加点。原生 CUDA NTT 的零列为 $4M+3S$，非零列为 $12M+3S$。CPU 和 CGBN 使用各自的公式与字典，按对应计数换算。 [NAF 点算术与非零列换算](NAF.md#点字典与执行成本)
-- **Montgomery ladder／NTT x-only** 的 `bits` 每步推进一个标量位，常规步骤做一次差分加点和一次倍点。固定归一化差点时，逻辑成本为 $6M+4S$，其中曲线常数乘法计作一次 $M$。使用投影差点时为 $7M+4S$。初始化另计。Edwards 映射到 Montgomery x-only 后沿用这一口径。 [Montgomery 公式](../reference/ECM_MONTGOMERY_MATH.md#1-曲线与差分点) · [CUDA NTT 阶梯](../../src/cuda/stage1/ntt/ladder.cu#L1265)
+- **Montgomery ladder／NTT x-only** 的 `bits` 每步推进一个标量位，常规步骤做一次差分加点和一次倍点。固定归一化差点时，逻辑成本为 $6M+4S$，其中曲线常数乘法计作一次 $M$。使用投影差点时为 $7M+4S$。初始化另计。Edwards 映射到 Montgomery x-only 后沿用这一口径。 [Montgomery 公式](../reference/ECM_MONTGOMERY_MATH.md#1-曲线与差分点) · [CUDA NTT 阶梯](../../src/cuda/stage1/ntt/ladder.cu#L2538)
 - **Montgomery PRAC** 的 CUDA 进度标为 `M-equiv`，按实际计划累计 $5D+6A$，其中 $D$ 是差分链倍点次数，$A$ 是差分加点次数。这是链计划以模乘和模平方等权计算的代价，单位与标量 bit 及 NAF 列不同。 [PRAC 成本模型](PRAC.md#搜索耗时与执行成本) · [CUDA 进度累计](../../src/cuda/stage1/montgomery/prac/runtime.cu#L326)
 
-CUDA NTT 的 `stage1_ntt_progress` 用共享游标计算单条活动曲线的列/s 或 bit/s。调优表的 `iter/s` 则以整批的曲线列数或曲线位数为分子。完整生产观测用有效曲线数乘已执行步数除以设备时间。比较日志、调优表或性能图时先对齐曲线数、单位和计时区间。 [生产进度](../../src/cuda/stage1/ntt/workflow.cpp#L701) · [生产观测](../../src/cuda/stage1/ntt/tune.cpp#L2304) · [调优采样](../usage/TUNE.md#采样与吞吐)
+CUDA NTT 的 `stage1_ntt_progress` 用共享游标计算单条活动曲线的列/s 或 bit/s。调优表的 `iter/s` 则以整批的曲线列数或曲线位数为分子。完整生产观测用有效曲线数乘已执行步数除以设备时间。比较日志、调优表或性能图时先对齐曲线数、单位和计时区间。 [生产进度](../../src/cuda/stage1/ntt/workflow.cpp#L842) · [生产观测](../../src/cuda/stage1/ntt/selection.cpp#L1546) · [调优采样](../usage/TUNE.md#采样与吞吐)
 
 ## CPU 执行与共享主机准备
 
@@ -131,7 +131,7 @@ CPU 的 [Edwards workflow](../../src/cpu/stage1/edwards/workflow.cpp) 和 [Montg
 
 Montgomery IFMA 默认对完整标量执行二进制 ladder，可显式选 PRAC。PRAC 计划由 [共享 Montgomery 计划器](../../src/common/stage1/montgomery/prac/ecm_prac_plan.cpp) 生成，每个条目记录素数、链种子及素数幂重复数，所有批次共享。CPU 执行器按条目连续推进八条 lane，检查点保存已消费的条目数、计划身份和当前投影 X:Z。二进制梯保留自己的双点检查点。PRAC 的末点分母与模数不互素时用 ladder 复核。构造遇到不可逆分母或奇异曲线时直接走 ladder。最终 save 使用同一 PARAM0 标量约定和格式。
 
-[task.cpp](../../src/common/stage1/task.cpp)拥有共同的 `compute_batch_s` 标量/cache/log 编排，以及 `save_naming` 身份投影；纯 LCM/NAF 数学留在 scalar，缓存读写留在 exponent_cache，时钟/TTY 留在 progress。归一化将指数缓存目录固定到任务的 persistence 选项；空目录明确禁用缓存，不在执行时重新套默认值。CLI 或配置的 off/none/0/- 保留禁用语义，PRAC 默认计划目录使用同一显式目录。固定 sigma 的 Prime95 有符号范围提醒是 Montgomery CPU 的局部兼容警告，不是共同拒绝条件。
+[cached_scalar.h](../../src/common/stage1/cached_scalar.h) 的 `prepare_cached_scalar` 负责 Stage1 标量准备、缓存调用和状态输出。调优探针可独立使用该入口。[task.cpp](../../src/common/stage1/task.cpp) 保留 `save_naming` 身份投影和任务执行。标量构造归 [scalar.cpp](../../src/common/stage1/scalar.cpp)，缓存读写归 [exponent_cache.cpp](../../src/io/exponent_cache.cpp)，时钟与终端进度归 [progress.cpp](../../src/common/stage1/progress.cpp)。归一化将指数缓存目录固定到任务的 persistence 选项；空目录明确禁用缓存，不在执行时重新套默认值。CLI 或配置的 off/none/0/- 保留禁用语义，PRAC 默认计划目录使用同一显式目录。固定 sigma 的 Prime95 有符号范围提醒是 Montgomery CPU 的局部兼容警告，不是共同拒绝条件。
 
 各工作流负责计算与安全点DONE/checkpoint；任务层负责最终save、结果发布和批次关闭。实际设备同步和回读继续依赖 CUDA。
 
@@ -147,7 +147,7 @@ GPU 切片策略在工作行的曲线类型和实际目标模数确定后依次�
 
 [Montgomery workflow](../../src/cuda/stage1/montgomery/workflow.cpp)直接调用CUDA曲线运行时；factory提供设备准备、查询和兼容入口。param在归一化后固定，新sigma只在没有接纳恢复种子时生成。ladder的[构造描述](../../src/cuda/stage1/montgomery/construction.h)集中param0/2的7-word布局、param3的5-word布局及末点偏移，checkpoint与runtime共用；resident/PRAC仍使用自己的布局合同。不同param不建立完整独立workflow，也不在同一批次混用。
 
-[NTT workflow](../../src/cuda/stage1/ntt/workflow.cpp) 接收 PARAM0 和 Atkin–Morain Edwards。Edwards 使用 `48·lcm(1…B1)`，可运行原生 2XY NAF，也可用 `u=(1+y)/(1−y)` 和 `a24=1/(1−d)` 进入 x-only 阶梯。映射分母的非单位通过 GCD 分类，最终按 Montgomery X/Z 求仿射坐标，与 Edwards save 的约定一致。适配器将剩余活跃曲线转为 slot-major 布局，负责 checkpoint、末点求逆和因子分类。[ladder.cu](../../src/cuda/stage1/ntt/ladder.cu) 负责设备缓冲区、显存准入、正逆变换和 Graph，变换运行时与 CUDA Stage2 共用。[profiles.h](../../src/cuda/stage1/ntt/profiles.h) 提供内置档位，[tune.cpp](../../src/cuda/stage1/ntt/tune.cpp) 用 ladder 搜索并缓存计划。检查点保存位或 NAF 列游标、活跃曲线掩码和对应算法的规范坐标。卷积后端、tile、pass 和 Graph 配置可在恢复时重新选择。运行范围与用法见 [CUDA 全宽 NTT](../usage/STAGE1.md#cuda-全宽-ntt)。
+[NTT workflow](../../src/cuda/stage1/ntt/workflow.cpp) 接收 PARAM0 和 Atkin–Morain Edwards。Edwards 使用 `48·lcm(1…B1)`，可运行原生 2XY NAF，也可用 `u=(1+y)/(1−y)` 和 `a24=1/(1−d)` 进入 x-only 阶梯。映射分母的非单位通过 GCD 分类，最终按 Montgomery X/Z 求仿射坐标，与 Edwards save 的约定一致。适配器将剩余活跃曲线转为 slot-major 布局，负责 checkpoint、末点求逆和因子分类。[ladder.cu](../../src/cuda/stage1/ntt/ladder.cu) 负责设备缓冲区、显存准入、正逆变换和 Graph，变换运行时与 CUDA Stage2 共用。[profiles.h](../../src/cuda/stage1/ntt/profiles.h) 提供内置档位，[曲线调优](../../src/cuda/stage1/ntt/tune_curves.cpp) 测量候选计划，[生产选型](../../src/cuda/stage1/ntt/selection.cpp) 按实际请求读取并复用。检查点保存位或 NAF 列游标、活跃曲线掩码和对应算法的规范坐标。卷积后端、tile、pass 和 Graph 配置可在恢复时重新选择。运行范围与用法见 [CUDA 全宽 NTT](../usage/STAGE1.md#cuda-全宽-ntt)。
 
 AM 有一条待接入 CUDA NTT 的 2-同源路线。先用原 σ 构造曲线与起点，映到 `a=−1` 的 Edwards 曲线，使用半标量及三项仿射字典执行 NAF，最后通过对偶同源交回原 AM 的 Montgomery `X:Z`。同一原 AM 曲线的末点和 Stage2 交接合同由 `φ̂φ=[2]` 保持。CUDA 接入仍需处理异常坐标、路径专属检查点和原路线复算。 [构造、算法和宽位对拍](../reference/ECM_EDWARDS_MATH.md#22-用-2-同源计算原-am-曲线的末点)
 
@@ -216,6 +216,19 @@ CUDA workflow 按[恢复规则](SIGMA.md#恢复与-android)确定 sigma 后构�
 ## GPU 点乘
 
 ### CUDA 模块边界
+
+[P−1 工作流](../../src/application/stage1/pm1_workflow.cpp) 读取连续队列、管理进度和存档，按后端调用 [CUDA](../../src/cuda/stage1/ntt/workflow.cpp) 或 [OpenCL](../../src/opencl/stage1/ntt/pm1.cpp)。共享的 [批量计划、进度与窗口边界](../../src/common/stage1/ntt/pm1.h) 和 [重放校验](../../src/common/stage1/ntt/pm1_replay.h) 不依赖 GPU SDK。
+
+CUDA Stage1 NTT 的调优与生产选型由 [`STAGE1_NTT_TUNING`](../../tools/build/internal/sources.cmake) 列出四个主机编译单元。生产模块与独立探针按同一清单链接。
+
+| 入口 | 职责 |
+| --- | --- |
+| [tune.cpp](../../src/cuda/stage1/ntt/tune.cpp) | 调优命令、通用测量、矩阵与断点读写 |
+| [tune_curves.cpp](../../src/cuda/stage1/ntt/tune_curves.cpp) | Montgomery 和 Edwards 的批量、窗口与实现选择 |
+| [tune_pm1.cpp](../../src/cuda/stage1/ntt/tune_pm1.cpp) | P−1 的分组计时、采样和调优 |
+| [selection.cpp](../../src/cuda/stage1/ntt/selection.cpp) | 生产选型、恢复短测、计划复用和实测回写 |
+
+[tune.h](../../src/cuda/stage1/ntt/tune.h) 提供后端调用入口。[内部声明](../../src/cuda/stage1/ntt/tune_internal.h) 与 [PRPLL 模板](../../src/cuda/stage1/ntt/tune_prpll.h) 限于调优实现共享。设备实例仍由各自的 CUDA 编译单元提供。
 
 Montgomery 的 [PRAC 运行时](../../src/cuda/stage1/montgomery/prac/runtime.cu) 管理常驻资源、窗口执行和恢复。位宽查询与分派位于 `registry.cu`，设备资源由 `resources.cuh` 管理。PRAC 的 `kernel.cuh` 和 `single_add.cuh` 保持独立，单加法模板只编入选用它的实例。
 

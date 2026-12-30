@@ -4,7 +4,7 @@
 #include <cgbn/cgbn.h>
 #include "../../kernels/cuda/stage2_baby_wheel.cuh"
 #include "../../src/cuda/stage2/device/point_coop_ladder.cuh"
-#include "../../src/cuda/stage2/point_coop_plan.h"
+#include "../../src/common/stage2/point_capacity.h"
 #include "../../src/cuda/stage2/baby_wheel_plan.h"
 #include <algorithm>
 #include <chrono>
@@ -345,7 +345,7 @@ int main(int argc, char** argv) {
         else if (words <= 32) RUN(32, 0);
         else if (words <= 64) RUN(64, 0);
         else if (words <= 128) RUN(128, 0);
-        else switch (s2g_coop_capacity_words(words, 32)) {
+        else switch (ecm_stage2::cooperative_capacity_words(words, 32)) {
             case 160: RUN(160, 32); break;
             case 192: RUN(192, 32); break;
             case 224: RUN(224, 32); break;

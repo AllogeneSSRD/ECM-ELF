@@ -96,7 +96,7 @@ CUDA 已有 [`outer_coop_kernel`](../../src/cuda/ntt/device/outer_coop.cuh) 及�
 
 [`modM31`](../../.refactor/gpuowl/src/cl/math.cl#L729) 的 unsigned-min 用减法加 min 代替其他条件约减；代码也注明 sm120 上并未显著胜出。M31 的特殊输入条件和范围不能移植到 q64。
 
-本仓库 CUDA 已使用 [`gl_mul`](../../src/cuda/arithmetic/goldilocks/field.cuh#L170) 和专用 PTX 归约。更相关的是 OpenCL [`goldilocks.clh`](../../src/ecm/opencl/resources/ntt/goldilocks.clh#L9)：已有 portable `mul_hi` 与 `split_multiply` 两种形式，应该按设备和编译器比较实际指令、carry 链和资源。不要根据高层表达更短就判断更快；不能把 gpuowl 针对有界 61 位乘积省略的进位照搬到完整 64 位 Goldilocks 乘积。
+本仓库 CUDA 已使用 [`gl_mul`](../../src/cuda/arithmetic/goldilocks/field.cuh#L170) 和专用 PTX 归约。更相关的是 OpenCL [`goldilocks.clh`](../../src/opencl/resources/ntt/goldilocks.clh#L9)：已有 portable `mul_hi` 与 `split_multiply` 两种形式，应该按设备和编译器比较实际指令、carry 链和资源。不要根据高层表达更短就判断更快；不能把 gpuowl 针对有界 61 位乘积省略的进位照搬到完整 64 位 Goldilocks 乘积。
 
 ## 6 调优方法比一个全局最优参数更值得借鉴
 

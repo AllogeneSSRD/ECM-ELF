@@ -64,7 +64,7 @@ template<class Descriptor> bool ntt_fuse_memory_layout(const Descriptor &c,NttFu
         if(bytes)v.push_back({site,p,bytes});return true;
     };
     if(!push(out.base,NttBaseTileF,0,Word(1)<<c.t) || !push(out.base,NttBaseTileI,0,Word(1)<<c.t) ||
-       !push(out.base,NttBaseScratch,0,c.scrWords) || !push(out.base,NttBaseRadix,0,c.scr2Words))return false;
+       !push(out.base,NttBaseScratch,0,c.coarse_words) || !push(out.base,NttBaseRadix,0,c.radix_words))return false;
     int L=0;
     for(int p=0;p<c.nms;++p) {
         const int m=c.ms[p];if(m<=0 || m>=31 || m>c.outer_stages-L)return false;

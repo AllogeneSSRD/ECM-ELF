@@ -68,7 +68,7 @@
 
 ### GUI各阶段与完整墙钟
 
-GUI按[上一阶段名与下一条日志的previous值](../../src/gui/v2/ui/stage2_progress.h#L171)记账，这个归属方向正确。`previous`表示刚结束的阶段，不表示当前行刚开始的阶段。表中“仅上次运行”使用同可执行文件身份、设备及任务形状的最近已观察完成曲线，不是当前曲线实时剖析或平均值。
+GUI按[上一阶段名与下一条日志的previous值](../../src/gui/shared/stage2_progress.h#L161)记账，这个归属方向正确。`previous`表示刚结束的阶段，不表示当前行刚开始的阶段。表中“仅上次运行”使用同可执行文件身份、设备及任务形状的最近已观察完成曲线，不是当前曲线实时剖析或平均值。
 
 | GUI阶段 | 秒 | 已知阶段占比 | 解释 |
 |---|---:|---:|---|
@@ -157,7 +157,7 @@ G树、F树、求逆、fold和下降都是多项式流水线墙钟，包含NTT�
 
 已有配置支持对照：在`[workers.2.stage2]`设`stage2_tune_runtime=false`，或CLI使用`--tune-runtime 0`。它停止新试跑、采集和写回，仍读取已有合格实测组比较D和承载；不会关闭所有tune选型。当前源码在搜索入口立即跳过新D扩展，因而可避免本记录中的7.816 s搜索主体；最终节省须做相同D/承载的A/B确认，不能保证读取阶段降到零。完整合同见[运行时选型](../architecture/AUTO_B2.md#正常运行累计采样与候选试跑)。本轮未修改该配置。
 
-代码依据：[save解析](../../src/common/stage2/input.cpp#L35)、[外层计时与选型](../../src/application/stage2/task.cpp#L130)、[搜索及模型排序](../../src/application/stage2/gpu_planning.cpp#L397)、[跨曲线正向准入缓存](../../src/common/stage2/planning/runtime_cache.h#L53)、[额外成本预算](../../src/common/stage2/planning/runtime_tune.h#L32)、[giant/G/fold](../../src/cuda/stage2/batch.cpp#L194)、[阶段输出](../../src/platform/compute_log.h#L47)、[GUI归档](../../src/gui/v2/ui/stage2_progress.h#L171)。
+代码依据：[save解析](../../src/common/stage2/input.cpp#L35)、[外层计时与选型](../../src/application/stage2/task.cpp#L130)、[搜索及模型排序](../../src/application/stage2/gpu_planning.cpp#L397)、[跨曲线正向准入缓存](../../src/common/stage2/planning/runtime_cache.h#L53)、[额外成本预算](../../src/common/stage2/planning/runtime_tune.h#L32)、[giant/G/fold](../../src/cuda/stage2/batch.cpp#L223)、[阶段输出](../../src/platform/compute_log.h#L47)、[GUI归档](../../src/gui/shared/stage2_progress.h#L161)。
 
 ## 点生成：固定D瓶颈验证
 
@@ -207,7 +207,7 @@ m=P\left\lceil\frac{T-r}{P}\right\rceil=34560=2P
 
 7995-bit的主机Giant计时从1.538升至2.860 s，但叶准备／同步从3.426降至0.277 s；CPU分组求逆仍约0.011 s。其原因可由管理员Nsight Systems2026.1.3的实际GPU时间线确认：默认短尾的两次NW128 ladder合计 **3.191517 s**，6P分块中这两次调用消失。原chain核为0.845051 s，改后两次chain合计1.637916 s；seed-pair核0.473818→0.970308 s。新增chain／seed工作抵消部分收益，完整曲线仍更快。
 
-[ladder分支](../../src/cuda/stage2/batch.cpp#L300)提交设备工作后没有在Giant计时结束前统一等待；[ResidentGiant准备](../../src/cuda/stage2/points.cpp#L288)读取分组乘积时必须等待前序kernel。[chain分支](../../src/cuda/stage2/points.cpp#L485)则显式同步后才返回。因此单看Giant或gleaves可能得出相反结论。移除同步只会改变归属，除非形成真正重叠或减少工作，不能据某个分项变小宣称加速。
+[ladder分支](../../src/cuda/stage2/batch.cpp#L397)提交设备工作后没有在Giant计时结束前统一等待；[ResidentGiant准备](../../src/cuda/stage2/points.cpp#L288)读取分组乘积时必须等待前序kernel。[chain分支](../../src/cuda/stage2/points.cpp#L394)则显式同步后才返回。因此单看Giant或gleaves可能得出相反结论。移除同步只会改变归属，除非形成真正重叠或减少工作，不能据某个分项变小宣称加速。
 
 Nsight所见本进程首末GPU事件窗口中，默认事件并集12.461／窗口13.674 s，6P为10.636／11.767 s；无本进程GPU事件区间分别1.213／1.131 s。它们包括启动自检，既不是完整进程墙钟，也不是整卡空闲率。本输入的收益主要来自避免昂贵点计算，不是节省大量PCIe传输或填满约一半的主机空隙。
 
@@ -699,4 +699,4 @@ CPU容量／所有权夹具覆盖复用、视图重排、OOM精确／分离回�
 - [s4.cpp](../../src/cuda/stage2/s4.cpp)：`s4_reduce_init`；[checks.cpp](../../src/cuda/stage2/checks.cpp)：`s4_compare_snapshot`；[product.cpp](../../src/cuda/stage2/product.cpp)：`poly_mul_batch_modN`、`s4_gather_final_input`、`s4_pack_final_input`；[tree.cpp](../../src/cuda/stage2/tree.cpp)：`build_tree_flat`；[points.cpp](../../src/cuda/stage2/points.cpp)：`giant_chunk_chain`。
 - [pack.cuh](../../src/cuda/stage2/device/pack.cuh)：商余数修正及完整写入；[product.cpp](../../src/cuda/stage2/product.cpp)：`stage2_pack::launch` 分段提交，gather和contiguous接入保留形状校验及不支持时的默认路径。
 - [配置解析](../../src/application/stage2/gpu_driver.cpp)、[子进程传递](../../src/application/stage2/process.cpp)；默认值/双语说明源为[ecm_options.json:1109](../../config/ecm_options.json#L1109)，经生成器同步TOML及参考。GPU0分配范围入口为[s4.cpp](../../src/cuda/stage2/s4.cpp) 的 `pin_words`。
-- 同文件`stage2_init_begin`、`stage2_init_seconds`及`run_batched`返回处定义引擎计时；[ecm_stage2_phase_times.h](../../src/common/stage2/phase_times.h)定义互斥阶段，不能将旧嵌套timer重新相加。
+- 同文件`stage2_init_begin`、`stage2_init_seconds`及`run_giant_batches`返回处定义引擎计时；[ecm_stage2_phase_times.h](../../src/common/stage2/phase_times.h)定义互斥阶段，不能将旧嵌套timer重新相加。

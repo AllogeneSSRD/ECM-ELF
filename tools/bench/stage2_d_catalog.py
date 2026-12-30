@@ -18,8 +18,9 @@ def cuda_reference_files():
         if not paths:
             raise FileNotFoundError(ROOT / family)
         yield from (path.relative_to(ROOT).as_posix() for path in paths)
-    for header in ('launch.h', 'device_memory_ledger.h', 'trace.h', 'tune_device.h'):
-        path = ROOT / 'src/cuda/runtime' / header
+    for header in ('common/stage2/point_capacity.h', 'cuda/runtime/launch.h',
+                   'cuda/runtime/device_memory_ledger.h', 'cuda/runtime/trace.h', 'cuda/runtime/tune_device.h'):
+        path = ROOT / 'src' / header
         if not path.is_file():
             raise FileNotFoundError(path)
         yield path.relative_to(ROOT).as_posix()

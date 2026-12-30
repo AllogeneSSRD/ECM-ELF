@@ -19,12 +19,12 @@ $name = if ($Target -eq 'stage1_mersenne_ntt') { $Target } else { "${Target}_pro
 $output = "build_dev/$name"
 $options = @{}
 
-if ($Target -in 'pm1_crt_square','pm1_exact_ntt','ntt_carry_production','stage2_pack_zero' -and
+if ($Target -in 'pm1_crt_square','pm1_exact_ntt','ntt_carry_production','stage2_pack_zero','stage1_ntt_auto' -and
     $Arch -notmatch '^sm_[0-9]+$') { throw "$Target requires -Arch sm_<number>" }
-if ($Target -in 'stage2_giant_point','stage2_pack_zero') {
+if ($Target -in 'stage1_ntt_auto','stage2_giant_point','stage2_pack_zero') {
     . (Join-Path $PSScriptRoot '../../../tools/build/internal/cuda_build_state.ps1')
     $inventory = Get-EcmCudaInventory $repo
-    $output = "build_dev/build_cuda_cmake/$name"
+    if ($Target -ne 'stage1_ntt_auto') { $output = "build_dev/build_cuda_cmake/$name" }
 }
 switch ($Target) {
     'ntt_carry_production' {
@@ -44,18 +44,14 @@ switch ($Target) {
     }
     'stage1_mersenne_ntt' {
         $source = "test/stage1/$name.cpp"
-        $options.ExtraSources = @('src/cuda/stage1/ntt/ladder.cu','src/common/stage1/scalar.cpp')
+        $options.ExtraSources = @('src/cuda/stage1/ntt/ladder.cu','src/common/stage1/scalar.cpp','src/platform/stop.cpp')
         $options.SplitCompile = $SplitCompile
     }
     'stage1_ntt_auto' {
         $source = "test/stage1/$name.cpp"
-        $options.LocalConformingPreprocessor = $true
-        $options.ExtraSources = @(
-            'src/cuda/stage1/ntt/ladder.cu','src/cuda/stage1/ntt/crt_edwards.cu',
-            'src/cuda/stage1/ntt/tune.cpp','src/common/stage1/options.cpp',
-            'src/common/stage1/scalar.cpp','src/io/files.cpp','src/platform/logging.cpp',
-            'src/platform/stop.cpp','src/common/runtime_config.cpp'
-        )
+        $options.ExtraSources = @($inventory.groups.STAGE1_NTT_PROBE)
+        $options.Stage1Selector = $true
+        $options.SplitCompile = $SplitCompile
     }
     'stage2_giant_point' {
         $source = "test/stage2/$name.cu"

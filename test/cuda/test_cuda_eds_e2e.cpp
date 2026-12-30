@@ -169,9 +169,9 @@ bool test_e2e_ordinary_match(unsigned bits, uint64_t B2min, uint64_t B2, int64_t
     make_mont_point(u, a24, n, 11);
 
     ecm_eds_stats cpu_stats{};
-    const int64_t eff_D = (D > 0) ? D : ecm_cuda_eds::select_gpu_eds_wheel_D(bits, B2min, B2, 2ull << 30);
+    const int64_t eff_D = (D > 0) ? D : ecm_cuda_eds::select_wheel(bits, B2min, B2, 2ull << 30);
     if (eff_D <= 0) {
-        std::fprintf(stderr, "select_gpu_eds_wheel_D failed for ordinary %u bits\n", bits);
+        std::fprintf(stderr, "select_wheel failed for ordinary %u bits\n", bits);
         mpz_clears(n, u, a24, gpu_prod, cpu_prod, gpu_fac, cpu_fac, nullptr);
         return false;
     }

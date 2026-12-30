@@ -1,4 +1,5 @@
 #include "api.h"
+#include "common/stage1/cached_scalar.h"
 #include "batch.h"
 #include "checkpoint.h"
 #include "memory.h"
@@ -35,7 +36,7 @@ using ecm_stage1::ComputationResult;
 using ecm_stage1::CurveKind;
 using ecm_stage1::CurveSigmas;
 using ecm_stage1::Stage1Options;
-using ecm_stage1::compute_batch_s;
+using ecm_stage1::prepare_cached_scalar;
 using ecm_stage1::stdout_is_tty_local;
 using ecm_stage1::validate_stage1_factor;
 
@@ -222,7 +223,7 @@ ecm_cuda_stage1::run_edwards_stage1(const ecm_stage1::Stage1Request& request,
                                      std::to_string(available_host) + " bytes); use a smaller curve batch");
         result.curves.resize(curves);
         ecm_edwards::Integer scalar;
-        if (!compute_batch_s(scalar.v, b1, 48, opt.persistence.exponent_cache_dir))
+        if (!prepare_cached_scalar(scalar.v, b1, 48, opt.persistence.exponent_cache_dir))
             throw std::runtime_error("cannot build Edwards exponent");
         if (!opt.persistence.tmp_dir.empty() && !ensure_dir(opt.persistence.tmp_dir))
             throw std::runtime_error("cannot create Edwards save directory");

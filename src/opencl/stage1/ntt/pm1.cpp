@@ -1,7 +1,7 @@
 #include "pm1.h"
 #include "point.h"
 #include "tune.h"
-#include "cuda/stage1/ntt/pm1_replay.h"
+#include "common/stage1/ntt/pm1_replay.h"
 #include "ecm/stage1/prpll_length.h"
 #include "opencl/ntt/native.h"
 #include "opencl/ntt/prpll_vendor.h"
@@ -366,7 +366,7 @@ ecm_mersenne_ntt::Pm1Progress run_pm1(const ecm_stage1::Stage1Options& opts, uns
     return saved;
 }
 
-Pm1BatchPlan select_opencl_pm1_batch(const ecm_stage1::Stage1Options& opts,
+ecm_mersenne_ntt::Pm1BatchPlan select_opencl_pm1_batch(const ecm_stage1::Stage1Options& opts,
         const std::vector<unsigned>& exponents, uint64_t b1, bool select_type) {
     if (exponents.empty()) throw std::invalid_argument("OpenCL P-1 queue prefix is empty");
     auto options = opts;
@@ -396,7 +396,7 @@ Pm1BatchPlan select_opencl_pm1_batch(const ecm_stage1::Stage1Options& opts,
     shape_options.execution.ntt.length = selected.length;
     std::string selection;
     const auto batch = select_ntt_batch(runtime, shape_options, p, available, NttChain::Pm1, 0, double(b1), &selection);
-    auto result = Pm1BatchPlan{batch, available, ntt, permits, std::move(selection)};
+    auto result = ecm_mersenne_ntt::Pm1BatchPlan{batch, available, ntt, permits, std::move(selection)};
     if (batch > 1) selected = select_ntt_plan(runtime, shape_options, p, batch, NttChain::Pm1, 0, double(b1));
     result.ntt.length = selected.length;
     result.ntt.tile = selected.transform.tile_bits;

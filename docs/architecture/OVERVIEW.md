@@ -45,6 +45,8 @@ CPU、CUDA 和 OpenCL 的实现各归自己的目录，目录内按阶段组织�
 
 CUDA 私有文件按目录内的职责命名，文件与函数用 `snake_case`，类型用 `PascalCase`。保留 DLL 导出、内核标识、环境键和第三方接口的原有约定。主机接口与设备模板分别维护，私有头不导出整组命名空间。仅在独立编译、复用或探针验证需要时分离实现。
 
+CUDA 和 OpenCL 的私有源码互不包含。公共头只依赖公共接口与共享规则。例如 [P−1 队列和恢复](../../src/application/stage1/pm1_workflow.cpp) 由应用层协调，两个后端复用 [批量与进度类型](../../src/common/stage1/ntt/pm1.h) 和 [重放规则](../../src/common/stage1/ntt/pm1_replay.h)。主机与设备共用的 [Stage2 容量规则](../../src/common/stage2/point_capacity.h) 不引入环境解析或设备实现。共享标识符避开平台宏，检查时同时覆盖独立编译和生产构建。
+
 两阶段共用的 [设备发现与调优接入](../../src/cuda/runtime/tune_device.h) 和 [NVTX 跟踪](../../src/cuda/runtime/trace.h) 位于 `runtime/`。[Stage1](STAGE1.md#cuda-模块边界) 和 [Stage2](STAGE2.md#cuda-模块边界) 分别说明设备实例与主机职责。
 
 调整 CUDA 目录后，按 [源码清单](../../tools/build/internal/sources.cmake) 核对独立目标、生成模板和编译顺序。比较 [Stage1 生成器](../../tools/build/internal/cuda_modules.cmake) 与 [Stage2/NTT 生成器](../../tools/build/internal/generate_cuda_modules.py) 的模块标识、参数、注册数量与顺序。格式整理时保留宏展开顺序和生成器识别的实例行。运行 [架构与构建检查](../../test/README.md) 中的 `architecture.cuda` 和 `build.cuda.identity`，另用真实 CUDA 构建和设备验证。

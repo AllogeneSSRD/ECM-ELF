@@ -1,4 +1,5 @@
 #pragma once
+#include "common/stage1/cached_scalar.h"
 #include "../execution.h"
 #include "memory.h"
 #include "../execution_details.h"
@@ -445,7 +446,7 @@ ComputationResult run_stage1(const Stage1Request& request, ExecutionOptions& opt
                             ecm_stage1_checkpoint::Context& checkpoint) {
     return run_stage1<Device>(request, opt, checkpoint, ecm_stage1_curve_record(0),
         [&](mpz_ptr scalar, double b1) {
-            return compute_batch_s(scalar, b1, 48, opt.persistence.exponent_cache_dir);
+            return prepare_cached_scalar(scalar, b1, 48, opt.persistence.exponent_cache_dir);
         }, ecm_stage1_stop_requested);
 }
 } // namespace ecm_edwards_thread

@@ -203,6 +203,12 @@ def main():
             if exposed:
                 assert target.is_relative_to(ROOT/'include/ecm'), (name, inc)
             dependency = target.relative_to(ROOT).as_posix()
+            if dependency.startswith(('src/cuda/', 'src/opencl/')):
+                if name.startswith('src/common/') and path.suffix in ('.h', '.hpp', '.cuh', '.inl'):
+                    raise AssertionError(('shared header includes private GPU code', name, dependency))
+                if name.startswith(('src/cuda/', 'src/opencl/')):
+                    assert path.relative_to(ROOT).parts[1] == target.relative_to(ROOT).parts[1], (
+                        'GPU backend includes another backend', name, dependency)
             if dependency.startswith('src/gui/'):
                 assert name.startswith('src/gui/'), ('non-GUI depends on GUI', name, dependency)
             if dependency.startswith('src/application/'):

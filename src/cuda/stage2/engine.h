@@ -1,23 +1,20 @@
 #pragma once
 
 #include "points.h"
-
 #include "tree.h"
-
 #include "remainder.h"
-
 #include "factors.h"
 
-struct BatchedRun {
-    bool groot_balanced=false;
-    bool giant_tail_balance=false;
+struct GiantBatchResult {
+    bool groot_balanced = false;
+    bool giant_tail_balance = false;
     ecm_stage2::timing::Boundaries phase_boundaries;
     DeviceGLeafStats device_leaf;
     FoldFlatStats fold_flat;
     FoldDeviceStats fold_device;
     Stage2Tail tail;
     unsigned long long giant_points = 0, num_poly_g = 0, loops = 0, P = 0;
-    unsigned long long giant_first=1,giant_last=0;
+    unsigned long long giant_first = 1, giant_last = 0;
     unsigned long long descent_divmods = 0, leaf_values = 0, apply_blocks = 0, block_per = 0;
     unsigned long long small_primes = 0;
     unsigned long long hit_blocks = 0, named_searches = 0, candidates_tested = 0;
@@ -38,8 +35,8 @@ struct BatchedRun {
     unsigned long long unnamed_hits = 0, cand_lists = 0;
     /* device-side bookkeeping, so the breakdown line reports measured work, not a guess */
     unsigned long long ladder_calls = 0, ladder_points = 0, prod_launches = 0;
-    unsigned long long arena_fuse_builds = 0, arena_fuse_reuse = 0, arena_buf_builds = 0,
-                       arena_buf_reuse = 0, arena_overflow = 0;
+    unsigned long long arena_fuse_builds = 0, arena_fuse_reuse = 0, arena_buf_builds = 0, arena_buf_reuse = 0,
+                       arena_overflow = 0;
     double arena_mb = 0.0;
     unsigned long long ntt_calls = 0;
     /* slice S5: the device descent's own accounting (its leaf values live on the device) */
@@ -47,8 +44,7 @@ struct BatchedRun {
                        s5_ntt_launches = 0, s5_forest_bytes = 0, s5_frontier_bytes = 0;
     double s5_t_ntt = 0.0, s5_t_pack = 0.0, s5_t_generic = 0.0, s5_t_copy = 0.0;
     bool s5_readback = false;
-    double t_giant = 0.0, t_gtrees = 0.0, t_fold = 0.0, t_descent = 0.0, t_inv = 0.0,
-           t_accum = 0.0, t_name = 0.0;
+    double t_giant = 0.0, t_gtrees = 0.0, t_fold = 0.0, t_descent = 0.0, t_inv = 0.0, t_accum = 0.0, t_name = 0.0;
     /* ---- THE BOOKS MUST BALANCE (section 41) -------------------------------------------
        `batched_progress: t=` is the SUM of the three loop timers, not a wall clock, so a run
        can look fully accounted while the loop is really much longer: at the production shape
@@ -73,20 +69,12 @@ struct BatchedRun {
     /* ... and the four parts of `gleaves`, because "the host affine conversion" is 36% of the
        whole curve and each part has a different fix (section 41) */
     double t_gin = 0.0, t_ginv = 0.0, t_gmul = 0.0, t_gout = 0.0;
-    bool dbg_progress = false;              /* one phase line per G-tree batch (long shapes) */
+    bool dbg_progress = false; /* one phase line per G-tree batch (long shapes) */
 };
 
-BatchedRun run_batched(PolyLayer &L, const LadderCtx &C, const Stage2Params &SP,
-                              const std::vector<std::vector<unsigned long long>> &Ft,
-                              const std::vector<size_t> &Fdeg, size_t Fpad,
-                              const SmallPrimeBabyCache *baby_cache=nullptr,
-                              const ecm_stage2::GiantRange *requested_range=nullptr,
-                              const EcmStage2GpuHandoff *handoff=nullptr);
-
-int run_real(const char *n_str, bool n_is_hex, unsigned long long sigma,
-                    unsigned long long B1, unsigned long long B2, unsigned long long D_in,
-                    bool choose_d,
-                    const char *saved_qx_hex = nullptr, Stage2Tail *saved_result = nullptr,
-                    unsigned carrier_exponent = 0,
-                    const char *saved_a24_hex = nullptr,const EcmStage2GpuHandoff *handoff=nullptr,
-                    uint64_t b2_min=0,const EcmStage2RunPlanHook *run_plan=nullptr);
+GiantBatchResult run_giant_batches(PolyLayer& L, const LadderCtx& C, const Stage2Params& SP,
+                                   const std::vector<std::vector<unsigned long long>>& Ft,
+                                   const std::vector<size_t>& Fdeg, size_t Fpad,
+                                   const SmallPrimeBabyCache* baby_cache,
+                                   const ecm_stage2::GiantRange* requested_range,
+                                   const EcmStage2GpuHandoff* handoff);

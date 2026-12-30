@@ -19,7 +19,8 @@ def check(exe, root, device):
     profile = root / "tune.toml"
     queue = root / "worktodo.txt"
     cfg = root / "ecm.toml"
-    cfg.write_text(f'config_version=4\n[shared]\nlog_file=""\ntune_file={json.dumps(profile.as_posix())}\n'
+    # A Stage2 row is a barrier in these file-order tests, even when Stage2 has default priority.
+    cfg.write_text(f'config_version=4\n[shared]\nqueue_order="file_order"\nlog_file=""\ntune_file={json.dumps(profile.as_posix())}\n'
                    f'finished_file="finished.txt"\n[stage1]\nstage1_gpu_device={device}\n'
                    'ntt_max_batch=2\nntt_batch_target_percent=95\n'
                    'handoff_mode_pm1="off"\n[stage2]\ntune_runtime_enabled=false\n', encoding="utf-8")
@@ -250,7 +251,7 @@ def check(exe, root, device):
 
 
 def pm1_config(profile, receiver, device):
-    return ('config_version=4\n[shared]\nlog_file=""\nfinished_file="finished.txt"\n'
+    return ('config_version=4\n[shared]\nqueue_order="file_order"\nlog_file=""\nfinished_file="finished.txt"\n'
             f'tune_file={json.dumps(profile.as_posix())}\n[stage1]\nstage1_gpu_device={device}\nntt_max_batch=2\n'
             f'prime95_worktodo_file={json.dumps((receiver / "worktodo.txt").as_posix())}\n'
             '[stage2]\nstage2_after_factored=1\n')

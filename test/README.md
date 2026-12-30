@@ -66,7 +66,7 @@ python -B test/run.py standard --bin build_local/bin
 | 任务 | 具体检查 | 能发现的问题举例 | `--match` |
 |---|---|---|---|
 | [`support.runner`](support/test_runner.py) | 任务名和脚本存在性、集合选择、列出任务时不写报告、重试范围、独立目录、环境隔离、日志和超时 | 任务重名或脚本移动后未更新，空清单或零用例误报通过，重试覆盖旧证据，二进制日志损坏或超时丢失输出 | 支持 |
-| [`architecture.boundaries`](architecture/test_main_flow_boundaries.py) | 扫描头文件包含关系、循环依赖、公开接口、阶段入口归属、GUI 控制器与测试目标隔离 | 公共头泄露 CUDA 或 Windows 私有类型，生产代码引入测试文件，非 GUI 目标依赖 GUI，队列实现重新混入 `main.cpp` | — |
+| [`architecture.boundaries`](architecture/test_main_flow_boundaries.py) | 扫描包含关系和循环依赖，检查公共头、CUDA 与 OpenCL 私有依赖、阶段入口、GUI 控制器及测试目标隔离 | 公共头依赖后端私有头，两个 GPU 后端相互包含，生产代码引入测试文件，非 GUI 目标依赖 GUI，队列实现重新混入 `main.cpp` | — |
 | [`io.config.metadata`](io/test_ecm_config_bool_domains.py) | 逐表比对 `ecm.readme.toml` 与全部公开键，逐项检查英文、中文说明的完整性及顺序，核对布尔及自动布尔选项的合法值，检查默认值注释，并故意构造误导性的取值范围 | 文档漏写 `0/1` 或 `auto`，内部整数解析导致布尔默认值被写成数字，生成器接受错误的取值声明 | 支持 |
 | [`io.config.migration`](io/test_ecm_config_migration.py) | 将旧配置转换为当前格式，检查硬件、业务与 GUI 键的归属、覆盖优先级、引号、注释、重复迁移和导出保护 | Worker 的值迁移到全局，旧别名覆盖显式设置，非法键被接受，第二次迁移又改写内容，预览或导出破坏原文件 | 支持 |
 | [`io.generated`](../tools/gen/generate_ecm_config.py) | 根据配置源定义重新计算配置头、默认值、TOML 模板与示例、中英文参考文档及摘要，逐项比对 | 修改默认值却漏更模板，生成头或某一语言文档被手改，已登记的生成文件缺失或过期 | — |
@@ -86,7 +86,7 @@ python -B test/run.py standard --bin build_local/bin
 | [`gui.v2.prebuild`](gui/v2/test_gui_v2_prebuild.py) | 检查 GUI 偏好和默认值，用模拟生成器验证同步顺序、构建工作目录和异常退出 | 在解析依赖或冻结输入后才生成配置，从构建目录运行时找错文件，生成器失败后仍继续后续步骤 | 支持 |
 | [`io.toml`](io/test_ecm_toml.ps1) | 用 MSVC 编译 [C++ 夹具](io/ecm_toml_fixture.cpp)，读取完整参考和注释示例，校验内嵌模板、CPU 和 GPU 根配置与示例模板的单 Worker 默认值和两阶段硬件选择、全局与 Worker 覆盖、两阶段专用硬件键优先级、通用 hardware 回退、阶段隔离、旧键兼容、非法输入及编辑后重读 | Stage2 设置污染 Stage1，同一表中旧键压过新键，小数或空路径丢失，非法 CPU 分片被接受，编辑器覆盖另一处无关修改 | — |
 | [`primenet.simulation`](primenet/test_primenet.py) | 用本机宿主和模拟响应验证工作分配、队列、离线状态、回执、重复提交、恢复和积压控制 | 离线模式仍尝试通信，恢复后重复领任务，未完成的曲线计作完成，提交归属冲突，积压保护不能正常解除 | 支持 |
-| [`architecture.cuda`](backend/cuda/test_cuda_boundaries.py) | 通过 CMake 生成模块清单，对照 CUDA 目录的编译单元与 PRPLL 独立目标，核对 Stage1 实例、主机分派、Stage2 依赖、EDS 发射接口和三个编译档、设备头、使用方隔离及探针接口 | 模块漏注册或重复，主机代码包含设备私有实现，生产目标混入实验代码，探针绕开约定的模块接口 | 支持 |
+| [`architecture.cuda`](backend/cuda/test_cuda_boundaries.py) | 通过 CMake 生成模块清单，对照 CUDA 目录的编译单元与 PRPLL 独立目标，核对 P−1 共享流程、调优编译单元、Stage1 实例、主机分派、Stage2 依赖、EDS 发射接口和三个编译档、设备头、使用方隔离及探针接口 | 调优清单漏项，P−1 工作流混入单一后端，模块漏注册或重复，主机代码包含设备私有实现，生产目标混入实验代码，探针绕开约定的模块接口 | 支持 |
 | [`build.directories`](build/test_build_directory.ps1) | 在独立 Git 仓库创建、复用和修复构建目录，检查忽略行为、源码保护及构建身份校验 | 编译产物出现在 Git 状态中，补写 `.gitignore` 破坏已有文件，脚本允许忽略源码根目录，仅凭忽略文件就接受错误的构建配置 | — |
 | [`build.local.reuse`](build/test_local_build_output.py) | 变更输入内容、成员、环境和组件，模拟构建途中变化、记录损坏、部署验证失败，检查空目录并行安装、路径越界拦截、五种 local 入口的精简配置、完整参考和示例模板的部署与缺失检测、示例队列隔离、升级保留、Ninja 查找和诊断输出 | 首次安装误报路径越界，文件增删后错误复用，损坏产物被视为有效，校验未完成就替换安装文件，工作数据被覆盖，错误流中的中文诊断丢失 | 支持 |
 | [`packaging.contracts`](packaging/) | 通过 unittest 发现 `test/packaging/test_*.py` 中的用例，使用测试输入验证构建约定、资源、包结构与生成顺序 | 遗漏 DLL、许可证或模块，`resource/` 与 `localization/` 放错位置，混用运行库，源码包误收私有测试输出 | 支持 |
@@ -433,6 +433,8 @@ CPU Stage1 进度统计与 GPU 速度窗口共用[原生测试](stage1/stage1_gp
 | 目录与入口 | 场景 | 输入与限制 | 检查内容与能发现的问题 |
 |---|---|---|---|
 | [stage2/test_stage2_memory.py](stage2/test_stage2_memory.py) | `--case` 选 `initial`、`owner`、`workspace` | MSVC，分别验证启动分配、所有权和工作区，可用 `--vcvars` 指定环境脚本 | `initial` 检查启动时的分配与释放，`owner` 检查对象持有的分配，`workspace` 核对临时工作区。用错误尺寸记录验证检查能报错。不能据此估算实机峰值 |
+| [stage1/test_pm1_stage1_tune.py](stage1/test_pm1_stage1_tune.py) | `--device 0`，按文件顺序运行 | CUDA 程序和空工作区 | 验证调优表读写、异步补位、独立暂停恢复、交接和队列边界。显式使用 `queue_order="file_order"`，使 Stage2 行成为交接边界 |
+| [stage1/test_stage1_ntt_production.py](stage1/test_stage1_ntt_production.py) | `--edwards-naf-only --device 0` | CUDA 程序和空工作区 | 对照主机与 GPU 建表的保存点、三频谱和四频谱布局、旧内存项迁移、整批显存拒绝、主机内存限额下的分批和改变窗口后的断点恢复 |
 | [stage1/test_ntt_probe.py](stage1/test_ntt_probe.py) | `--case` 选 `coop-outer`、`small-roots`、`tensor-goldilocks` | 传 `--exe` 指向对应探针。前两项支持 `--short-reduce 0` 或 `1`，后两项读取同目录的 `manifest.json` | `coop-outer` 核对模式和对照日志，`small-roots` 检查分组有无缺失、重复或计数错误，`tensor-goldilocks` 分开检查基础运算和分块日志。三者均检查注入故障能否被识别 |
 | [stage1/test_edwards_gpu_checks.py](stage1/test_edwards_gpu_checks.py) | `--case` 选 `boundaries`、`metadata`、`small-primes` | 传 `--stage1` 和 `--stage2`。仅 `metadata` 还需 `--probe` | `boundaries` 检查输入越界及发布失败后的队列，`metadata` 检查保存点与结果中的曲线类型、参数及设备标记，`small-primes` 检查交接、复用与回退计数及非法组合 |
 | [stage2/test_stage2_host_fixtures.py](stage2/test_stage2_host_fixtures.py) | `--fixture` 选 `runtime`（默认）、`point-backends`、`bounds`、`phase-model`、`d-search`、`probability`、`tune-format` | MSVC 主机夹具，可指定 `--vcvars`。仅 `phase-model` 可传 `--profile` | `runtime` 检查样本合并和上限，`point-backends` 检查后端记录隔离，`bounds` 检查实际执行边界与记录是否相符。其余四项见下表 |
@@ -469,6 +471,17 @@ CPU Stage1 进度统计与 GPU 速度窗口共用[原生测试](stage1/stage1_gp
 |---|---|
 | `build_stage2_experiment.ps1` | `baby_device`、`baby_wheel`、`point_coop`、`point_coop_chain`、`point_coop_ladder`、`point_coop_seed`、`point_mersenne`、`point_square`、`s4_warp` |
 | `build_ntt_probe.ps1` | `ntt_carry_production`、`pm1_crt_square`、`pm1_exact_ntt`、`stage1_ntt_auto`、`stage2_giant_point`、`stage2_ntt_twist`、`stage2_pack_zero`、`stage2_two_axis`、`stage1_mersenne_ntt` |
+
+`stage1_ntt_auto` 使用 CMake、Ninja 和正式 NTT 源组，独立链接 PRPLL、调优、选型和指数缓存。通过 `-ModuleBuild` 复用同架构的变换对象时，先检查编译选项、依赖与对象摘要。不要与正式工作程序共用构建目录。
+
+`stage1_mersenne_ntt` 的 `--check-dictionary-budgets` 在 CUDA 设备 0 上直接传入字典字节上限，检查 1,000,000 和 2,000,000 字节下的准入、拒绝、额外工作区与主机回退。该入口还检查主机建表的容量边界。命令行参数 `stage1_gpu_memory_mib` 限制整个阶段的显存，包括字典和其他工作区。两类限额分别验证。
+
+```powershell
+.\test\build\native\build_ntt_probe.ps1 -Target stage1_mersenne_ntt -Arch sm_89 -Build build_dev/ntt_check
+.\build_dev\ntt_check\stage1_mersenne_ntt.exe --check-dictionary-budgets
+.\test\build\native\build_ntt_probe.ps1 -Target stage1_ntt_auto -Arch sm_89 -Build build_dev/ntt_auto -ModuleBuild build_dev/ntt_check
+.\build_dev\ntt_auto\stage1_ntt_auto_probe.exe --version
+```
 
 ### GUI 与浏览器专项
 

@@ -44,7 +44,29 @@ static_assert((pack_layout(last_word, 54, 53) & predecessor_mask) == last_word);
 static_assert(previous_width(pack_layout(last_word, 54, 53), 54) == 53);
 static_assert(previous_width(pack_layout(last_word, 31, 32), 31) == 32);
 
-enum Register : unsigned { X, Y, Z, XX, YY, CC, Cross, E, F, G, H, T, Sum, DD, CurveD, Qx, Qy, Qdt, Qsum, Qz, register_count };
+enum Register : unsigned {
+    X,
+    Y,
+    Z,
+    XX,
+    YY,
+    CC,
+    Cross,
+    E,
+    F,
+    G,
+    H,
+    T,
+    Sum,
+    DD,
+    CurveD,
+    Qx,
+    Qy,
+    Qdt,
+    Qsum,
+    Qz,
+    register_count
+};
 
 void runtime(cudaError_t rc, const char* operation) {
     if (rc != cudaSuccess)
@@ -61,10 +83,11 @@ __device__ __forceinline__ Word balanced_word(Word value, Word before, unsigned 
     return ((value + half) & (2 * half - 1)) - half + ((before + before_half) >> previous_wide);
 }
 
-__global__ void combine(Word* out, const Word* a, const Word* b, const Word* c,
-                        const uint32_t* layout, unsigned n, int b_sign, int c_sign) {
+__global__ void combine(Word* out, const Word* a, const Word* b, const Word* c, const uint32_t* layout, unsigned n,
+                        int b_sign, int c_sign) {
     const unsigned at = blockIdx.x * blockDim.x + threadIdx.x;
-    if (at >= n) return;
+    if (at >= n)
+        return;
     const unsigned placement = layout[at];
     const unsigned previous = placement & predecessor_mask;
     const unsigned wide = (placement >> predecessor_bits) & width_mask;
@@ -74,11 +97,11 @@ __global__ void combine(Word* out, const Word* a, const Word* b, const Word* c,
     out[at] = balanced_word(value, before, wide, previous_wide);
 }
 
-__global__ void double_sums(Word* e, Word* f, Word* g, Word* h,
-                            const Word* xx, const Word* yy, const Word* cc, const Word* cross,
-                            const uint32_t* layout, unsigned n) {
+__global__ void double_sums(Word* e, Word* f, Word* g, Word* h, const Word* xx, const Word* yy, const Word* cc,
+                            const Word* cross, const uint32_t* layout, unsigned n) {
     const unsigned at = blockIdx.x * blockDim.x + threadIdx.x;
-    if (at >= n) return;
+    if (at >= n)
+        return;
     const unsigned placement = layout[at];
     const unsigned previous = placement & predecessor_mask;
     const unsigned wide = (placement >> predecessor_bits) & width_mask;
@@ -91,14 +114,13 @@ __global__ void double_sums(Word* e, Word* f, Word* g, Word* h,
     h[at] = balanced_word(x - y, px - py, wide, previous_wide);
 }
 
-template<class U, unsigned bits>
-__device__ U mersenne_reduce(U value) {
+template <class U, unsigned bits> __device__ U mersenne_reduce(U value) {
     constexpr U prime = (U{1} << bits) - 1;
     const U sum = (value & prime) + (value >> bits);
     return (sum & prime) + (sum >> bits);
 }
 
-template<class U, unsigned bits>
+template <class U, unsigned bits>
 __device__ void combine_inverse_field(unsigned i, U* cross, const U* xx, U* yy, U* cc, U* h) {
     constexpr U prime = (U{1} << bits) - 1;
     const U x = mersenne_reduce<U, bits>(xx[i]);
@@ -112,25 +134,27 @@ __device__ void combine_inverse_field(unsigned i, U* cross, const U* xx, U* yy, 
     h[i] = mersenne_reduce<U, bits>(x + prime - y);
 }
 
-__global__ void double_inverse_sums(uint32_t* cross, const uint32_t* xx, uint32_t* yy, uint32_t* cc,
-                                   uint32_t* h, unsigned words, unsigned field_blocks) {
+__global__ void double_inverse_sums(uint32_t* cross, const uint32_t* xx, uint32_t* yy, uint32_t* cc, uint32_t* h,
+                                    unsigned words, unsigned field_blocks) {
     const bool wide = blockIdx.x >= field_blocks;
     const unsigned i = (blockIdx.x - (wide ? field_blocks : 0)) * blockDim.x + threadIdx.x;
-    if (i >= words) return;
+    if (i >= words)
+        return;
     if (wide) {
-        combine_inverse_field<uint64_t, 61>(i, reinterpret_cast<uint64_t*>(cross + words),
-            reinterpret_cast<const uint64_t*>(xx + words), reinterpret_cast<uint64_t*>(yy + words),
-            reinterpret_cast<uint64_t*>(cc + words), reinterpret_cast<uint64_t*>(h + words));
+        combine_inverse_field<uint64_t, 61>(
+            i, reinterpret_cast<uint64_t*>(cross + words), reinterpret_cast<const uint64_t*>(xx + words),
+            reinterpret_cast<uint64_t*>(yy + words), reinterpret_cast<uint64_t*>(cc + words),
+            reinterpret_cast<uint64_t*>(h + words));
     } else {
         combine_inverse_field<uint32_t, 31>(i, cross, xx, yy, cc, h);
     }
 }
 
-__global__ void add_sums(Word* e, Word* f, Word* g, Word* h,
-                         const Word* xx, const Word* yy, const Word* cc, const Word* cross,
-                         const Word* zz, const uint32_t* layout, unsigned n, int sign) {
+__global__ void add_sums(Word* e, Word* f, Word* g, Word* h, const Word* xx, const Word* yy, const Word* cc,
+                         const Word* cross, const Word* zz, const uint32_t* layout, unsigned n, int sign) {
     const unsigned at = blockIdx.x * blockDim.x + threadIdx.x;
-    if (at >= n) return;
+    if (at >= n)
+        return;
     const unsigned placement = layout[at];
     const unsigned previous = placement & predecessor_mask;
     const unsigned wide = (placement >> predecessor_bits) & width_mask;
@@ -144,10 +168,11 @@ __global__ void add_sums(Word* e, Word* f, Word* g, Word* h,
     h[at] = balanced_word(y - sign * x, py - sign * px, wide, previous_wide);
 }
 
-__global__ void select_dictionary(Word* out, const Word* table, const int16_t* digits,
-                                  const unsigned* cursor, unsigned stride) {
+__global__ void select_dictionary(Word* out, const Word* table, const int16_t* digits, const unsigned* cursor,
+                                  unsigned stride) {
     const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i >= stride) return;
+    if (i >= stride)
+        return;
     const int digit = digits[*cursor];
     const unsigned entry = unsigned(digit > 0 ? digit : -digit) / 2;
     out[i] = table[size_t(entry) * stride + i];
@@ -160,7 +185,8 @@ __global__ void advance(unsigned* cursor, unsigned columns) {
 
 __global__ void copy_curve_words(Word* out, const Word* in, unsigned n) {
     const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i < n) out[i] = in[i];
+    if (i < n)
+        out[i] = in[i];
 }
 
 Buffer allocate(Session& gpu, size_t bytes) {
@@ -200,7 +226,8 @@ struct SpectralPhases {
     SpectralPhases(const ecm_prpll::Plan& plan, const Session& gpu) {
         // The guarded plan's third spectrum makes the dictionary larger.
         // Keep its word dictionary in the range covered by the exact CRT.
-        if (plan.type == prpll_323161 && plan.geometry.coefficientBoundBits() <= 90) return;
+        if (plan.type == prpll_323161 && plan.geometry.coefficientBoundBits() <= 90)
+            return;
         const auto& mul = plan.phases.at("multiply");
         const auto& sq = plan.phases.at("single1");
         const auto forward_middle = [](const Launch& launch) {
@@ -209,51 +236,50 @@ struct SpectralPhases {
         };
         const auto prefix = [&](const Phase& phase, CUdeviceptr input) {
             if (phase.empty() || phase.front().symbol != "fftP" || phase.front().args.size() < 2 ||
-                phase.front().args[1] != input) return CUdeviceptr{};
+                phase.front().args[1] != input)
+                return CUdeviceptr{};
             return CUdeviceptr(phase.front().args[0]);
         };
         right = prefix(mul, plan.right.address);
         square_work = prefix(sq, plan.current.address);
-        const auto left = std::find_if(mul.begin() + 1, mul.end(), [](const Launch& launch) {
-            return launch.symbol == "fftP";
-        });
+        const auto left =
+            std::find_if(mul.begin() + 1, mul.end(), [](const Launch& launch) { return launch.symbol == "fftP"; });
         if (!right || !square_work || left == mul.end() || left->args.size() < 2 ||
             left->args[1] != plan.current.address || !std::all_of(mul.begin() + 1, left, forward_middle))
             return;
         multiply_work = left->args[0];
         const auto storage_bytes = [&](CUdeviceptr address) {
             const auto found = std::find_if(gpu.buffers.begin(), gpu.buffers.end(),
-                [=](Buffer buffer) { return buffer.address == address; });
+                                            [=](Buffer buffer) { return buffer.address == address; });
             return found == gpu.buffers.end() ? size_t{} : found->bytes;
         };
         const auto capacity = storage_bytes(right);
-        if (capacity < plan.input.bytes || storage_bytes(square_work) != capacity || storage_bytes(multiply_work) != capacity ||
-            right == multiply_work)
+        if (capacity < plan.input.bytes || storage_bytes(square_work) != capacity ||
+            storage_bytes(multiply_work) != capacity || right == multiply_work)
             return;
         forward.assign(mul.begin(), left);
-        std::copy_if(sq.begin() + 1, sq.end(), std::back_inserter(square), [&](const Launch& launch) {
-            return !forward_middle(launch);
-        });
-        std::copy_if(left + 1, mul.end(), std::back_inserter(multiply), [&](const Launch& launch) {
-            return !forward_middle(launch);
-        });
+        std::copy_if(sq.begin() + 1, sq.end(), std::back_inserter(square),
+                     [&](const Launch& launch) { return !forward_middle(launch); });
+        std::copy_if(left + 1, mul.end(), std::back_inserter(multiply),
+                     [&](const Launch& launch) { return !forward_middle(launch); });
         bytes = capacity;
 
         // FFT3161 can also combine its two integer spectra before carry.
         // Both square and multiply leave the two residues in the same layout
         // after the inverse middle passes. Reuse step1's in-place carry that
         // also performs the first forward pass of the next operation.
-        if (plan.type != prpll_3161) return;
+        if (plan.type != prpll_3161)
+            return;
         const auto step = plan.phases.find("step1");
-        if (step == plan.phases.end() || step->second.empty() || multiply.size() != 8) return;
+        if (step == plan.phases.end() || step->second.empty() || multiply.size() != 8)
+            return;
         const auto& carry = step->second.back();
         if (carry.symbol != "carryFused" || carry.args.size() < 2 || (carry.bufferArgs & 3u) != 3u ||
             carry.args[0] != square_work || carry.args[1] != square_work)
             return;
         const std::array<std::string_view, 8> standalone{
-            "tailMulGF31", "fftMiddleOutGF31", "fftWGF31", "tailMulGF61",
-            "fftMiddleOutGF61", "fftWGF61", "carry", "carryB"
-        };
+            "tailMulGF31",      "fftMiddleOutGF31", "fftWGF31", "tailMulGF61",
+            "fftMiddleOutGF61", "fftWGF61",         "carry",    "carryB"};
         if (!std::equal(multiply.begin(), multiply.end(), standalone.begin(),
                         [](const Launch& launch, std::string_view symbol) { return launch.symbol == symbol; }))
             return;
@@ -266,19 +292,22 @@ struct SpectralPhases {
 
         // Check the complete suffix before dropping the inverse width and carry.
         const std::array<std::string_view, 8> standalone_square{
-            "tailSquareGF31", "fftMiddleOutGF31", "fftWGF31", "tailSquareGF61",
-            "fftMiddleOutGF61", "fftWGF61", "carry", "carryB"
-        };
+            "tailSquareGF31",   "fftMiddleOutGF31", "fftWGF31", "tailSquareGF61",
+            "fftMiddleOutGF61", "fftWGF61",         "carry",    "carryB"};
         if (std::equal(square.begin(), square.end(), standalone_square.begin(), standalone_square.end(),
                        [](const Launch& launch, std::string_view symbol) { return launch.symbol == symbol; }))
             square_inverse = {square[0], square[1], square[3], square[4]};
-        if (square_inverse.empty()) return;
+        if (square_inverse.empty())
+            return;
 
-        const auto find = [&](const char* phase, const char* symbol, size_t args, uint32_t buffers) -> const Launch* {
+        const auto find = [&](const char* phase, const char* symbol, size_t args,
+                              uint32_t buffers) -> const Launch* {
             const auto entry = plan.phases.find(phase);
-            if (entry == plan.phases.end() || entry->second.size() != 1) return nullptr;
+            if (entry == plan.phases.end() || entry->second.size() != 1)
+                return nullptr;
             const auto& node = entry->second.front();
-            return node.symbol == symbol && node.args.size() == args && node.bufferArgs == buffers ? &node : nullptr;
+            return node.symbol == symbol && node.args.size() == args && node.bufferArgs == buffers ? &node
+                                                                                                   : nullptr;
         };
         const auto tail = [&](const char* phase) { return find(phase, "edwardsTail", 9, 0x17f); };
         const auto* late = tail("edwardsQuadLate61");
@@ -287,7 +316,8 @@ struct SpectralPhases {
         late_z = quad_tail && late;
         if (!quad_tail) {
             edwards_tail = {tail("edwardsTail31"), tail("edwardsTail61")};
-            if (!edwards_tail[0] || !edwards_tail[1]) edwards_tail = {};
+            if (!edwards_tail[0] || !edwards_tail[1])
+                edwards_tail = {};
             edwards_carry = find("edwardsCarry", "carryFused", 11, 0x3fb);
         }
     }
@@ -319,9 +349,13 @@ class Replay {
     std::future<std::pair<std::vector<uint32_t>, double>> root_check;
 
     size_t words_bytes() const { return plan.input.bytes; }
+
     CUdeviceptr slot(Register reg) const { return registers.address + reg * words_bytes(); }
+
     unsigned dictionary_planes() const { return projective_dictionary ? 5 : 4; }
+
     size_t entry_bytes() const { return 4 * dictionary_stride + (projective_dictionary ? words_bytes() : 0); }
+
     CUdeviceptr entry_at(unsigned entry, unsigned coordinate) const {
         return dictionary.address + entry_bytes() * entry + dictionary_stride * coordinate;
     }
@@ -330,7 +364,8 @@ class Replay {
 
     void upload_bytes(CUdeviceptr out, const void* value, size_t bytes) const {
         runtime(cudaMemcpyAsync(reinterpret_cast<void*>(out), value, bytes, cudaMemcpyHostToDevice,
-                                reinterpret_cast<cudaStream_t>(gpu.stream)), "upload Edwards PRPLL buffer");
+                                reinterpret_cast<cudaStream_t>(gpu.stream)),
+                "upload Edwards PRPLL buffer");
     }
 
     Phase point_io(const char* phase, CUdeviceptr point) const {
@@ -367,8 +402,8 @@ class Replay {
         std::vector<uint32_t> map(n);
         for (unsigned i = 0; i < n; ++i) {
             const unsigned prev = i ? i - 1 : n - 1;
-            if (widths[i] == 0 || widths[i] > width_mask ||
-                widths[prev] + 1 < widths[i] || widths[prev] > widths[i] + 1)
+            if (widths[i] == 0 || widths[i] > width_mask || widths[prev] + 1 < widths[i] ||
+                widths[prev] > widths[i] + 1)
                 throw std::runtime_error("invalid Edwards PRPLL mixed-radix widths");
             map[physical[i]] = pack_layout(physical[prev], widths[i], widths[prev]);
         }
@@ -386,7 +421,8 @@ class Replay {
         unsigned input_nodes = 0;
         for (auto launch : plan.phases.at(phase)) {
             for (size_t i = 0; i < launch.args.size(); ++i) {
-                if (!(launch.bufferArgs & (1u << i))) continue;
+                if (!(launch.bufferArgs & (1u << i)))
+                    continue;
                 auto& arg = launch.args[i];
                 if (arg == plan.current.address) {
                     // The first forward reads the left operand. Carry writes
@@ -417,10 +453,13 @@ class Replay {
         for (auto it = begin; it != spectral.forward.end(); ++it) {
             auto launch = *it;
             for (size_t i = 0; i < launch.args.size(); ++i) {
-                if (!(launch.bufferArgs & (1u << i))) continue;
+                if (!(launch.bufferArgs & (1u << i)))
+                    continue;
                 auto& arg = launch.args[i];
-                if (arg == spectral.right) arg = out;
-                else if (arg == plan.right.address) arg = input;
+                if (arg == spectral.right)
+                    arg = out;
+                else if (arg == plan.right.address)
+                    arg = input;
             }
             phase.push_back(std::move(launch));
         }
@@ -432,11 +471,15 @@ class Replay {
         for (auto launch : nodes) {
             const bool tail = launch.symbol.compare(0, 4, "tail") == 0;
             for (size_t i = 0; i < launch.args.size(); ++i) {
-                if (!(launch.bufferArgs & (1u << i))) continue;
+                if (!(launch.bufferArgs & (1u << i)))
+                    continue;
                 auto& arg = launch.args[i];
-                if (arg == work) arg = tail && i == 1 ? left : output_spectrum;
-                else if (right && arg == spectral.right) arg = right;
-                else if (arg == plan.current.address) arg = slot(out);
+                if (arg == work)
+                    arg = tail && i == 1 ? left : output_spectrum;
+                else if (right && arg == spectral.right)
+                    arg = right;
+                else if (arg == plan.current.address)
+                    arg = slot(out);
             }
             phase.push_back(std::move(launch));
         }
@@ -444,20 +487,23 @@ class Replay {
 
     void frequency_product(Phase& phase, Register out, CUdeviceptr left, CUdeviceptr right, bool consume_left,
                            PointForm form = PointForm::Words, CUdeviceptr destination = 0) const {
-        const auto& nodes = form == PointForm::Width ? spectral.multiply_to_width :
-                            right ? spectral.multiply : spectral.square;
+        const auto& nodes = form == PointForm::Width ? spectral.multiply_to_width
+                            : right                  ? spectral.multiply
+                                                     : spectral.square;
         append_frequency_product(phase, nodes, out, left, right,
-                                 destination ? destination : consume_left ? left : spectral.multiply_work);
+                                 destination    ? destination
+                                 : consume_left ? left
+                                                : spectral.multiply_work);
     }
 
-    void sum(Phase& phase, Register out, Register a, Register b, int b_sign,
-             Register c = X, int c_sign = 0) {
+    void sum(Phase& phase, Register out, Register a, Register b, int b_sign, Register c = X, int c_sign = 0) {
         // Use b again for two-operand expressions to keep every read valid.
         const auto third = c_sign ? c : b;
         const unsigned n = plan.geometry.n;
         phase.push_back(kernel(reinterpret_cast<const void*>(combine), (n + block_size - 1) / block_size,
-                               block_size, {slot(out), slot(a), slot(b), slot(third), layout.address, n,
-                               uint64_t(uint32_t(b_sign)), uint64_t(uint32_t(c_sign))}));
+                               block_size,
+                               {slot(out), slot(a), slot(b), slot(third), layout.address, n,
+                                uint64_t(uint32_t(b_sign)), uint64_t(uint32_t(c_sign))}));
     }
 
     void finish(Phase& phase, bool extended, PointForm output = PointForm::Words) {
@@ -473,13 +519,15 @@ class Replay {
             frequency_product(phase, Z, frequencies[1], frequencies[2], output == PointForm::Words, output);
             transform(phase, frequencies[1], slot(H));
             frequency_product(phase, Y, frequencies[2], frequencies[1], true, output);
-            if (extended) frequency_product(phase, T, frequencies[0], frequencies[1], true);
+            if (extended)
+                frequency_product(phase, T, frequencies[0], frequencies[1], true);
             return;
         }
         product(phase, X, E, F);
         product(phase, Y, G, H);
         product(phase, Z, F, G);
-        if (extended) product(phase, T, E, H);
+        if (extended)
+            product(phase, T, E, H);
     }
 
     void double_with_inverse_sums(Phase& phase, bool extended, PointForm input, PointForm output) {
@@ -489,7 +537,8 @@ class Replay {
         const auto z = input == PointForm::Width ? cross : h;
         const auto e = spectral.late_z ? xx : cross;
         transform(phase, z, input == PointForm::Width ? z : slot(Z), input);
-        if (!spectral.quad_tail) append_frequency_product(phase, spectral.square_inverse, CC, z, 0, cc);
+        if (!spectral.quad_tail)
+            append_frequency_product(phase, spectral.square_inverse, CC, z, 0, cc);
         transform(phase, xx, input == PointForm::Width ? xx : slot(X), input);
         transform(phase, yy, input == PointForm::Width ? yy : slot(Y), input);
         if (spectral.edwards_tail.front()) {
@@ -500,7 +549,8 @@ class Replay {
                 std::copy(inputs.begin(), inputs.end(), tail.args.begin());
                 phase.push_back(std::move(tail));
                 for (auto address : {e, cc, yy, last}) {
-                    if (!spectral.quad_tail && address == cc) continue;
+                    if (!spectral.quad_tail && address == cc)
+                        continue;
                     auto middle = spectral.square_inverse[2 * field + 1];
                     middle.args[0] = middle.args[1] = address;
                     phase.push_back(std::move(middle));
@@ -530,8 +580,8 @@ class Replay {
         } else {
             if (!spectral.quad_tail) {
                 const auto field_blocks = (inverse_field_words + block_size - 1) / block_size;
-                phase.push_back(kernel(reinterpret_cast<const void*>(double_inverse_sums), 2 * field_blocks, block_size,
-                    {cross, xx, yy, cc, h, inverse_field_words, field_blocks}));
+                phase.push_back(kernel(reinterpret_cast<const void*>(double_inverse_sums), 2 * field_blocks,
+                                       block_size, {cross, xx, yy, cc, h, inverse_field_words, field_blocks}));
             }
             for (auto address : {e, cc, yy, h}) {
                 auto carry = spectral.carry_to_width;
@@ -549,7 +599,8 @@ class Replay {
         frequency_product(phase, Z, cc, yy, false, output, extended ? cc : cross);
         transform(phase, h, h, PointForm::Width);
         frequency_product(phase, Y, yy, h, true, output);
-        if (extended) frequency_product(phase, T, e, h, true);
+        if (extended)
+            frequency_product(phase, T, e, h, true);
     }
 
     void double_point(Phase& phase, bool extended, PointForm input = PointForm::Words,
@@ -575,7 +626,8 @@ class Replay {
             frequency_product(phase, Cross, x, y, false);
             frequency_product(phase, XX, x, 0, true);
             frequency_product(phase, YY, y, 0, true);
-            if (input == PointForm::Words) square(phase, CC, Z);
+            if (input == PointForm::Words)
+                square(phase, CC, Z);
         } else {
             square(phase, XX, X);
             square(phase, YY, Y);
@@ -583,9 +635,9 @@ class Replay {
             product(phase, Cross, X, Y);
         }
         const unsigned n = plan.geometry.n;
-        phase.push_back(kernel(reinterpret_cast<const void*>(double_sums), (n + block_size - 1) / block_size,
-            block_size, {slot(E), slot(F), slot(G), slot(H), slot(XX), slot(YY), slot(CC), slot(Cross),
-                         layout.address, n}));
+        phase.push_back(kernel(
+            reinterpret_cast<const void*>(double_sums), (n + block_size - 1) / block_size, block_size,
+            {slot(E), slot(F), slot(G), slot(H), slot(XX), slot(YY), slot(CC), slot(Cross), layout.address, n}));
         finish(phase, extended, output);
     }
 
@@ -606,12 +658,14 @@ class Replay {
         table_product(YY, Y, Qy);
         table_product(CC, T, Qdt);
         table_product(Cross, Sum, Qsum);
-        if (projective) table_product(DD, Z, Qz);
+        if (projective)
+            table_product(DD, Z, Qz);
         const auto zz = projective ? DD : Z;
         const unsigned n = plan.geometry.n;
         phase.push_back(kernel(reinterpret_cast<const void*>(add_sums), (n + block_size - 1) / block_size,
-            block_size, {slot(E), slot(F), slot(G), slot(H), slot(XX), slot(YY), slot(CC), slot(Cross),
-                         slot(zz), layout.address, n, uint64_t(uint32_t(sign))}));
+                               block_size,
+                               {slot(E), slot(F), slot(G), slot(H), slot(XX), slot(YY), slot(CC), slot(Cross),
+                                slot(zz), layout.address, n, uint64_t(uint32_t(sign))}));
         finish(phase, extended);
     }
 
@@ -623,8 +677,8 @@ class Replay {
             if (indexed_steps.empty()) {
                 const unsigned stride = dictionary_planes() * plan.geometry.n;
                 phase.push_back(kernel(reinterpret_cast<const void*>(select_dictionary),
-                    (stride + block_size - 1) / block_size, block_size,
-                    {slot(Qx), dictionary.address, digits.address, cursor.address, stride}));
+                                       (stride + block_size - 1) / block_size, block_size,
+                                       {slot(Qx), dictionary.address, digits.address, cursor.address, stride}));
                 add_point(phase, sign, projective_dictionary, false, entries);
             } else {
                 add_point(phase, sign, projective_dictionary, false, unsigned(std::abs(digit)) / 2);
@@ -666,25 +720,29 @@ class Replay {
     auto map_field(Phase& phase) {
         const unsigned n = plan.geometry.n;
         const auto append_copy = [&, n](unsigned out, unsigned in) {
-            if (out != in) phase.push_back(kernel(reinterpret_cast<const void*>(copy_curve_words),
-                (n + block_size - 1) / block_size, block_size,
-                {slot(Register(out)), slot(Register(in)), n}));
+            if (out != in)
+                phase.push_back(kernel(reinterpret_cast<const void*>(copy_curve_words),
+                                       (n + block_size - 1) / block_size, block_size,
+                                       {slot(Register(out)), slot(Register(in)), n}));
         };
-        return map::Field{
-            append_copy,
-            [&, append_copy](unsigned out, unsigned a, unsigned b, bool subtract) {
-                const bool alias = out == a || out == b;
-                sum(phase, Register(alias ? unsigned(map::Alias) : out), Register(a), Register(b), subtract ? -1 : 1);
-                if (alias) append_copy(out, map::Alias);
-            },
-            [&, append_copy](unsigned out, unsigned a, unsigned b) {
-                const bool alias = out == a || out == b;
-                const auto dest = Register(alias ? unsigned(map::Alias) : out);
-                if (a == b) square(phase, dest, Register(a));
-                else product(phase, dest, Register(a), Register(b));
-                if (alias) append_copy(out, map::Alias);
-            }
-        };
+        return map::Field{append_copy,
+                          [&, append_copy](unsigned out, unsigned a, unsigned b, bool subtract) {
+                              const bool alias = out == a || out == b;
+                              sum(phase, Register(alias ? unsigned(map::Alias) : out), Register(a), Register(b),
+                                  subtract ? -1 : 1);
+                              if (alias)
+                                  append_copy(out, map::Alias);
+                          },
+                          [&, append_copy](unsigned out, unsigned a, unsigned b) {
+                              const bool alias = out == a || out == b;
+                              const auto dest = Register(alias ? unsigned(map::Alias) : out);
+                              if (a == b)
+                                  square(phase, dest, Register(a));
+                              else
+                                  product(phase, dest, Register(a), Register(b));
+                              if (alias)
+                                  append_copy(out, map::Alias);
+                          }};
     }
 
     void auxiliary_phases(Phase& doubling, Phase& addition) {
@@ -734,8 +792,7 @@ class Replay {
         add.copy(X, CC);
     }
 
-    template<class Work>
-    float device_time(const Work& work) {
+    template <class Work> float device_time(const Work& work) {
         cuda(cuEventRecord(gpu.start, gpu.stream), "start Edwards initialization phase");
         work();
         cuda(cuEventRecord(gpu.stop, gpu.stream), "end Edwards initialization phase");
@@ -751,7 +808,8 @@ class Replay {
         run.dictionary_projective = projective_dictionary;
         const auto z_plane = projective_dictionary ? 4u : unsigned(Z);
         const auto save_point = [&](unsigned entry) {
-            for (Register reg : {X, Y}) copy(entry_at(entry, reg), slot(reg));
+            for (Register reg : {X, Y})
+                copy(entry_at(entry, reg), slot(reg));
             copy(entry_at(entry, z_plane), slot(Z));
             if (projective_dictionary) {
                 multiply(entry_at(entry, 2), slot(T), slot(CurveD));
@@ -768,7 +826,8 @@ class Replay {
         upload(slot(Y), naf.dictionary.data() + limbs);
         upload(slot(Z), one.data());
         upload(slot(CurveD), naf.dictionary.data() + 2 * limbs);
-        if (projective_dictionary) multiply(slot(T), slot(X), slot(Y));
+        if (projective_dictionary)
+            multiply(slot(T), slot(X), slot(Y));
         save_point(0);
         if (entries > 1) {
             Phase twice;
@@ -779,7 +838,8 @@ class Replay {
             copy(slot(Qx), slot(X));
             copy(slot(Qy), slot(Y));
             copy(slot(Qz), slot(Z));
-            for (Register reg : {X, Y}) copy(slot(reg), entry_at(0, reg));
+            for (Register reg : {X, Y})
+                copy(slot(reg), entry_at(0, reg));
             copy(slot(Z), entry_at(0, z_plane));
             multiply(slot(T), slot(X), slot(Y));
             Phase add;
@@ -791,8 +851,8 @@ class Replay {
         }
 
         const auto tree_index = gpu.buffers.size();
-        const auto internal = entries == 1 ? CUdeviceptr{} :
-            allocate(gpu, size_t(entries - 1) * words_bytes()).address;
+        const auto internal =
+            entries == 1 ? CUdeviceptr{} : allocate(gpu, size_t(entries - 1) * words_bytes()).address;
         const auto tree = [&](unsigned node) {
             return node < entries ? internal + (node - 1) * words_bytes() : entry_at(node - entries, z_plane);
         };
@@ -802,23 +862,24 @@ class Replay {
         download(tree(1), root.data());
         if (projective_dictionary) {
             run.dictionary_status.assign(1, 0);
-            root_check = std::async(std::launch::async,
-                [p = plan.geometry.p, target = naf.check_modulus, root = std::move(root)]() mutable {
-                    const auto started = Clock::now();
-                    ecm_edwards::Integer value, modulus, gcd;
-                    dictionary_modulus(modulus.v, p, target);
-                    mpz_import(value.v, root.size(), -1, sizeof(uint32_t), 0, 0, root.data());
-                    mpz_gcd(gcd.v, value.v, modulus.v);
-                    if (mpz_cmp_ui(gcd.v, 1) == 0) root.clear();
-                    return std::make_pair(std::move(root),
-                        std::chrono::duration<double, std::milli>(Clock::now() - started).count());
-                });
+            root_check = std::async(std::launch::async, [p = plan.geometry.p, target = naf.check_modulus,
+                                                         root = std::move(root)]() mutable {
+                const auto started = Clock::now();
+                ecm_edwards::Integer value, modulus, gcd;
+                dictionary_modulus(modulus.v, p, target);
+                mpz_import(value.v, root.size(), -1, sizeof(uint32_t), 0, 0, root.data());
+                mpz_gcd(gcd.v, value.v, modulus.v);
+                if (mpz_cmp_ui(gcd.v, 1) == 0)
+                    root.clear();
+                return std::make_pair(std::move(root),
+                                      std::chrono::duration<double, std::milli>(Clock::now() - started).count());
+            });
         } else {
             invert_dictionary_roots(plan.geometry.p, limbs, 1, entries, naf.check_modulus, root, run,
-                [&](unsigned, auto& leaves) {
-                    for (unsigned entry = 0; entry < entries; ++entry)
-                        download(tree(entries + entry), leaves.data() + size_t(entry) * limbs);
-                });
+                                    [&](unsigned, auto& leaves) {
+                                        for (unsigned entry = 0; entry < entries; ++entry)
+                                            download(tree(entries + entry), leaves.data() + size_t(entry) * limbs);
+                                    });
         }
         if (!projective_dictionary && run.dictionary_status.front() == 0) {
             upload(tree(1), root.data());
@@ -849,7 +910,8 @@ class Replay {
             std::vector<bool> ready(entries);
             for (int digit : active_digits) {
                 const unsigned entry = unsigned(std::abs(digit)) / 2;
-                if (ready[entry]) continue;
+                if (ready[entry])
+                    continue;
                 ready[entry] = true;
                 for (unsigned coordinate = 0; coordinate < 4; ++coordinate) {
                     const auto address = entry_at(entry, coordinate);
@@ -867,16 +929,14 @@ class Replay {
         run.dictionary_gpu_ms = std::max(0., run.dictionary_device_wall_ms - run.dictionary_inverse_ms);
     }
 
-public:
+  public:
     Replay(int device, const std::filesystem::path& path, const PrpllCandidate& candidate,
-           const ecm_stage1::Stage1NttOptions& options,
-           const EdwardsNaf& naf, const std::vector<uint32_t>& initial, unsigned start, Run& run,
-           bool seed_only = false, bool tune_sample = false,
-           const std::shared_ptr<ecm_prpll::PlanAssets>& assets = {}, unsigned lanes = 1)
-        : plan(gpu, path, device, true, true, options.window != 0 && options.prpll_l2, assets, lanes), spectral(plan, gpu),
-          graph_mode(options.window != 0),
-          projective_dictionary(run.dictionary_projective), columns(unsigned(naf.digits.size())),
-          entries(1u << (naf.window - 2)) {
+           const ecm_stage1::Stage1NttOptions& options, const EdwardsNaf& naf,
+           const std::vector<uint32_t>& initial, unsigned start, Run& run, bool seed_only = false,
+           bool tune_sample = false, const std::shared_ptr<ecm_prpll::PlanAssets>& assets = {}, unsigned lanes = 1)
+        : plan(gpu, path, device, true, true, options.window != 0 && options.prpll_l2, assets, lanes),
+          spectral(plan, gpu), graph_mode(options.window != 0), projective_dictionary(run.dictionary_projective),
+          columns(unsigned(naf.digits.size())), entries(1u << (naf.window - 2)) {
         const auto n = plan.geometry.n;
         if (plan.geometry.p != candidate.p || n != candidate.length || plan.type != candidate.type ||
             !plan.current.address || !plan.right.address)
@@ -898,10 +958,12 @@ public:
         std::set<int> active_digits;
         if (frequencies.front()) {
             for (auto digit = naf.digits.begin() + start; digit != naf.digits.end(); ++digit)
-                if (*digit) active_digits.insert(*digit);
+                if (*digit)
+                    active_digits.insert(*digit);
             const size_t padded = (spectral.bytes + 255) & ~size_t(255);
             const size_t dictionary_extra = 4ull * entries * (padded - words_bytes());
-            const bool dictionary_fits = !naf.dictionary_budget ||
+            const bool dictionary_fits =
+                !naf.dictionary_budget ||
                 size_t(dictionary_planes()) * entries * words_bytes() + dictionary_extra <= naf.dictionary_budget;
             // Bound graph instantiations for large windows. Their word table still
             // uses shared spectra in both point formulas.
@@ -922,7 +984,8 @@ public:
         }
         init_layout();
         build_dictionary(naf, (plan.geometry.p + 31) / 32, run, active_digits);
-        if (run.dictionary_status.front() != 0) return;
+        if (run.dictionary_status.front() != 0)
+            return;
         reset(initial, start);
         const auto in_place = prpll_use_value(candidate.uses, "INPLACE").value_or(1);
         const auto in_place32 = prpll_use_value(candidate.uses, "INPLACE32").value_or(in_place);
@@ -930,10 +993,9 @@ public:
         // Layouts 1 and 2 allocate the same number of elements per field.
         // Layout 3 pads in bytes, so the plane sizes need not have ratio 1:2.
         // Reserve two extra CRT bits for XX + YY - 2*CC.
-        if (frequencies.front() && !spectral.square_inverse.empty() &&
-            in_place32 >= 1 && in_place32 <= 2 && in_place64 >= 1 && in_place64 <= 2 &&
-            spectral.bytes <= 2 * words_bytes() && spectral.bytes % (6 * sizeof(uint32_t)) == 0 &&
-            plan.geometry.coefficientBoundBits() <= 88) {
+        if (frequencies.front() && !spectral.square_inverse.empty() && in_place32 >= 1 && in_place32 <= 2 &&
+            in_place64 >= 1 && in_place64 <= 2 && spectral.bytes <= 2 * words_bytes() &&
+            spectral.bytes % (6 * sizeof(uint32_t)) == 0 && plan.geometry.coefficientBoundBits() <= 88) {
             inverse_field_words = unsigned(spectral.bytes / (3 * sizeof(uint32_t)));
             // The mixer covers both complete planes, including unused padding
             // that the FFT kernels do not populate.
@@ -952,7 +1014,8 @@ public:
             prepare(steps[0], -1);
             prepare(steps[2], 1);
         } else {
-            for (int digit : active_digits) prepare(indexed_steps[signed_step(digit)], digit);
+            for (int digit : active_digits)
+                prepare(indexed_steps[signed_step(digit)], digit);
             if (graph_mode) {
                 const bool fused = !spectral.multiply_to_width.empty();
                 Phase first, middle, last;
@@ -973,14 +1036,19 @@ public:
                 }
             }
         }
-        if (!tune_sample) ecm_ts_fprintf(stdout,
-            "stage1_ntt_prpll_reuse: middle=%u dictionary_spectra_bytes=%zu signed_graphs=%zu zero_group=%u zero_carry_fused=%u inverse_sums=%u edwards_tail=%s late_z=%u mixed_carry=%u\n",
-            unsigned(bool(frequencies.front())), run.dictionary_spectra_bytes,
-            graph_mode && !indexed_steps.empty() ? active_digits.size() : size_t{},
-            zero_groups.front() ? max_zero_group : 1,
-            unsigned(bool(zero_groups.front()) && !spectral.multiply_to_width.empty()), unsigned(inverse_field_words != 0),
-            inverse_field_words && spectral.edwards_tail.front() ? (spectral.quad_tail ? "quad" : "triple") : "separate",
-            unsigned(inverse_field_words && spectral.late_z), unsigned(inverse_field_words && spectral.edwards_carry));
+        if (!tune_sample)
+            ecm_ts_fprintf(
+                stdout,
+                "stage1_ntt_prpll_reuse: middle=%u dictionary_spectra_bytes=%zu signed_graphs=%zu zero_group=%u zero_carry_fused=%u inverse_sums=%u edwards_tail=%s late_z=%u mixed_carry=%u\n",
+                unsigned(bool(frequencies.front())), run.dictionary_spectra_bytes,
+                graph_mode && !indexed_steps.empty() ? active_digits.size() : size_t{},
+                zero_groups.front() ? max_zero_group : 1,
+                unsigned(bool(zero_groups.front()) && !spectral.multiply_to_width.empty()),
+                unsigned(inverse_field_words != 0),
+                inverse_field_words && spectral.edwards_tail.front() ? (spectral.quad_tail ? "quad" : "triple")
+                                                                     : "separate",
+                unsigned(inverse_field_words && spectral.late_z),
+                unsigned(inverse_field_words && spectral.edwards_carry));
     }
 
     DeviceEdwardsSeeds initialize_curve(uint64_t sigma, mpz_srcptr modulus) {
@@ -1005,10 +1073,12 @@ public:
         DeviceEdwardsSeeds seeds;
         seeds.auxiliary_ms = device_time([&] {
             uint64_t bit = uint64_t{1} << 63;
-            while (!(sigma & bit)) bit >>= 1;
+            while (!(sigma & bit))
+                bit >>= 1;
             while ((bit >>= 1)) {
                 gpu.run(double_graph);
-                if (sigma & bit) gpu.run(add_graph);
+                if (sigma & bit)
+                    gpu.run(add_graph);
             }
         });
         seeds.projective_ms = device_time([&] { gpu.runDirect(projective); });
@@ -1018,7 +1088,8 @@ public:
             return out;
         };
         auto inverse = map::invert(words, 1, modulus, read, seeds);
-        if (seeds.status.front()) return seeds;
+        if (seeds.status.front())
+            return seeds;
         upload(slot(Register(map::Inverse)), inverse.data());
         seeds.normalize_ms = device_time([&] { gpu.runDirect(normalize); });
         map::finish(words, 1, modulus, read, seeds);
@@ -1026,7 +1097,8 @@ public:
     }
 
     bool finish_dictionary_check(Run& run, mpz_srcptr target, bool wait) {
-        if (!root_check.valid()) return true;
+        if (!root_check.valid())
+            return true;
         if (!wait && root_check.wait_for(std::chrono::seconds(0)) == std::future_status::timeout)
             return false;
         auto [root, elapsed] = root_check.get();
@@ -1035,25 +1107,29 @@ public:
             const auto limbs = unsigned(root.size());
             // Match the affine path's factor and degenerate classification.
             invert_dictionary_roots(plan.geometry.p, limbs, 1, entries, target, root, run,
-                [&](unsigned, auto& leaves) {
-                    for (unsigned entry = 0; entry < entries; ++entry)
-                        download(entry_at(entry, 4), leaves.data() + size_t(entry) * limbs);
-                });
+                                    [&](unsigned, auto& leaves) {
+                                        for (unsigned entry = 0; entry < entries; ++entry)
+                                            download(entry_at(entry, 4), leaves.data() + size_t(entry) * limbs);
+                                    });
         }
         return true;
     }
 
     void reset(const std::vector<uint32_t>& points, unsigned start) {
         const unsigned limbs = (plan.geometry.p + 31) / 32;
-        if (cursor.address) upload_bytes(cursor.address, &start, sizeof(start));
-        for (Register reg : {X, Y, Z}) upload(slot(reg), points.data() + reg * limbs);
+        if (cursor.address)
+            upload_bytes(cursor.address, &start, sizeof(start));
+        for (Register reg : {X, Y, Z})
+            upload(slot(reg), points.data() + reg * limbs);
     }
 
     void step(int digit) const {
         const unsigned index = digit > 0 ? 2 : digit == 0 ? 1 : 0;
         const auto& step = digit && !indexed_steps.empty() ? indexed_steps[signed_step(digit)] : steps[index];
-        if (graph_mode) gpu.run(*step.graph);
-        else gpu.runDirect(step.phase);
+        if (graph_mode)
+            gpu.run(*step.graph);
+        else
+            gpu.runDirect(step.phase);
     }
 
     void run_columns(const std::vector<int16_t>& naf, size_t start, size_t end) const {
@@ -1063,7 +1139,8 @@ public:
                 continue;
             }
             size_t zeros = 1;
-            while (zeros < max_zero_group && start + zeros < end && !naf[start + zeros]) ++zeros;
+            while (zeros < max_zero_group && start + zeros < end && !naf[start + zeros])
+                ++zeros;
             if (zeros == 1) {
                 step(0);
                 ++start;
@@ -1076,15 +1153,20 @@ public:
     }
 
     CUstream stream() const { return gpu.stream; }
+
     CUevent begin() const { return gpu.start; }
+
     CUevent end() const { return gpu.stop; }
+
     const auto& assets() const { return gpu.assets; }
+
     void check_arithmetic() const { plan.checkHybrid(); }
 
     std::vector<uint32_t> points() const {
         const unsigned limbs = (plan.geometry.p + 31) / 32;
         std::vector<uint32_t> points(3ull * limbs);
-        for (Register reg : {X, Y, Z}) download(slot(reg), points.data() + reg * limbs);
+        for (Register reg : {X, Y, Z})
+            download(slot(reg), points.data() + reg * limbs);
         return points;
     }
 };
@@ -1102,19 +1184,21 @@ struct ReplayMemory {
 } // namespace
 
 unsigned edwards_prpll_capacity(int device, unsigned p, unsigned window, size_t columns, size_t naf_budget,
-                               size_t device_budget, const ecm_stage1::Stage1NttOptions& options) {
+                                size_t device_budget, const ecm_stage1::Stage1NttOptions& options) {
     PrpllCandidate candidate{};
     edwards_prpll_plan(device, p, options, candidate);
-    if (candidate.shared_bytes >= device_budget) return 0;
+    if (candidate.shared_bytes >= device_budget)
+        return 0;
     const ReplayMemory memory(candidate, window, columns);
     auto capacity = std::min<size_t>(options.max_batch,
-        (device_budget - candidate.shared_bytes) / (memory.other + 4 * memory.plane));
-    if (naf_budget) capacity = std::min(capacity, naf_budget / (memory.workspace + 4 * memory.plane));
+                                     (device_budget - candidate.shared_bytes) / (memory.other + 4 * memory.plane));
+    if (naf_budget)
+        capacity = std::min(capacity, naf_budget / (memory.workspace + 4 * memory.plane));
     return unsigned(capacity);
 }
 
-DeviceEdwardsSeeds edwards_prpll_init(int device, unsigned p, const std::vector<uint64_t>& sigmas, mpz_srcptr modulus,
-                                      const ecm_stage1::Stage1NttOptions& options) {
+DeviceEdwardsSeeds edwards_prpll_init(int device, unsigned p, const std::vector<uint64_t>& sigmas,
+                                      mpz_srcptr modulus, const ecm_stage1::Stage1NttOptions& options) {
     if (sigmas.empty() || std::find(sigmas.begin(), sigmas.end(), 0) != sigmas.end())
         throw std::invalid_argument("invalid Edwards auxiliary scalar");
     PrpllCandidate candidate{};
@@ -1131,7 +1215,7 @@ DeviceEdwardsSeeds edwards_prpll_init(int device, unsigned p, const std::vector<
     size_t free{}, capacity{};
     runtime(cudaMemGetInfo(&free, &capacity), "query Edwards PRPLL initialization memory");
     const size_t needed = candidate.buffer_bytes + size_t(map::Slots) * candidate.length * sizeof(Word) +
-        size_t(candidate.length) * sizeof(uint32_t);
+                          size_t(candidate.length) * sizeof(uint32_t);
     if (needed > memory_budget(free, options.memory_mib))
         throw BudgetError("Edwards PRPLL curve initialization exceeds the device memory budget");
     const std::vector<int16_t> digits;
@@ -1139,7 +1223,8 @@ DeviceEdwardsSeeds edwards_prpll_init(int device, unsigned p, const std::vector<
     EdwardsNaf naf{2, digits, points};
     Run run;
     Replay replay(device, path, candidate, exact, naf, points, 0, run, true);
-    if (sigmas.size() == 1) return replay.initialize_curve(sigmas.front(), modulus);
+    if (sigmas.size() == 1)
+        return replay.initialize_curve(sigmas.front(), modulus);
     using Seeds = DeviceEdwardsSeeds;
     const size_t words = (p + 31) / 32;
     Seeds seeds;
@@ -1154,7 +1239,8 @@ DeviceEdwardsSeeds edwards_prpll_init(int device, unsigned p, const std::vector<
         seeds.inverse_device_ms += single.inverse_device_ms;
         seeds.inverse_device_curves += single.inverse_device_curves;
         seeds.normalize_ms += single.normalize_ms;
-        if (single.status.front()) continue;
+        if (single.status.front())
+            continue;
         for (unsigned field = 0; field < Seeds::FieldCount; ++field)
             std::copy_n(single.values.data() + field * words, words,
                         seeds.values.data() + (field * sigmas.size() + lane) * words);
@@ -1162,8 +1248,9 @@ DeviceEdwardsSeeds edwards_prpll_init(int device, unsigned p, const std::vector<
     return seeds;
 }
 
-static Run run_prpll_batch(int device, unsigned p, unsigned curves, const std::vector<uint32_t>& initial, const EdwardsNaf& naf,
-                      const ecm_stage1::Stage1NttOptions& options, const Control& control, unsigned samples) {
+static Run run_prpll_batch(int device, unsigned p, unsigned curves, const std::vector<uint32_t>& initial,
+                           const EdwardsNaf& naf, const ecm_stage1::Stage1NttOptions& options,
+                           const Control& control, unsigned samples) {
     const auto setup = Clock::now();
     const unsigned limbs = (p + 31) / 32;
     if (naf.window < 2 || naf.window > 12)
@@ -1173,8 +1260,8 @@ static Run run_prpll_batch(int device, unsigned p, unsigned curves, const std::v
     // Tune samples broadcast one calibration point and seed to all curves.
     const size_t input_stride = tune_sample ? limbs : stride;
     if (!curves || curves > ecm_stage1::stage1_ntt_max_curves || !naf.build_dictionary ||
-        initial.size() != 3 * input_stride || naf.dictionary.size() != 3 * input_stride ||
-        naf.digits.empty() || control.resume > naf.digits.size())
+        initial.size() != 3 * input_stride || naf.dictionary.size() != 3 * input_stride || naf.digits.empty() ||
+        control.resume > naf.digits.size())
         throw std::invalid_argument("invalid Edwards PRPLL input");
 
     PrpllCandidate candidate{};
@@ -1197,21 +1284,23 @@ static Run run_prpll_batch(int device, unsigned p, unsigned curves, const std::v
     const size_t other_bytes = memory.other;
     // The extra multiplication on each signed addition pays for itself on
     // short wide jobs. Keep affine throughput for long jobs and tune samples.
-    const bool projective_fits = other_bytes + 5 * dictionary_plane_bytes <= lane_budget &&
+    const bool projective_fits =
+        other_bytes + 5 * dictionary_plane_bytes <= lane_budget &&
         (!naf.dictionary_budget || 5 * dictionary_plane_bytes + dictionary_workspace <= dict_budget);
     result.dictionary_projective = !control.sample_target_ms && p >= (1u << 20) && projective_fits &&
-        std::count_if(naf.digits.begin() + control.resume, naf.digits.end(), [](auto digit) {
-            return digit != 0;
-        }) <= 16384;
+                                   std::count_if(naf.digits.begin() + control.resume, naf.digits.end(),
+                                                 [](auto digit) { return digit != 0; }) <= 16384;
     const size_t dictionary_bytes = (result.dictionary_projective ? 5 : 4) * dictionary_plane_bytes;
     if (other_bytes + dictionary_bytes > lane_budget ||
         (naf.dictionary_budget && dictionary_bytes + dictionary_workspace > dict_budget))
         throw BudgetError("Edwards PRPLL exceeds the NTT or NAF device memory budget");
-    if (!tune_sample) ecm_ts_fprintf(stdout,
-                    "stage1_ntt_prpll: type=%u p=%u length=%u fft=%s plan=%s dictionary_bytes=%zu projective=%u batch=%u shared_bytes=%zu\n",
-                    candidate.type, p, candidate.length, candidate.fft.empty() ? "-" : candidate.fft.c_str(),
-                    candidate.id.c_str(), curves * dictionary_bytes, unsigned(result.dictionary_projective), curves,
-                    candidate.shared_bytes);
+    if (!tune_sample)
+        ecm_ts_fprintf(
+            stdout,
+            "stage1_ntt_prpll: type=%u p=%u length=%u fft=%s plan=%s dictionary_bytes=%zu projective=%u batch=%u shared_bytes=%zu\n",
+            candidate.type, p, candidate.length, candidate.fft.empty() ? "-" : candidate.fft.c_str(),
+            candidate.id.c_str(), curves * dictionary_bytes, unsigned(result.dictionary_projective), curves,
+            candidate.shared_bytes);
 
     const auto unpack = [&](const auto& batch, unsigned lane, auto& point) {
         const size_t offset = tune_sample ? 0 : size_t(lane) * limbs;
@@ -1232,9 +1321,13 @@ static Run run_prpll_batch(int device, unsigned p, unsigned curves, const std::v
         state.budget_bytes = lane_budget;
         state.owned_bytes = other_bytes + dictionary_bytes;
         state.dictionary_projective = result.dictionary_projective;
-        const EdwardsNaf lane_naf{naf.window, naf.digits, seed,
+        const EdwardsNaf lane_naf{naf.window,
+                                  naf.digits,
+                                  seed,
                                   naf.dictionary_budget ? dict_budget - dictionary_workspace : 0,
-                                  true, {}, naf.check_modulus};
+                                  true,
+                                  {},
+                                  naf.check_modulus};
         const auto assets = lane ? replays.front()->assets() : std::make_shared<ecm_prpll::PlanAssets>();
         replays.push_back(std::make_unique<Replay>(device, path, candidate, options, lane_naf, point,
                                                    control.resume, state, false, tune_sample, assets, curves));
@@ -1249,7 +1342,8 @@ static Run run_prpll_batch(int device, unsigned p, unsigned curves, const std::v
         bool checked = true;
         for (unsigned lane = 0; lane < curves; ++lane) {
             auto& state = lanes[lane];
-            if (!replays[lane]->finish_dictionary_check(state, naf.check_modulus, wait)) checked = false;
+            if (!replays[lane]->finish_dictionary_check(state, naf.check_modulus, wait))
+                checked = false;
             result.dictionary_status[lane] = state.dictionary_status.front();
         }
         return checked;
@@ -1261,7 +1355,8 @@ static Run run_prpll_batch(int device, unsigned p, unsigned curves, const std::v
     const auto points = [&] {
         auto all = tune_sample ? std::vector<uint32_t>(3 * stride) : initial;
         for (unsigned lane = 0; lane < curves; ++lane) {
-            if (result.dictionary_status[lane]) continue;
+            if (result.dictionary_status[lane])
+                continue;
             const auto single = replays[lane]->points();
             for (unsigned coordinate = 0; coordinate < 3; ++coordinate)
                 std::copy_n(single.data() + size_t(coordinate) * limbs, limbs,
@@ -1275,11 +1370,14 @@ static Run run_prpll_batch(int device, unsigned p, unsigned curves, const std::v
         auto& clock = *replays.front();
         cuda(cuEventRecord(clock.begin(), clock.stream()), "start Edwards PRPLL batch slice");
         for (unsigned lane = 0; lane < curves; ++lane) {
-            if (result.dictionary_status[lane]) continue;
+            if (result.dictionary_status[lane])
+                continue;
             auto& replay = *replays[lane];
-            if (lane) cuda(cuStreamWaitEvent(replay.stream(), clock.begin(), 0), "start Edwards PRPLL lane");
+            if (lane)
+                cuda(cuStreamWaitEvent(replay.stream(), clock.begin(), 0), "start Edwards PRPLL lane");
             enqueue(replay);
-            if (lane) cuda(cuEventRecord(replay.end(), replay.stream()), "finish Edwards PRPLL lane");
+            if (lane)
+                cuda(cuEventRecord(replay.end(), replay.stream()), "finish Edwards PRPLL lane");
         }
         for (unsigned lane = 1; lane < curves; ++lane) {
             if (!result.dictionary_status[lane])
@@ -1304,15 +1402,18 @@ static Run run_prpll_batch(int device, unsigned p, unsigned curves, const std::v
     description.pm1_type = candidate.type;
     description.prpll_fft = candidate.fft;
     description.prpll_uses = candidate.uses;
-    if (control.describe) control.describe(description);
+    if (control.describe)
+        control.describe(description);
     check_dictionaries(false);
-    if (ready() && control.iterations_started) control.iterations_started(result.budget_bytes - result.owned_bytes);
+    if (ready() && control.iterations_started)
+        control.iterations_started(result.budget_bytes - result.owned_bytes);
     const auto loop = Clock::now();
     result.setup_seconds = std::chrono::duration<double>(loop - setup).count();
     result.completed_bits = control.resume;
     if (control.sample_target_ms) {
         if (std::any_of(result.dictionary_status.begin(), result.dictionary_status.end(),
-                        [](auto status) { return status != 0; })) return result;
+                        [](auto status) { return status != 0; }))
+            return result;
         const auto measure = [&](unsigned blocks) {
             return time([&](const Replay& replay) {
                 for (unsigned block = 0; block < blocks; ++block)
@@ -1321,15 +1422,20 @@ static Run run_prpll_batch(int device, unsigned p, unsigned curves, const std::v
         };
         const auto pilot = measure(1);
         result.points = points();
-        result.blocks_per_sample = unsigned(std::clamp(std::round(control.sample_target_ms / std::max(.001, pilot)), 1., 1024.));
+        result.blocks_per_sample =
+            unsigned(std::clamp(std::round(control.sample_target_ms / std::max(.001, pilot)), 1., 1024.));
         for (unsigned sample = 0; sample < samples; ++sample) {
-            if (control.poll && control.poll(0).stop) { result.stopped = true; return result; }
+            if (control.poll && control.poll(0).stop) {
+                result.stopped = true;
+                return result;
+            }
             for (unsigned lane = 0; lane < curves; ++lane) {
                 unpack(initial, lane, point);
                 replays[lane]->reset(point, 0);
             }
             result.device_ms.push_back(measure(result.blocks_per_sample));
-            for (const auto& replay : replays) replay->check_arithmetic();
+            for (const auto& replay : replays)
+                replay->check_arithmetic();
         }
         result.completed_bits = unsigned(naf.digits.size());
         return result;
@@ -1337,11 +1443,14 @@ static Run run_prpll_batch(int device, unsigned p, unsigned curves, const std::v
     double device_ms = 0;
     while (result.completed_bits < naf.digits.size()) {
         const bool checked = check_dictionaries(false);
-        if (!ready()) break;
+        if (!ready())
+            break;
         if (control.poll) {
             const auto action = control.poll(result.completed_bits);
-            if (action.stop && !checked) check_dictionaries(true);
-            if (!ready()) break;
+            if (action.stop && !checked)
+                check_dictionaries(true);
+            if (!ready())
+                break;
             if (action.save && (checked || action.stop) && control.checkpoint)
                 control.checkpoint(result.completed_bits, points());
             if (action.stop) {
@@ -1350,16 +1459,19 @@ static Run run_prpll_batch(int device, unsigned p, unsigned curves, const std::v
             }
         }
         const auto end = std::min<size_t>(result.completed_bits + 32ull, naf.digits.size());
-        device_ms += time([&](const Replay& replay) { replay.run_columns(naf.digits, result.completed_bits, end); });
+        device_ms +=
+            time([&](const Replay& replay) { replay.run_columns(naf.digits, result.completed_bits, end); });
         result.completed_bits = unsigned(end);
     }
     check_dictionaries(true);
     for (unsigned lane = 0; lane < curves; ++lane) {
         const auto& state = lanes[lane];
         result.dictionary_root_check_ms += state.dictionary_root_check_ms;
-        if (result.dictionary_status[lane] != 1) continue;
+        if (result.dictionary_status[lane] != 1)
+            continue;
         result.dictionary_factors.resize(stride);
-        std::copy_n(state.dictionary_factors.data(), limbs, result.dictionary_factors.data() + size_t(lane) * limbs);
+        std::copy_n(state.dictionary_factors.data(), limbs,
+                    result.dictionary_factors.data() + size_t(lane) * limbs);
     }
     if (!ready()) {
         result.completed_bits = control.resume;
@@ -1371,29 +1483,32 @@ static Run run_prpll_batch(int device, unsigned p, unsigned curves, const std::v
     const auto readback = Clock::now();
     result.wall_ms.push_back(std::chrono::duration<double, std::milli>(readback - loop).count());
     result.device_ms.push_back(device_ms);
-    if (!result.stopped) result.points = points();
+    if (!result.stopped)
+        result.points = points();
     result.readback_seconds = std::chrono::duration<double>(Clock::now() - readback).count();
     return result;
 }
 
-Run edwards_prpll_naf(int device, unsigned p, unsigned curves, const std::vector<uint32_t>& initial, const EdwardsNaf& naf,
-                      const ecm_stage1::Stage1NttOptions& options, const Control& control, unsigned samples) {
+Run edwards_prpll_naf(int device, unsigned p, unsigned curves, const std::vector<uint32_t>& initial,
+                      const EdwardsNaf& naf, const ecm_stage1::Stage1NttOptions& options, const Control& control,
+                      unsigned samples) {
     if (options.edwards_prpll_type() != prpll_323161 || control.sample_target_ms)
-        return run_prpll_batch(device,p,curves,initial,naf,options,control,samples);
+        return run_prpll_batch(device, p, curves, initial, naf, options, control, samples);
 
     auto guarded = control;
     auto exact = control;
     std::vector<uint32_t> verified;
-    if (control.checkpoint) guarded.checkpoint = [&](unsigned cursor,const auto& points) {
-        control.checkpoint(cursor, points);
-        exact.resume = cursor;
-        verified = points;
-    };
+    if (control.checkpoint)
+        guarded.checkpoint = [&](unsigned cursor, const auto& points) {
+            control.checkpoint(cursor, points);
+            exact.resume = cursor;
+            verified = points;
+        };
     try {
-        return run_prpll_batch(device,p,curves,initial,naf,options,guarded,samples);
+        return run_prpll_batch(device, p, curves, initial, naf, options, guarded, samples);
     } catch (const ecm_prpll::HybridRejected& error) {
-        ecm_ts_fprintf(stdout,"stage1_ntt_prpll_retry: p=%u batch=%u resume=%u from=74 to=71 (%s)\n",
-                       p,curves,exact.resume,error.what());
+        ecm_ts_fprintf(stdout, "stage1_ntt_prpll_retry: p=%u batch=%u resume=%u from=74 to=71 (%s)\n", p, curves,
+                       exact.resume, error.what());
     }
     auto fallback = options;
     fallback.convolution = ecm_stage1::NttConvolution::Prpll3161;
@@ -1401,6 +1516,7 @@ Run edwards_prpll_naf(int device, unsigned p, unsigned curves, const std::vector
     fallback.prpll_fft.clear();
     fallback.prpll_uses.clear();
     fallback.prpll_plan.clear();
-    return run_prpll_batch(device,p,curves,verified.empty() ? initial : verified,naf,fallback,exact,samples);
+    return run_prpll_batch(device, p, curves, verified.empty() ? initial : verified, naf, fallback, exact,
+                           samples);
 }
 } // namespace ecm_mersenne_ntt

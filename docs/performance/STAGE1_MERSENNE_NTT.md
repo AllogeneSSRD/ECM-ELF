@@ -283,7 +283,7 @@ RTX 4070 Ti 上，19.5M 位长任务优先用 type 74、384K、Graph 4 和 L2 �
 
 CUDA type 74 把一次连续平方分为起始、内部和结束三个阶段。起始读标准余数，内部沿用融合进位的输出，结束才写回标准余数。此配方分别用 11、10、14 个内核。256 位子块原先分成 64 组四位，各自收尾共启动 2,880 个内核。连续执行只需要 2,565 个，减少 10.94%。每张 Graph 仍最多四位，图的数量不会随子块长度增长。
 
-边界由 Gerbicz 子块决定，最多 256 位。进入乘法、复制、校验或保存之前已经收尾。短尾、校验幂和重试按当次实际位数处理。直接提交、B1 扩展、type 71 和其他后端仍独立执行原有窗口。商误差、校验和、Gerbicz 复核和回退条件保持不变。[窗口边界](../../src/cuda/stage1/ntt/pm1_replay.h) · [执行与计时预热](../../src/cuda/stage1/ntt/pm1_prpll.cpp)
+边界由 Gerbicz 子块决定，最多 256 位。进入乘法、复制、校验或保存之前已经收尾。短尾、校验幂和重试按当次实际位数处理。直接提交、B1 扩展、type 71 和其他后端仍独立执行原有窗口。商误差、校验和、Gerbicz 复核和回退条件保持不变。[窗口边界](../../src/common/stage1/ntt/pm1_replay.h) · [执行与计时预热](../../src/cuda/stage1/ntt/pm1_prpll.cpp)
 
 ### 多路共享只读表
 
@@ -1035,7 +1035,7 @@ RTX 4070 Ti 的全位宽矩阵、两张卡的批量吞吐和按长度统计见 [
 
 默认 Edwards 路径在主机完成构造和映射，设备复用 x-only 阶梯。小长度可减少逆变换同步与块宽，大长度可按 GPU 波次和显存带宽选批量。共享阶梯保持 `[k]P`、`[k+1]P` 的差点为 `P`，每位都更新这对点。`edwards_naf_window_bits = 0` 使用此路径。原生 2XY NAF 需要显式指定窗口，见下节。
 
-实现见 [ladder](../../src/cuda/stage1/ntt/ladder.cu#L159)，其中 [回卷与规范化](../../src/cuda/stage1/ntt/ladder.cu#L96) 与 [独立 GMP 整曲线对照](../../test/stage1/stage1_mersenne_ntt.cpp#L27) 分别负责设备归约和验算。显式驻留数组规模为 `11·8·B·L + 23·4·B·ceil(p/32)` 字节，另有标量、缓存表、Graph、CUDA 上下文等；这不是进程峰值。
+实现见 [ladder](../../src/cuda/stage1/ntt/ladder.cu#L1056)，其中 [回卷与规范化](../../src/cuda/stage1/ntt/ladder.cu#L710) 与 [独立 GMP 整曲线对照](../../test/stage1/stage1_mersenne_ntt.cpp#L27) 分别负责设备归约和验算。显式驻留数组规模为 `11·8·B·L + 23·4·B·ceil(p/32)` 字节，另有标量、缓存表、Graph、CUDA 上下文等；这不是进程峰值。
 
 - 32／33／64／65／8192／8193／262144 位人工状态：覆盖对齐与非对齐边界、全宽进位、减法为零，直接与 Graph 的两组 X/Z 完全一致，并与 GMP 一致。
 - 8193 位人工状态的直接与 Graph 路径通过 Compute Sanitizer memcheck 和 synccheck，均为 0 errors，日志见 `sanitizer_local/`。
@@ -1796,7 +1796,7 @@ RTX 4070 Ti 上以 Edwards w6、B1=128、64 条曲线、tile10、outer 上限 4�
 
 #### 指定指数时 4096 点的精测覆盖
 
-0.71.9 正式本机构建（SHA-256 前缀 `b56b885939f8`）使用空调优表，在两张卡上固定 Edwards w6、B1=128、64 条曲线、Graph16、outer 上限 4。对相同指数分别运行自动卷积、加权卷积自动选长，以及加权卷积显式定长。自动卷积对每族选择一个生产长度，然后按粗测吞吐筛选精测候选。显式加权卷积自动选长只保留首个可用长度。单指数入口和精测筛选见[调优器](../../src/cuda/stage1/ntt/tune.cpp)。
+0.71.9 正式本机构建（SHA-256 前缀 `b56b885939f8`）使用空调优表，在两张卡上固定 Edwards w6、B1=128、64 条曲线、Graph16、outer 上限 4。对相同指数分别运行自动卷积、加权卷积自动选长，以及加权卷积显式定长。自动卷积对每族选择一个生产长度，然后按粗测吞吐筛选精测候选。显式加权卷积自动选长只保留首个可用长度。单指数入口和精测筛选见[调优器](../../src/cuda/stage1/ntt/tune_curves.cpp)。
 
 | 指数 | 自动卷积中加权 4096 点的记录 | 两种长度分别强制精测 | 4070 Ti，短长度 → 4096 点，iter/s | 4060 Laptop，短长度 → 4096 点，iter/s |
 |---:|---|---|---:|---:|
@@ -1982,7 +1982,7 @@ M900001 的合并访存 PFA 从 8 条增至 16 条，4070 Ti 的聚合吞吐提�
 
 线性后端的自动计划先从 31 到 16 找满足精确性不等式的最大整数 b，再取最小满足 `L≥2c+1` 的二次幂。两段 c-digit 乘积最多有 `2c−1` 个非零卷积系数；`2c+1` 是实现预留的零尾，供进位与提取。以 8191 位为例，b=27、c=304、`L=1024`。长度只随模数位宽和精确性条件变化；B1、曲线数、Graph 窗口和 tile 都不改变 L。Stage2 多项式 packing 的槽宽模型不用于这里。
 
-设 `k=log2 L`，Goldilocks 域的正向根取 `ω=7^((Q−1)/L) mod Q`；逆根为 `ω⁻¹`。每个频域位置存一个 64 位域元素。每次正向用 DIF，逆向用 DIT，沿同一内部频域排列做点乘，因此不单独做一次全局位倒序。`tile=t` 是最后 t 层的融合尺寸，单块处理 `2^t` 个元素，占 `8·2^t` 字节动态 shared memory；现有实验中 tile block 为 512 线程。此前的 `k−t` 层拆成 outer pass，实验限制每个 outer 最多融合 4 层，radix 最大 16；根表按形状缓存。tile 内用 shared radix-4/2 与 warp shuffle 尾部，逆向 tile 同时完成点乘与 `L⁻¹` 缩放。正向 `outer→tile`，逆向 `tile→outer`；当 `t=k` 时，每个方向只需一个 tile pass。见 [计划](../../src/cuda/ntt/runtime.cpp#L345)、[变换调度](../../src/cuda/ntt/runtime.cpp#L602)及 [tile](../../src/cuda/ntt/device/tile.cuh#L157)。
+设 `k=log2 L`，Goldilocks 域的正向根取 `ω=7^((Q−1)/L) mod Q`；逆根为 `ω⁻¹`。每个频域位置存一个 64 位域元素。每次正向用 DIF，逆向用 DIT，沿同一内部频域排列做点乘，因此不单独做一次全局位倒序。`tile=t` 是最后 t 层的融合尺寸，单块处理 `2^t` 个元素，占 `8·2^t` 字节动态 shared memory；现有实验中 tile block 为 512 线程。此前的 `k−t` 层拆成 outer pass，实验限制每个 outer 最多融合 4 层，radix 最大 16；根表按形状缓存。tile 内用 shared radix-4/2 与 warp shuffle 尾部，逆向 tile 同时完成点乘与 `L⁻¹` 缩放。正向 `outer→tile`，逆向 `tile→outer`；当 `t=k` 时，每个方向只需一个 tile pass。见 [计划](../../src/cuda/ntt/runtime.cpp#L464)、[变换调度](../../src/cuda/ntt/runtime.cpp#L862)及 [tile](../../src/cuda/ntt/device/tile.cuh#L157)。
 
 GPUOWL/PRPLL 以 `W:M:H` 三个维度定义形状。`NWORDS=2WMH` 是整数 word 数，`ND=WMH` 是复数或扩域元素数，每个元素装两个 word。平均 `bpw=p/NWORDS`，实际分为相邻的大小字，IBDWT 权重让卷积在梅森模数上直接循环。`bestFits()` 按 `minBpw` 和 `maxBpw` 筛选形状，再参考 `tune.txt`。最小形状 `256:1:256` 为 131072 个整数 word。各算术类型的最低指数与上下限来源见 [GPUowl NTT](../reference/GPUOWL_NTT.md)。
 

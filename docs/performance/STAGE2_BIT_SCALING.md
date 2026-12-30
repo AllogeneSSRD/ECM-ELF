@@ -537,7 +537,7 @@ local读取sector减少35.33%、写入减少98.16%。这些是缓存事务计数
 
 - [points.cpp](../../src/cuda/stage2/points.cpp)：480行宽位分派，保留既有非单位恢复；[options.cpp](../../src/cuda/stage2/options.cpp)：33行默认值、241行请求判定、342行值验证。
 - [point_coop_chain.cuh](../../src/cuda/stage2/device/point_coop_chain.cuh)：7行固定容器适配器、16行radix校正乘法、53行xADD、80行协作链、108行自检；[point_coop_field.cuh](../../src/cuda/stage2/device/point_coop_field.cuh)：13行规范化、19行梅森折叠。
-- [point_coop_kernels.cu](../../src/cuda/stage2/device/point_coop_kernels.cu)：20／31行独立host启动器；[checks.cpp](../../src/cuda/stage2/checks.cpp)：727行资格、778行64＋64组必需GMP检查；[point_coop_plan.h](../../src/cuda/stage2/point_coop_plan.h)：5行有限容量选择器。
+- [point_coop_kernels.cu](../../src/cuda/stage2/device/point_coop_kernels.cu)：20／31行独立host启动器；[checks.cpp](../../src/cuda/stage2/checks.cpp)：727行资格、778行64＋64组必需GMP检查；[point_capacity.h](../../src/common/stage2/point_capacity.h)：5行有限容量选择器。
 
 ### 11.5 TPI32与容量分档的链核资格
 
@@ -599,7 +599,7 @@ local读取sector减少35.33%、写入减少98.16%。这些是缓存事务计数
 
 协作自检仍为64乘＋64平方，按实际TPI计算提交网格，复用原四个显式设备数组；没有新增坐标H2D／D2H或容器补齐全局数组。最高位0.2s整卡NVML采样峰约5556.4…5558.4 MiB，含已授权界面及上下文，不能据此推导精确进程峰或声称节省显存。EXE为14,134,784 B；容量模板带来代码体积，不等于常驻工作区。
 
-证据根`data/experiments/stage2_point_register_20261101/`，包括`correct*`、`deep*`、各`wide/extra/tight*`、`native_switch`、`initial_memory`、`curve_diagnostics`、`curves_fixed/recheck`、`small_recheck_*`、`ncu_*`、`resources.txt`。汇总与PNG/SVG为`data/benchmarks/stage2_point_register_20261101/chain_qualified/`、`curves_qualified/`及同名figures目录。复现入口见[测量工具](../../tools/bench/README_STAGE2_VERSION.md#协作点算术与giant链验证)。当前分档入口为`cuda/point_coop_plan.h::s2g_coop_capacity_words`，实际启动由`device/point_coop_kernels.cu`统一分派，点与自检使用相同计划。
+证据根`data/experiments/stage2_point_register_20261101/`，包括`correct*`、`deep*`、各`wide/extra/tight*`、`native_switch`、`initial_memory`、`curve_diagnostics`、`curves_fixed/recheck`、`small_recheck_*`、`ncu_*`、`resources.txt`。汇总与PNG/SVG为`data/benchmarks/stage2_point_register_20261101/chain_qualified/`、`curves_qualified/`及同名figures目录。复现入口见[测量工具](../../tools/bench/README_STAGE2_VERSION.md#协作点算术与giant链验证)。当前分档入口为`src/common/stage2/point_capacity.h::cooperative_capacity_words`，实际启动由`device/point_coop_kernels.cu`统一分派，点与自检使用相同计划。
 
 ## 12. 可选协作baby ladder
 
@@ -777,7 +777,7 @@ RTX4060 Laptop／GPU1、目标1500MHz，CUDA13.3、sm89、GMP依赖同完整曲�
 
 完整曲线EXE为0.57.11，SHA256 `0137ba813e1305e57b38947b48e2e53714132e4a574a7860091b20ba0d724157`；GMP为`969f0e96ac587dedfecf611ca3442fc7211f9218f1a553214c83548dcdbcfd6e`。构建输入与目标文件另由最终审计绑定。证据根`data/experiments/stage2_seed_coop_20261102/`：`correct03_w*`、`perf_w*`、`native_checks02`、`curves01`、`native_config01`、`nonunit02`及`default_guard01`。早期权限／采集缺项／生产guard拒绝证据保留，不进入成绩。汇总、CSV和PNG／SVG在同名benchmarks／figures目录，公开图在本页attachments。
 
-源码入口：[point_coop_ladder.cuh:47](../../src/cuda/stage2/device/point_coop_ladder.cuh#L47)相邻seed；[points.cpp:214](../../src/cuda/stage2/points.cpp#L214)构建／单位性验证、399行分派；[host_policy.cpp:42](../../src/application/stage2/gpu_policy.cpp#L42)配置优先级；[tune_portable.h:333](../../src/common/stage2/planning/tune_portable.h#L333)成本身份与NTT复用；[s4.cpp:328](../../src/cuda/stage2/s4.cpp#L328)归约事件边界。复现工具见[测量协议](../../tools/bench/README_STAGE2_VERSION.md#协作paired-seed验证)。
+源码入口：[point_coop_ladder.cuh:47](../../src/cuda/stage2/device/point_coop_ladder.cuh#L47)相邻seed；[points.cpp:237](../../src/cuda/stage2/points.cpp#L237)构建与单位性验证、[相邻种子分派](../../src/cuda/stage2/points.cpp#L434)；[host_policy.cpp:42](../../src/application/stage2/gpu_policy.cpp#L42)配置优先级；[tune_portable.h:333](../../src/common/stage2/planning/tune_portable.h#L333)成本身份与NTT复用；[s4.cpp:328](../../src/cuda/stage2/s4.cpp#L328)归约事件边界。复现工具见[测量协议](../../tools/bench/README_STAGE2_VERSION.md#协作paired-seed验证)。
 
 ## 普通S4的协作归约
 

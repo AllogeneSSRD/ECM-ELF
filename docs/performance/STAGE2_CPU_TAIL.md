@@ -19,12 +19,12 @@
 
 | 环节 | GPU 工作 | CPU 工作 | 代码入口 |
 |---|---|---|---|
-| Baby 归一化 | 256点组内乘积树、逆传播、负仿射系数 | 每组一次 `mpz_invert`；异常组恢复 | [points.cpp:614](../../src/cuda/stage2/points.cpp#L614)、[baby_giant.cuh:16](../../src/cuda/stage2/device/baby_giant.cuh#L16) |
-| Baby 设备路径不可用 | 点生成；普通坐标读回 | 256点分组的前缀批量求逆与仿射转换 | [engine.cpp:362](../../src/cuda/stage2/engine.cpp#L362) |
-| 驻留 Giant | 16点段乘积、64段组乘积，保留齐次叶子 | 每组一次求逆，累计 Gamma；非单位组恢复 | [points.cpp:261](../../src/cuda/stage2/points.cpp#L261)、[points.h:78](../../src/cuda/stage2/points.h#L78) |
-| 尾部叶子归并 | 每64叶子一个块乘积 | 对块乘积做GCD；命中后细查叶子 | [batch.cpp:915](../../src/cuda/stage2/batch.cpp#L915)、[s2g_block_prod_kernel](../../src/cuda/stage2/device/point.cuh#L436) |
+| Baby 归一化 | 256点组内乘积树、逆传播、负仿射系数 | 每组一次 `mpz_invert`；异常组恢复 | [points.cpp:865](../../src/cuda/stage2/points.cpp#L865)、[baby_giant.cuh:16](../../src/cuda/stage2/device/baby_giant.cuh#L16) |
+| Baby 设备路径不可用 | 点生成；普通坐标读回 | 256点分组的前缀批量求逆与仿射转换 | [engine.cpp:530](../../src/cuda/stage2/engine.cpp#L530) |
+| 驻留 Giant | 16点段乘积、64段组乘积，保留齐次叶子 | 每组一次求逆，累计 Gamma；非单位组恢复 | [points.cpp:340](../../src/cuda/stage2/points.cpp#L340)、[points.h:77](../../src/cuda/stage2/points.h#L77) |
+| 尾部叶子归并 | 每64叶子一个块乘积 | 对块乘积做GCD；命中后细查叶子 | [batch.cpp:1176](../../src/cuda/stage2/batch.cpp#L1176)、[s2g_block_prod_kernel](../../src/cuda/stage2/device/point.cuh#L436) |
 
-生产优化默认值在 [options.cpp:365](../../src/cuda/stage2/options.cpp#L365) 启用 `NTT_BABY_DEVICE=1`；引擎内的环境变量读取回退值0不是最终生产默认值。预算不足等条件仍可回退CPU批量归一化。
+生产优化默认值在 [options.cpp:478](../../src/cuda/stage2/options.cpp#L478) 启用 `NTT_BABY_DEVICE=1`；引擎内的环境变量读取回退值0不是最终生产默认值。预算不足等条件仍可回退CPU批量归一化。
 
 Giant 常规驻留路径并不逐点计算全部仿射坐标：它保留 `Z_i·X−X_i` 齐次叶子，通过分组求逆与 Gamma 修正缩放。因此不能将“所有 giant 逐点归一化”的成本套到当前实现上。
 

@@ -2,7 +2,7 @@
 #include <gmp.h>
 #include <ecm/cuda/cgbn.h>
 #include "../launch.h"
-#include "../point_coop_plan.h"
+#include "../../../common/stage2/point_capacity.h"
 #include "point_coop_chain.cuh"
 #include "groot_subtree.cuh"
 #define ECM_STAGE2_BABY_WHEEL_COOP_ONLY
@@ -22,7 +22,7 @@ void ecm_launch_groot_subtree(unsigned roots,const unsigned long long *leaves,un
 #define S2G_COOP_RUN(W,T,K,...) K<W,T><<<cfg.grid,cfg.block,cfg.shared,cfg.stream>>>(__VA_ARGS__)
 #define S2G_COOP_DISPATCH(K,...) do { \
     if(tpi!=32) { S2G_COOP_RUN(256,16,K,__VA_ARGS__); } \
-    else switch(s2g_coop_capacity_words(nw,tpi)) { \
+    else switch(ecm_stage2::cooperative_capacity_words(nw,tpi)) { \
         case 160: S2G_COOP_RUN(160,32,K,__VA_ARGS__); break; \
         case 192: S2G_COOP_RUN(192,32,K,__VA_ARGS__); break; \
         case 224: S2G_COOP_RUN(224,32,K,__VA_ARGS__); break; \
@@ -63,7 +63,7 @@ void ecm_launch_s2g_baby_wheel_coop(EcmCudaLaunch cfg, int nw,
     using ecm_stage2::baby_wheel::coop_chain;
 #define S2G_WHEEL_RUN(W) coop_chain<W, 32><<<cfg.grid, cfg.block, cfg.shared, cfg.stream>>>( \
     n, ninv, nw, one, segments, count, slots, sx, sz, mersenne_bits, out_x, out_z, guard)
-    switch (s2g_coop_capacity_words(nw, 32)) {
+    switch (ecm_stage2::cooperative_capacity_words(nw, 32)) {
         case 160: S2G_WHEEL_RUN(160); break;
         case 192: S2G_WHEEL_RUN(192); break;
         case 224: S2G_WHEEL_RUN(224); break;

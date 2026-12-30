@@ -61,7 +61,7 @@ RTX 4060 Laptop GPU 的 44 条精测记录覆盖 5,003、9,689、19,937、26,003
 
 `CRT_DOUBLE_SHARED=1` 是 type20 Edwards NAF 的双路共享配方。对固定长度，仅在指数超过原四路融合的连续上限、且在分别归约的连续上限内准入。两端都应用 `ntt_bits_per_word`。例如默认 768 点的准入区间为 19,291–20,058 bit。前半段到 19,674 bit 可直接恢复 F，后半段先归约 Z² 再做差。未记录配方时使用既有分派。[算术与边界](../architecture/NTT.md#edwards-stage1-的-crt-后端)
 
-命令调优完成批量、Graph、`find` 和原有融合对照后，只对已选的 `Single`（批量 1）、`Max`、`Best` 和 `find` 命中档比较该配方。固定指数、NTT 长度、批量、Graph 和 NAF 采样，角色重叠时只测一次。双路共享吞吐更高才覆盖该批量的获选行。生产按原有匹配条件读取这条 `uses` 配方，诊断流水线名为 `crt32,double-shared`。 [调优与缓存读取](../../src/cuda/stage1/ntt/tune.cpp) · [容量与 CUDA 分派](../../src/cuda/stage1/ntt/crt_edwards.cu)
+命令调优完成批量、Graph、`find` 和原有融合对照后，只对已选的 `Single`（批量 1）、`Max`、`Best` 和 `find` 命中档比较该配方。固定指数、NTT 长度、批量、Graph 和 NAF 采样，角色重叠时只测一次。双路共享吞吐更高才覆盖该批量的获选行。生产按原有匹配条件读取这条 `uses` 配方，诊断流水线名为 `crt32,double-shared`。 [调优](../../src/cuda/stage1/ntt/tune_curves.cpp) · [缓存读取](../../src/cuda/stage1/ntt/selection.cpp) · [容量与 CUDA 分派](../../src/cuda/stage1/ntt/crt_edwards.cu)
 
 ## CRT_DUAL_STREAM
 
@@ -69,7 +69,7 @@ RTX 4060 Laptop GPU 的 44 条精测记录覆盖 5,003、9,689、19,937、26,003
 
 循环把曲线相邻等分，奇数时第一组多一条。两条流使用各自的 Graph 和相互独立的曲线区间，共用同一份根表与 NAF 字典。默认每个 Graph 窗口后汇合，使用共同游标和原有坐标排列。恢复时可切换单流或双流。
 
-`-tune` 固定已选长度、批量、Graph 和倍点融合方案，再比较三种提交方式。每种方式都测试合法的三、四频谱加点和可选双路共享。`3spec+async` 表示三频谱加异步双流，`4spec+shared+dual` 表示四频谱、双路共享和同步双流。正式表保留获选组合。 [生产执行](../../src/cuda/stage1/ntt/crt_edwards.cu) · [调优选择](../../src/cuda/stage1/ntt/tune.cpp)
+`-tune` 固定已选长度、批量、Graph 和倍点融合方案，再比较三种提交方式。每种方式都测试合法的三、四频谱加点和可选双路共享。`3spec+async` 表示三频谱加异步双流，`4spec+shared+dual` 表示四频谱、双路共享和同步双流。正式表保留获选组合。 [生产执行](../../src/cuda/stage1/ntt/crt_edwards.cu) · [调优选择](../../src/cuda/stage1/ntt/tune_curves.cpp)
 
 RTX 4060 Laptop 的生产对照覆盖 4,423–44,497 位、8 种长度和 32/64/128/256/512 曲线。M19937 同时测 768 点分离和 1024 点融合，共 45 个组合。按组合中位数，32 曲线的增幅为 −11.01%，64 为 +2.55%，128 为 +7.55%，256 为 +4.34%，512 为 +3.07%。256 和 512 的全部组合分别提高 3.43%–9.51% 和 1.79%–8.29%。32 曲线在 1536 和 2048 点也有收益；128 曲线在 192 和 256 点仍有小幅回退。 [逐位宽数据和遥测](../../data/experiments/ada-stage1-dual-stream-20261209/)
 
