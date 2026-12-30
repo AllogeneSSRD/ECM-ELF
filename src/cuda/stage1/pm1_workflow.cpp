@@ -605,7 +605,7 @@ Outcome run(const Pm1Task& task, uint64_t b2, const ecm_stage1::Stage1Options& o
     ecm_io::ExclusiveLease lease(owl_root / owner), prior_lease;
     const auto name = prime95_name(task.p);
     const auto destination = prime95_dir / name;
-    const auto existing = load_prime95(destination, task.p);
+    auto existing = load_prime95(destination, task.p);
     const auto legacy = "m" + std::to_string(task.p);
     const auto read_legacy = [&](const fs::path& dir) {
         return task.p >= 10000000 && legacy != name ? load_prime95(dir / legacy, task.p) : std::optional<Prime95Save>{};
@@ -783,6 +783,8 @@ Outcome run(const Pm1Task& task, uint64_t b2, const ecm_stage1::Stage1Options& o
             const auto prev_local = load_prime95(owl_root / name, task.p);
             write_prime95(owl_root, task.p, cur_b1, cur_residue, nullptr,
                           prev_local ? &*prev_local : nullptr);
+            if (ecm_io::same_file_resource(prime95_dir / name, owl_root / name))
+                existing = load_prime95(prime95_dir / name, task.p);
             remove_pm1_checkpoints(owl_root, task.p);
         }
 
@@ -815,6 +817,8 @@ Outcome run(const Pm1Task& task, uint64_t b2, const ecm_stage1::Stage1Options& o
                 const auto prev_local = load_prime95(owl_root / name, task.p);
                 write_prime95(owl_root, task.p, cur_b1, cur_residue, nullptr,
                               prev_local ? &*prev_local : nullptr);
+                if (ecm_io::same_file_resource(prime95_dir / name, owl_root / name))
+                    existing = load_prime95(prime95_dir / name, task.p);
             }
             remove_pm1_checkpoints(owl_root, task.p);
         }

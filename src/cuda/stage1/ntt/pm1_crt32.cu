@@ -219,15 +219,16 @@ __device__ __forceinline__ void inverse_and_carry(uint32_t* dest, U* arena, layo
     });
 }
 
-// Specialized CrtTile squaring step for length in {512, 768, 1024, 1536, 2048}:
+// Specialized CrtTile squaring / spectral-multiply step for length in {512, 768, 1024, 1536, 2048}:
 // uses warp-local XOR-swizzled radix-4 stages (__syncwarp instead of __syncthreads),
-// and for odd widths (512, 1536, 2048) fuses forward unpaired radix-2 + square + inverse
+// and for odd widths (512, 1536, 2048) fuses forward unpaired radix-2 + pointwise op + inverse
 // unpaired radix-2 in registers to eliminate 2 full-block barriers and 2 smem round-trips.
-template<class F, unsigned TileLength, unsigned BlockThreads, unsigned MaxLimbs>
+template<class F, unsigned TileLength, unsigned BlockThreads, unsigned MaxLimbs, bool AllowRhs = false>
 __device__ __forceinline__ void square_step_tile(uint32_t* state_smem, U* arena,
                                                  layout::Shape shape,
                                                  const kernels::Tables<F>& tables,
-                                                 uint32_t scale) {
+                                                 uint32_t scale,
+                                                 const typename F::value* rhs_spec = nullptr) {
     using V = typename F::value;
     using Tile = kernels::CrtTile<TileLength, BlockThreads, F>;
     auto* shared = reinterpret_cast<V*>(arena);
@@ -253,13 +254,32 @@ __device__ __forceinline__ void square_step_tile(uint32_t* state_smem, U* arena,
             const unsigned lo = 2 * i;
             const auto a = shared[lo], b = shared[lo + 1];
             const auto x = F::add(a, b), y = F::sub(a, b);
-            const auto x2 = F::mul(x, x), y2 = F::mul(y, y);
+            V x2, y2;
+            if constexpr (AllowRhs) {
+                if (rhs_spec) {
+                    const unsigned k = kernels::crt_tile_slot<true>(lo);
+                    x2 = F::mul(x, rhs_spec[k]);
+                    y2 = F::mul(y, rhs_spec[k + 1]);
+                } else {
+                    x2 = F::mul(x, x);
+                    y2 = F::mul(y, y);
+                }
+            } else {
+                x2 = F::mul(x, x);
+                y2 = F::mul(y, y);
+            }
             shared[lo] = F::add(x2, y2);
             shared[lo + 1] = F::sub(x2, y2);
         }
     } else {
-        for (unsigned j = threadIdx.x; j < TileLength; j += BlockThreads)
-            shared[j] = F::mul(shared[j], shared[j]);
+        for (unsigned j = threadIdx.x; j < TileLength; j += BlockThreads) {
+            if constexpr (AllowRhs) {
+                shared[j] = rhs_spec ? F::mul(shared[j], rhs_spec[kernels::crt_tile_slot<false>(j)])
+                                     : F::mul(shared[j], shared[j]);
+            } else {
+                shared[j] = F::mul(shared[j], shared[j]);
+            }
+        }
     }
     __syncthreads();
 
@@ -301,15 +321,26 @@ __device__ __forceinline__ void square_step_tile(uint32_t* state_smem, U* arena,
     __syncthreads();
 }
 
+struct WindowOp {
+    uint8_t squares;    // 0..255 consecutive pure squarings
+    int8_t table_idx;   // >= 0: multiply by pre-transformed odd-power spectrum; < 0: squares only
+};
+constexpr unsigned max_window_ops = 64;
+constexpr unsigned target_window_chunk_squares = 256;
+
 template<class F>
 struct LaneStepDesc {
     uint32_t* state;
     uint32_t* product;              // Optional: if non-null, fuse Product = Product * Current first.
     typename F::value* scratch;     // Spectrum scratch used when product != nullptr.
+    const typename F::value* window_spectra; // Non-null selects Stage 1 batched sliding-window mode.
     layout::Shape shape;
     kernels::Tables<F> tables;
-    uint32_t bits[8];               // Up to 256 exponent bits, MSB at bit 0.
-    unsigned width;
+    union {
+        uint32_t bits[8];           // Stage 0: up to 256 exponent bits, MSB at bit 0.
+        WindowOp window_ops[max_window_ops]; // Stage 1: packed (squares, table_idx) sequence.
+    };
+    unsigned width;                 // Stage 0: bit count; Stage 1: window_ops count.
 };
 
 __device__ __constant__ uint32_t kPow3[16] = {
@@ -317,7 +348,7 @@ __device__ __constant__ uint32_t kPow3[16] = {
     6561u, 19683u, 59049u, 177147u, 531441u, 1594323u, 4782969u, 14348907u
 };
 
-template<class F, bool Cubic, unsigned MaxLimbs, bool HasProduct>
+template<class F, bool Cubic, unsigned MaxLimbs, bool HasProduct, bool HasWindow = false>
 __global__ __launch_bounds__(block_threads, MaxLimbs <= 7 ? 4 : 2)
 void pm1_crt32_steps_batch_kernel(const LaneStepDesc<F>* __restrict__ descs) {
     using V = typename F::value;
@@ -356,6 +387,35 @@ void pm1_crt32_steps_batch_kernel(const LaneStepDesc<F>* __restrict__ descs) {
         state_smem[i] = global_state[i];
     __syncthreads();
 
+    if constexpr (HasWindow) {
+        if (d_smem.window_spectra) {
+            const unsigned op_count = d_smem.width;
+            for (unsigned op_i = 0; op_i < op_count; ++op_i) {
+                const WindowOp op = d_smem.window_ops[op_i];
+                for (unsigned s = 0; s < op.squares; ++s) {
+                    forward_into_shared<F, Cubic>(shared, state_smem, d_smem.tables);
+                    for (unsigned j = threadIdx.x; j < length; j += blockDim.x)
+                        shared[j] = F::mul(shared[j], shared[j]);
+                    __syncthreads();
+                    inverse_and_carry<F, Cubic, block_threads, MaxLimbs>(state_smem, arena, d_smem.shape, d_smem.tables, 1u);
+                    __syncthreads();
+                }
+                if (op.table_idx >= 0) {
+                    const V* spec = d_smem.window_spectra + size_t(op.table_idx) * length;
+                    forward_into_shared<F, Cubic>(shared, state_smem, d_smem.tables);
+                    for (unsigned j = threadIdx.x; j < length; j += blockDim.x)
+                        shared[j] = F::mul(shared[j], spec[j]);
+                    __syncthreads();
+                    inverse_and_carry<F, Cubic, block_threads, MaxLimbs>(state_smem, arena, d_smem.shape, d_smem.tables, 1u);
+                    __syncthreads();
+                }
+            }
+            for (unsigned i = threadIdx.x; i < words; i += blockDim.x)
+                global_state[i] = state_smem[i];
+            return;
+        }
+    }
+
     const unsigned total_width = d_smem.width;
     unsigned done = 0;
     while (done < total_width) {
@@ -383,11 +443,11 @@ void pm1_crt32_steps_batch_kernel(const LaneStepDesc<F>* __restrict__ descs) {
         global_state[i] = state_smem[i];
 }
 
-template<class F, unsigned TileLength, unsigned BlockThreads, unsigned MaxLimbs, bool HasProduct>
+template<class F, unsigned TileLength, unsigned BlockThreads, unsigned MaxLimbs, bool HasProduct, bool HasWindow = false>
 __global__ __launch_bounds__(BlockThreads, BlockThreads == 512 ? 2 : 4)
 void pm1_crt32_steps_tile_kernel(const LaneStepDesc<F>* __restrict__ descs) {
     using V = typename F::value;
-    constexpr bool Cubic = (TileLength % 3 == 0);
+    [[maybe_unused]] constexpr bool Cubic = (TileLength % 3 == 0);
     extern __shared__ U arena[];
     __shared__ LaneStepDesc<F> d_smem;
     if (threadIdx.x == 0) d_smem = descs[blockIdx.x];
@@ -417,6 +477,26 @@ void pm1_crt32_steps_tile_kernel(const LaneStepDesc<F>* __restrict__ descs) {
         state_smem[i] = global_state[i];
     __syncthreads();
 
+    if constexpr (HasWindow) {
+        if (d_smem.window_spectra) {
+            const unsigned op_count = d_smem.width;
+            for (unsigned op_i = 0; op_i < op_count; ++op_i) {
+                const WindowOp op = d_smem.window_ops[op_i];
+                const unsigned total_iters = unsigned(op.squares) + (op.table_idx >= 0 ? 1u : 0u);
+                for (unsigned s = 0; s < total_iters; ++s) {
+                    const V* spec = (s == op.squares)
+                        ? (d_smem.window_spectra + size_t(op.table_idx) * TileLength)
+                        : nullptr;
+                    square_step_tile<F, TileLength, BlockThreads, MaxLimbs, true>(
+                        state_smem, arena, d_smem.shape, d_smem.tables, 1u, spec);
+                }
+            }
+            for (unsigned i = threadIdx.x; i < words; i += BlockThreads)
+                global_state[i] = state_smem[i];
+            return;
+        }
+    }
+
     const unsigned total_width = d_smem.width;
     unsigned done = 0;
     while (done < total_width) {
@@ -429,7 +509,7 @@ void pm1_crt32_steps_tile_kernel(const LaneStepDesc<F>* __restrict__ descs) {
         const uint32_t final_scale = kPow3[nib];
         for (unsigned sub = 0; sub < step_bits; ++sub) {
             const uint32_t scale = (sub + 1 == step_bits) ? final_scale : 1u;
-            square_step_tile<F, TileLength, BlockThreads, MaxLimbs>(
+            square_step_tile<F, TileLength, BlockThreads, MaxLimbs, false>(
                 state_smem, arena, d_smem.shape, d_smem.tables, scale);
         }
         done += step_bits;
@@ -467,46 +547,13 @@ __global__ void pm1_crt32_forward_kernel(typename F::value* dst_spectrum, const 
         dst_spectrum[j] = shared[j];
 }
 
-// Fused sliding-window step: performs `squares` pure squarings in shared memory,
-// then optionally multiplies by a pre-transformed odd-power spectrum `spectrum_k`
-// (saving the right-hand forward NTT and all extra kernel launches).
-template<class F, bool Cubic, unsigned MaxLimbs>
-__global__ void pm1_crt32_window_step_kernel(uint32_t* state, const typename F::value* spectrum_k,
-                                             unsigned squares, layout::Shape shape,
-                                             kernels::Tables<F> tables) {
-    using V = typename F::value;
-    extern __shared__ U arena[];
-    auto* shared = reinterpret_cast<V*>(arena);
-    auto* state_smem = reinterpret_cast<uint32_t*>(arena + shape.length);
-    for (unsigned i = threadIdx.x; i < shape.words; i += blockDim.x)
-        state_smem[i] = state[i];
-    __syncthreads();
-    for (unsigned s = 0; s < squares; ++s) {
-        forward_into_shared<F, Cubic>(shared, state_smem, tables);
-        for (unsigned j = threadIdx.x; j < shape.length; j += blockDim.x)
-            shared[j] = F::mul(shared[j], shared[j]);
-        __syncthreads();
-        inverse_and_carry<F, Cubic, block_threads, MaxLimbs>(state_smem, arena, shape, tables, 1u);
-        __syncthreads();
-    }
-    if (spectrum_k) {
-        forward_into_shared<F, Cubic>(shared, state_smem, tables);
-        for (unsigned j = threadIdx.x; j < shape.length; j += blockDim.x)
-            shared[j] = F::mul(shared[j], spectrum_k[j]);
-        __syncthreads();
-        inverse_and_carry<F, Cubic, block_threads, MaxLimbs>(state_smem, arena, shape, tables, 1u);
-        __syncthreads();
-    }
-    for (unsigned i = threadIdx.x; i < shape.words; i += blockDim.x)
-        state[i] = state_smem[i];
-}
-
 template<class F, unsigned TileLength, unsigned BlockThreads, unsigned MaxLimbs>
 void launch_tile_kernel(cudaStream_t stream, const LaneStepDesc<F>* dev_descs, unsigned count,
-                        size_t max_smem, bool has_product) {
-    const auto go = [&](auto has_prod_tag) {
+                        size_t max_smem, bool has_product, bool has_window = false) {
+    const auto go = [&](auto has_prod_tag, auto has_win_tag) {
         constexpr bool HasProduct = decltype(has_prod_tag)::value;
-        auto* kernel = pm1_crt32_steps_tile_kernel<F, TileLength, BlockThreads, MaxLimbs, HasProduct>;
+        constexpr bool HasWindow = decltype(has_win_tag)::value;
+        auto* kernel = pm1_crt32_steps_tile_kernel<F, TileLength, BlockThreads, MaxLimbs, HasProduct, HasWindow>;
         if (max_smem > 48 * 1024) {
             check(cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, int(max_smem)));
             check(cudaFuncSetAttribute(kernel, cudaFuncAttributePreferredSharedMemoryCarveout, 100));
@@ -514,57 +561,59 @@ void launch_tile_kernel(cudaStream_t stream, const LaneStepDesc<F>* dev_descs, u
         kernel<<<count, BlockThreads, max_smem, stream>>>(dev_descs);
         check(cudaGetLastError());
     };
-    if (has_product) go(std::true_type{});
-    else go(std::false_type{});
+    if (has_window) go(std::true_type{}, std::true_type{});
+    else if (has_product) go(std::true_type{}, std::false_type{});
+    else go(std::false_type{}, std::false_type{});
 }
 
 template<class F, bool Cubic>
 void launch_steps_batch(cudaStream_t stream, const LaneStepDesc<F>* dev_descs, unsigned count,
                         unsigned length, unsigned max_words, size_t max_smem, int sm_count,
-                        bool has_product = false) {
+                        bool has_product = false, bool has_window = false) {
     // The 512-thread tile kernel runs at 2 blocks/SM (__launch_bounds__(512, 2)), so it fits
     // in a single wave for count <= 2 * sm_count; above that, 256-thread (4 blocks/SM) wins.
     const bool use_512 = (count <= unsigned(std::max(sm_count, 1)) * 2u);
     if constexpr (Cubic) {
         if (length == 768 && max_words <= 3 * 256) {
-            launch_tile_kernel<F, 768, 256, 3>(stream, dev_descs, count, max_smem, has_product);
+            launch_tile_kernel<F, 768, 256, 3>(stream, dev_descs, count, max_smem, has_product, has_window);
             return;
         }
         if (length == 1536) {
             if (use_512 && max_words <= 3 * 512) {
-                launch_tile_kernel<F, 1536, 512, 3>(stream, dev_descs, count, max_smem, has_product);
+                launch_tile_kernel<F, 1536, 512, 3>(stream, dev_descs, count, max_smem, has_product, has_window);
                 return;
             }
             if (max_words <= 6 * 256) {
-                launch_tile_kernel<F, 1536, 256, 6>(stream, dev_descs, count, max_smem, has_product);
+                launch_tile_kernel<F, 1536, 256, 6>(stream, dev_descs, count, max_smem, has_product, has_window);
                 return;
             }
         }
     } else {
         if (length == 512 && max_words <= 2 * 256) {
-            launch_tile_kernel<F, 512, 256, 2>(stream, dev_descs, count, max_smem, has_product);
+            launch_tile_kernel<F, 512, 256, 2>(stream, dev_descs, count, max_smem, has_product, has_window);
             return;
         }
         if (length == 1024 && max_words <= 4 * 256) {
-            launch_tile_kernel<F, 1024, 256, 4>(stream, dev_descs, count, max_smem, has_product);
+            launch_tile_kernel<F, 1024, 256, 4>(stream, dev_descs, count, max_smem, has_product, has_window);
             return;
         }
         if (length == 2048) {
             if (use_512 && max_words <= 4 * 512) {
-                launch_tile_kernel<F, 2048, 512, 4>(stream, dev_descs, count, max_smem, has_product);
+                launch_tile_kernel<F, 2048, 512, 4>(stream, dev_descs, count, max_smem, has_product, has_window);
                 return;
             }
             if (max_words <= 8 * 256) {
-                launch_tile_kernel<F, 2048, 256, 8>(stream, dev_descs, count, max_smem, has_product);
+                launch_tile_kernel<F, 2048, 256, 8>(stream, dev_descs, count, max_smem, has_product, has_window);
                 return;
             }
         }
     }
     const unsigned limbs = (max_words + block_threads - 1) / block_threads;
-    const auto launch = [&](auto max_limbs_tag, auto has_prod_tag) {
+    const auto launch = [&](auto max_limbs_tag, auto has_prod_tag, auto has_win_tag) {
         constexpr unsigned MaxLimbs = decltype(max_limbs_tag)::value;
         constexpr bool HasProduct = decltype(has_prod_tag)::value;
-        auto* kernel = pm1_crt32_steps_batch_kernel<F, Cubic, MaxLimbs, HasProduct>;
+        constexpr bool HasWindow = decltype(has_win_tag)::value;
+        auto* kernel = pm1_crt32_steps_batch_kernel<F, Cubic, MaxLimbs, HasProduct, HasWindow>;
         if (max_smem > 48 * 1024) {
             check(cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, int(max_smem)));
             check(cudaFuncSetAttribute(kernel, cudaFuncAttributePreferredSharedMemoryCarveout, 100));
@@ -572,13 +621,14 @@ void launch_steps_batch(cudaStream_t stream, const LaneStepDesc<F>* dev_descs, u
         kernel<<<count, block_threads, max_smem, stream>>>(dev_descs);
         check(cudaGetLastError());
     };
-    const auto dispatch = [&](auto has_prod_tag) {
-        if (limbs <= 7) launch(std::integral_constant<unsigned, 7>{}, has_prod_tag);
-        else if (limbs <= 13) launch(std::integral_constant<unsigned, 13>{}, has_prod_tag);
-        else launch(std::integral_constant<unsigned, 19>{}, has_prod_tag);
+    const auto dispatch = [&](auto has_prod_tag, auto has_win_tag) {
+        if (limbs <= 7) launch(std::integral_constant<unsigned, 7>{}, has_prod_tag, has_win_tag);
+        else if (limbs <= 13) launch(std::integral_constant<unsigned, 13>{}, has_prod_tag, has_win_tag);
+        else launch(std::integral_constant<unsigned, 19>{}, has_prod_tag, has_win_tag);
     };
-    if (has_product) dispatch(std::true_type{});
-    else dispatch(std::false_type{});
+    if (has_window) dispatch(std::true_type{}, std::true_type{});
+    else if (has_product) dispatch(std::true_type{}, std::false_type{});
+    else dispatch(std::false_type{}, std::false_type{});
 }
 
 template<class F, bool Cubic>
@@ -614,27 +664,6 @@ void configure_and_launch_forward(cudaStream_t stream, typename F::value* dst_sp
     check(cudaGetLastError());
 }
 
-template<class F, bool Cubic>
-void configure_and_launch_window_step(cudaStream_t stream, uint32_t* state,
-                                      const typename F::value* spectrum_k, unsigned squares,
-                                      layout::Shape shape, const kernels::Tables<F>& tables,
-                                      size_t smem) {
-    const unsigned limbs = (shape.words + block_threads - 1) / block_threads;
-    const auto launch = [&](auto max_limbs_tag) {
-        constexpr unsigned MaxLimbs = decltype(max_limbs_tag)::value;
-        auto* kernel = pm1_crt32_window_step_kernel<F, Cubic, MaxLimbs>;
-        if (smem > 48 * 1024) {
-            check(cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, int(smem)));
-            check(cudaFuncSetAttribute(kernel, cudaFuncAttributePreferredSharedMemoryCarveout, 100));
-        }
-        kernel<<<1, block_threads, smem, stream>>>(state, spectrum_k, squares, shape, tables);
-        check(cudaGetLastError());
-    };
-    if (limbs <= 7) launch(std::integral_constant<unsigned, 7>{});
-    else if (limbs <= 13) launch(std::integral_constant<unsigned, 13>{});
-    else launch(std::integral_constant<unsigned, 19>{});
-}
-
 // Coalesces concurrent same-(device, type, length) P-1 lanes into multi-block
 // GPU launches (<<<batch, 256, smem>>>), keeping ring-buffered async pipelining
 // and per-lane event synchronization so one lane's readback never stalls peers.
@@ -660,14 +689,25 @@ class BatchDispatcher {
 
     void flush_locked() {
         if (pending_.empty()) return;
+        struct FlushGuard {
+            BatchDispatcher* self;
+            ~FlushGuard() {
+                self->pending_.clear();
+                self->pending_smem_.clear();
+                ++self->generation_;
+                self->cv_.notify_all();
+            }
+        } guard{this};
         const unsigned count = unsigned(pending_.size());
         unsigned max_words = 0;
         size_t max_smem = 0;
         bool has_product = false;
+        bool has_window = false;
         for (size_t i = 0; i < count; ++i) {
             max_words = std::max(max_words, pending_[i].shape.words);
             max_smem = std::max(max_smem, pending_smem_[i]);
             if (pending_[i].product) has_product = true;
+            if (pending_[i].window_spectra) has_window = true;
         }
         const unsigned s = slot_;
         slot_ = (slot_ + 1) % ring_slots;
@@ -679,14 +719,10 @@ class BatchDispatcher {
             std::lock_guard<std::mutex> stream_lock(stream_mutex_);
             check(cudaMemcpyAsync(dev_ring_[s], host_ring_[s], count * sizeof(LaneStepDesc<F>),
                                   cudaMemcpyHostToDevice, stream_.value));
-            if (cubic_) launch_steps_batch<F, true>(stream_.value, dev_ring_[s], count, length_, max_words, max_smem, sm_count_, has_product);
-            else launch_steps_batch<F, false>(stream_.value, dev_ring_[s], count, length_, max_words, max_smem, sm_count_, has_product);
+            if (cubic_) launch_steps_batch<F, true>(stream_.value, dev_ring_[s], count, length_, max_words, max_smem, sm_count_, has_product, has_window);
+            else launch_steps_batch<F, false>(stream_.value, dev_ring_[s], count, length_, max_words, max_smem, sm_count_, has_product, has_window);
             check(cudaEventRecord(done_ring_[s], stream_.value));
         }
-        pending_.clear();
-        pending_smem_.clear();
-        ++generation_;
-        cv_.notify_all();
     }
 
     std::mutex stream_mutex_;
@@ -894,56 +930,75 @@ public:
         const size_t init_bytes = fwd_bytes + inv_bytes + digits_bytes + limbs_bytes;
         owned_bytes_ = state_bytes + scratch_bytes + init_bytes;
 
-        const auto err = cudaMalloc(&slab_, owned_bytes_);
-        if (err == cudaErrorMemoryAllocation) throw BudgetError("P-1 CRT32 device allocation failed");
-        check(err);
-        const size_t host_bytes = std::max(init_bytes, size_t(shape_.words) * sizeof(uint32_t));
-        check(cudaMallocHost(&pinned_host_, host_bytes));
-        for (unsigned i = 0; i < aux_ring_slots; ++i) {
-            check(cudaMallocHost(&aux_host_ring_[i], sizeof(LaneStepDesc<F>)));
-            check(cudaMalloc(&aux_dev_ring_[i], sizeof(LaneStepDesc<F>)));
-            check(cudaEventCreateWithFlags(&aux_done_ring_[i], cudaEventDisableTiming));
+        try {
+            const auto err = cudaMalloc(&slab_, owned_bytes_);
+            if (err == cudaErrorMemoryAllocation) throw BudgetError("P-1 CRT32 device allocation failed");
+            check(err);
+            const size_t host_bytes = std::max(init_bytes, size_t(shape_.words) * sizeof(uint32_t));
+            check(cudaMallocHost(&pinned_host_, host_bytes));
+            for (unsigned i = 0; i < aux_ring_slots; ++i) {
+                check(cudaMallocHost(&aux_host_ring_[i], sizeof(LaneStepDesc<F>)));
+                check(cudaMalloc(&aux_dev_ring_[i], sizeof(LaneStepDesc<F>)));
+                check(cudaEventCreateWithFlags(&aux_done_ring_[i], cudaEventDisableTiming));
+            }
+
+            state_ = reinterpret_cast<uint32_t*>(slab_);
+            scratch_spectrum_ = reinterpret_cast<V*>(slab_ + state_bytes);
+            uint8_t* dev_tables = slab_ + state_bytes + scratch_bytes;
+            auto* dev_fwd = reinterpret_cast<V*>(dev_tables);
+            auto* dev_inv = reinterpret_cast<V*>(dev_tables + fwd_bytes);
+            auto* dev_digits = reinterpret_cast<WeightedDigit*>(dev_tables + fwd_bytes + inv_bytes);
+            auto* dev_limbs = reinterpret_cast<WeightedLimb*>(dev_tables + fwd_bytes + inv_bytes + digits_bytes);
+
+            std::memcpy(pinned_host_, fwd_w.data(), fwd_w.size() * sizeof(V));
+            std::memcpy(pinned_host_ + fwd_bytes, inv_w.data(), inv_w.size() * sizeof(V));
+            std::memcpy(pinned_host_ + fwd_bytes + inv_bytes, geom.digits.data(), geom.digits.size() * sizeof(WeightedDigit));
+            std::memcpy(pinned_host_ + fwd_bytes + inv_bytes + digits_bytes, geom.limbs.data(), geom.limbs.size() * sizeof(WeightedLimb));
+            check(cudaMemcpyAsync(dev_tables, pinned_host_, init_bytes, cudaMemcpyHostToDevice, aux_stream_.value));
+            check(cudaEventRecord(io_done_.value, aux_stream_.value));
+            check(cudaEventSynchronize(io_done_.value));
+            on_aux_ = true;
+
+            tables_ = {
+                dev_fwd, dev_inv,
+                twiddles_->forward_twiddle.data, twiddles_->inverse_twiddle.data,
+                twiddles_->forward_cubic.data, twiddles_->inverse_cubic.data,
+                dev_digits,
+                layout::WeightedLimbSource{nullptr, nullptr, dev_digits, dev_limbs, geom.wraps},
+                width_, log_width_
+            };
+        } catch (...) {
+            release_resources();
+            throw;
         }
-
-        state_ = reinterpret_cast<uint32_t*>(slab_);
-        scratch_spectrum_ = reinterpret_cast<V*>(slab_ + state_bytes);
-        uint8_t* dev_tables = slab_ + state_bytes + scratch_bytes;
-        auto* dev_fwd = reinterpret_cast<V*>(dev_tables);
-        auto* dev_inv = reinterpret_cast<V*>(dev_tables + fwd_bytes);
-        auto* dev_digits = reinterpret_cast<WeightedDigit*>(dev_tables + fwd_bytes + inv_bytes);
-        auto* dev_limbs = reinterpret_cast<WeightedLimb*>(dev_tables + fwd_bytes + inv_bytes + digits_bytes);
-
-        std::memcpy(pinned_host_, fwd_w.data(), fwd_w.size() * sizeof(V));
-        std::memcpy(pinned_host_ + fwd_bytes, inv_w.data(), inv_w.size() * sizeof(V));
-        std::memcpy(pinned_host_ + fwd_bytes + inv_bytes, geom.digits.data(), geom.digits.size() * sizeof(WeightedDigit));
-        std::memcpy(pinned_host_ + fwd_bytes + inv_bytes + digits_bytes, geom.limbs.data(), geom.limbs.size() * sizeof(WeightedLimb));
-        check(cudaMemcpyAsync(dev_tables, pinned_host_, init_bytes, cudaMemcpyHostToDevice, aux_stream_.value));
-        check(cudaEventRecord(io_done_.value, aux_stream_.value));
-        check(cudaEventSynchronize(io_done_.value));
-        on_aux_ = true;
-
-        tables_ = {
-            dev_fwd, dev_inv,
-            twiddles_->forward_twiddle.data, twiddles_->inverse_twiddle.data,
-            twiddles_->forward_cubic.data, twiddles_->inverse_cubic.data,
-            dev_digits,
-            layout::WeightedLimbSource{nullptr, nullptr, dev_digits, dev_limbs, geom.wraps},
-            width_, log_width_
-        };
     }
 
     ~Crt32Lane() {
-        cudaStreamSynchronize(aux_stream_.value);
-        for (unsigned i = 0; i < aux_ring_slots; ++i) {
-            if (aux_done_ring_[i]) cudaEventDestroy(aux_done_ring_[i]);
-            if (aux_dev_ring_[i]) cudaFree(aux_dev_ring_[i]);
-            if (aux_host_ring_[i]) cudaFreeHost(aux_host_ring_[i]);
+        if (!on_aux_ && dispatcher_) {
+            try {
+                std::lock_guard<std::mutex> sl(dispatcher_->stream_mutex());
+                if (cudaEventRecord(main_done_.value, dispatcher_->stream()) == cudaSuccess)
+                    cudaStreamWaitEvent(aux_stream_.value, main_done_.value, 0);
+            } catch (...) {}
         }
-        if (window_spectra_) cudaFree(window_spectra_);
-        if (pinned_host_) cudaFreeHost(pinned_host_);
-        if (slab_) cudaFree(slab_);
+        cudaStreamSynchronize(aux_stream_.value);
+        release_resources();
     }
     Crt32Lane(const Crt32Lane&) = delete;
+
+private:
+    void release_resources() noexcept {
+        for (unsigned i = 0; i < aux_ring_slots; ++i) {
+            if (aux_done_ring_[i]) { cudaEventDestroy(aux_done_ring_[i]); aux_done_ring_[i] = nullptr; }
+            if (aux_dev_ring_[i]) { cudaFree(aux_dev_ring_[i]); aux_dev_ring_[i] = nullptr; }
+            if (aux_host_ring_[i]) { cudaFreeHost(aux_host_ring_[i]); aux_host_ring_[i] = nullptr; }
+        }
+        if (window_spectra_) { cudaFree(window_spectra_); window_spectra_ = nullptr; }
+        if (pinned_host_) { cudaFreeHost(pinned_host_); pinned_host_ = nullptr; }
+        if (slab_) { cudaFree(slab_); slab_ = nullptr; }
+    }
+
+public:
 
     size_t owned_bytes() const { return owned_bytes_; }
     cudaStream_t stream() const { return dispatcher_->stream(); }
@@ -1061,15 +1116,43 @@ public:
         }
     }
 
-    void window_step(unsigned squares, int table_idx) const {
+    void window_ops_chunk_aux(const WindowOp* ops, unsigned count) const {
+        if (!count) return;
         enter_aux();
-        const V* spec = (table_idx >= 0) ? (window_spectra_ + size_t(table_idx) * shape_.length) : nullptr;
-        if (cubic_)
-            configure_and_launch_window_step<F, true>(aux_stream_.value, slot(pm1_detail::Current), spec,
-                                                      squares, shape_, tables_, smem_);
-        else
-            configure_and_launch_window_step<F, false>(aux_stream_.value, slot(pm1_detail::Current), spec,
-                                                       squares, shape_, tables_, smem_);
+        const unsigned s = aux_slot_;
+        aux_slot_ = (aux_slot_ + 1) % aux_ring_slots;
+        if (cudaEventQuery(aux_done_ring_[s]) == cudaErrorNotReady)
+            check(cudaEventSynchronize(aux_done_ring_[s]));
+        LaneStepDesc<F> desc{};
+        desc.state = slot(pm1_detail::Current);
+        desc.product = nullptr;
+        desc.scratch = scratch_spectrum_;
+        desc.window_spectra = window_spectra_;
+        desc.shape = shape_;
+        desc.tables = tables_;
+        std::memcpy(desc.window_ops, ops, count * sizeof(WindowOp));
+        desc.width = count;
+        *aux_host_ring_[s] = desc;
+        check(cudaMemcpyAsync(aux_dev_ring_[s], aux_host_ring_[s], sizeof(LaneStepDesc<F>),
+                              cudaMemcpyHostToDevice, aux_stream_.value));
+        if (cubic_) launch_steps_batch<F, true>(aux_stream_.value, aux_dev_ring_[s], 1, shape_.length, shape_.words, smem_, dispatcher_->sm_count(), false, true);
+        else launch_steps_batch<F, false>(aux_stream_.value, aux_dev_ring_[s], 1, shape_.length, shape_.words, smem_, dispatcher_->sm_count(), false, true);
+        check(cudaEventRecord(aux_done_ring_[s], aux_stream_.value));
+    }
+
+    void window_ops_chunk(const WindowOp* ops, unsigned count, bool fuse_mul_product = false) const {
+        if (!count) return;
+        enter_main();
+        LaneStepDesc<F> desc{};
+        desc.state = slot(pm1_detail::Current);
+        desc.product = fuse_mul_product ? slot(pm1_detail::Product) : nullptr;
+        desc.scratch = scratch_spectrum_;
+        desc.window_spectra = window_spectra_;
+        desc.shape = shape_;
+        desc.tables = tables_;
+        std::memcpy(desc.window_ops, ops, count * sizeof(WindowOp));
+        desc.width = count;
+        dispatcher_->submit_step(desc, smem_);
     }
 };
 
@@ -1407,45 +1490,132 @@ Pm1Progress run_stage1_impl(int device, unsigned type, unsigned p, unsigned leng
         return out;
     };
 
+    // Shared Gerbicz verify / main-stepping state controller for both Stage 0 and Stage 1.
+    struct VerifyStepController {
+        std::shared_ptr<BatchDispatcher<F>> disp;
+        RegisteredLaneGuard<F> reg_guard;
+        bool in_verify = true;
+        bool stepping = false;
+        explicit VerifyStepController(std::shared_ptr<BatchDispatcher<F>> d)
+            : disp(std::move(d)), reg_guard(disp) {}
+        void enter_step() {
+            if (!stepping) { disp->enter_stepping(); stepping = true; }
+        }
+        void leave_step() {
+            if (stepping) { disp->leave_stepping(); stepping = false; }
+        }
+        void on_copy(Slot dest, Slot src) {
+            if (dest == BlockEnd && src == Current) { leave_step(); in_verify = true; }
+        }
+        void after_copy(Slot dest, Slot src) {
+            if (dest == Product && src == Current) in_verify = false;
+        }
+        ~VerifyStepController() { leave_step(); }
+    };
+
     if (extension_base) {
         const unsigned ext_w = options.pm1_extension_window_bits == 1
             ? 1u
             : (options.pm1_extension_window_bits >= 2 ? std::min(options.pm1_extension_window_bits, 8u) : 6u);
         if (ext_w >= 2) {
             lane.prepare_window_spectra(ext_w);
+            VerifyStepController ctrl(lane.dispatcher());
+
+            std::array<WindowOp, max_window_ops> op_buf{};
+            unsigned op_count = 0;
+            unsigned chunk_sq = 0;
             unsigned pending_sq = 0;
+            bool pending_mul_product = false;
+
+            const auto dispatch_ops = [&]() {
+                if (!op_count) return;
+                if (ctrl.in_verify) {
+                    if (pending_mul_product) {
+                        lane.multiply(Product, Product, Current);
+                        pending_mul_product = false;
+                    }
+                    lane.window_ops_chunk_aux(op_buf.data(), op_count);
+                } else {
+                    ctrl.enter_step();
+                    lane.window_ops_chunk(op_buf.data(), op_count, pending_mul_product);
+                    pending_mul_product = false;
+                }
+                op_count = 0;
+                chunk_sq = 0;
+            };
+            const auto push_op = [&](unsigned sq, int8_t tidx) {
+                while (sq > 255u) {
+                    op_buf[op_count++] = WindowOp{255u, -1};
+                    chunk_sq += 255u;
+                    sq -= 255u;
+                    dispatch_ops();
+                }
+                op_buf[op_count++] = WindowOp{uint8_t(sq), tidx};
+                chunk_sq += sq;
+                if (op_count >= max_window_ops || chunk_sq >= target_window_chunk_squares)
+                    dispatch_ops();
+            };
+            const auto flush_all = [&]() {
+                if (pending_sq) {
+                    push_op(pending_sq, -1);
+                    pending_sq = 0;
+                }
+                dispatch_ops();
+                if (pending_mul_product) {
+                    lane.multiply(Product, Product, Current);
+                    pending_mul_product = false;
+                }
+            };
+
+            // Align Stage 1's per-launch NTT count with Stage 0 (256 NTTs) so mixed
+            // batches finish simultaneously without Stage 0 SMs idling behind Stage 1.
+            const unsigned s1_chunk_len = std::max(64u, (max_chunk_bits * (ext_w + 1u)) / (ext_w + 2u));
+
             replay_windowed(
                 exponent, start, verified, ext_w,
                 [&](unsigned m) {
-                    // Defer pure squares so they fuse with the next window multiply when possible,
-                    // or flush directly on trailing zeros.
                     pending_sq += m;
-                    if (pending_sq >= 32u) {
-                        lane.window_step(pending_sq, -1);
+                    if (pending_sq >= target_window_chunk_squares) {
+                        push_op(pending_sq, -1);
                         pending_sq = 0;
                     }
                 },
                 [&](unsigned idx) {
-                    lane.window_step(pending_sq, int(idx));
+                    push_op(pending_sq, int8_t(idx));
                     pending_sq = 0;
                 },
                 [&](Slot dest, Slot src) {
-                    if (pending_sq) { lane.window_step(pending_sq, -1); pending_sq = 0; }
+                    flush_all();
+                    ctrl.on_copy(dest, src);
                     lane.copy(dest, src);
+                    ctrl.after_copy(dest, src);
                 },
                 [&](Slot dest, Slot a, Slot b) {
-                    if (pending_sq) { lane.window_step(pending_sq, -1); pending_sq = 0; }
+                    if (!ctrl.in_verify && dest == Product && a == Product && b == Current) {
+                        if (pending_sq) {
+                            push_op(pending_sq, -1);
+                            pending_sq = 0;
+                        }
+                        dispatch_ops();
+                        pending_mul_product = true;
+                        return;
+                    }
+                    flush_all();
                     lane.multiply(dest, a, b);
                 },
                 [&](Slot src) {
-                    if (pending_sq) { lane.window_step(pending_sq, -1); pending_sq = 0; }
+                    flush_all();
                     return lane.download(src);
                 },
                 [&](const auto& residue) {
                     pending_sq = 0;
+                    op_count = 0;
+                    chunk_sq = 0;
+                    pending_mul_product = false;
                     lane.upload(Current, residue);
-                });
-            if (pending_sq) lane.window_step(pending_sq, -1);
+                },
+                s1_chunk_len);
+            flush_all();
         } else {
             RegisteredLaneGuard<F> reg_guard(lane.dispatcher());
             SteppingGuard<F> guard(lane.dispatcher());
@@ -1462,47 +1632,20 @@ Pm1Progress run_stage1_impl(int device, unsigned type, unsigned p, unsigned leng
                    [&](const auto& residue) { lane.upload(Current, residue); });
         }
     } else {
-        // Register with BatchDispatcher for the full Stage 0 run, and leave stepping during
-        // Gerbicz verification so verify steps/muls/downloads execute on this lane's private
-        // aux_stream_ concurrently with peer lanes' full batches.
-        RegisteredLaneGuard<F> reg_guard(lane.dispatcher());
-        bool in_verify = true;
-        bool stepping_active = false;
-        const auto enter_step = [&]() {
-            if (!stepping_active) {
-                lane.dispatcher()->enter_stepping();
-                stepping_active = true;
-            }
-        };
-        const auto leave_step = [&]() {
-            if (stepping_active) {
-                lane.dispatcher()->leave_stepping();
-                stepping_active = false;
-            }
-        };
-        struct ScopeLeave {
-            const decltype(leave_step)& fn;
-            ~ScopeLeave() { fn(); }
-        } scope_leave{leave_step};
-
+        VerifyStepController ctrl(lane.dispatcher());
         replay_chunks(exponent, start, verified,
                       [&](const ChunkBits& chunk, bool fuse_mul_product) {
-                          if (in_verify) {
+                          if (ctrl.in_verify) {
                               lane.steps_chunk_aux(chunk, false);
                           } else {
-                              enter_step();
+                              ctrl.enter_step();
                               lane.steps_chunk(chunk, fuse_mul_product);
                           }
                       },
                       [&](Slot dest, Slot src) {
-                          if (dest == BlockEnd && src == Current) {
-                              leave_step();
-                              in_verify = true;
-                          }
+                          ctrl.on_copy(dest, src);
                           lane.copy(dest, src);
-                          if (dest == Product && src == Current) {
-                              in_verify = false;
-                          }
+                          ctrl.after_copy(dest, src);
                       },
                       [&](Slot dest, Slot a, Slot b) { lane.multiply(dest, a, b); },
                       [&](Slot src) { return lane.download(src); },
