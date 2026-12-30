@@ -219,6 +219,28 @@ int main(int argc,char **argv) {
             workspace_check(ws);
             check(ws.release_points()==before+8*(8192-257)-8*ctx.nw);
             workspace_check(ws);
+            // Tail replay can request points after the main loop returns its buffers.
+            const auto* modulus = ws.dn;
+            check(modulus && !ws.dqx && !ws.dqz && !ws.da24 && !ws.dmone);
+            ws.need_vals(31);
+            ws.need_products(3);
+            const auto* values = ws.dvals;
+            const auto* products = ws.dprod;
+            const auto retained = ws.bytes;
+            for (unsigned pass = 0; pass < 2; ++pass) {
+                ws.need_pts(5);
+                if (!ws.dqx || !ws.dqz || !ws.da24 || !ws.dmone)
+                    throw std::runtime_error("tail replay lost point inputs after release_points");
+                check(ws.dn == modulus && ws.dvals == values && ws.dprod == products);
+                check(ws.dx && ws.dz && ws.djs && ws.pt_cap == 5 && ws.js_cap == 5);
+                workspace_check(ws);
+                const auto allocations = events.size();
+                ws.need_pts(3);
+                check(events.size() == allocations);
+                check(ws.release_points() == 8 * ((4 + 2 * 5) * ctx.nw + 5));
+                check(ws.bytes == retained);
+                workspace_check(ws);
+            }
         }
 #endif
         GiantMemoryPolicy v;v.initial_points=1;

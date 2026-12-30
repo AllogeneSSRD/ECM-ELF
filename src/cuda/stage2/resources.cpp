@@ -6,6 +6,8 @@
 #include "options.h"
 #include "point_launch.h"
 
+#include <stdexcept>
+
 GfinvBatch::~GfinvBatch()
 {
     if(enabled) {
@@ -169,21 +171,26 @@ size_t S3Workspace::release_points() {
     return before-bytes;
 }
 
-void S3Workspace::init(const LadderCtx &c)
-{
-    C = &c;
-    const size_t nw = c.nw;
-    CK(cudaMalloc(&dn, nw * 8));
-    CK(cudaMalloc(&dqx, nw * 8));
-    CK(cudaMalloc(&dqz, nw * 8));
-    CK(cudaMalloc(&da24, nw * 8));
-    CK(cudaMalloc(&dmone, nw * 8));
-    CK(cudaMemcpy(dn, c.hn.data(), nw * 8, cudaMemcpyHostToDevice));
-    CK(cudaMemcpy(dqx, c.hqx.data(), nw * 8, cudaMemcpyHostToDevice));
-    CK(cudaMemcpy(dqz, c.hqz.data(), nw * 8, cudaMemcpyHostToDevice));
-    CK(cudaMemcpy(da24, c.ha24.data(), nw * 8, cudaMemcpyHostToDevice));
-    CK(cudaMemcpy(dmone, c.hmone.data(), nw * 8, cudaMemcpyHostToDevice));
-    bytes = 5 * nw * 8;
+void S3Workspace::init(const LadderCtx& context) {
+    C = &context;
+    const size_t size = C->nw * sizeof(*dn);
+    CK(cudaMalloc(&dn, size));
+    CK(cudaMemcpy(dn, C->hn.data(), size, cudaMemcpyHostToDevice));
+    bytes = size;
+    allocate_point_inputs();
+}
+
+void S3Workspace::allocate_point_inputs() {
+    const size_t size = C->nw * sizeof(*dn);
+    CK(cudaMalloc(&dqx, size));
+    CK(cudaMalloc(&dqz, size));
+    CK(cudaMalloc(&da24, size));
+    CK(cudaMalloc(&dmone, size));
+    CK(cudaMemcpy(dqx, C->hqx.data(), size, cudaMemcpyHostToDevice));
+    CK(cudaMemcpy(dqz, C->hqz.data(), size, cudaMemcpyHostToDevice));
+    CK(cudaMemcpy(da24, C->ha24.data(), size, cudaMemcpyHostToDevice));
+    CK(cudaMemcpy(dmone, C->hmone.data(), size, cudaMemcpyHostToDevice));
+    bytes += 4 * size;
 }
 
 void S3Workspace::need_segfix(size_t seg)
@@ -208,6 +215,9 @@ void S3Workspace::need_segfix(size_t seg)
 void S3Workspace::need_pts(size_t n)
 {
     if (n <= pt_cap) return;
+    // A tail replay may request points after release_points() but before release().
+    if (!dn) throw std::logic_error("point workspace is not initialized");
+    if (!dqx) allocate_point_inputs();
     if (dx) cudaFree(dx);
     if (dz) cudaFree(dz);
     dx = nullptr; dz = nullptr;
