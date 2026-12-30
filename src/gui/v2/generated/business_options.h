@@ -117,6 +117,8 @@ inline constexpr BusinessOption business_options[]={
     {"stage1","ntt_max_batch_pm1","[0,512]","option_stage1_ntt_max_batch_pm1","int",true,true,0,512},
     {"stage1","pm1_stage0_max_b1","[0,9007199254740992]","option_stage1_pm1_stage0_max_b1","u64",true,true,0,9007199254740992},
     {"stage1","pm1_extension_window_bits","[0,8]","option_stage1_pm1_extension_window_bits","int",true,true,0,8},
+    {"stage1","pm1_stage1_cost_budget","[false|true|0|1]","option_stage1_pm1_stage1_cost_budget","bool",false,false,0,0},
+    {"stage1","pm1_stage_group_batch","[false|true|0|1]","option_stage1_pm1_stage_group_batch","bool",false,false,0,0},
     {"stage1","exp_build_threads","[0,256]","option_stage1_exp_build_threads","int",true,true,0,256},
     {"stage1","ntt_batch_policy","[target|throughput|balanced|latency]","option_stage1_ntt_batch_policy","string",false,false,0,0},
     {"stage1","ntt_batch_penalty","[0,1]","option_stage1_ntt_batch_penalty","double",true,true,0,1},

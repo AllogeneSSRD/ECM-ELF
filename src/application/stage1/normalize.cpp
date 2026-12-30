@@ -316,6 +316,8 @@ static ecm_stage1::Stage1Options normalize_options(const EcmQueueConfig& cfg,
     ntt.type_pm1 = unsigned(cfg.ntt_type_pm1);
     ntt.pm1_stage0_max_b1 = cfg.pm1_stage0_max_b1;
     ntt.pm1_extension_window_bits = unsigned(cfg.pm1_extension_window_bits);
+    ntt.pm1_stage1_cost_budget = cfg.pm1_stage1_cost_budget;
+    ntt.pm1_stage_group_batch = cfg.pm1_stage_group_batch;
     opt.execution.exp_build_threads = unsigned(cfg.exp_build_threads);
     ntt.prpll_cache_dir = (std::filesystem::u8path(normalized_cache_dir({},exe,cwd)) / "kernel").u8string();
     ntt.pad_batch = cfg.ntt_pad_batch != 0;

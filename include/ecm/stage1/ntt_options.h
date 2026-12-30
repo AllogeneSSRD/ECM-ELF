@@ -68,7 +68,9 @@ struct Stage1NttOptions {
     unsigned max_batch_pm1 = 0;
     unsigned type_pm1 = 1;
     uint64_t pm1_stage0_max_b1 = 2000000000ULL; // Max B1 in Stage 0 (base-3 fast path); 0 = full monolithic B1.
-    unsigned pm1_extension_window_bits = 0;     // 0 = auto sliding window (w=5..6), 1 = binary, 2..8 = explicit.
+    unsigned pm1_extension_window_bits = 0;     // 0 = auto sliding window (L2-aware w=6..7), 1 = binary, 2..8 = explicit.
+    bool pm1_stage1_cost_budget = true;         // Exact 256-NTT cost budgeting for CRT32 Stage 1 batched dispatch.
+    bool pm1_stage_group_batch = true;          // Prefer grouping same-stage (Stage 0 / Stage 1) P-1 tasks in queue batching.
     std::string prpll_plan;
     std::string prpll_fft, prpll_uses, prpll_cache_dir;
     bool prpll_l2 = true;

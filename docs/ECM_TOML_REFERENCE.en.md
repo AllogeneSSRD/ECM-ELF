@@ -829,7 +829,7 @@ pm1_extension_window_bits = 0
 
 Type `int` · Range `[0,8]` · Worker override `[worker.N] pm1_extension_window_bits` · Level `advanced`.
 
-Sliding-window width w for P-1 arbitrary-base extension and large-B1 Stage 1 exponentiation on GPU. 0 (default) selects automatically (typically w=5..6, using 16..32 precomputed odd powers), 1 forces plain binary powering, and 2-8 set an explicit window width.
+Sliding-window width w for P-1 arbitrary-base extension and large-B1 Stage 1 exponentiation on GPU. 0 (default) selects automatically (L2-aware w=6..7 on CRT32, typically w=5..6 elsewhere), 1 forces plain binary powering, and 2-8 set an explicit window width.
 
 ### pm1_stage0_max_b1
 
@@ -840,6 +840,26 @@ pm1_stage0_max_b1 = 2000000000
 Type `u64` · Range `[0,9007199254740992]` · Worker override `[worker.N] pm1_stage0_max_b1` · Level `advanced`.
 
 Maximum B1 handled in P-1 Stage 0 (single base-3 exponent build and disk cache), similar to Prime95 MaxStage0Prime. Default 2000000000 (2e9). Above this bound, remaining primes run transparently in Stage 1 with GPU sliding-window exponentiation so very large B1 (e.g. 2e10-5e10+) needs low host RAM. Set 0 to disable two-stage splitting and always attempt a full monolithic B1 build.
+
+### pm1_stage1_cost_budget
+
+```toml
+pm1_stage1_cost_budget = true
+```
+
+Type `bool` · Range `[false|true|0|1]` · Worker override `[worker.N] pm1_stage1_cost_budget` · Level `advanced`.
+
+Enable exact per-launch NTT-cost budgeting (squares + alpha * window_muls <= 256 with inlined Product updates) for CUDA P-1 CRT32 Stage 1 batched dispatch. Eliminates straggler-block tail latency in both mixed Stage 0/Stage 1 runs and all-Stage 1 runs. Set false to fall back to fixed equal-cost sub-chunks.
+
+### pm1_stage_group_batch
+
+```toml
+pm1_stage_group_batch = true
+```
+
+Type `bool` · Range `[false|true|0|1]` · Worker override `[worker.N] pm1_stage_group_batch` · Level `advanced`.
+
+Prefer grouping same-stage P-1 worktodo tasks (Stage 0 together or Stage 1 together) into the same parallel batch when multiple queued tasks are available, avoiding cross-stage L2 cache contention.
 
 <a id="p95_keep_aid"></a>
 

@@ -1370,7 +1370,68 @@ int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
             auto options = opt;
             if (task.p > ecm_stage1::pm1_ntt_max_exponent && !cfg.config_keys.count("ntt_type_pm1"))
                 options.execution.ntt.type_pm1 = 71;
-            auto tasks = ecm_pm1::batch_prefix(worktodo_path, source_line, std::move(task), options.execution.ntt);
+            auto prefix_ntt = options.execution.ntt;
+            if (prefix_ntt.pm1_stage_group_batch) {
+                const unsigned lim = prefix_ntt.pm1_batch_limit();
+                if (lim > 1) {
+                    const unsigned lookahead = std::min(std::max(lim * 4u, lim), 256u);
+                    if (prefix_ntt.max_batch_pm1)
+                        prefix_ntt.max_batch_pm1 = lookahead;
+                    else
+                        prefix_ntt.max_batch = std::max(prefix_ntt.max_batch, lookahead);
+                }
+            }
+            auto tasks = ecm_pm1::batch_prefix(worktodo_path, source_line, std::move(task), prefix_ntt);
+            if (options.execution.ntt.pm1_stage_group_batch && tasks.size() > 1 &&
+                options.execution.ntt.pm1_stage0_max_b1 > 0) {
+                const uint64_t stage0_cap = options.execution.ntt.pm1_stage0_max_b1;
+                const auto receiver = fs::u8path(resolve_rel_local(exe_dir, cfg.p95_worktodo_path));
+                const auto save_dir_base = !cfg.p95_sync_dir.empty()
+                                               ? fs::u8path(resolve_rel_local(exe_dir, cfg.p95_sync_dir))
+                                               : fs::path{};
+                const auto starts_in_stage1 = [&](const Pm1Task& item) -> bool {
+                    if (item.b1 <= stage0_cap)
+                        return false;
+                    const auto root = fs::u8path(ini_dir) / "pm1" /
+                                      ("M" + std::to_string(item.p) + "-B1-" + std::to_string(item.b1));
+                    std::error_code ec;
+                    if (fs::exists(root / "extension.progress", ec))
+                        return true;
+                    const auto save_dir = !save_dir_base.empty()
+                                              ? save_dir_base
+                                              : (receiver.empty() ? root : receiver.parent_path());
+                    const auto name = ecm_pm1::prime95_name(item.p);
+                    if (const auto saved = ecm_pm1::load_prime95(save_dir / name, item.p)) {
+                        if (saved->b1 >= stage0_cap)
+                            return true;
+                    }
+                    if (save_dir != root) {
+                        if (const auto saved = ecm_pm1::load_prime95(root / name, item.p)) {
+                            if (saved->b1 >= stage0_cap)
+                                return true;
+                        }
+                    }
+                    const auto pm1_dir = fs::u8path(ini_dir) / "pm1";
+                    const auto prefix = "M" + std::to_string(item.p) + "-B1-";
+                    if (fs::exists(pm1_dir, ec)) {
+                        for (const auto& entry : fs::directory_iterator(pm1_dir, ec)) {
+                            if (!entry.is_directory(ec))
+                                continue;
+                            const auto fname = entry.path().filename().u8string();
+                            if (fname.rfind(prefix, 0) != 0)
+                                continue;
+                            if (const auto saved = ecm_pm1::load_prime95(entry.path() / name, item.p)) {
+                                if (saved->b1 >= stage0_cap)
+                                    return true;
+                            }
+                        }
+                    }
+                    return false;
+                };
+                const bool first_s1 = starts_in_stage1(tasks.front());
+                std::stable_partition(tasks.begin() + 1, tasks.end(),
+                                      [&](const Pm1Task& item) { return starts_in_stage1(item) == first_s1; });
+            }
             std::vector<unsigned> exponents;
             for (const auto& lane : tasks) exponents.push_back(lane.p);
 #if ECM_HAS_CUDA_STAGE1

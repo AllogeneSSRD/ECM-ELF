@@ -589,10 +589,25 @@ pm1_stage0_max_b1 = 2000000000  # u64: [0,9007199254740992] | default=2000000000
 
 pm1_extension_window_bits = 0  # int: [0,8] | default=0
 # Sliding-window width w for P-1 arbitrary-base extension and large-B1 Stage 1 exponentiation on
-# GPU. 0 (default) selects automatically (typically w=5..6, using 16..32 precomputed odd powers), 1
+# GPU. 0 (default) selects automatically (L2-aware w=6..7 on CRT32, typically w=5..6 elsewhere), 1
 # forces plain binary powering, and 2-8 set an explicit window width.
-# GPU P-1 任意底数扩展与大 B1 Stage 1 阶段的滑动窗口宽度 w。0（默认）自动选择（通常 w=5..6，预计算
-# 16..32 个奇数幂），1 强制普通二进制快速幂，2–8 指定显式窗口宽度。
+# GPU P-1 任意底数扩展与大 B1 Stage 1 阶段的滑动窗口宽度 w。0（默认）自动选择（CRT32 上结合 L2 容量
+# 自动在 w=6..7 间选择，其余后端通常 w=5..6），1 强制普通二进制快速幂，2–8 指定显式窗口宽度。
+
+pm1_stage1_cost_budget = true  # bool: [false|true|0|1] | default=true
+# Enable exact per-launch NTT-cost budgeting (squares + alpha * window_muls <= 256 with inlined
+# Product updates) for CUDA P-1 CRT32 Stage 1 batched dispatch. Eliminates straggler-block tail
+# latency in both mixed Stage 0/Stage 1 runs and all-Stage 1 runs. Set false to fall back to fixed
+# equal-cost sub-chunks.
+# 启用 CUDA P-1 CRT32 Stage 1 的精确单次发射 NTT 耗时预算切步（按 squares + alpha * window_muls <=
+# 256 动态打包并内联 Product 检查点乘法），消除混跑与全 Stage 1 并行时的尾块等待。设为 false 则退回
+# 固定等耗时子块切分。
+
+pm1_stage_group_batch = true  # bool: [false|true|0|1] | default=true
+# Prefer grouping same-stage P-1 worktodo tasks (Stage 0 together or Stage 1 together) into the same
+# parallel batch when multiple queued tasks are available, avoiding cross-stage L2 cache contention.
+# 当队列中存在多个 P-1 待跑任务时，优先将同阶段任务（全为 Stage 0 或全为 Stage 1）聚合成同一并行批
+# 次，减少跨阶段 L2 缓存互相挤占。
 
 exp_build_threads = 0  # int: [0,256] | default=0
 # CPU threads used to build Stage1 LCM exponents in parallel. 0 selects an automatic thread count

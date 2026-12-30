@@ -6,7 +6,9 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <memory>
@@ -285,8 +287,9 @@ __device__ __forceinline__ void square_step_tile(uint32_t* state_smem, U* arena,
             if constexpr (AllowRhs) {
                 if (rhs_spec) {
                     const unsigned k = kernels::crt_tile_slot<true>(lo);
-                    x2 = F::mul(x, rhs_spec[k]);
-                    y2 = F::mul(y, rhs_spec[k + 1]);
+                    const uint4 pair = __ldg(reinterpret_cast<const uint4*>(rhs_spec) + (k >> 1));
+                    x2 = F::mul(x, V{pair.x, pair.y});
+                    y2 = F::mul(y, V{pair.z, pair.w});
                 } else {
                     x2 = F::mul(x, x);
                     y2 = F::mul(y, y);
@@ -301,7 +304,7 @@ __device__ __forceinline__ void square_step_tile(uint32_t* state_smem, U* arena,
     } else {
         for (unsigned j = threadIdx.x; j < TileLength; j += BlockThreads) {
             if constexpr (AllowRhs) {
-                shared[j] = rhs_spec ? F::mul(shared[j], rhs_spec[kernels::crt_tile_slot<false>(j)])
+                shared[j] = rhs_spec ? F::mul(shared[j], __ldg(&rhs_spec[kernels::crt_tile_slot<false>(j)]))
                                      : F::mul(shared[j], shared[j]);
             } else {
                 shared[j] = F::mul(shared[j], shared[j]);
@@ -354,9 +357,11 @@ __device__ __forceinline__ void square_step_tile(uint32_t* state_smem, U* arena,
 
 struct WindowOp {
     uint8_t squares;  // 0..255 consecutive pure squarings
-    int8_t table_idx; // >= 0: multiply by pre-transformed odd-power spectrum; < 0: squares only
+    int8_t table_idx; // >= 0: multiply by window_spectra[table_idx]; -1: squares only; -2: Product = Product * Current
 };
 
+constexpr int8_t kWindowOpNone = -1;
+constexpr int8_t kWindowOpMulProduct = -2;
 constexpr unsigned max_window_ops = 64;
 constexpr unsigned target_window_chunk_squares = 256;
 
@@ -401,7 +406,7 @@ __global__ __launch_bounds__(block_threads, MaxLimbs <= 7 ? 4 : 2) void pm1_crt3
     auto* state_smem = reinterpret_cast<uint32_t*>(arena + length);
 
     if constexpr (HasProduct) {
-        if (d_smem.product) {
+        if (d_smem.product && (!HasWindow || !d_smem.window_spectra)) {
             forward_into_shared<F, Cubic>(shared, global_state, d_smem.tables);
             for (unsigned j = threadIdx.x; j < length; j += blockDim.x)
                 d_smem.scratch[j] = shared[j];
@@ -439,11 +444,33 @@ __global__ __launch_bounds__(block_threads, MaxLimbs <= 7 ? 4 : 2) void pm1_crt3
                     const V* spec = d_smem.window_spectra + size_t(op.table_idx) * length;
                     forward_into_shared<F, Cubic>(shared, state_smem, d_smem.tables);
                     for (unsigned j = threadIdx.x; j < length; j += blockDim.x)
-                        shared[j] = F::mul(shared[j], spec[j]);
+                        shared[j] = F::mul(shared[j], __ldg(&spec[j]));
                     __syncthreads();
                     inverse_and_carry<F, Cubic, block_threads, MaxLimbs>(state_smem, arena, d_smem.shape,
                                                                          d_smem.tables, 1u);
                     __syncthreads();
+                } else if (op.table_idx == kWindowOpMulProduct && d_smem.product) {
+                    for (unsigned i = threadIdx.x; i < words; i += blockDim.x)
+                        global_state[i] = state_smem[i];
+                    __syncthreads();
+                    forward_into_shared<F, Cubic>(shared, global_state, d_smem.tables);
+                    for (unsigned j = threadIdx.x; j < length; j += blockDim.x)
+                        d_smem.scratch[j] = shared[j];
+                    __syncthreads();
+                    forward_into_shared<F, Cubic>(shared, d_smem.product, d_smem.tables);
+                    for (unsigned j = threadIdx.x; j < length; j += blockDim.x)
+                        shared[j] = F::mul(shared[j], d_smem.scratch[j]);
+                    __syncthreads();
+                    inverse_and_carry<F, Cubic, block_threads, MaxLimbs>(d_smem.product, arena, d_smem.shape,
+                                                                         d_smem.tables, 1u);
+                    __syncthreads();
+                    if (op_i + 1 < op_count) {
+                        for (unsigned i = threadIdx.x; i < words; i += blockDim.x)
+                            state_smem[i] = global_state[i];
+                        __syncthreads();
+                    } else {
+                        return;
+                    }
                 }
             }
             for (unsigned i = threadIdx.x; i < words; i += blockDim.x)
@@ -498,7 +525,7 @@ __global__ __launch_bounds__(BlockThreads, BlockThreads == 512 ? 2 : 4) void pm1
     auto* state_smem = reinterpret_cast<uint32_t*>(arena + TileLength);
 
     if constexpr (HasProduct) {
-        if (d_smem.product) {
+        if (d_smem.product && (!HasWindow || !d_smem.window_spectra)) {
             forward_into_shared<F, Cubic>(shared, global_state, d_smem.tables);
             for (unsigned j = threadIdx.x; j < TileLength; j += BlockThreads)
                 d_smem.scratch[j] = shared[j];
@@ -528,6 +555,29 @@ __global__ __launch_bounds__(BlockThreads, BlockThreads == 512 ? 2 : 4) void pm1
                         (s == op.squares) ? (d_smem.window_spectra + size_t(op.table_idx) * TileLength) : nullptr;
                     square_step_tile<F, TileLength, BlockThreads, MaxLimbs, true>(state_smem, arena, d_smem.shape,
                                                                                   d_smem.tables, 1u, spec);
+                }
+                if (op.table_idx == kWindowOpMulProduct && d_smem.product) {
+                    for (unsigned i = threadIdx.x; i < words; i += BlockThreads)
+                        global_state[i] = state_smem[i];
+                    __syncthreads();
+                    forward_into_shared<F, Cubic>(shared, global_state, d_smem.tables);
+                    for (unsigned j = threadIdx.x; j < TileLength; j += BlockThreads)
+                        d_smem.scratch[j] = shared[j];
+                    __syncthreads();
+                    forward_into_shared<F, Cubic>(shared, d_smem.product, d_smem.tables);
+                    for (unsigned j = threadIdx.x; j < TileLength; j += BlockThreads)
+                        shared[j] = F::mul(shared[j], d_smem.scratch[j]);
+                    __syncthreads();
+                    inverse_and_carry<F, Cubic, BlockThreads, MaxLimbs>(d_smem.product, arena, d_smem.shape,
+                                                                        d_smem.tables, 1u);
+                    __syncthreads();
+                    if (op_i + 1 < op_count) {
+                        for (unsigned i = threadIdx.x; i < words; i += BlockThreads)
+                            state_smem[i] = global_state[i];
+                        __syncthreads();
+                    } else {
+                        return;
+                    }
                 }
             }
             for (unsigned i = threadIdx.x; i < words; i += BlockThreads)
@@ -1224,7 +1274,7 @@ template <class F> class Crt32Lane {
         }
     }
 
-    void window_ops_chunk_aux(const WindowOp* ops, unsigned count) const {
+    void window_ops_chunk_aux(const WindowOp* ops, unsigned count, bool has_product_op = false) const {
         if (!count)
             return;
         enter_aux();
@@ -1234,7 +1284,7 @@ template <class F> class Crt32Lane {
             check(cudaEventSynchronize(aux_done_ring_[s]));
         LaneStepDesc<F> desc{};
         desc.state = slot(pm1_detail::Current);
-        desc.product = nullptr;
+        desc.product = has_product_op ? slot(pm1_detail::Product) : nullptr;
         desc.scratch = scratch_spectrum_;
         desc.window_spectra = window_spectra_;
         desc.shape = shape_;
@@ -1246,10 +1296,10 @@ template <class F> class Crt32Lane {
                               aux_stream_.value));
         if (cubic_)
             launch_steps_batch<F, true>(aux_stream_.value, aux_dev_ring_[s], 1, shape_.length, shape_.words, smem_,
-                                        dispatcher_->sm_count(), false, true);
+                                        dispatcher_->sm_count(), has_product_op, true);
         else
             launch_steps_batch<F, false>(aux_stream_.value, aux_dev_ring_[s], 1, shape_.length, shape_.words,
-                                         smem_, dispatcher_->sm_count(), false, true);
+                                         smem_, dispatcher_->sm_count(), has_product_op, true);
         check(cudaEventRecord(aux_done_ring_[s], aux_stream_.value));
     }
 
@@ -1674,71 +1724,150 @@ run_stage1_impl(int device, unsigned type, unsigned p, unsigned length, const st
     };
 
     if (extension_base) {
-        const unsigned ext_w =
-            options.pm1_extension_window_bits == 1
-                ? 1u
-                : (options.pm1_extension_window_bits >= 2 ? std::min(options.pm1_extension_window_bits, 8u) : 6u);
+        unsigned ext_w = 6u;
+        if (options.pm1_extension_window_bits == 1) {
+            ext_w = 1u;
+        } else if (options.pm1_extension_window_bits >= 2) {
+            ext_w = std::min(options.pm1_extension_window_bits, 8u);
+        } else {
+            // Auto-select w=7 when the precomputed odd-power spectra for the active batch fit
+            // comfortably inside 75% of the GPU's L2 cache; otherwise stay at w=6.
+            int l2_bytes = 0;
+            if (cudaDeviceGetAttribute(&l2_bytes, cudaDevAttrL2CacheSize, device) == cudaSuccess && l2_bytes > 0) {
+                const size_t lanes_est = std::max<size_t>(1, options.max_batch ? options.max_batch : 1);
+                const size_t w7_bytes = lanes_est * 64ull * size_t(length) * sizeof(typename F::value);
+                if (w7_bytes * 4ull <= size_t(l2_bytes) * 3ull)
+                    ext_w = 7u;
+            }
+        }
         if (ext_w >= 2) {
             lane.prepare_window_spectra(ext_w);
             VerifyStepController ctrl(lane.dispatcher());
 
+            // Exact NTT-cost budget mode (configurable via [stage1] pm1_stage1_cost_budget;
+            // optional ECM_PM1_S1_BUDGET / ECM_PM1_S1_ALPHA overrides for tuning experiments).
+            const char* env_budget = std::getenv("ECM_PM1_S1_BUDGET");
+            const bool use_cost_budget =
+                (env_budget && *env_budget) ? (std::strcmp(env_budget, "0") != 0) : options.pm1_stage1_cost_budget;
+            const char* env_alpha = std::getenv("ECM_PM1_S1_ALPHA");
+            // Cost weights in units of 1/16 NTT (256 NTTs = 4096 units); alpha = 0.90 empirically
+            // minimizes mixed Stage 0/Stage 1 and all-Stage 1 tail latency with 128-bit __ldg loads.
+            unsigned mul_cost_16 = 14u;
+            if (env_alpha && *env_alpha) {
+                const double a = std::atof(env_alpha);
+                if (a >= 0.25 && a <= 4.0)
+                    mul_cost_16 = unsigned(std::lround(a * 16.0));
+            }
+            constexpr unsigned prod_cost_16 = 28u; // ~1.75 NTTs for Product = Product * Current
+            constexpr unsigned launch_budget_16 = max_chunk_bits * 16u; // 256 * 16 = 4096
+
             std::array<WindowOp, max_window_ops> op_buf{};
             unsigned op_count = 0;
-            unsigned chunk_sq = 0;
+            unsigned chunk_cost_16 = 0;
             unsigned pending_sq = 0;
-            bool pending_mul_product = false;
+            bool batch_has_product = false;
 
             const auto dispatch_ops = [&]() {
                 if (!op_count)
                     return;
                 if (ctrl.in_verify) {
-                    if (pending_mul_product) {
-                        lane.multiply(Product, Product, Current);
-                        pending_mul_product = false;
-                    }
-                    lane.window_ops_chunk_aux(op_buf.data(), op_count);
+                    lane.window_ops_chunk_aux(op_buf.data(), op_count, batch_has_product);
                 } else {
                     ctrl.enter_step();
-                    lane.window_ops_chunk(op_buf.data(), op_count, pending_mul_product);
-                    pending_mul_product = false;
+                    lane.window_ops_chunk(op_buf.data(), op_count, batch_has_product);
                 }
                 op_count = 0;
-                chunk_sq = 0;
+                chunk_cost_16 = 0;
+                batch_has_product = false;
             };
             const auto push_op = [&](unsigned sq, int8_t tidx) {
+                const unsigned op_tail_cost =
+                    (tidx >= 0) ? mul_cost_16 : (tidx == kWindowOpMulProduct ? prod_cost_16 : 0u);
+                if (use_cost_budget && !ctrl.in_verify) {
+                    // Split long squaring runs across exact 256-NTT launch boundaries so every
+                    // Stage 1 launch matches Stage 0's 256-NTT duration within < 1 NTT.
+                    while (sq > 0) {
+                        const unsigned avail_16 =
+                            (chunk_cost_16 < launch_budget_16) ? (launch_budget_16 - chunk_cost_16) : 0u;
+                        const unsigned max_sq_fit = std::min(255u, avail_16 / 16u);
+                        if (op_count >= max_window_ops || (max_sq_fit == 0 && op_count > 0)) {
+                            dispatch_ops();
+                            continue;
+                        }
+                        if (sq <= max_sq_fit) {
+                            if (op_tail_cost && chunk_cost_16 + sq * 16u + op_tail_cost > launch_budget_16 + 8u &&
+                                (op_count > 0 || sq > 0)) {
+                                if (sq > 0) {
+                                    op_buf[op_count++] = WindowOp{uint8_t(sq), kWindowOpNone};
+                                    chunk_cost_16 += sq * 16u;
+                                    sq = 0;
+                                }
+                                dispatch_ops();
+                                break;
+                            }
+                            op_buf[op_count++] = WindowOp{uint8_t(sq), tidx};
+                            chunk_cost_16 += sq * 16u + op_tail_cost;
+                            if (tidx == kWindowOpMulProduct)
+                                batch_has_product = true;
+                            sq = 0;
+                            if (op_count >= max_window_ops || chunk_cost_16 >= launch_budget_16)
+                                dispatch_ops();
+                            return;
+                        }
+                        const unsigned take = std::max(1u, max_sq_fit);
+                        op_buf[op_count++] = WindowOp{uint8_t(take), kWindowOpNone};
+                        chunk_cost_16 += take * 16u;
+                        sq -= take;
+                        dispatch_ops();
+                    }
+                    if (tidx != kWindowOpNone) {
+                        if (op_count >= max_window_ops)
+                            dispatch_ops();
+                        op_buf[op_count++] = WindowOp{0u, tidx};
+                        chunk_cost_16 += op_tail_cost;
+                        if (tidx == kWindowOpMulProduct)
+                            batch_has_product = true;
+                        if (op_count >= max_window_ops || chunk_cost_16 >= launch_budget_16)
+                            dispatch_ops();
+                    }
+                    return;
+                }
                 while (sq > 255u) {
-                    op_buf[op_count++] = WindowOp{255u, -1};
-                    chunk_sq += 255u;
+                    if (op_count >= max_window_ops)
+                        dispatch_ops();
+                    op_buf[op_count++] = WindowOp{255u, kWindowOpNone};
+                    chunk_cost_16 += 255u * 16u;
                     sq -= 255u;
                     dispatch_ops();
                 }
+                if (op_count >= max_window_ops)
+                    dispatch_ops();
                 op_buf[op_count++] = WindowOp{uint8_t(sq), tidx};
-                chunk_sq += sq;
-                if (op_count >= max_window_ops || chunk_sq >= target_window_chunk_squares)
+                chunk_cost_16 += sq * 16u + op_tail_cost;
+                if (tidx == kWindowOpMulProduct)
+                    batch_has_product = true;
+                if (op_count >= max_window_ops || chunk_cost_16 >= launch_budget_16 * 2u)
                     dispatch_ops();
             };
             const auto flush_all = [&]() {
                 if (pending_sq) {
-                    push_op(pending_sq, -1);
+                    push_op(pending_sq, kWindowOpNone);
                     pending_sq = 0;
                 }
                 dispatch_ops();
-                if (pending_mul_product) {
-                    lane.multiply(Product, Product, Current);
-                    pending_mul_product = false;
-                }
             };
 
-            // Align Stage 1's per-launch NTT count with Stage 0 (256 NTTs) so mixed
-            // batches finish simultaneously without Stage 0 SMs idling behind Stage 1.
-            const unsigned s1_chunk_len = std::max(64u, (max_chunk_bits * (ext_w + 1u)) / (ext_w + 2u));
+            // In budget mode, keep full 256-bit Gerbicz sub-chunks (larger 65536-bit check period)
+            // because Product = Product * Current is inlined into WindowOp without forcing a launch split.
+            const unsigned s1_chunk_len =
+                use_cost_budget ? max_chunk_bits : std::max(64u, (max_chunk_bits * (ext_w + 1u)) / (ext_w + 2u));
 
             replay_windowed(
                 exponent, start, verified, ext_w,
                 [&](unsigned m) {
                     pending_sq += m;
                     if (pending_sq >= target_window_chunk_squares) {
-                        push_op(pending_sq, -1);
+                        push_op(pending_sq, kWindowOpNone);
                         pending_sq = 0;
                     }
                 },
@@ -1754,12 +1883,10 @@ run_stage1_impl(int device, unsigned type, unsigned p, unsigned length, const st
                 },
                 [&](Slot dest, Slot a, Slot b) {
                     if (!ctrl.in_verify && dest == Product && a == Product && b == Current) {
-                        if (pending_sq) {
-                            push_op(pending_sq, -1);
-                            pending_sq = 0;
-                        }
-                        dispatch_ops();
-                        pending_mul_product = true;
+                        push_op(pending_sq, kWindowOpMulProduct);
+                        pending_sq = 0;
+                        if (!use_cost_budget)
+                            dispatch_ops();
                         return;
                     }
                     flush_all();
@@ -1772,8 +1899,8 @@ run_stage1_impl(int device, unsigned type, unsigned p, unsigned length, const st
                 [&](const auto& residue) {
                     pending_sq = 0;
                     op_count = 0;
-                    chunk_sq = 0;
-                    pending_mul_product = false;
+                    chunk_cost_16 = 0;
+                    batch_has_product = false;
                     lane.upload(Current, residue);
                 },
                 s1_chunk_len);

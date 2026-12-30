@@ -20,6 +20,7 @@
 #include "ecm/stage1/ntt_sizes.h"
 #include "ecm/platform/logging.h"
 #include "ecm/platform/stop.h"
+#include "io/tune_file.h"
 
 #include <algorithm>
 #include <array>
@@ -445,7 +446,95 @@ static std::optional<Pm1BatchPlan> select_pm1_crt_batch(int index, const std::ve
                                            unsigned(pt::optional_uint(row, "max_radix_bits")), max_exp, rate});
         }
         if (!rates.rows.empty()) {
-            const auto choice = choose_ntt_batch(rates, options, available > 1 ? available : 0);
+            auto choice = choose_ntt_batch(rates, options, available > 1 ? available : 0);
+            // If available tasks exceed the largest tuned anchor <= available (e.g. 24 tasks
+            // on a 60-SM GPU when anchors are 1,2,4,8,16,32,60), micro-probe the wave-snapped
+            // target batch (~100ms) so the GPU isn't left under-utilized at batch=16.
+            if (is_pm1_crt32_type(type) && options.runtime_enabled && available > 1) {
+                const unsigned wave = ntt_wave_unit(*device, selected.ntt, *first_length, true);
+                const unsigned cap_avail = std::min(available, options.max_batch);
+                const unsigned probe_target = ecm_stage1::snap_batch_to_wave(cap_avail, wave);
+                if (probe_target > 1 && probe_target > choice.batch && !rates.rows.count(probe_target)) {
+                    try {
+                        Plan dry_plan;
+                        const auto dry = pm1_crt32_probe(index, exponents.front(), selected.ntt, dry_plan, {});
+                        const size_t est_bytes = dry.owned_bytes ? size_t(probe_target) * dry.owned_bytes : 0;
+                        if (est_bytes <= device->budget) {
+                            const unsigned largest =
+                                *std::max_element(exponents.begin(), exponents.begin() + probe_target);
+                            std::vector<uint8_t> probe_bits(2048);
+                            uint32_t rng = 0x9e3779b9u ^ largest;
+                            for (auto& b : probe_bits) {
+                                rng ^= rng << 13;
+                                rng ^= rng >> 17;
+                                rng ^= rng << 5;
+                                b = uint8_t(rng & 1u);
+                            }
+                            const auto sample = pm1_crt32_probe_batch(index, largest, selected.ntt, probe_target,
+                                                                      /*repeats=*/2, /*target_ms=*/50, probe_bits);
+                            if (!sample.times_ms.empty() && sample.steps && sample.peak_bytes <= device->budget) {
+                                auto ordered = sample.times_ms;
+                                std::sort(ordered.begin(), ordered.end());
+                                const double median_ms =
+                                    ordered.size() % 2
+                                        ? ordered[ordered.size() / 2]
+                                        : 0.5 * (ordered[ordered.size() / 2 - 1] + ordered[ordered.size() / 2]);
+                                if (median_ms > 0) {
+                                    const double probe_rate =
+                                        1000.0 * double(probe_target) * double(sample.steps) / median_ms;
+                                    rates.add(probe_target, probe_rate);
+                                    plans.insert_or_assign(
+                                        probe_target,
+                                        RowInfo{int(sample.plan.window), sample.plan.tile, sample.plan.outer_max,
+                                                sample.plan.max_exp, probe_rate});
+                                    choice = choose_ntt_batch(rates, options, probe_target);
+                                    ecm_ts_fprintf(
+                                        stdout,
+                                        "pm1_stage1_batch_probe: type=%u length=%u batch=%u iter_per_s=%.3f "
+                                        "selected=%u\n",
+                                        type, *first_length, probe_target, probe_rate, choice.batch);
+                                    if (!base.tune_file.empty()) {
+                                        try {
+                                            const auto path = std::filesystem::path(base.tune_file);
+                                            ecm_io::TuneFileWriter writer(path);
+                                            auto latest = load_profile(path, &writer);
+                                            const auto cond_id =
+                                                latest.condition({{"uuid_hex", pt::quoted(device->uuid)}});
+                                            Measurement m;
+                                            m.batch = probe_target;
+                                            m.plan = sample.plan;
+                                            m.ms = sample.times_ms;
+                                            m.owned = sample.owned_bytes;
+                                            m.observed = sample.peak_bytes;
+                                            m.budget = device->budget;
+                                            m.steps = sample.steps;
+                                            auto row = encode_measurement(m, sample.steps);
+                                            row.erase("naf_memory_bytes");
+                                            row["condition"] = std::to_string(cond_id);
+                                            row["pm1_type"] = std::to_string(type);
+                                            row["ntt_type"] = pt::quoted(type == 20 ? pt::crt20_ntt_type
+                                                                                    : pt::crt21_ntt_type);
+                                            row["reference_bits"] = std::to_string(largest);
+                                            row["b1"] = "128";
+                                            row["sample_phase"] = "2";
+                                            row["sample_target_ms"] = "50";
+                                            row["timed_steps"] = std::to_string(sample.steps);
+                                            row["median_ms"] = pt::numeric(median_ms);
+                                            latest.update_pm1(std::move(row));
+                                            writer.write(latest.production_bytes(true));
+                                        } catch (const std::exception& e) {
+                                            ecm_ts_fprintf(stderr, "P-1 batch probe tune write: %s\n", e.what());
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } catch (const std::exception& e) {
+                        ecm_ts_fprintf(stderr, "pm1_stage1_batch_probe_skip: type=%u batch=%u (%s)\n", type,
+                                       probe_target, e.what());
+                    }
+                }
+            }
             selected.selection = choice.details(options);
             if (choice.rate) {
                 selected.batch = choice.batch;

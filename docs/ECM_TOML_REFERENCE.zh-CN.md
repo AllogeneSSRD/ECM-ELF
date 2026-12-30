@@ -829,7 +829,7 @@ pm1_extension_window_bits = 0
 
 类型 `int` · 范围 `[0,8]` · Worker 覆盖 `[worker.N] pm1_extension_window_bits` · 级别 `高级`。
 
-GPU P-1 任意底数扩展与大 B1 Stage 1 阶段的滑动窗口宽度 w。0（默认）自动选择（通常 w=5..6，预计算 16..32 个奇数幂），1 强制普通二进制快速幂，2–8 指定显式窗口宽度。
+GPU P-1 任意底数扩展与大 B1 Stage 1 阶段的滑动窗口宽度 w。0（默认）自动选择（CRT32 上结合 L2 容量自动在 w=6..7 间选择，其余后端通常 w=5..6），1 强制普通二进制快速幂，2–8 指定显式窗口宽度。
 
 ### pm1_stage0_max_b1
 
@@ -840,6 +840,26 @@ pm1_stage0_max_b1 = 2000000000
 类型 `u64` · 范围 `[0,9007199254740992]` · Worker 覆盖 `[worker.N] pm1_stage0_max_b1` · 级别 `高级`。
 
 P-1 Stage 0（单次底数 3 指数构建与磁盘缓存）的最大 B1 阈值，类似 Prime95 的 MaxStage0Prime。默认 2000000000（2e9）；超过该阈值后，剩余大素数透明进入 Stage 1 并使用 GPU 滑动窗口快速幂，使超大 B1（如 2e10–5e10+）在有限主机内存下也能高效运行。设为 0 则禁用两段拆分，强制尝试构建完整大 B1。
+
+### pm1_stage1_cost_budget
+
+```toml
+pm1_stage1_cost_budget = true
+```
+
+类型 `bool` · 范围 `[false|true|0|1]` · Worker 覆盖 `[worker.N] pm1_stage1_cost_budget` · 级别 `高级`。
+
+启用 CUDA P-1 CRT32 Stage 1 的精确单次发射 NTT 耗时预算切步（按 squares + alpha * window_muls <= 256 动态打包并内联 Product 检查点乘法），消除混跑与全 Stage 1 并行时的尾块等待。设为 false 则退回固定等耗时子块切分。
+
+### pm1_stage_group_batch
+
+```toml
+pm1_stage_group_batch = true
+```
+
+类型 `bool` · 范围 `[false|true|0|1]` · Worker 覆盖 `[worker.N] pm1_stage_group_batch` · 级别 `高级`。
+
+当队列中存在多个 P-1 待跑任务时，优先将同阶段任务（全为 Stage 0 或全为 Stage 1）聚合成同一并行批次，减少跨阶段 L2 缓存互相挤占。
 
 <a id="p95_keep_aid"></a>
 
