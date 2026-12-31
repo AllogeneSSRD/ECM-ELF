@@ -410,9 +410,9 @@ Send successful Stage1 tasks with usable points and no factor to ECM-ELF Stage2 
 handoff_mode_pm1 = "prime95"
 ```
 
-Type `string` · Range `[off|prime95]` · Worker override `[worker.N] handoff_mode_pm1` · Level `core`.
+Type `string` · Range `[off|prime95|ecm-elf]` · Worker override `[worker.N] handoff_mode_pm1` · Level `core`.
 
-Overrides handoff_mode for Pminus1 tasks. prime95 publishes eligible Stage2 assignments. off keeps the Prime95 Stage1 save and skips publication, even with stage2_after_factored enabled.
+Overrides handoff_mode for Pminus1 tasks. prime95 publishes eligible Stage2 assignments to Prime95. ecm-elf hands Pminus1= off to local ECM-ELF Stage2 and lets CPU workers continue Stage2 from existing Prime95-compatible saves (preferring /pm1/M{p}-B1-{max}, then root or /pm1/). off keeps the Stage1 save and skips publication.
 
 ### handoff_partial
 

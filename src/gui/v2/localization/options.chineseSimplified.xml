@@ -50,7 +50,7 @@
       <Item id="option_stage1_prp_cf_keep_points" name="队列任务完成后保留 PRP 中间证明点和轮换存档。默认仅保留终点、已验证证明缓存和结果文件。" />
       <Item id="option_stage1_prp_cf_cache" name="完整余数、证明数据和存档。默认跟随程序旁的 PRP 输出根目录，自定义相对路径以 TOML 所在目录为准。" />
       <Item id="option_stage1_prp_cf_output" name="PRP 结果和证明根目录，默认在程序旁的 prpcf，每个指数使用一个 M&lt;p&gt;-3 目录。自定义相对路径以 TOML 所在目录为准。" />
-      <Item id="option_stage1_handoff_mode_pm1" name="Pminus1 任务优先使用此设置。prime95 向接收端发布符合条件的 Stage2 任务。off 只保留 Prime95 Stage1 存档，即使开启 stage2_after_factored 也不发布。" />
+      <Item id="option_shared_handoff_mode_pm1" name="Pminus1 任务优先使用此设置。prime95 向 Prime95 接收端发布 Stage2 任务；ecm-elf 使用标准 Pminus1= 交接给本机 ECM-ELF Stage2，并允许 CPU Worker 从已有 Stage1 存档（优先 /pm1/M{p}-B1-{max}，其次根目录或 /pm1/）继续完成 Stage2；off 只保留存档且不发布。" />
       <Item id="option_stage1_handoff_partial" name="CPU 和 GPU NTT 拆批任务可在 Stage1 完成前，将连续保存的记录以 ECMSTAGE2PART 交给 ECM-ELF Stage2。设为 false 时等整项完成后再投递 ECMSTAGE2。" />
       <Item id="option_stage1_handoff_rebalance" name="允许空闲 Worker 从同一交接范围内至少有两条 Stage2 任务的 Worker 转入一条等待任务。来源范围不明确时不移动。" />
       <Item id="option_stage1_handoff_unsupported" name="Prime95 协议不支持该存档时使用的后备方式。" />

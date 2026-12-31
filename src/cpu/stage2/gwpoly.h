@@ -109,6 +109,7 @@ const char* cpu();
 const char* identity();
 const char* load_error();
 const char* eds_load_error();
+const char* pm1_load_error();
 bool eds_tuning_available();
 bool eds_lane_plans_available();
 bool eds_progress_available();
@@ -119,6 +120,11 @@ ecm_eds_result eds_stage2(mpz_ptr factor, mpz_srcptr n, mpz_srcptr x, mpz_srcptr
                          uint64_t lower, uint64_t upper, const Options&, ecm_gw_eds_stats&,
                          ecm_gw_eds_execution* = nullptr);
 void eds_clear_thread_cache() noexcept;
+void pm1_plan(const ecm_gw_pm1_request_v1& request, ecm_gw_pm1_plan_v1_data& plan);
+/* Returns 0 on completion, 2 on clean stop; throws on error. */
+int pm1_stage2(const ecm_gw_pm1_request_v1& request, uint32_t* gg_out, ecm_gw_pm1_stats_v1& stats,
+               ecm_gw_pm1_progress_fn progress = nullptr, ecm_gw_pm1_checkpoint_fn checkpoint = nullptr,
+               void* ctx = nullptr);
 unsigned stage2_abi();
 const ecm_gw_fft_api* fft_api();
 // x and a24 are residues modulo the actual N; they are never modified. True

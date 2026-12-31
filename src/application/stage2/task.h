@@ -52,6 +52,8 @@ struct TaskEngine {
     std::function<void(Options &,const Record &)> prepare;
     std::function<void(const Options &,const Record &,uint64_t,uint64_t)> plan;
     std::function<bool(const CurveQueue &,Options &,uint64_t,uint64_t)> run;
+    // Optional P-1 Stage 2 handler (returns 0=completed, 1=stopped, 2=retained, 3=invalid).
+    std::function<int(const std::string&, const TaskPaths&, int, const QueueReport&)> run_pm1;
     bool direct_comparison = false;
 };
 int run_task_queue(const TaskEngine &,Options,const TaskPaths &,const QueuePolicy &,const TaskDefaults &);

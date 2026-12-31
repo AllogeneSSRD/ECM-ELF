@@ -134,7 +134,8 @@ int ecm_stage2::run_combined_stage2(int argc, char** argv, GpuEntry gpu, GpuAvai
                 gpu_command = true;
             else if (option == "--backend" || option == "--threads" || option == "--memory-mib" ||
                      option == "--f-tree-splits" || option == "--cpu-tune-candidates" || option == "--cpu-tune-dense-d" ||
-                     option == "--eds-interleave" ||
+                     option == "--eds-interleave" || option == "--pm1-save" || option == "--pm1-skip-stage1-gcd" ||
+                     option == "--pm1-compress" || option == "--pm1-ckpt-seconds" ||
                      option == "--gw-check" || option == "--selftest-gwpoly")
                 cpu_command = true;
             else if (option == "--once") once = true;
@@ -234,12 +235,14 @@ int ecm_stage2::run_combined_stage2(int argc, char** argv, GpuEntry gpu, GpuAvai
             return invalid_tasks ? 1 : 0;
         };
         std::set<std::string> deferred;
+        const bool allow_pm1 = settings.handoff_mode_pm1 == "ecm-elf";
         for (;;) {
             poll_inherited_stop();
             if (stop_requests) return finish(true);
             std::string task, error;
             const auto read = ecm_worktodo_read_next_line(paths.worktodo.string(), worker,
-                {queue_config.worktodo_priority, queue_config.worktodo_skip}, WorktodoStage::Stage2, task, error);
+                {queue_config.worktodo_priority, queue_config.worktodo_skip}, WorktodoStage::Stage2, task, error,
+                nullptr, allow_pm1);
             if (read == WorktodoReadResult::Error) throw std::runtime_error(error);
             if (read == WorktodoReadResult::Empty) {
                 if (preview || !ecm_balance::configured(launch.lines)) return finish(false);
@@ -258,14 +261,16 @@ int ecm_stage2::run_combined_stage2(int argc, char** argv, GpuEntry gpu, GpuAvai
                 continue;
             }
             Candidate route{Algorithm::Cpu};
-            try {
-                const auto fields = queue_fields(task, 0);
-                const auto projection = fields.task.project_cofactor ? queue_modulus(fields.task,nullptr) : std::string{};
-                const auto plan = records(absolute_from(paths.tmp, fields.task.save_name), fields.skip, 1, 0,
-                                          EdwardsPreparation::ValidateOnly,projection);
-                if (!plan.empty()) route = select(plan.front(), fields.task.n);
-            } catch (const TaskInputError&) {
-                // Use the shared queue's durable error handling for malformed tasks.
+            if (!ecm_is_pm1_line(task)) {
+                try {
+                    const auto fields = queue_fields(task, 0);
+                    const auto projection = fields.task.project_cofactor ? queue_modulus(fields.task,nullptr) : std::string{};
+                    const auto plan = records(absolute_from(paths.tmp, fields.task.save_name), fields.skip, 1, 0,
+                                              EdwardsPreparation::ValidateOnly,projection);
+                    if (!plan.empty()) route = select(plan.front(), fields.task.n);
+                } catch (const TaskInputError&) {
+                    // Use the shared queue's durable error handling for malformed tasks.
+                }
             }
             const auto status = invoke(route, task);
             if (status == DispatchChanged) continue;

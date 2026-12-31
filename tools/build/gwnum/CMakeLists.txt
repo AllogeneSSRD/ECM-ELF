@@ -47,6 +47,7 @@ if(ECM_GW_STAGE2)
     foreach(_file "${_cpu}/gwpoly.cpp" "${_cpu}/gwpoly_plugin.cpp" "${_cpu}/gwpoly.h" "${_cpu}/giant_range.h"
                   "${_cpu}/polymult_probe.inc" "${ECM_ROOT}/include/ecm/polymult_abi.h"
                   "${_cpu}/eds_gw_core.inc" "${_cpu}/eds.c" "${_cpu}/eds.h"
+                  "${_cpu}/pm1_gw_core.inc" "${ECM_ROOT}/src/common/stage2/pm1_plan.h"
                   "${ECM_ROOT}/include/ecm/stage2_gw_abi.h" "${ECM_ROOT}/include/ecm/gwnum_fft_abi.h"
                   "${ECM_ROOT}/include/ecm/platform/cpu_isa.h" "${ECM_ROOT}/src/cpu/gwnum/gwnum_isa_mask.h"
                   "${ECM_ROOT}/src/cpu/gwnum/gwnum_fft_layout.h" "${ECM_GWNUM_ROOT}/gwnum64.lib"

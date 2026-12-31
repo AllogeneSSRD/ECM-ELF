@@ -24,7 +24,7 @@ worktodo_file = "worktodo.txt"  # string: <path> | default="worktodo.txt"
 # prp_cf_keep_points = false  # bool: [false|true|0|1] | default=false
 # prp_cf_cache = "prpcf"  # string: <path> | default="prpcf"
 # prp_cf_output = "prpcf"  # string: <path> | default="prpcf"
-# handoff_mode_pm1 = "prime95"  # string: [off|prime95] | default="prime95"
+# handoff_mode_pm1 = "prime95"  # string: [off|prime95|ecm-elf] | default="prime95"
 # handoff_partial = true  # bool: [false|true|0|1] | default=true
 # handoff_rebalance = false  # bool: [false|true|0|1] | default=false
 # handoff_unsupported = "ecm-elf"  # string: [ecm-elf|keep-save] | default="ecm-elf"

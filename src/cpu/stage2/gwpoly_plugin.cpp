@@ -234,6 +234,26 @@ extern "C" __declspec(dllexport) void ecm_gw_eds_clear_thread_cache_v1() noexcep
     ecm_gwpoly::eds_clear_thread_cache();
 }
 
+extern "C" __declspec(dllexport) int ecm_gw_pm1_plan_v1(
+    const ecm_gw_pm1_request_v1* request, ecm_gw_pm1_plan_v1_data* plan,
+    char* error, uint32_t capacity) noexcept {
+    return guarded(error, capacity, [&] {
+        if (!request || !plan) throw std::invalid_argument("Invalid GWNUM P-1 planning buffers");
+        ecm_gwpoly::pm1_plan(*request, *plan);
+        return 0;
+    });
+}
+
+extern "C" __declspec(dllexport) int ecm_gw_pm1_run_v1(
+    const ecm_gw_pm1_request_v1* request, uint32_t* gg_out, ecm_gw_pm1_stats_v1* stats,
+    ecm_gw_pm1_progress_fn progress, ecm_gw_pm1_checkpoint_fn checkpoint, void* ctx,
+    char* error, uint32_t capacity) noexcept {
+    return guarded(error, capacity, [&] {
+        if (!request || !gg_out || !stats) throw std::invalid_argument("Invalid GWNUM P-1 run buffers");
+        return ecm_gwpoly::pm1_stage2(*request, gg_out, *stats, progress, checkpoint, ctx);
+    });
+}
+
 static int search_eds(
     const ecm_gw_stage2_request_v6* request,ecm_gw_eds_tune_plan* output,
     uint32_t count,char* error,uint32_t capacity,int32_t lanes,uint64_t length,bool explore_lanes) noexcept {

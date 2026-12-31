@@ -37,6 +37,7 @@
 #include "cpu/stage2/runtime_tune.h"
 #include "cpu/stage1/edwards/ecm_edwards_cpu.h"
 #include "process.h"
+#include "pm1_driver.h"
 #include "queue_paths.h"
 #include "launch.h"
 #include "preplan.h"
@@ -80,10 +81,12 @@ uint64_t decimal(const std::string& text) {
 }
 void set64(mpz_t x,uint64_t n) {mpz_import(x,1,1,sizeof n,0,0,&n);}
 struct Options {
-    std::string save,checkpoint_save,results="results_cpu_stage2.jsonl",submission,ini,backend="auto",user,computer,aid;
+    std::string save,pm1_save,checkpoint_save,results="results_cpu_stage2.jsonl",submission,ini,backend="auto",user,computer,aid;
     std::optional<uint64_t> dispatch_row;
     std::vector<std::string> known;uint64_t b2=0,skip=0,count=UINT64_MAX,exponent=0,memory=4096,threads=1;
     uint64_t b2_min=0;
+    uint32_t pm1_compress=2,pm1_ckpt_seconds=600;
+    bool pm1_skip_stage1_gcd=false;
     std::string worktodo,log,cpu_affinity,cpu_isa;
     fs::path tune_profile, fft_profile;
     std::string tune_command;
@@ -322,10 +325,21 @@ Options options(int argc,char **argv,const ecm_stage2::LaunchConfig& launch) {
         if(key=="--gui-events"){o.gui=true;continue;}
         if(key=="--once"){o.once=true;continue;}
         if(key=="--dry-run"){o.dry=true;continue;}
+        if(key=="--pm1-skip-stage1-gcd"){o.pm1_skip_stage1_gcd=true;continue;}
         if(key=="--selftest-gwpoly"){o.gw_selftest=true;continue;}
         if(key=="--gw-check"){o.gw_check=true;continue;}
         if(++i>=argc)throw std::runtime_error("missing value for "+key);std::string value=argv[i];
-        if(key=="--save")o.save=value;else if(key=="--results"){o.results=value;o.explicit_results=true;}
+        if(key=="--save")o.save=value;
+        else if(key=="--pm1-save")o.pm1_save=value;
+        else if(key=="--pm1-compress"){
+            const auto mode=decimal(value);
+            if(mode>2)throw std::runtime_error("--pm1-compress must be 0, 1, or 2");
+            o.pm1_compress=static_cast<uint32_t>(mode);
+        }
+        else if(key=="--pm1-ckpt-seconds"){
+            o.pm1_ckpt_seconds=static_cast<uint32_t>(std::min<uint64_t>(decimal(value),86400ull));
+        }
+        else if(key=="--results"){o.results=value;o.explicit_results=true;}
         else if(key=="--worktodo")o.worktodo=value;
         else if(key=="--log")o.log=value;
         else if(key=="--log-level")o.log_level=stage2_log::parse(value);
@@ -419,6 +433,17 @@ Options options(int argc,char **argv,const ecm_stage2::LaunchConfig& launch) {
         else std::cout << ecm_gwpoly::identity() << " GWNUM=" << ecm_gwpoly::version()
                        << " CPU=" << ecm_gwpoly::cpu() << '\n';
         std::exit(0);
+    }
+    if(!o.pm1_save.empty()){
+        if(!o.save.empty() || !o.worktodo.empty() || !o.tune_command.empty() || o.gw_selftest)
+            throw std::runtime_error("--pm1-save cannot be combined with --save, --worktodo, -tune, or --selftest-gwpoly");
+        if(!o.exponent)throw std::runtime_error("--pm1-save requires --exponent P");
+        if(!o.b2)throw std::runtime_error("--pm1-save requires explicit --b2 [B2start-]B2 (automatic B2 is not enabled)");
+        if(!o.threads || o.threads>1024 || !o.memory || o.memory>1048576)
+            throw std::runtime_error("invalid --threads or --memory-mib for --pm1-save");
+        o.fft_profile=o.tune_profile;
+        if(o.log_level<0)o.log_level=settings.log_level>=0?settings.log_level:stage2_log::phases;
+        return o;
     }
     if(o.fixed_eds_length){
         if(o.backend!="eds-gw" || !o.d || o.save.empty() || !o.b2 || !o.tune_command.empty() ||
@@ -1660,6 +1685,34 @@ int run_tasks(const Options &cpu,const ecm_stage2::LaunchConfig& launch) {
             throw std::runtime_error("requested B2 exceeds the CPU backend limit");
         if(!queued)validate_target(cpu,{r.n,r.x,r.sigma,r.b1,r.index,r.factor});
     };
+    if (settings.handoff_mode_pm1 == "ecm-elf") {
+        const auto ini_dir = launch.path.parent_path();
+        const auto sync_dir = cfg.p95_sync_dir.empty() ? fs::path{} : s2prod::absolute_from(ini_dir, cfg.p95_sync_dir);
+        engine.run_pm1 = [&, ini_dir, sync_dir](const std::string& task_line, const s2prod::TaskPaths& tp,
+                                                int worker_id, const s2prod::QueueReport& report) -> int {
+            ecm_pm1_stage2::QueueTaskRequest req;
+            req.raw_line = task_line;
+            req.ini_dir = ini_dir;
+            req.saves_dir = tp.tmp;
+            req.sync_dir = sync_dir;
+            req.worktodo = tp.worktodo;
+            req.finished = tp.finished;
+            req.submission = fs::u8path(cpu.submission);
+            req.worker = worker_id;
+            req.threads = static_cast<unsigned>(cpu.threads);
+            req.memory_mib = cpu.memory;
+            req.b2_ratio = settings.b2_ratio;
+            req.checkpoint_seconds = cpu.pm1_ckpt_seconds;
+            req.prp_cf_auto = settings.prp_cf_auto;
+            req.dry_run = cpu.dry;
+            req.user = cpu.user;
+            req.computer = cpu.computer;
+            req.fft_layouts = cpu.fft_layouts;
+            req.stop = stopped;
+            req.report = report;
+            return static_cast<int>(ecm_pm1_stage2::run_pm1_queue_task(req));
+        };
+    }
     std::optional<TuneObservation> auto_plan;
     AutoB2Feedback auto_feedback;
     std::optional<std::tuple<std::string,uint64_t,uint64_t,uint64_t>> auto_scope;
@@ -3046,6 +3099,83 @@ int ecm_stage2::run_cpu_stage2(int argc,char **argv,const ecm_stage2::LaunchConf
             }
         }
         if(o.gw_selftest){ecm_gwpoly::selftest(static_cast<unsigned>(o.threads));return 0;}
+        if(!o.pm1_save.empty()) {
+            if(o.stop_handle && !s2prod::set_inherited_stop(o.stop_handle))
+                throw std::runtime_error("invalid inherited Stage2 stop event");
+            ecm_pm1_stage2::RunOptions pm1;
+            pm1.p = static_cast<unsigned>(o.exponent);
+            pm1.b2 = o.b2;
+            pm1.b2_start = o.b2_min;
+            pm1.known_factors = o.known;
+            pm1.save_path = fs::u8path(o.pm1_save);
+            pm1.threads = static_cast<unsigned>(o.threads);
+            pm1.memory_mib = o.memory;
+            pm1.forced_d = o.d;
+            pm1.compress_mode = o.pm1_compress;
+            pm1.checkpoint_seconds = o.pm1_ckpt_seconds;
+            pm1.dry_run = o.dry;
+            pm1.gw_check = o.gw_check;
+            pm1.skip_stage1_gcd = o.pm1_skip_stage1_gcd;
+            pm1.fft_layouts = o.fft_layouts;
+            pm1.stop = stopped;
+            pm1.on_progress = [&](const ecm_gw_pm1_progress_v1& ev) {
+                if (ev.phase == 0) {
+                    std::cout << "pm1_stage2_plan: M" << pm1.p
+                              << " D=" << ev.d << " poly=" << ev.poly1_size << "x" << ev.poly2_size
+                              << " B2=" << ev.b2_start << ".." << ev.target_b2
+                              << " sections=" << ev.total_d_sections
+                              << " mem_mib=" << std::fixed << std::setprecision(1) << ev.estimated_memory_mib
+                              << std::endl;
+                } else if (ev.phase == 4) {
+                    const double pct = ev.total_d_sections
+                        ? 100.0 * double(ev.completed_d_sections) / double(ev.total_d_sections) : 100.0;
+                    std::cout << "pm1_stage2_progress: M" << pm1.p
+                              << " section=" << ev.completed_d_sections << "/" << ev.total_d_sections
+                              << " " << std::fixed << std::setprecision(2) << pct << "%"
+                              << " B2=" << ev.current_b2 << "/" << ev.target_b2
+                              << " elapsed=" << std::setprecision(2) << ev.elapsed_seconds << "s"
+                              << (ev.is_checkpoint ? " checkpoint=1" : "")
+                              << std::endl;
+                }
+            };
+            const auto res = ecm_pm1_stage2::run_pm1_stage2(pm1);
+            if (o.dry) {
+                const auto& p = res.stats.plan;
+                std::cout << "pm1_stage2_dry_run: M" << pm1.p
+                          << " B1=" << res.actual_b1 << " B2=" << p.b2_start << ".." << p.b2_end
+                          << " D=" << p.d << " poly=" << p.poly1_size << "x" << p.poly2_size
+                          << " L=" << p.outpoly_size << " points=" << p.num_points
+                          << " sections=" << p.start_d_section << ".." << p.num_d_sections
+                          << " fft=" << p.fft_length << " (" << p.fft_description << ")"
+                          << " isa=" << p.polymult_isa
+                          << " mem_mib=" << std::fixed << std::setprecision(1) << p.estimated_memory_mib
+                          << " required_missing=" << p.required_missing
+                          << std::endl;
+                return 0;
+            }
+            if (!res.completed) {
+                std::cout << "pm1_stage2_stopped: M" << pm1.p
+                          << " B1=" << res.actual_b1 << " B2_progress=" << res.actual_b2
+                          << " sections=" << res.stats.completed_d_sections << "/" << res.stats.plan.num_d_sections
+                          << std::endl;
+                return 0;
+            }
+            std::cout << "pm1_stage2_complete: M" << pm1.p
+                      << " B1=" << res.actual_b1 << " B2=" << res.actual_b2
+                      << " D=" << res.stats.plan.d
+                      << " poly=" << res.stats.plan.poly1_size << "x" << res.stats.plan.poly2_size
+                      << " fft=" << res.stats.plan.fft_length
+                      << " init_s=" << std::fixed << std::setprecision(3) << res.stats.init_seconds
+                      << " main_s=" << res.stats.main_seconds
+                      << " gcd_s=" << res.gcd_seconds
+                      << " maxerr=" << std::setprecision(6) << res.stats.max_roundoff
+                      << " result=" << (res.already_covered ? "already_covered"
+                                      : res.whole_target ? "gcd=target"
+                                      : res.factor.empty() ? "NF"
+                                      : ("factor=" + res.factor + " stage=" + std::to_string(res.factor_stage)))
+                      << std::endl;
+            return 0;
+        }
         omp_set_num_threads(static_cast<int>(o.threads));
         PolymultSession session(o);
         struct ScopedEdsCacheGuard {

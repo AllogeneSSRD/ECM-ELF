@@ -137,3 +137,96 @@ typedef struct {
 typedef int (*ecm_gw_stage2_measure_fn)(const ecm_gw_stage2_request_v6*,
     const ecm_gw_stage2_tune_plan*, uint64_t eds_length, uint32_t milliseconds,
     ecm_gw_stage2_costs*, char*, uint32_t);
+
+/* P-1 Stage 2 GWNUM/polymult ABI v1.
+ * All integer buffers use `words` little-endian uint32_t limbs, zero-padded. */
+typedef struct {
+    uint32_t words;
+    uint32_t threads;
+    uint32_t check;          /* ECM_GW_CHECK_ARITHMETIC / ECM_GW_QUIET */
+    uint32_t compress_mode;  /* 0=none, 1=transpose, 2=transpose+compress */
+    uint64_t exponent;       /* Mersenne exponent p */
+    uint64_t b1;             /* B_done */
+    uint64_t b2;             /* Target B2 (> b1) */
+    uint64_t b2_start;       /* Optional lower bound (>= b1) */
+    uint64_t c_done;         /* Already covered upper bound (resume/extension) */
+    uint64_t memory_mib;     /* Memory budget in MiB */
+    uint64_t forced_d;       /* 0 = auto from Prime95 poly_D_data */
+    int32_t  resume_d;
+    int32_t  resume_numrels;
+    int32_t  required_missing;
+    int32_t  reserved;
+    uint64_t resume_b2_start;
+    uint64_t resume_num_d_sections;
+    uint64_t resume_d_section;
+    uint64_t first_relocatable;
+    uint64_t last_relocatable;
+    const uint32_t* x;
+    const uint32_t* invx;
+    const uint32_t* gg_in;   /* NULL => initialize gg = x - 1 */
+    const ecm_gw_fft_layout* fft_layouts;
+    uint32_t fft_layout_count;
+    uint32_t checkpoint_seconds;
+    int (*stop)(void);
+} ecm_gw_pm1_request_v1;
+
+typedef struct {
+    int32_t  d;
+    int32_t  numrels;
+    int32_t  first_missing_prime;
+    int32_t  required_missing;
+    uint64_t poly1_size;
+    uint64_t poly2_size;
+    uint64_t outpoly_size;
+    uint64_t num_points;
+    uint64_t b2_start;
+    uint64_t b2_end;
+    uint64_t num_d_sections;
+    uint64_t start_d_section;
+    uint64_t fft_length;
+    uint32_t fft_extra_steps;
+    uint32_t resumed_same_plan;
+    double   estimated_memory_mib;
+    double   estimated_cost;
+    char     fft_description[256];
+    char     polymult_isa[16];
+} ecm_gw_pm1_plan_v1_data;
+
+typedef struct {
+    ecm_gw_pm1_plan_v1_data plan;
+    uint64_t completed_d_sections;
+    uint64_t polymults;
+    uint64_t fft_count;
+    double   init_seconds;
+    double   main_seconds;
+    double   max_roundoff;
+} ecm_gw_pm1_stats_v1;
+
+typedef struct {
+    uint64_t completed_d_sections;
+    uint64_t total_d_sections;
+    uint64_t current_b2;
+    uint64_t target_b2;
+    int32_t  d;
+    int32_t  required_missing;
+    uint64_t b2_start;
+    uint64_t poly1_size;
+    uint64_t poly2_size;
+    double   elapsed_seconds;
+    double   estimated_memory_mib;
+    double   max_roundoff;
+    uint32_t phase; /* 0=plan, 1=poly1_lucas, 2=poly1_tree, 3=poly1_chirp, 4=main_loop, 5=done */
+    uint32_t is_checkpoint;
+} ecm_gw_pm1_progress_v1;
+
+typedef void (*ecm_gw_pm1_progress_fn)(void*, const ecm_gw_pm1_progress_v1*);
+typedef int (*ecm_gw_pm1_checkpoint_fn)(void*, const ecm_gw_pm1_progress_v1*,
+                                        const uint32_t* gg_words, uint32_t words);
+
+/* Return codes: 0=complete (gg_out written), 2=stopped cleanly, -1=error. */
+typedef int (*ecm_gw_pm1_plan_fn)(const ecm_gw_pm1_request_v1*, ecm_gw_pm1_plan_v1_data*,
+                                  char* error, uint32_t error_size);
+typedef int (*ecm_gw_pm1_run_fn)(const ecm_gw_pm1_request_v1*, uint32_t* gg_out,
+                                 ecm_gw_pm1_stats_v1*, ecm_gw_pm1_progress_fn,
+                                 ecm_gw_pm1_checkpoint_fn, void* ctx,
+                                 char* error, uint32_t error_size);

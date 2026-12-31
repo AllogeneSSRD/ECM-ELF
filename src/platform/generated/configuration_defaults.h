@@ -275,6 +275,7 @@ inline constexpr char stage2_shared_cpu_affinity[]="";
 inline constexpr char stage2_shared_cpu_isa[]="auto";
 inline constexpr char stage2_shared_tune_file[]="tune.toml";
 inline constexpr bool stage2_prp_cf_auto=false;
+inline constexpr char stage2_handoff_mode_pm1[]="prime95";
 inline constexpr char stage2_worktodo[]="worktodo.txt";
 inline constexpr uint64_t stage2_b2_ratio=0;
 inline constexpr int stage2_priority=2;

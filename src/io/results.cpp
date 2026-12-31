@@ -325,6 +325,50 @@ std::string submission_json(const Submission& r, const mpz_t n) {
         throw std::runtime_error("ECM submission exceeds Prime95 JSON message capacity");
     return line + '\n';
 }
+
+std::string pm1_submission_json(const Pm1Submission& r) {
+    const bool hit = !r.factors.empty();
+    if (!r.exponent || r.b1 < 2)
+        throw std::runtime_error("inconsistent P-1 submission result");
+    std::ostringstream out;
+    out << "{\"status\":" << quoted(hit ? "F" : "NF")
+        << ",\"exponent\":" << r.exponent
+        << ",\"worktype\":\"P-1\"";
+    if (hit) {
+        out << ",\"factors\":[";
+        for (size_t i = 0; i < r.factors.size(); ++i) {
+            if (i) out << ',';
+            out << quoted(r.factors[i]);
+        }
+        out << ']';
+    }
+    out << ",\"b1\":" << r.b1;
+    if (r.b2 > r.b1) out << ",\"b2\":" << r.b2;
+    if (r.d) out << ",\"d\":" << r.d;
+    if (r.poly1_size && r.poly2_size)
+        out << ",\"poly1-size\":" << r.poly1_size << ",\"poly2-size\":" << r.poly2_size;
+    if (r.stage2_fft_length) out << ",\"stage2-fft-length\":" << r.stage2_fft_length;
+    if (hit && (r.stage == 1 || r.stage == 2)) out << ",\"stage\":" << r.stage;
+    out << ",\"program\":{\"name\":" << quoted(ecm_program::name)
+        << ",\"version\":" << quoted(ecm_program::version);
+#ifdef _WIN64
+    out << ",\"port\":4";
+#endif
+    out << "},\"timestamp\":" << quoted(r.when.empty() ? utc_timestamp() : r.when);
+    if (!r.known.empty()) {
+        out << ",\"known-factors\":[";
+        for (size_t i = 0; i < r.known.size(); ++i) {
+            if (i) out << ',';
+            out << quoted(r.known[i]);
+        }
+        out << ']';
+    }
+    if (!r.user.empty()) out << ",\"user\":" << quoted(r.user);
+    if (!r.computer.empty()) out << ",\"computer\":" << quoted(r.computer);
+    if (!r.aid.empty()) out << ",\"aid\":" << quoted(r.aid);
+    out << '}';
+    return out.str() + '\n';
+}
 } // namespace ecm_results
 
 namespace ecm_results {

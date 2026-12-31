@@ -30,11 +30,20 @@ struct Stage1BatchRecord {
     std::string internal;
 };
 
+struct Pm1Submission {
+    uint64_t exponent = 0, b1 = 0, b2 = 0;
+    uint64_t d = 0, poly1_size = 0, poly2_size = 0, stage2_fft_length = 0;
+    int stage = 0; // 0=NF, 1=Stage1 hit, 2=Stage2 hit
+    std::vector<std::string> factors, known;
+    std::string user, computer, aid, when;
+};
+
 std::string quoted(const std::string&);
 std::string decimal(mpz_srcptr);
 std::string utc_timestamp();
 uint64_t target_exponent(const Submission&, mpz_srcptr);
 std::string submission_json(const Submission&, mpz_srcptr);
+std::string pm1_submission_json(const Pm1Submission&);
 std::string internal_json(Submission, mpz_srcptr, uint64_t, const std::string&,
                           const std::string& extra_fields = {});
 std::string with_result_checksum(const std::string& line);

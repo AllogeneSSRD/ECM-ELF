@@ -13,6 +13,8 @@ add_library(ecm_stage2_cpu_host STATIC
     "${_stage2_repo}/src/application/stage2/launch.cpp"
     "${_stage2_repo}/src/application/stage2/preplan.cpp"
     "${_stage2_repo}/src/application/stage2/cpu_driver.cpp"
+    "${_stage2_repo}/src/application/stage2/pm1_driver.cpp"
+    "${_stage2_repo}/src/io/pm1_saves.cpp"
     "${_stage2_repo}/src/cpu/stage2/gwpoly_loader.cpp"
     "${_stage2_repo}/src/cpu/stage2/runtime_tune.cpp"
     "${_stage2_repo}/src/cpu/gwnum/gwnum_curve.cpp"

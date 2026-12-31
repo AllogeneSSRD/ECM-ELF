@@ -100,7 +100,8 @@ inline ecm_config::QueueKind task_kind(std::string_view text) {
 
 inline WorktodoReadResult read_next_task(std::istream& input, int worker, WorktodoSelection selection,
                                          WorktodoStage consumer, std::string& line,
-                                         std::size_t* source_line = nullptr) {
+                                         std::size_t* source_line = nullptr,
+                                         bool allow_pm1_stage2 = false) {
     line.clear();
     int section = 1;
     std::string selected, raw;
@@ -111,10 +112,13 @@ inline WorktodoReadResult read_next_task(std::istream& input, int worker, Workto
         if (best == 0 || classify_line(raw, &section, nullptr) != LineKind::Task || !worker_matches(section, worker))
             continue;
         auto task = task_text(raw);
-        const auto stage = static_cast<int>(task_stage(task));
-        if (selection.skip == stage)
+        const auto kind = task_kind(task);
+        const auto effective_stage = (allow_pm1_stage2 && kind == ecm_config::QueueKind::Pminus1)
+                                         ? WorktodoStage::Stage2
+                                         : task_stage(task);
+        if (selection.skip == static_cast<int>(effective_stage))
             continue;
-        const auto rank = selection.priority.rank(task_kind(task));
+        const auto rank = selection.priority.rank(kind);
         if (rank < best) {
             selected = std::move(task);
             selected_number = number;
@@ -123,7 +127,12 @@ inline WorktodoReadResult read_next_task(std::istream& input, int worker, Workto
     }
     if (input.bad())
         return WorktodoReadResult::Error;
-    if (selected.empty() || (consumer != WorktodoStage::Any && task_stage(selected) != consumer))
+    if (selected.empty())
+        return WorktodoReadResult::Empty;
+    const auto selected_stage = (allow_pm1_stage2 && task_kind(selected) == ecm_config::QueueKind::Pminus1)
+                                    ? WorktodoStage::Stage2
+                                    : task_stage(selected);
+    if (consumer != WorktodoStage::Any && selected_stage != consumer)
         return WorktodoReadResult::Empty;
     line = selected;
     if (source_line)

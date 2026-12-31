@@ -372,7 +372,7 @@
       <Item id="field.stage1.exp_cache.exponent_cache_dir" name="Exponent cache dir" />
       <Item id="field.stage1.gpu_algorithm" name="Gpu algorithm" />
       <Item id="field.stage1.handoff_mode" name="Handoff mode" />
-      <Item id="field.stage1.handoff_mode_pm1" name="Handoff mode pm1" />
+      <Item id="field.shared.handoff_mode_pm1" name="Handoff mode pm1" />
       <Item id="field.stage1.handoff_partial" name="Handoff partial" />
       <Item id="field.stage1.handoff_rebalance" name="Handoff rebalance" />
       <Item id="field.stage1.handoff_unsupported" name="Handoff unsupported" />

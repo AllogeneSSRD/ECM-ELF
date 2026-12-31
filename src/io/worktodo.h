@@ -66,7 +66,7 @@ struct Ecm2Task {
 struct Pm1Task {
     std::string raw_line, aid;
     uint32_t p = 0;
-    uint64_t b1 = 0, b2 = 0;
+    uint64_t b1 = 0, b2 = 0, b2_start = 0;
     std::vector<std::string> factors;
     // Only this token is replaced when the receiver needs a derived B2.
     size_t b2_begin = 0, b2_end = 0;
@@ -124,7 +124,8 @@ WorktodoStage ecm_worktodo_stage(const std::string& line);
 WorktodoReadResult ecm_worktodo_read_next_line(const std::string& path, int worker,
                                                WorktodoSelection selection, WorktodoStage consumer,
                                                std::string& line, std::string& err,
-                                               size_t* source_line = nullptr);
+                                               size_t* source_line = nullptr,
+                                               bool allow_pm1_stage2 = false);
 WorktodoReadResult ecm_worktodo_read_first_line(const std::string& path, int worker,
                                                 std::string& line, std::string& err);
 

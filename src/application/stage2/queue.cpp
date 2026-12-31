@@ -659,7 +659,8 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
                 std::optional<ecm_io::FileLock> edit;
                 if (balance) edit.emplace(worktodo.u8string(), ecm_io::FileLockDomain::QueueEdit);
                 const auto result = ecm_worktodo_read_next_line(worktodo.string(), o.worker,
-                    {cfg.worktodo_priority, cfg.worktodo_skip}, WorktodoStage::Stage2, task_line, read_error);
+                    {cfg.worktodo_priority, cfg.worktodo_skip}, WorktodoStage::Stage2, task_line, read_error,
+                    nullptr, bool(engine.run_pm1));
                 if (balance && result == WorktodoReadResult::Task) {
                     if (!reserve_row(row_claim, worktodo.u8string(), o.worker, task_line))
                         throw std::runtime_error("Stage2 queue row already claimed");
@@ -685,6 +686,29 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
                 ecm_worktodo_advance(worktodo.string(),o.worker,task_line,WorktodoAction::AppendToWorker,task_line);
         };
         try {
+            if (queue && engine.run_pm1 && ecm_is_pm1_line(task_line)) {
+                if (persist) { fatal_log = log; fatal_log_worker = o.worker; fatal_log_max_kb = o.log_max_kb; }
+                const int pm1_rc = engine.run_pm1(task_line, paths, o.worker, report);
+                if (pm1_rc == 0) {
+                    if (startup.dispatch_row) return DispatchAdvanced;
+                    if (o.once) break;
+                    continue;
+                }
+                if (pm1_rc == 1) {
+                    if (startup.dispatch_row) return 0;
+                    break;
+                }
+                if (pm1_rc == 3) {
+                    ++failed_tasks;
+                    if (persist) ecm_worktodo_advance(worktodo.string(), o.worker, task_line, WorktodoAction::MarkError);
+                    if (startup.dispatch_row) return DispatchInvalid;
+                    if (o.once) break;
+                    continue;
+                }
+                ++failed_tasks;
+                if (startup.dispatch_row) return DispatchDeferred;
+                break;
+            }
             if(queue) {
                 fields=queue_fields(task_line,engine.input_max_bits);
                 skip=fields.skip;count=fields.count;

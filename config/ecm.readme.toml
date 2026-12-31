@@ -136,11 +136,14 @@ prp_cf_output = "prpcf"  # string: <path> | default="prpcf"
 # PRP 结果和证明根目录，默认在程序旁的 prpcf，每个指数使用一个 M<p>-3 目录。自定义相对路径以 TOML 所
 # 在目录为准。
 
-handoff_mode_pm1 = "prime95"  # string: [off|prime95] | default="prime95"
-# Overrides handoff_mode for Pminus1 tasks. prime95 publishes eligible Stage2 assignments. off keeps
-# the Prime95 Stage1 save and skips publication, even with stage2_after_factored enabled.
-# Pminus1 任务优先使用此设置。prime95 向接收端发布符合条件的 Stage2 任务。off 只保留 Prime95 Stage1
-# 存档，即使开启 stage2_after_factored 也不发布。
+handoff_mode_pm1 = "prime95"  # string: [off|prime95|ecm-elf] | default="prime95"
+# Overrides handoff_mode for Pminus1 tasks. prime95 publishes eligible Stage2 assignments to
+# Prime95. ecm-elf hands Pminus1= off to local ECM-ELF Stage2 and lets CPU workers continue Stage2
+# from existing Prime95-compatible saves (preferring /pm1/M{p}-B1-{max}, then root or /pm1/). off
+# keeps the Stage1 save and skips publication.
+# Pminus1 任务优先使用此设置。prime95 向 Prime95 接收端发布 Stage2 任务；ecm-elf 使用标准 Pminus1=
+# 交接给本机 ECM-ELF Stage2，并允许 CPU Worker 从已有 Stage1 存档（优先 /pm1/M{p}-B1-{max}，其次根目
+# 录或 /pm1/）继续完成 Stage2；off 只保留存档且不发布。
 
 handoff_partial = true  # bool: [false|true|0|1] | default=true
 # For CPU and batched GPU NTT tasks, hand off contiguous saved records to ECM-ELF Stage2 as

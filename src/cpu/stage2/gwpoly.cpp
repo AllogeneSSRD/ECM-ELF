@@ -2505,6 +2505,7 @@ static void selftest_polynomials(unsigned threads,unsigned long exponent){
 }
 
 #include "eds_gw_core.inc"
+#include "pm1_gw_core.inc"
 #include "polymult_probe.inc"
 
 namespace ecm_gwpoly {

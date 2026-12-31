@@ -778,6 +778,7 @@ bool ecm_parse_pm1_line(const std::string& line, Pm1Task& task, std::string& err
         task.factors = std::move(row.factors);
         task.b1 = ecm_config::unsigned_integer(row.b1, "Pminus1 B1");
         task.b2 = ecm_config::unsigned_integer(row.b2, "Pminus1 B2");
+        task.b2_start = row.start.empty() ? 0 : ecm_config::unsigned_integer(row.start, "Pminus1 B2_start");
         task.b2_begin = row.b2_begin;
         task.b2_end = row.b2_begin + row.b2.size();
         return true;
@@ -845,7 +846,8 @@ WorktodoStage ecm_worktodo_stage(const std::string& line) {
 WorktodoReadResult ecm_worktodo_read_next_line(const std::string& path, int worker,
                                                WorktodoSelection selection, WorktodoStage consumer,
                                                std::string& line, std::string& err,
-                                               size_t* source_line) {
+                                               size_t* source_line,
+                                               bool allow_pm1_stage2) {
     line.clear();
     err.clear();
     std::ifstream in(std::filesystem::u8path(path));
@@ -853,7 +855,7 @@ WorktodoReadResult ecm_worktodo_read_next_line(const std::string& path, int work
         err = "cannot read worktodo: " + path;
         return WorktodoReadResult::Error;
     }
-    const auto result = ecm_queue::read_next_task(in, worker, selection, consumer, line, source_line);
+    const auto result = ecm_queue::read_next_task(in, worker, selection, consumer, line, source_line, allow_pm1_stage2);
     if (result == WorktodoReadResult::Error)
         err = "worktodo read failed: " + path;
     return result;

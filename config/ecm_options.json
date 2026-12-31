@@ -797,19 +797,22 @@
     {
       "owner": "stage1",
       "key": "handoff_mode_pm1",
+      "toml_table": "stage1",
+      "shared_with": ["stage2"],
       "template_level": "core",
       "field": "handoff_mode_pm1",
       "type": "string",
       "default": "prime95",
-      "domain": "[off|prime95]",
+      "domain": "[off|prime95|ecm-elf]",
       "parser": "enum",
       "description": [
-        "Overrides handoff_mode for Pminus1 tasks. prime95 publishes eligible Stage2 assignments. off keeps the Prime95 Stage1 save and skips publication, even with stage2_after_factored enabled.",
-        "Pminus1 任务优先使用此设置。prime95 向接收端发布符合条件的 Stage2 任务。off 只保留 Prime95 Stage1 存档，即使开启 stage2_after_factored 也不发布。"
+        "Overrides handoff_mode for Pminus1 tasks. prime95 publishes eligible Stage2 assignments to Prime95. ecm-elf hands Pminus1= off to local ECM-ELF Stage2 and lets CPU workers continue Stage2 from existing Prime95-compatible saves (preferring /pm1/M{p}-B1-{max}, then root or /pm1/). off keeps the Stage1 save and skips publication.",
+        "Pminus1 任务优先使用此设置。prime95 向 Prime95 接收端发布 Stage2 任务；ecm-elf 使用标准 Pminus1= 交接给本机 ECM-ELF Stage2，并允许 CPU Worker 从已有 Stage1 存档（优先 /pm1/M{p}-B1-{max}，其次根目录或 /pm1/）继续完成 Stage2；off 只保留存档且不发布。"
       ],
       "values": [
         "off",
-        "prime95"
+        "prime95",
+        "ecm-elf"
       ]
     },
     {

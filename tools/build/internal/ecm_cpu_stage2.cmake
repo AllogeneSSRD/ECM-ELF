@@ -27,6 +27,10 @@ foreach(_shared
     src/cpu/stage2/eds.c
     src/cpu/stage2/eds.h
     src/cpu/stage2/eds_gw_core.inc
+    src/cpu/stage2/pm1_gw_core.inc
+    src/common/stage2/pm1_plan.h
+    src/io/pm1_saves.cpp
+    src/application/stage2/pm1_driver.cpp
     src/cpu/stage2/gwpoly_loader.cpp
     src/cpu/gwnum/gwnum_curve.cpp
     src/cpu/stage1/edwards/ecm_edwards_cpu.cpp
@@ -54,6 +58,7 @@ if(ECM_CPU_GW_POLY)
     set(_ecm_gw_identity "")
     foreach(_file "${_ecm_repo}/src/cpu/stage2/gwpoly.cpp" "${_ecm_repo}/src/cpu/stage2/gwpoly.h"
                   "${_ecm_repo}/src/cpu/stage2/eds_gw_core.inc"
+                  "${_ecm_repo}/src/cpu/stage2/pm1_gw_core.inc"
                   "${ECM_GWNUM_ROOT}/gwnum64.lib" "${ECM_GWNUM_ROOT}/polymult64.lib")
         file(SHA256 "${_file}" _ecm_hash)
         string(APPEND _ecm_gw_identity "${_ecm_hash}")
@@ -65,6 +70,7 @@ if(ECM_CPU_GW_POLY)
 endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_ecm_repo}/src/application/stage2/cpu_driver.cpp")
 add_executable(ecm_cpu_stage2 "${_ecm_repo}/src/application/stage2/cpu_driver.cpp"
+    "${_ecm_repo}/src/application/stage2/pm1_driver.cpp"
     "${_ecm_repo}/src/application/stage2/queue.cpp"
     "${_ecm_repo}/src/application/stage2/process_control.cpp"
     "${_ecm_repo}/src/common/stage2/input.cpp"
@@ -81,6 +87,7 @@ add_executable(ecm_cpu_stage2 "${_ecm_repo}/src/application/stage2/cpu_driver.cp
     "${_ecm_repo}/src/io/files.cpp"
     "${_ecm_repo}/src/io/expression.cpp"
     "${_ecm_repo}/src/io/stage1_checkpoint.cpp"
+    "${_ecm_repo}/src/io/pm1_saves.cpp"
     "${_ecm_repo}/src/platform/logging.cpp"
     "${_ecm_repo}/src/common/runtime_config.cpp"
     "${_ecm_repo}/src/platform/stop.cpp")

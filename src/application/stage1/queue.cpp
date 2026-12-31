@@ -32,6 +32,9 @@
 #include "pm1_workflow.h"
 #include "io/pm1_saves.h"
 #endif
+#if defined(ECM_STAGE1_DLL_PILOT)
+#include "application/stage2/pm1_driver.h"
+#endif
 #if defined(ECM_HAS_OPENCL_STAGE1_NTT)
 #include "opencl/stage1/ntt/pm1.h"
 #endif
@@ -1360,6 +1363,51 @@ int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
             return failed || ecm_stage1_stop_requested() ? QueueReadStatus::Error : QueueReadStatus::Completed;
         }
         if (ecm_is_pm1_line(line)) {
+#if defined(ECM_STAGE1_DLL_PILOT)
+#if ECM_HAS_CUDA_STAGE1 || defined(ECM_HAS_OPENCL_STAGE1_NTT)
+            constexpr bool has_gpu_pm1 = true;
+#else
+            constexpr bool has_gpu_pm1 = false;
+#endif
+            const bool cpu_pm1_stage2 =
+                cfg.handoff_mode_pm1 == "ecm-elf" &&
+                (!has_gpu_pm1 || opt.execution.selection.target == ecm_stage1::ExecutionTarget::Cpu);
+            if (cpu_pm1_stage2) {
+                namespace fs = std::filesystem;
+                const auto s2 = ecm_config::read_stage2(
+                    ecm_config::cli_entries(parsed_config.lines, worker, true));
+                const auto submission_file = s2.has_submission
+                    ? s2.submission
+                    : ecm_config::worker_file(s2.submission, worker);
+                ecm_pm1_stage2::QueueTaskRequest req;
+                req.raw_line = line;
+                req.ini_dir = fs::u8path(ini_dir);
+                req.saves_dir = fs::u8path(resolve_rel_local(ini_dir, s2.save_dir.empty() ? cfg.tmp_dir : s2.save_dir));
+                req.sync_dir = cfg.p95_sync_dir.empty() ? fs::path{} : fs::u8path(resolve_rel_local(exe_dir, cfg.p95_sync_dir));
+                req.worktodo = fs::u8path(worktodo_path);
+                req.finished = fs::u8path(finished_path);
+                req.submission = fs::u8path(ini_dir) / fs::u8path(submission_file);
+                req.worker = worker;
+                req.threads = static_cast<unsigned>(s2.cpu_threads ? s2.cpu_threads : 1);
+                req.memory_mib = s2.cpu_memory_mib ? s2.cpu_memory_mib : 4096;
+                req.b2_ratio = s2.b2_ratio ? s2.b2_ratio : paths.pm1_ratio;
+                req.checkpoint_seconds = opt.persistence.ckpt_ms
+                    ? std::max<uint32_t>(1, static_cast<uint32_t>(opt.persistence.ckpt_ms / 1000))
+                    : 600u;
+                req.prp_cf_auto = cfg.prp_cf_auto;
+                req.user = cfg.result_user;
+                req.computer = cfg.result_computer;
+                req.stop = []() -> int { return ecm_stage1_stop_requested() ? 1 : 0; };
+                const auto status = ecm_pm1_stage2::run_pm1_queue_task(req);
+                if (status == ecm_pm1_stage2::QueueTaskStatus::Completed) {
+                    ecm_ts_fprintf(stdout, "stage1_task_done: processed=%d\n", ++processed);
+                    return QueueReadStatus::Completed;
+                }
+                if (status == ecm_pm1_stage2::QueueTaskStatus::Invalid)
+                    return QueueReadStatus::MarkError;
+                return QueueReadStatus::Error;
+            }
+#endif
 #if ECM_HAS_CUDA_STAGE1 || defined(ECM_HAS_OPENCL_STAGE1_NTT)
             Pm1Task task;
             if (!ecm_parse_pm1_line(line, task, error)) {
@@ -1455,8 +1503,46 @@ int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
                            (unsigned long long)effective_b2(tasks.front()),plan.selection.c_str());
             ecm_pm1::BatchProgress progress(tasks.size());
             std::vector<std::string> prp_hits(tasks.size());
+            std::vector<std::string> ecm_pm1_handoff_lines(tasks.size());
+            std::vector<std::string> ecm_pm1_save_paths(tasks.size());
+            std::string ecm_pm1_dest_queue = worktodo_path;
+            int ecm_pm1_dest_worker = 0;
+            if (cfg.handoff_mode_pm1 == "ecm-elf") {
+                if (local_route_is_external()) {
+                    const auto* target_cfg = stage2_receiver_config(true);
+                    if (target_cfg && !target_cfg->worktodo.empty()) {
+                        ecm_pm1_dest_queue = target_cfg->worktodo;
+                        for (int candidate : target_cfg->workers) {
+                            if (!same_path(ecm_pm1_dest_queue, worktodo_path) || candidate != worker) {
+                                ecm_pm1_dest_worker = candidate;
+                                break;
+                            }
+                        }
+                        if (!ecm_pm1_dest_worker &&
+                            (!same_path(ecm_pm1_dest_queue, worktodo_path) || target_cfg->worker != worker))
+                            ecm_pm1_dest_worker = target_cfg->worker;
+                    }
+                }
+                if (!ecm_pm1_dest_worker && same_path(ecm_pm1_dest_queue, worktodo_path)) {
+                    const int total_workers = ecm_config::configured_workflow_worker_count(parsed_config.lines, ini);
+                    for (int candidate = 1; candidate <= total_workers; ++candidate) {
+                        if (candidate == worker) continue;
+                        try {
+                            const auto cand_s2 = ecm_config::read_stage2(ecm_config::selected_entries(
+                                parsed_config.lines, candidate, {"worktodo", "skip", "stage2_execution_device"}, ini));
+                            if (cand_s2.worktodo_skip != 2 &&
+                                same_path(worktodo_path, resolve_rel_local(ini_dir, cand_s2.worktodo))) {
+                                ecm_pm1_dest_worker = candidate;
+                                if (cand_s2.execution_device == "cpu") break;
+                            }
+                        } catch (const std::exception&) {}
+                    }
+                }
+            }
             const auto compute = [&](size_t lane, uint64_t b2) -> std::optional<CompletedWorktodo> {
                 const auto& task=tasks[lane];
+                ecm_pm1_handoff_lines[lane].clear();
+                ecm_pm1_save_paths[lane].clear();
                 const auto root = fs::u8path(ini_dir) / "pm1" /
                     ("M" + std::to_string(task.p) + "-B1-" + std::to_string(task.b1));
                 const auto receiver = fs::u8path(resolve_rel_local(exe_dir, cfg.p95_worktodo_path));
@@ -1492,6 +1578,9 @@ int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
                     done.pm1_line = pm1_handoff_line(task, b2);
                     done.pm1_save_path = save.u8string();
                     done.pm1_save_hash = outcome.save_hash;
+                } else if (cfg.handoff_mode_pm1 == "ecm-elf" && (outcome.factor.empty() || after_factored)) {
+                    ecm_pm1_handoff_lines[lane] = pm1_handoff_line(task, b2);
+                    ecm_pm1_save_paths[lane] = save.u8string();
                 }
                 return done;
             };
@@ -1547,9 +1636,27 @@ int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
                     refill_blocked = true;
                     return;
                 }
+                bool handed_off_ecm = false;
+                if (!ecm_pm1_handoff_lines[lane].empty()) {
+                    if (ecm_pm1_dest_worker > 0) {
+                        std::string append_err;
+                        if (!ecm_worktodo_append_unique(ecm_pm1_dest_queue, finished_path, ecm_pm1_dest_worker,
+                                                        ecm_pm1_handoff_lines[lane], append_err))
+                            throw std::runtime_error("Pminus1 ECM-ELF Stage2 handoff failed: " + append_err);
+                        handed_off_ecm = true;
+                        ecm_ts_fprintf(stdout, "P-1 Stage1 handoff M%u -> ECM-ELF Worker #%d (%s): %s\n",
+                                       tasks[lane].p, ecm_pm1_dest_worker, ecm_pm1_dest_queue.c_str(),
+                                       ecm_pm1_handoff_lines[lane].c_str());
+                    } else {
+                        ecm_ts_fprintf(stdout, "P-1 Stage1 handoff M%u: save written to %s (configure a CPU Stage2 worker or handoff_workers to auto-enqueue Pminus1=)\n",
+                                       tasks[lane].p, ecm_pm1_save_paths[lane].c_str());
+                    }
+                }
                 if (!removed)
                     ecm_ts_fprintf(stdout,"P-1 Stage1 handoff M%u B1=%llu %s\n",tasks[lane].p,
-                                   (unsigned long long)tasks[lane].b1,done->pm1_line.empty() ? "save only" : "published to Prime95");
+                                   (unsigned long long)tasks[lane].b1,
+                                   handed_off_ecm ? "handed off to ECM-ELF" :
+                                   done->pm1_line.empty() ? "save only" : "published to Prime95");
                 ecm_ts_fprintf(stdout,"stage1_task_done: processed=%d\n",++processed);
             };
             using Clock = std::chrono::steady_clock;
@@ -1629,7 +1736,7 @@ int run_worktodo(const ParsedCli& input, Stage1Settings& settings,
             }
             return failed ? QueueReadStatus::Error : QueueReadStatus::Completed;
 #else
-            input_error("Pminus1 requires ecm_cuda; worktodo retained");
+            input_error("Pminus1 requires ecm_cuda (or set handoff_mode_pm1 = \"ecm-elf\" on a CPU worker to continue Stage2 from existing Stage1 saves); worktodo retained");
             return QueueReadStatus::Error;
 #endif
         }

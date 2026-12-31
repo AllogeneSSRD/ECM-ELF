@@ -410,9 +410,9 @@ Stage1 无因子完成且有可用保存点时，默认在原 worker 队列末�
 handoff_mode_pm1 = "prime95"
 ```
 
-类型 `string` · 范围 `[off|prime95]` · Worker 覆盖 `[worker.N] handoff_mode_pm1` · 级别 `常用`。
+类型 `string` · 范围 `[off|prime95|ecm-elf]` · Worker 覆盖 `[worker.N] handoff_mode_pm1` · 级别 `常用`。
 
-Pminus1 任务优先使用此设置。prime95 向接收端发布符合条件的 Stage2 任务。off 只保留 Prime95 Stage1 存档，即使开启 stage2_after_factored 也不发布。
+Pminus1 任务优先使用此设置。prime95 向 Prime95 接收端发布 Stage2 任务；ecm-elf 使用标准 Pminus1= 交接给本机 ECM-ELF Stage2，并允许 CPU Worker 从已有 Stage1 存档（优先 /pm1/M{p}-B1-{max}，其次根目录或 /pm1/）继续完成 Stage2；off 只保留存档且不发布。
 
 ### handoff_partial
 

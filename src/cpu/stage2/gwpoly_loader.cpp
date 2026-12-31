@@ -41,6 +41,8 @@ struct Plugin {
     ecm_gw_eds_run_lanes_fn eds_run_lanes{};
     ecm_gw_eds_run_checkpoint_fn eds_run_checkpoint{};
     ecm_gw_eds_clear_thread_cache_fn eds_clear_cache{};
+    ecm_gw_pm1_plan_fn pm1_plan{};
+    ecm_gw_pm1_run_fn pm1_run{};
     std::string error;
 #ifdef _WIN32
     Plugin() {
@@ -63,6 +65,8 @@ struct Plugin {
         eds_run_lanes=reinterpret_cast<ecm_gw_eds_run_lanes_fn>(GetProcAddress(module,"ecm_gw_eds_run_lanes_v4"));
         eds_run_checkpoint=reinterpret_cast<ecm_gw_eds_run_checkpoint_fn>(GetProcAddress(module,"ecm_gw_eds_run_checkpoint_v5"));
         eds_clear_cache=reinterpret_cast<ecm_gw_eds_clear_thread_cache_fn>(GetProcAddress(module,"ecm_gw_eds_clear_thread_cache_v1"));
+        pm1_plan=reinterpret_cast<ecm_gw_pm1_plan_fn>(GetProcAddress(module,"ecm_gw_pm1_plan_v1"));
+        pm1_run=reinterpret_cast<ecm_gw_pm1_run_fn>(GetProcAddress(module,"ecm_gw_pm1_run_v1"));
         exchange=reinterpret_cast<ecm_pm::Exchange>(GetProcAddress(module,"ecm_gw_polymult_exchange_v1"));
         measure=reinterpret_cast<ecm_gw_stage2_measure_fn>(GetProcAddress(module,"ecm_gw_stage2_measure_v1"));
         auto get = reinterpret_cast<ecm_gw_stage2_get_api_fn>(GetProcAddress(module, "ecm_gw_stage2_get_api"));
@@ -134,6 +138,10 @@ const char* load_error() {
 const char* eds_load_error() {
     if (const auto missing=load_error()) return missing;
     return plugin().eds ? nullptr : "gwnum.dll lacks the GWNUM EDS-BGS v1 entry point";
+}
+const char* pm1_load_error() {
+    if (const auto missing=load_error()) return missing;
+    return (plugin().pm1_plan && plugin().pm1_run) ? nullptr : "gwnum.dll lacks the GWNUM P-1 Stage2 v1 entry points";
 }
 bool eds_tuning_available() { return !eds_load_error() && plugin().eds_search && plugin().eds_run_plan; }
 bool eds_lane_plans_available() { return eds_tuning_available() && plugin().eds_search_lanes && plugin().eds_run_lanes; }
@@ -222,6 +230,20 @@ ecm_eds_result eds_stage2(mpz_ptr factor, mpz_srcptr n, mpz_srcptr x, mpz_srcptr
 }
 void eds_clear_thread_cache() noexcept {
     if (plugin().eds_clear_cache) plugin().eds_clear_cache();
+}
+void pm1_plan(const ecm_gw_pm1_request_v1& request, ecm_gw_pm1_plan_v1_data& plan) {
+    if (const auto missing = pm1_load_error()) throw std::runtime_error(missing);
+    char error[512]{};
+    const int rc = plugin().pm1_plan(&request, &plan, error, sizeof(error));
+    if (rc < 0) throw std::runtime_error(error[0] ? error : "GWNUM P-1 Stage2 planning failed");
+}
+int pm1_stage2(const ecm_gw_pm1_request_v1& request, uint32_t* gg_out, ecm_gw_pm1_stats_v1& stats,
+               ecm_gw_pm1_progress_fn progress, ecm_gw_pm1_checkpoint_fn checkpoint, void* ctx) {
+    if (const auto missing = pm1_load_error()) throw std::runtime_error(missing);
+    char error[512]{};
+    const int rc = plugin().pm1_run(&request, gg_out, &stats, progress, checkpoint, ctx, error, sizeof(error));
+    if (rc < 0) throw std::runtime_error(error[0] ? error : "GWNUM P-1 Stage2 execution failed");
+    return rc;
 }
 ecm_pm::Exchange polymult_exchange(){return plugin().exchange;}
 unsigned stage2_abi() { return plugin().api_v6 ? 6 : plugin().api_v5 ? 5 : plugin().api_v4 ? 4 : plugin().api_v3 ? 3 : plugin().api_v2 ? 2 : plugin().api ? 1 : 0; }
