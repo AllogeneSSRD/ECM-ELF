@@ -66,7 +66,39 @@ public:
     }
 };
 
-j::Value analysis(const ecm_diagnostics::GroupResult& result) {
+j::Value curve_json(const g::CurveDetails& d) {
+    j::Value out; out.type = 'o';
+    out.set("valid", boolean(d.valid));
+    out.set("rational", boolean(d.rational));
+    out.set("family", str(d.family == g::Family::Edwards ? "edwards" : "montgomery"));
+    out.set("parameter", j::Value::number(std::to_string(d.parameter)));
+    out.set("sigma", str(std::to_string(d.sigma)));
+    if (!d.prime.empty()) out.set("prime", str(d.prime));
+    if (!d.note.empty()) out.set("note", str(d.note));
+    j::Value nat; nat.type = 'o';
+    if (!d.native_d.empty()) nat.set("d", str(d.native_d));
+    if (!d.native_A.empty()) nat.set("A", str(d.native_A));
+    if (!d.native_B.empty()) nat.set("B", str(d.native_B));
+    if (!d.native_a24.empty()) nat.set("a24", str(d.native_a24));
+    j::Value np; np.type = 'o';
+    np.set("x", str(d.native_x));
+    np.set("y", str(d.native_y));
+    np.set("infinity", boolean(d.native_infinity));
+    nat.set("point", std::move(np));
+    out.set("native", std::move(nat));
+    j::Value w; w.type = 'o';
+    w.set("a", str(d.w_a));
+    w.set("b", str(d.w_b));
+    j::Value wp; wp.type = 'o';
+    wp.set("x", str(d.w_x));
+    wp.set("y", str(d.w_y));
+    wp.set("infinity", boolean(d.w_infinity));
+    w.set("point", std::move(wp));
+    out.set("weierstrass", std::move(w));
+    return out;
+}
+
+j::Value analysis(const ecm_diagnostics::GroupResult& result, const g::CurveRequest* request = nullptr) {
     const auto& a = result.value;
     j::Value out; out.type = 'o';
     out.set("protocol", j::Value::number("1"));
@@ -85,6 +117,14 @@ j::Value analysis(const ecm_diagnostics::GroupResult& result) {
     out.set("group_factors", factors(a.multiple_factorization.factors));
     out.set("point_factors", factors(a.point_factorization));
     out.set("cofactor", str(a.multiple_factorization.cofactor.str()));
+    if (request) {
+        try {
+            const auto details = g::construct_curve_details(*request);
+            if (details.valid) out.set("curve", curve_json(details));
+        } catch (const std::exception&) {
+            // Degenerate or invalid prime curve: omit curve equation object.
+        }
+    }
     return out;
 }
 
@@ -139,7 +179,7 @@ int ecmgui::run_group_order_request(const std::filesystem::path& input, const st
             return use_elkies ? elkies.group(field) : session.group(field);
         };
         if (g::classify_prime(request.prime) != g::Primality::Composite || mpz_cmp_ui(request.prime.v, 2) < 0)
-            out = analysis(group(request));
+            out = analysis(group(request), &request);
         else {
             j::Value components; components.type = 'a';
             g::Factorization split; split.cofactor = request.prime;
@@ -161,7 +201,7 @@ int ecmgui::run_group_order_request(const std::filesystem::path& input, const st
                     const auto result = group(field);
                     backend = result.backend; pari_failure = result.pari_failure; gp_failure = result.gp_failure;
                     if (result.value.modulus_primality == g::Primality::Proven) factor.primality = g::Primality::Proven;
-                    auto row = analysis(result);
+                    auto row = analysis(result, &field);
                     row.set("prime", str(factor.prime.str()));
                     row.set("exponent", j::Value::number(std::to_string(factor.exponent)));
                     components.items.push_back(row);

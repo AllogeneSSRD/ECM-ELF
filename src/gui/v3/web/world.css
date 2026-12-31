@@ -542,6 +542,10 @@
 .detail-params .runtime-fields .algorithm{grid-column:span 2}
 @container work (max-width:720px){
  .expanded{padding-inline:9px 31px;--key:3.7em;--sp:11px}
+ /* Below the detail link, reuse its right gutter for the first lane's touch target. */
+ .expanded .run-lanes:has(.lane-toggle){width:auto;margin-inline:28px -22px}
+ .run-lanes .lane-toggle{left:-34px;width:32px;height:32px;touch-action:manipulation}
+ .run-lanes .lane-toggle svg{width:19px;height:19px}
  .expanded .batch{column-gap:8px}
  .expanded .batch .meter{order:5;flex-basis:100%;margin-block:2px 4px}
  .expanded .batch .scope{min-width:0}

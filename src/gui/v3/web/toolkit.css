@@ -521,3 +521,10 @@
  .report-pager{gap:5px;padding:5px}
  .report-pager small{display:none}
 }
+.order-curve-box{margin-top:8px;border:1px solid var(--rule);background:var(--pale);padding:8px 10px}
+.order-curve-box>summary{cursor:pointer;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font:600 var(--small) var(--ui-text);color:var(--ink);user-select:none}
+.order-curve-body{display:flex;flex-direction:column;gap:8px;margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)}
+.order-curve-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.order-eq-formula{font:600 12px/1.45 Consolas,"Cascadia Mono",monospace;color:var(--on);margin:0 0 4px}
+.order-curve-sec{display:flex;flex-direction:column;gap:4px}
+.order-curve-sec>small{font:700 10px var(--num);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}

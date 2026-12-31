@@ -399,6 +399,279 @@ Curve construct_curve(const CurveRequest&r){
     }
     return short_model(p,mod(B*A,p),mod(B*B,p),P);
 }
+
+namespace {
+struct Rational {
+    mpq_t v;
+    Rational() { mpq_init(v); }
+    explicit Rational(long n, unsigned long d = 1) { mpq_init(v); mpq_set_si(v, n, d); mpq_canonicalize(v); }
+    explicit Rational(uint64_t n) {
+        mpq_init(v);
+        mpz_import(mpq_numref(v), 1, 1, sizeof(n), 0, 0, &n);
+        mpz_set_ui(mpq_denref(v), 1);
+    }
+    Rational(const Rational& o) { mpq_init(v); mpq_set(v, o.v); }
+    Rational(Rational&& o) noexcept { mpq_init(v); mpq_swap(v, o.v); }
+    Rational& operator=(const Rational& o) { if (this != &o) mpq_set(v, o.v); return *this; }
+    Rational& operator=(Rational&& o) noexcept { if (this != &o) mpq_swap(v, o.v); return *this; }
+    ~Rational() { mpq_clear(v); }
+    bool zero() const { return mpq_sgn(v) == 0; }
+    size_t bits() const {
+        return std::max(mpz_sizeinbase(mpq_numref(v), 2), mpz_sizeinbase(mpq_denref(v), 2));
+    }
+    std::string str() const {
+        char* raw = mpq_get_str(nullptr, 10, v);
+        std::string s(raw ? raw : "0");
+        if (raw) {
+            void (*freefunc)(void*, size_t);
+            mp_get_memory_functions(nullptr, nullptr, &freefunc);
+            freefunc(raw, s.size() + 1);
+        }
+        return s;
+    }
+};
+Rational operator+(const Rational& a, const Rational& b) { Rational r; mpq_add(r.v, a.v, b.v); return r; }
+Rational operator-(const Rational& a, const Rational& b) { Rational r; mpq_sub(r.v, a.v, b.v); return r; }
+Rational operator*(const Rational& a, const Rational& b) { Rational r; mpq_mul(r.v, a.v, b.v); return r; }
+Rational operator/(const Rational& a, const Rational& b) {
+    if (b.zero()) throw std::invalid_argument("zero denominator in rational curve construction");
+    Rational r; mpq_div(r.v, a.v, b.v); return r;
+}
+Rational operator-(const Rational& a) { Rational r; mpq_neg(r.v, a.v); return r; }
+bool operator==(const Rational& a, const Rational& b) { return mpq_equal(a.v, b.v) != 0; }
+Rational qpow(const Rational& base, unsigned e) {
+    Rational r(1L);
+    for (unsigned i = 0; i < e; ++i) r = r * base;
+    return r;
+}
+struct QPoint {
+    Rational x, y;
+    bool infinity = true;
+};
+constexpr size_t max_rational_bits = 65536;
+void check_q_height(const Rational& q) {
+    if (q.bits() > max_rational_bits)
+        throw std::invalid_argument("Rational coordinate height exceeds 65536 bits (auxiliary curve height grows as O(sigma^2)); supply a prime modulus p or use a smaller sigma.");
+}
+QPoint q_add(const Rational& a, const QPoint& P, const QPoint& Q) {
+    if (P.infinity) return Q;
+    if (Q.infinity) return P;
+    Rational slope;
+    if (P.x == Q.x) {
+        if ((P.y + Q.y).zero()) return {};
+        slope = (Rational(3L) * P.x * P.x + a) / (Rational(2L) * P.y);
+    } else {
+        slope = (Q.y - P.y) / (Q.x - P.x);
+    }
+    QPoint R;
+    R.infinity = false;
+    R.x = slope * slope - P.x - Q.x;
+    R.y = slope * (P.x - R.x) - P.y;
+    check_q_height(R.x);
+    check_q_height(R.y);
+    return R;
+}
+QPoint q_mul(const Rational& a, const QPoint& P, uint64_t s) {
+    QPoint R, base = P;
+    for (uint64_t k = s; k > 0; k >>= 1) {
+        if (k & 1ULL) R = q_add(a, R, base);
+        if (k > 1ULL) base = q_add(a, base, base);
+    }
+    return R;
+}
+} // namespace
+
+CurveDetails construct_curve_details(const CurveRequest& r) {
+    const Integer& p = r.prime;
+    if (mpz_cmp_ui(p.v, 3) <= 0 || classify_prime(p) == Primality::Composite)
+        throw std::invalid_argument("modulus must be a prime >3");
+    if (!r.sigma) throw std::invalid_argument("sigma must be nonzero uint64");
+    CurveDetails out;
+    out.rational = false;
+    out.family = r.family;
+    out.parameter = r.parameter;
+    out.sigma = r.sigma;
+    out.prime = p.str();
+    Integer A, B, x, y, s(r.sigma);
+    Point P;
+    if (r.family == Family::Edwards) {
+        if (r.parameter != -1) throw std::invalid_argument("Edwards does not have a Montgomery parameter");
+        Integer d, ex, ey, a24, f;
+        if (ecm_edwards::construct(d.v, ex.v, ey.v, a24.v, f.v, r.sigma, p.v) != ecm_edwards::Setup::Ready)
+            throw std::invalid_argument("degenerate Edwards construction");
+        out.native_d = d.str();
+        out.native_x = ex.str();
+        out.native_y = ey.str();
+        out.native_infinity = false;
+        A = mod((d + 1) * 2 * inv(z(1) - d, p), p);
+        B = mod(z(4) * inv(z(1) - d, p), p);
+        out.native_A = A.str();
+        out.native_B = B.str();
+        out.native_a24 = a24.str();
+        if (!eq(ey, z(1))) {
+            P.infinity = false;
+            if (eq(ey, p - 1)) { P.x = Integer(0); P.y = Integer(0); }
+            else {
+                Integer u = mod((ey + 1) * inv(z(1) - ey, p), p);
+                P.x = mod(B * u, p);
+                P.y = mod(B * B * u * inv(ex, p), p);
+            }
+        }
+    } else {
+        if (r.parameter < 0 || r.parameter > 3) throw std::invalid_argument("Montgomery parameter must be 0..3");
+        x = Integer(2); y = Integer(1);
+        if (r.parameter == 0) {
+            if (r.sigma < 6) throw std::invalid_argument("Suyama sigma must be >=6");
+            Integer u = mod(s * s - 5, p), v = mod(s * 4, p);
+            A = mod((u * 3 + v) * power(v - u, 3) * inv(power(u, 3) * v * 4, p) - 2, p);
+            x = mod(power(mod(u * inv(v, p), p), 3), p);
+            B = mod(x * (x * (x + A) + 1), p);
+        } else if (r.parameter == 1 || r.parameter == 3) {
+            A = mod((r.parameter == 1 ? s * s : s) * 4 * inv(power(z(2), r.parameter == 1 ? 64 : 32), p) - 2, p);
+            B = mod(A * 4 + 10, p);
+        } else {
+            Curve aux; aux.prime = p; aux.a = Integer(0); aux.b = Integer(36); aux.point.infinity = false;
+            aux.point.x = mod(z(-3), p); aux.point.y = mod(z(3), p);
+            Point t = scalar_mul(aux, aux.point, s);
+            if (t.infinity) throw std::invalid_argument("auxiliary point at infinity");
+            Integer x3 = mod((t.x * 3 + t.y + 6) * inv((t.y - 3) * 2, p), p);
+            A = mod((z(1) - power(x3, 4) * 3 - x3 * x3 * 6) * inv(power(x3, 3) * 4, p), p);
+            y = mod(A * 4 + 10, p);
+            B = inv(y, p);
+        }
+        if (zero(B) || zero(mod(A * A - 4, p))) throw std::invalid_argument("singular Montgomery curve");
+        if (!zero(mod(B * y * y - (x * x * x + A * x * x + x), p)))
+            throw std::invalid_argument("Montgomery base point verification failed");
+        out.native_A = A.str();
+        out.native_B = B.str();
+        out.native_a24 = mod((A + 2) * inv(z(4), p), p).str();
+        out.native_x = x.str();
+        out.native_y = y.str();
+        out.native_infinity = false;
+        P.infinity = false;
+        P.x = mod(B * x, p);
+        P.y = mod(B * B * y, p);
+    }
+    const Curve w = short_model(p, mod(B * A, p), mod(B * B, p), P);
+    out.w_a = w.a.str();
+    out.w_b = w.b.str();
+    out.w_infinity = w.point.infinity;
+    if (!w.point.infinity) {
+        out.w_x = w.point.x.str();
+        out.w_y = w.point.y.str();
+    }
+    out.valid = true;
+    return out;
+}
+
+CurveDetails construct_rational_curve_details(Family family, int parameter, uint64_t sigma) {
+    if (!sigma) throw std::invalid_argument("sigma must be nonzero uint64");
+    CurveDetails out;
+    out.rational = true;
+    out.family = family;
+    out.parameter = parameter;
+    out.sigma = sigma;
+    Rational A, B, a24, Px, Py;
+    bool w_inf = false;
+    if (family == Family::Edwards) {
+        if (parameter != -1) throw std::invalid_argument("Edwards does not have a Montgomery parameter");
+        QPoint G; G.infinity = false; G.x = Rational(12L); G.y = Rational(40L);
+        const QPoint Q = q_mul(Rational(-8L), G, sigma);
+        if (Q.infinity) throw std::invalid_argument("auxiliary point at infinity");
+        const Rational& x = Q.x;
+        const Rational& t = Q.y;
+        const Rational alpha = (x - Rational(9L)) / (t + x + Rational(16L));
+        const Rational beta = (Rational(2L) * alpha * (Rational(4L) * alpha + Rational(1L))) /
+                              (Rational(8L) * alpha * alpha - Rational(1L));
+        const Rational h = Rational(2L) * beta - Rational(1L);
+        const Rational d = (Rational(2L) * h * h - Rational(1L)) / qpow(h, 4);
+        if (d.zero() || d == Rational(1L)) throw std::invalid_argument("singular Edwards curve");
+        const Rational ey = h * (t * t + Rational(50L) * t - Rational(2L) * qpow(x, 3) + Rational(27L) * x * x - Rational(104L)) /
+                            ((t + Rational(3L) * x - Rational(2L)) * (t + x + Rational(16L)));
+        const Rational ex = h * (Rational(4L) * beta - Rational(3L)) / (Rational(6L) * beta - Rational(5L));
+        if (!(ex * ex + ey * ey == Rational(1L) + d * ex * ex * ey * ey))
+            throw std::invalid_argument("Edwards base point verification failed");
+        A = Rational(2L) * (Rational(1L) + d) / (Rational(1L) - d);
+        B = Rational(4L) / (Rational(1L) - d);
+        a24 = (A + Rational(2L)) / Rational(4L);
+        out.native_d = d.str();
+        out.native_A = A.str();
+        out.native_B = B.str();
+        out.native_a24 = a24.str();
+        out.native_x = ex.str();
+        out.native_y = ey.str();
+        out.native_infinity = false;
+        if (ey == Rational(1L)) {
+            w_inf = true;
+        } else if (ey == Rational(-1L)) {
+            Px = Rational(0L); Py = Rational(0L);
+        } else {
+            const Rational u = (Rational(1L) + ey) / (Rational(1L) - ey);
+            Px = B * u;
+            Py = B * B * u / ex;
+        }
+    } else {
+        if (parameter < 0 || parameter > 3) throw std::invalid_argument("Montgomery parameter must be 0..3");
+        Rational x(2L), y(1L);
+        const Rational s(sigma);
+        if (parameter == 0) {
+            if (sigma < 6) throw std::invalid_argument("Suyama sigma must be >=6");
+            const Rational u = s * s - Rational(5L);
+            const Rational v = Rational(4L) * s;
+            A = (Rational(3L) * u + v) * qpow(v - u, 3) / (Rational(4L) * qpow(u, 3) * v) - Rational(2L);
+            x = qpow(u / v, 3);
+            B = x * (x * (x + A) + Rational(1L));
+        } else if (parameter == 1 || parameter == 3) {
+            Rational scale;
+            mpz_set_ui(mpq_numref(scale.v), 1);
+            mpz_ui_pow_ui(mpq_denref(scale.v), 2, parameter == 1 ? 62 : 30);
+            mpq_canonicalize(scale.v);
+            A = (parameter == 1 ? s * s : s) * scale - Rational(2L);
+            B = Rational(4L) * A + Rational(10L);
+        } else {
+            QPoint G; G.infinity = false; G.x = Rational(-3L); G.y = Rational(3L);
+            const QPoint Q = q_mul(Rational(0L), G, sigma);
+            if (Q.infinity) throw std::invalid_argument("auxiliary point at infinity");
+            const Rational x3 = (Rational(3L) * Q.x + Q.y + Rational(6L)) / (Rational(2L) * (Q.y - Rational(3L)));
+            A = (Rational(1L) - Rational(3L) * qpow(x3, 4) - Rational(6L) * x3 * x3) / (Rational(4L) * qpow(x3, 3));
+            y = Rational(4L) * A + Rational(10L);
+            B = Rational(1L) / y;
+        }
+        if (B.zero() || (A * A - Rational(4L)).zero())
+            throw std::invalid_argument("singular Montgomery curve");
+        if (!(B * y * y == qpow(x, 3) + A * x * x + x))
+            throw std::invalid_argument("Montgomery base point verification failed");
+        a24 = (A + Rational(2L)) / Rational(4L);
+        out.native_A = A.str();
+        out.native_B = B.str();
+        out.native_a24 = a24.str();
+        out.native_x = x.str();
+        out.native_y = y.str();
+        out.native_infinity = false;
+        Px = B * x;
+        Py = B * B * y;
+    }
+    const Rational a2 = B * A;
+    const Rational a4 = B * B;
+    const Rational shift = a2 / Rational(3L);
+    const Rational wa = a4 - a2 * shift;
+    const Rational wb = Rational(2L) * qpow(shift, 3) - a4 * shift;
+    if ((Rational(4L) * qpow(wa, 3) + Rational(27L) * wb * wb).zero())
+        throw std::invalid_argument("singular short Weierstrass curve");
+    out.w_a = wa.str();
+    out.w_b = wb.str();
+    out.w_infinity = w_inf;
+    if (!w_inf) {
+        const Rational wx = Px + shift;
+        const Rational wy = Py;
+        if (!(wy * wy == qpow(wx, 3) + wa * wx + wb))
+            throw std::invalid_argument("Weierstrass base point verification failed");
+        out.w_x = wx.str();
+        out.w_y = wy.str();
+    }
+    out.valid = true;
+    return out;
+}
 Analysis analyze_curve(const Curve&c,const Limits&limits,const Integer*known,const std::vector<PrimePower>*parts){
     Analysis out;
     try{Context ctx(limits);

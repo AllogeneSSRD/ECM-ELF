@@ -2701,6 +2701,25 @@ async function checkLaneToggle(block){
   const arrow=await toggle.boundingBox(),key=await label.boundingBox();
   assert(arrow.x+arrow.width<=key.x+1&&Math.abs(arrow.y+arrow.height/2-key.y-key.height/2)<2,
     'Toggle must sit left of the first batch, curve or channel label');
+  const bounds=await block.boundingBox();
+  assert(arrow.x>=bounds.x&&arrow.x+arrow.width<=bounds.x+bounds.width,
+    'The entire toggle must be inside the Worker, including on narrow screens');
+}
+async function checkMobileLanes(block,rows,count){
+  const toggle=block.locator('.lane-toggle');
+  const initial=await toggle.getAttribute('aria-expanded');
+  for(const state of [initial==='true'?'false':'true',initial]){
+    await checkLaneToggle(block);
+    await toggle.scrollIntoViewIfNeeded();
+    assert(await toggle.evaluate(el=>{
+      const r=el.getBoundingClientRect();
+      return r.width>=32&&r.height>=32&&r.left>=0&&r.right<=innerWidth&&
+        el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+    }),'Mobile toggle must have a visible, reachable touch target');
+    await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-expanded'),state);
+    assert.equal(await rows.count(),state==='true'?count:1);
+  }
 }
 async function checkFirstClock(block){
   const clock=block.locator('.first-line:first-child > .elapsed');
@@ -3025,6 +3044,8 @@ async function transport(browser,url,assets=null){
   await checkLaneToggle(expanded);
   await expanded.locator('.lane-toggle').click();
   assert.equal(await expanded.locator('.cpu-batch').count(),1);
+  await p.setViewportSize({width:390,height:844});
+  await checkMobileLanes(expanded,expanded.locator('.cpu-batch'),4);
   await p.setViewportSize(beforeBatches);
   const gw={number:'M123',type:'ECM',backend:'gwpoly',fft_length:'4096',fft_description:'AVX-512 FFT length 4K',
     polymult_isa:'AVX-512',current:'7',sigma:'17',D:'30',P:'5'};
@@ -3087,6 +3108,9 @@ async function transport(browser,url,assets=null){
   await act('theme');
   await list.screenshot({path:file('parallel-stage2-dark.png'),animations:'disabled'});
   await act('theme');
+  await p.setViewportSize({width:390,height:844});
+  await checkMobileLanes(expanded,bars,3);
+  await p.setViewportSize({width:1707,height:960});
   await toggle(2);
   if(folded)await act('expandOne:2');
   source[1]=pendingWorker;
@@ -3206,6 +3230,10 @@ async function transport(browser,url,assets=null){
     assert.match(reading.text,/1,053,642/);
     assert(!reading.clipped&&reading.aligned,'Clipped or shifted iteration rate at '+width);
     await checkLanes(1,3);await checkLanes(2,2);
+    if(width===390){
+      await checkMobileLanes(expanded,channels(1),3);
+      await checkMobileLanes(other.locator('.expanded'),channels(2),2);
+    }
     if(width===1707){
       await list.evaluate(el=>el.scrollIntoView({block:'start'}));
       await list.screenshot({path:file('parallel-iterations.png'),animations:'disabled'});
@@ -3228,6 +3256,7 @@ async function transport(browser,url,assets=null){
   for(const width of [1707,1090,390]){
     await p.setViewportSize({width,height:960});
     await checkLaneToggle(expanded);
+    if(width===390)await checkMobileLanes(expanded,channels(1),16);
     const layout=await channels(1).evaluateAll(rows=>rows.map(r=>{
       const count=r.querySelector('.channel-count');
       return {height:r.getBoundingClientRect().height,wrap:count.offsetHeight>parseFloat(getComputedStyle(count).lineHeight)+1,

@@ -1,4 +1,5 @@
 #include "station.h"
+#include "common/group_order/group_order.h"
 #include "../shared/bound_display.h"
 #include "../shared/group_order_presentation.h"
 #include "../shared/probability_presets.h"
@@ -948,6 +949,7 @@ Value Station::group_order_state(bool remote) const {
                 item.set("group_factorization", Value::string(ecmgui::order_factorization(comp, false)));
                 item.set("point_factorization", Value::string(ecmgui::order_factorization(comp, true)));
                 item.set("reason", Value::string(comp.get("reason").text()));
+                if (comp.has("curve")) item.set("curve", comp.get("curve"));
                 comp_fmt.items.push_back(std::move(item));
             }
             out.set("formatted_components", std::move(comp_fmt));
@@ -963,6 +965,79 @@ Station::Reply Station::group_order_request(HWND owner, const std::string& metho
     if (method == "GET" && path == "/local/group-order/state")
         return {200, group_order_state(remote).dump()};
     if (method != "POST") return {405};
+    if (path == "/local/group-order/construct") {
+        const std::string factor_text(trim_number(payload.get("factor").text()));
+        const std::string sigma_text(trim_number(payload.get("sigma").text()));
+        const int profile = parse_int(payload.get("profile").text(), 0, 7, 1, false);
+        if (profile != 0 && profile != 1 && profile != 3 && profile != 4 && profile != 5)
+            throw std::runtime_error("Unsupported curve construction profile.");
+        if (sigma_text.empty() || sigma_text.find_first_not_of("0123456789") != std::string::npos)
+            throw std::runtime_error("sigma must be a positive integer.");
+        uint64_t sigma = 0;
+        const auto parsed = std::from_chars(sigma_text.data(), sigma_text.data() + sigma_text.size(), sigma);
+        if (parsed.ec != std::errc{} || parsed.ptr != sigma_text.data() + sigma_text.size() || sigma == 0)
+            throw std::runtime_error("sigma must be in 1 .. 2^64-1.");
+        if (profile == 0 && sigma < 6)
+            throw std::runtime_error("Suyama (param 0) sigma must be >= 6.");
+        const auto family = profile == 1 ? ecm_group_order::Family::Edwards : ecm_group_order::Family::Montgomery;
+        const int param = profile == 1 ? -1 : profile == 3 ? 1 : profile == 5 ? 2 : profile == 4 ? 3 : 0;
+
+        ecm_group_order::CurveDetails details;
+        if (factor_text.empty()) {
+            details = ecm_group_order::construct_rational_curve_details(family, param, sigma);
+        } else {
+            if (factor_text.size() > 1236 || factor_text.find_first_not_of("0123456789") != std::string::npos)
+                throw std::runtime_error("Factor must be a decimal integer (<= 4096 bits).");
+            ecm_group_order::Integer p(factor_text);
+            if (mpz_sizeinbase(p.v, 2) > 4096)
+                throw std::runtime_error("Factor exceeds 4096 bits.");
+            if (mpz_cmp_ui(p.v, 3) <= 0)
+                throw std::runtime_error("Prime modulus must be > 3.");
+            if (ecm_group_order::classify_prime(p) == ecm_group_order::Primality::Composite)
+                throw std::runtime_error("Composite modulus has no single field curve; run Calculate to split into prime components, or clear factor to construct over Q.");
+            ecm_group_order::CurveRequest req;
+            req.prime = std::move(p);
+            req.family = family;
+            req.parameter = param;
+            req.sigma = sigma;
+            details = ecm_group_order::construct_curve_details(req);
+        }
+
+        Value curve; curve.type = 'o';
+        curve.set("valid", flag(details.valid));
+        curve.set("rational", flag(details.rational));
+        curve.set("family", Value::string(details.family == ecm_group_order::Family::Edwards ? "edwards" : "montgomery"));
+        curve.set("parameter", number(details.parameter));
+        curve.set("sigma", Value::string(std::to_string(details.sigma)));
+        if (!details.prime.empty()) curve.set("prime", Value::string(details.prime));
+        if (!details.note.empty()) curve.set("note", Value::string(details.note));
+        Value nat; nat.type = 'o';
+        if (!details.native_d.empty()) nat.set("d", Value::string(details.native_d));
+        if (!details.native_A.empty()) nat.set("A", Value::string(details.native_A));
+        if (!details.native_B.empty()) nat.set("B", Value::string(details.native_B));
+        if (!details.native_a24.empty()) nat.set("a24", Value::string(details.native_a24));
+        Value np; np.type = 'o';
+        np.set("x", Value::string(details.native_x));
+        np.set("y", Value::string(details.native_y));
+        np.set("infinity", flag(details.native_infinity));
+        nat.set("point", std::move(np));
+        curve.set("native", std::move(nat));
+        Value w; w.type = 'o';
+        w.set("a", Value::string(details.w_a));
+        w.set("b", Value::string(details.w_b));
+        Value wp; wp.type = 'o';
+        wp.set("x", Value::string(details.w_x));
+        wp.set("y", Value::string(details.w_y));
+        wp.set("infinity", flag(details.w_infinity));
+        w.set("point", std::move(wp));
+        curve.set("weierstrass", std::move(w));
+
+        Value out; out.type = 'o';
+        out.set("ok", flag(true));
+        out.set("profile", number(profile));
+        out.set("curve", std::move(curve));
+        return {200, out.dump()};
+    }
     if (path == "/local/group-order/start") {
         ecmgui::OrderInput req;
         req.factor = std::string(trim_number(payload.get("factor").text()));

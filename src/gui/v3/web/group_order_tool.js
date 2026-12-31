@@ -1,10 +1,10 @@
 // Group order & smoothness analyzer reusing GUI v2 GroupOrderJob & native/PARI/Elkies/GP backends.
-let orderState,orderPollTimer=0;
+let orderState,orderPollTimer=0,orderCurveMap=new Map();
 function resetOrder(){
-  clearTimeout(orderPollTimer);orderPollTimer=0;
+  clearTimeout(orderPollTimer);orderPollTimer=0;orderCurveMap.clear();
   orderState={
-    loaded:false,busy:false,factor:'',sigma:'',profile:1,backend:0,gp:'',
-    state:null,files:[],selectedFile:'',records:[],recordQuery:'',fileError:'',error:''
+    loaded:false,busy:false,constructing:false,factor:'',sigma:'',profile:1,backend:0,gp:'',
+    state:null,constructed:null,files:[],selectedFile:'',records:[],recordQuery:'',fileError:'',error:''
   };
 }
 function scheduleOrderPoll(){
@@ -49,9 +49,97 @@ async function loadOrderState(silent=false){
   }catch(e){if(!silent&&owner===orderState)orderState.error=e.message}
 }
 
+function orderCurveProfileLabel(c){
+  if(!c)return '';
+  if(c.family==='edwards')return 'Edwards Z2 × Z8 (Prime95)';
+  const map={0:'Montgomery param 0 (Suyama)',1:'Montgomery param 1',2:'Montgomery param 2',3:'Montgomery param 3'};
+  return map[c.parameter]||('Montgomery param '+c.parameter);
+}
+
+function orderPointText(pt){
+  if(!pt||pt.infinity)return t('group.point_infinity');
+  return `(${pt.x}, ${pt.y})`;
+}
+
+function orderCurveLines(c){
+  if(!c?.valid)return [];
+  const mod=c.rational?'(over Q)':`(mod ${c.prime})`;
+  const eq=c.rational?'=':'≡';
+  const nat=c.native||{},w=c.weierstrass||{};
+  const lines=[`${t('group.curve_equations')} [${c.rational?'Q':'F_p'} · ${orderCurveProfileLabel(c)} · sigma = ${c.sigma}]`];
+  if(c.family==='edwards'){
+    lines.push(`  ${t('group.native_equation')}: x^2 + y^2 ${eq} 1 + d*x^2*y^2 ${mod}`);
+    lines.push(`    d = ${nat.d}`);
+  }else{
+    lines.push(`  ${t('group.native_equation')}: B*y^2 ${eq} x^3 + A*x^2 + x ${mod}`);
+    lines.push(`    A = ${nat.A}`);
+    lines.push(`    B = ${nat.B}`);
+    if(nat.a24)lines.push(`    a24 = ${nat.a24}`);
+  }
+  lines.push(`    ${t('group.starting_point')} P0 = ${orderPointText(nat.point)}`);
+  lines.push(`  ${t('group.weierstrass_equation')}: Y^2 ${eq} X^3 + a*X + b ${mod}`);
+  lines.push(`    a = ${w.a}`);
+  lines.push(`    b = ${w.b}`);
+  lines.push(`    ${t('group.starting_point')} P_W = ${orderPointText(w.point)}`);
+  return lines;
+}
+
+function orderGpSnippet(c){
+  if(!c?.valid)return '';
+  const w=c.weierstrass||{},wp=w.point||{};
+  if(c.rational){
+    const pt=wp.infinity?'[0]':`[${wp.x}, ${wp.y}]`;
+    return `E = ellinit([${w.a}, ${w.b}]);\nP = ${pt};\nellisoncurve(E, P)`;
+  }
+  const pt=wp.infinity?'[0]':`[Mod(${wp.x}, p), Mod(${wp.y}, p)]`;
+  return `p = ${c.prime};\nE = ellinit([${w.a}, ${w.b}], p);\nP = ${pt};\nellisoncurve(E, P)`;
+}
+
+function renderOrderCurve(c,copyKey,defaultOpen=true){
+  if(!c?.valid)return '';
+  orderCurveMap.set(copyKey,c);
+  const mod=c.rational?'(over ℚ)':`(mod p)`;
+  const eq=c.rational?'=':'≡';
+  const nat=c.native||{},w=c.weierstrass||{};
+  const natFormula=c.family==='edwards'?`x² + y² ${eq} 1 + d·x²·y² ${mod}`:`B·y² ${eq} x³ + A·x² + x ${mod}`;
+  const wFormula=`Y² ${eq} X³ + a·X + b ${mod}`;
+  const natText=c.family==='edwards'
+    ?`d = ${nat.d}\n${t('group.starting_point')} P₀ = ${orderPointText(nat.point)}`
+    :`A = ${nat.A}\nB = ${nat.B}${nat.a24?'\na₂₄ = '+nat.a24:''}\n${t('group.starting_point')} P₀ = ${orderPointText(nat.point)}`;
+  const wText=`a = ${w.a}\nb = ${w.b}\n${t('group.starting_point')} P_W = ${orderPointText(w.point)}`;
+  const huge=(w.a?.length||0)+(w.b?.length||0)>360;
+  const open=defaultOpen&&!huge;
+  return `<details class="order-curve-box" ${open?'open':''}>
+    <summary>
+      <span>${t('group.curve_equations')}</span>
+      <span class="pill accent">${c.rational?t('group.field_rational'):t('group.field_prime')}</span>
+      <span class="pill">${esc(orderCurveProfileLabel(c))}</span>
+    </summary>
+    <div class="order-curve-body">
+      <div class="order-curve-head">
+        <span class="tool-hint">sigma = ${esc(c.sigma)}${c.prime?' · p = '+esc(c.prime.length>40?c.prime.slice(0,20)+'…'+c.prime.slice(-12):c.prime):''}</span>
+        ${button('order:copyGp:'+copyKey,t('group.copy_gp'),'copy',t('group.copy_gp'))}
+      </div>
+      <div class="order-curve-sec">
+        <small>${t('group.native_equation')}</small>
+        <p class="order-eq-formula">${esc(natFormula)}</p>
+        <pre class="order-math">${esc(natText)}</pre>
+      </div>
+      <div class="order-curve-sec">
+        <small>${t('group.weierstrass_equation')}</small>
+        <p class="order-eq-formula">${esc(wFormula)}</p>
+        <pre class="order-math">${esc(wText)}</pre>
+      </div>
+      ${c.note?`<p class="tool-warn">${esc(c.note)}</p>`:''}
+    </div>
+  </details>`;
+}
+
 function orderCopyText(){
   const st=orderState.state;
-  if(!st?.has_result)return '';
+  if(!st?.has_result){
+    return orderState.constructed?.curve?orderCurveLines(orderState.constructed.curve).join('\n'):'';
+  }
   const r=st.result,snap=st.snapshot||{};
   const curve=orderProfiles.find(p=>p[0]===snap.profile)?.[1]||(t('report.profile')+snap.profile);
   const lines=[`${st.composite?'n':'p'} = ${snap.factor} | sigma = ${snap.sigma} | ${curve}`,
@@ -61,6 +149,7 @@ function orderCopyText(){
     lines.push('n = '+(st.input_factorization||'—'));
     for(const c of (st.formatted_components||[])){
       lines.push(`\np = ${c.prime}${c.exponent!=='1'?' | e = '+c.exponent:''} | ${c.status}`);
+      if(c.curve?.valid)lines.push(...orderCurveLines(c.curve));
       lines.push(t('report.group_order')+(c.group_computed?c.group_order:t('report.incomplete')));
       if(c.group_computed)lines.push('    = '+(c.group_factorization||t('report.incomplete')));
       lines.push(t('report.point_order')+(c.point_ok?c.point_order:t('report.incomplete')));
@@ -68,6 +157,7 @@ function orderCopyText(){
       if(c.reason)lines.push(c.reason);
     }
   }else{
+    if(r.curve?.valid)lines.push(...orderCurveLines(r.curve));
     lines.push(t('report.group_order')+(r.group_computed?r.group_order:t('report.incomplete')));
     if(r.group_computed)lines.push('    = '+(st.group_factorization||t('report.incomplete')));
     const ptOk=r.status==='complete'&&r.point_minimality;
@@ -87,8 +177,11 @@ function orderBody(){
       t('group.host_required'));
   const running=!!st?.busy,r=st?.has_result?st.result:null,snap=st?.snapshot||{};
   const stale=r&&(snap.factor!==o.factor.trim()||snap.sigma!==o.sigma.trim()||snap.profile!==o.profile);
+  const cSnap=o.constructed;
+  const cStale=cSnap&&(cSnap.factor!==o.factor.trim()||cSnap.sigma!==o.sigma.trim()||cSnap.profile!==o.profile);
   const q=o.recordQuery.trim().toLowerCase();
   const recs=o.records.filter(rec=>!q||rec.label.toLowerCase().includes(q));
+  orderCurveMap.clear();
 
   return `<section class="tool-panel order-panel" data-key="order-view">
     <div class="tool-grid-2">
@@ -101,7 +194,8 @@ function orderBody(){
           <p class="tool-hint">${t('group.order_help')}</p>
           <div class="curve-row">${orderProfiles.map(([id,label])=>button('order:profile:'+id,label,'',esc(label),'chip',o.profile===id,running)).join('')}</div>
           <div class="tool-field"><label for="orderFactor">${t('group.factor_limit')}</label>
-            <textarea id="orderFactor" class="tool-mono" rows="3" spellcheck="false" ${running?'disabled':''} placeholder="13367">${esc(o.factor)}</textarea></div>
+            <textarea id="orderFactor" class="tool-mono" rows="3" spellcheck="false" ${running?'disabled':''} placeholder="13367">${esc(o.factor)}</textarea>
+            <span class="tool-hint">${t('group.factor_optional_hint')}</span></div>
           <div class="tool-form-2">
             <div class="tool-field"><label for="orderSigma">sigma (${o.profile===0?'≥ 6':'≥ 1'})</label>
               <input type="text" id="orderSigma" class="tool-mono" value="${esc(o.sigma)}" ${running?'disabled':''} placeholder="${o.profile===0?'6 .. 2⁶⁴−1':'1 .. 2⁶⁴−1'}"></div>
@@ -119,6 +213,7 @@ function orderBody(){
           ${st?.error?`<p class="kit-alert">${esc(st.error)}</p>`:''}
           <div class="tool-actions">
             ${button('order:start',t('group.calculate'),'play',running?t('group.running_label'):t('group.calculate'),'ink-button',null,running||!o.factor.trim()||!o.sigma.trim())}
+            ${button('order:construct',t('group.construct_curve'),'grid',o.constructing?t('group.constructing'):t('group.construct_curve'),'',null,running||o.constructing||!o.sigma.trim())}
             ${button('order:cancel',t('group.cancel'),'stop',t('pn.cancel'),'',null,!running)}
             ${st?.native_limited?button('order:retryAuto',t('go.auto_retry'),'refresh',t('group.retry_auto'),'',null,running):''}
           </div>
@@ -151,9 +246,13 @@ function orderBody(){
           <div class="tool-card-head">
             <div><small>03 / ${t('caption.factorization')}</small><h3>${t('group.order_factorization_proof')}</h3></div>
             <div class="tool-badges">
-              ${r?button('order:copy',t('group.copy_full_report'),'copy',t('group.copy')):''}
+              ${r||cSnap?.curve?.valid?button('order:copy',t('group.copy_full_report'),'copy',t('group.copy')):''}
             </div>
           </div>
+          ${cSnap?.curve?.valid&&(!r||stale)?`<div class="order-block">
+            ${cStale?`<div class="tool-badges wrap-badges"><span class="pill warn">${t('group.inputs_changed')}</span></div>`:''}
+            ${renderOrderCurve(cSnap.curve,'constructed',true)}
+          </div>`:''}
           ${r?`<div class="tool-badges wrap-badges">
             <span class="pill ${st.succeeded?'ok':'warn'}">${esc(orderStatusLabel(r.status))}</span>
             <span class="pill accent">${esc(r.backend||'—')}</span>
@@ -167,10 +266,11 @@ function orderBody(){
             <small>${t('group.composite_input')}</small>
             <pre class="order-math">n = ${esc(st.input_factorization||'—')}</pre>
           </div>
-          ${(st.formatted_components||[]).map(c=>`<div class="order-block">
+          ${(st.formatted_components||[]).map((c,idx)=>`<div class="order-block">
             <div class="order-comp-head"><b>p = ${esc(c.prime)}${c.exponent!=='1'?' ^ '+esc(c.exponent):''}</b><span class="pill ${c.status==='complete'?'ok':'warn'}">${esc(orderStatusLabel(c.status))}</span></div>
             <div class="order-pair"><span>${t('group.group_order')}</span><pre class="order-math">${esc(c.group_computed?c.group_order:t('group.incomplete'))}${c.group_computed?'\n= '+esc(c.group_factorization||'—'):''}</pre></div>
             <div class="order-pair"><span>${t('group.point_order')}</span><pre class="order-math">${esc(c.point_ok?c.point_order:t('group.incomplete'))}${c.point_ok?'\n= '+esc(c.point_factorization||'—'):''}</pre></div>
+            ${renderOrderCurve(c.curve,'comp-'+idx,false)}
             ${c.reason?`<p class="tool-warn">${esc(c.reason)}</p>`:''}
           </div>`).join('')}`:
           `<div class="order-block">
@@ -178,9 +278,10 @@ function orderBody(){
               <pre class="order-math">${esc(r.group_computed?r.group_order:t('group.incomplete'))}${r.group_computed?'\n= '+esc(st.group_factorization||'—'):''}</pre></div>
             <div class="order-pair"><span>${t('group.point_order')}</span>
               <pre class="order-math">${esc(r.status==='complete'&&r.point_minimality?r.point_order:t('group.incomplete'))}${r.status==='complete'&&r.point_minimality?'\n= '+esc(st.point_factorization||'—'):''}</pre></div>
+            ${renderOrderCurve(r.curve,'prime',true)}
           </div>`}
           ${r.reason?`<p class="kit-alert">${esc(r.reason)}</p>`:''}`:
-          `<div class="tool-empty-box">${icon('grid')}<p>${t('group.input_hint')}</p></div>`}
+          cSnap?.curve?.valid?'':`<div class="tool-empty-box">${icon('grid')}<p>${t('group.input_hint')}</p></div>`}
         </div>
       </div>
     </div>
@@ -192,6 +293,23 @@ async function orderAction(action,extra){
   if(action==='profile'){o.profile=Number(extra);draw();return}
   if(action==='refreshFiles'){await loadOrderState();return}
   if(action==='copy'){await copyLines(orderCopyText());return}
+  if(action==='copyGp'){
+    const c=orderCurveMap.get(extra);
+    if(c){await copyLines(orderGpSnippet(c));toast(t('group.copied_gp'))}
+    return;
+  }
+  if(action==='construct'){
+    if(o.constructing||o.busy)return;
+    o.constructing=true;o.error='';draw();
+    const factor=o.factor.trim(),sigma=o.sigma.trim(),profile=o.profile;
+    try{
+      const res=await toolCall('group-order/construct','POST',{factor,sigma,profile});
+      o.constructed={curve:res.curve,factor,sigma,profile};
+      toast(t('group.curve_constructed'));
+    }catch(e){o.error=e.message;toast(e.message)}
+    finally{o.constructing=false;draw()}
+    return;
+  }
   if(action==='cancel'){
     try{o.state=await toolCall('group-order/cancel','POST');o.busy=false;toast(t('go.cancelled'))}
     catch(e){toast(e.message)}
@@ -268,8 +386,15 @@ async function openArchiveInGroupOrder(recordId){
 document.addEventListener('input',e=>{
   if(ui.zone!=='tools'||kit.tab!=='order')return;
   const o=orderState,el=e.target;
-  if(el.id==='orderFactor')o.factor=el.value;
-  else if(el.id==='orderSigma')o.sigma=el.value;
+  if(el.id==='orderFactor'||el.id==='orderSigma'){
+    if(el.id==='orderFactor')o.factor=el.value;
+    else o.sigma=el.value;
+    const running=!!o.state?.busy;
+    const bStart=document.querySelector('[data-action="order:start"]');
+    const bConst=document.querySelector('[data-action="order:construct"]');
+    if(bStart)bStart.disabled=running||!o.factor.trim()||!o.sigma.trim();
+    if(bConst)bConst.disabled=running||o.constructing||!o.sigma.trim();
+  }
   else if(el.id==='orderGp')o.gp=el.value;
   else if(el.id==='orderRecQuery'){o.recordQuery=el.value;draw()}
 });
