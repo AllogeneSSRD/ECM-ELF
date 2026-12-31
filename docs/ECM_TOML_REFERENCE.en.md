@@ -591,7 +591,7 @@ ntt_convolution = "auto"
 
 Type `string` · Range `[auto|linear|weighted|13|20|21|prpll-3161|prpll-323161]` · Worker override `[worker.N] ntt_convolution` · Level `advanced`.
 
-Auto compares Goldilocks and eligible CRT plans for CUDA Edwards NAF using tune measurements. Eligible CUDA Edwards tasks beyond the native NTT range use FFT3161. Linear and weighted select Goldilocks convolution. 13 selects KoalaBear + Teddy Bear linear CRT. 20 selects 2143469569 + 3984986113 weighted CRT. 21 selects 2683625473 + 3984986113 weighted CRT. Auto considers type 21 at lengths where it enables four-way fusion at a higher exponent than type 20. CRT exponent limits depend on length, digit width and the coefficient bound. prpll-3161 (71) selects exact FFT3161. prpll-323161 (74) selects guarded FFT323161. Both support Mersenne carriers up to 260046848 bits and 8192K points, subject to the plan and memory limits.
+Auto compares Goldilocks and eligible CRT plans for CUDA Edwards NAF using tune measurements. Eligible CUDA Edwards tasks beyond the native NTT range use FFT3161. Linear and weighted select Goldilocks convolution. 13 selects KoalaBear + Teddy Bear linear CRT. 20 selects 2143469569 + 3984986113 weighted CRT. 21 selects 2683625473 + 3984986113 weighted CRT. Auto considers type 21 at lengths where it enables four-way fusion at a higher exponent than type 20. CRT exponent limits depend on length, digit width and the coefficient bound. prpll-3161 (alias 71) selects exact FFT3161. prpll-323161 (alias 74) selects guarded FFT323161. Both support Mersenne carriers up to 260046848 bits and 8192K points, subject to the plan and memory limits.
 
 ### ntt_curve_init
 

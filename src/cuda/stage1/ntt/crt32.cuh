@@ -362,7 +362,8 @@ struct CrtTile {
     static constexpr unsigned width = cubic ? Length / 3 : Length;
     static constexpr bool odd = width == 512 || width == 2048;
     static constexpr unsigned boundary = odd ? 32 : 16;
-    static_assert(Length == 512 || Length == 768 || Length == 1024 || Length == 1536 || Length == 2048);
+    static_assert(Length == 512 || Length == 768 || Length == 1024 || Length == 1536 || Length == 2048 ||
+                  Length == 3072 || Length == 4096 || Length == 6144);
     static_assert(BlockThreads % 32 == 0 && Length % 128 == 0);
 
     template<bool Inverse, unsigned Quarter>
@@ -412,12 +413,14 @@ struct CrtTile {
     static __device__ __forceinline__ void transform(uint2* shared, const uint2* twiddle) {
         // Single-plane pack and reconstruction already own the outer radix-4.
         constexpr unsigned outer = cubic ? width/4 : width/16;
-        static_assert(outer == boundary || outer == 4*boundary);
+        static_assert(outer == boundary || outer == 4*boundary || outer == 16*boundary);
+        if constexpr (!Inverse && outer >= 16*boundary) stage<false,16*boundary>(shared,twiddle);
         if constexpr (!Inverse && outer >= 4*boundary) stage<false,4*boundary>(shared,twiddle);
         stage<Inverse,Inverse ? boundary/16 : boundary>(shared,twiddle);
         stage<Inverse,boundary/4>(shared,twiddle);
         stage<Inverse,Inverse ? boundary : boundary/16>(shared,twiddle);
         if constexpr (Inverse && outer >= 4*boundary) stage<true,4*boundary>(shared,twiddle);
+        if constexpr (Inverse && outer >= 16*boundary) stage<true,16*boundary>(shared,twiddle);
     }
 };
 

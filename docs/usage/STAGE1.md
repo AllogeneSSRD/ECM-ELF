@@ -22,15 +22,13 @@ Pminus1=1,2,400381,-1,500,1000
 
 连续的 `Pminus1` 可按相同 NTT 长度并发执行，任务独立交接后从队列补位。用 `ecm -tune "pm1,exp=400381,batch=1-4"` 测量本机的批量和执行形状。批量选择、补位规则、计时口径和矩阵字段见 [P−1 Stage1 调优](TUNE.md#pm1-stage1-tune)。
 
-省略 `ntt_type_pm1` 时，生产 worker 从适用的调优记录选择后端，没有适用记录时，指数不超过 20,971,520 用加权 Goldilocks，更大的指数默认用 71。显式设置 `ntt_type_pm1 = 1` 固定加权 Goldilocks，`0` 固定线性 Goldilocks，支持与本地线性 NTT 相同的长度和系数界。设置 `ntt_type_pm1 = 12` 可启用 Goldilocks + M61 CRT。类型 12 的范围为 128–20,971,520 位，支持 2 的幂和三平面长度，按精确系数界选择最短长度。它使用单任务 worker 和最多 4 位的 Graph，沿用相同的 Gerbicz 检查点、B1 扩展和交接流程。[布局与调优](TUNE.md#pm1-stage1-tune)
+省略 `ntt_type_pm1` 时由程序选型。注意 `0` 会固定线性卷积。CUDA 可显式使用 20、21，OpenCL 的 P−1 不提供这两型。类型 12 使用单任务 worker，Graph 最多 4 位，沿用相同的 Gerbicz 检查点、B1 扩展和交接流程。[支持矩阵](../architecture/NTT.md#后端支持矩阵) · [选型与回退](../architecture/NTT.md#配置与调优) · [布局与调优](TUNE.md#pm1-stage1-tune)
 
 CUDA 和 OpenCL 的 `ntt_type_pm1 = 71` 和 `74` 分别使用内建 PRPLL FFT3161、FFT323161。Worker 从当前指数和已测配方生成计划。CUDA 缓存缺失时在进程内编译内核并生成常量表。类型 71 使用保守 CRT 容量界。类型 74 使用 PRPLL 指数上限并检查 FP32 恢复的商和舍入残差。CUDA 在数值超限或反复 Gerbicz 失败时从最后一个已校验点恢复，指数不超过 20,971,520 时切换到 Goldilocks，更大的指数切换到 71。OpenCL 在 74 的数值保护触发时切换到 71。同一计划配方可用于符合容量界的不同指数，按兼容调优记录并发并补位。每条流独立携带余数、进位保护标志和检查点。 [调优方式](TUNE.md#pm1-stage1-tune)
 
 <a id="prpll-range"></a>
 
-**PRPLL 范围。** Edwards、PRP 和 P−1 共用 22 档 PRPLL 长度。令 K = 1024，长度为 128K × 2ᵏ × r，其中 k 为非负整数，r 取 1、3、7、9、11，最大 8192K。建议保持 `ntt_length = 0` 自动选型。手动指定时填写点数，例如 5632K 填 `5767168`。Edwards 的 NAF 字典还需单独满足显存预算。
-
-可用长度还取决于指数、短进位、计划容量和显存。对长度 N，71 要求 2⌈p/N⌉ + ⌈log₂ N⌉ + 5 ≤ 90。8192K 对应每个系数最多 31 位，因此两型共用的任务上限取 31 × 8192K，给 74 保留精确恢复路径。74 还要通过具体 PRPLL 变体的指数检查。 [调优与计划变体](TUNE.md#pm1-stage1-tune)
+**PRPLL 范围。** [长度与指数表](../architecture/NTT.md#prpll-的选型与调优边界)列出 Edwards、PRP 和 P−1 共用的 22 档长度。建议保持 `ntt_length = 0`。手动指定时填点数，Edwards 的 NAF 字典还要满足显存预算。[调优与计划变体](TUNE.md#pm1-stage1-tune)
 
 批内每条任务完成后即可写入 `finished` 并尝试交接。同批其他任务仍在计算或因安全停止留下断点时，已完成的任务仍会提交。交接受阻的任务各自保留回执，重启后重试。
 
@@ -274,7 +272,7 @@ GMP 负责标量缓存、末点 GCD 与归一化，NPU 执行 ladder，主程序
 '(2^5003-1)' | .\ecm.exe stage1 --gpu-backend opencl --gpu-algorithm ntt --param e --naf-w 6 -sigma 26 -gpucurves 4 -save ed.save 128 0
 ```
 
-OpenCL NTT 支持 Edwards 和 Montgomery PARAM0，沿用各自的标量、sigma、已知因子梅森承载、批次检查点及 Stage2 save。Edwards 的 `ntt_convolution` 可选 Goldilocks 线性／加权、CRT 13／20／21 和 PRPLL 71／74。P−1 使用 worktodo 的 `Pminus1`，按已校验的游标保存和恢复，可扩展 B1。 [OpenCL 算术与工作流](../architecture/OPENCL.md#stage1-ntt) · [调优命令](TUNE.md#opencl-stage1)
+OpenCL NTT 支持 Edwards 和 Montgomery PARAM0，沿用各自的标量、sigma、已知因子梅森承载、批次检查点及 Stage2 save。可选类型见[后端支持矩阵](../architecture/NTT.md#后端支持矩阵)。P−1 使用 worktodo 的 `Pminus1`，按已校验的游标保存和恢复，可扩展 B1。 [OpenCL 算术与工作流](../architecture/OPENCL.md#stage1-ntt) · [调优命令](TUNE.md#opencl-stage1)
 
 ## CUDA 全宽 NTT
 
@@ -325,9 +323,9 @@ linear 和 weighted 按各自 NTT 长度估算每条曲线的工作区和 NAF �
 
 `ntt_profile = 0` 按设备、NTT 长度和活跃曲线数选型；1 选择大 tile，2 选择分块 tile。`ntt_length`、`ntt_bits_per_word`、`ntt_tile` 和 `ntt_outer_radix_limit` 的 0 值使用自动值。`ntt_window_bits = -1` 使用配置档的 Graph 窗口，0 使用直接提交；`ntt_warp_tail = "auto"` 使用配置档的 warp 尾层设置。显式参数覆盖所选档位；长度和数字宽度仍须通过精确性检查。
 
-`ntt_convolution` 默认为 `"auto"`。程序按当前曲线、预算、实际算术分派和显式参数查共享表。可选形状包括线性、加权二次幂，以及能够缩短变换的加权 radix-5。开启运行时调优后可补测缺档。不同指数的兼容 NTT 形状可以共用记录。`"linear"` 固定使用定宽线性卷积，`"weighted"` 固定使用精确 IBDWT 加权循环卷积，并在 `ntt_length=0` 时使用满足约束的较短长度。`ntt_bits_per_word` 可限定最大 digit 位宽。
+`ntt_convolution` 默认为 `"auto"`。程序按当前曲线、预算、实际算术分派和显式参数查共享表。可选形状包括线性、加权二次幂，以及能够缩短变换的加权 radix-3 和 radix-5。开启运行时调优后可补测缺档。不同指数的兼容 NTT 形状可以共用记录。`"linear"` 固定使用定宽线性卷积，`"weighted"` 固定使用精确 IBDWT 加权循环卷积，并在 `ntt_length=0` 时使用满足约束的较短长度。`ntt_bits_per_word` 可限定最大 digit 位宽。
 
-加权卷积支持的混合长度为 2560、5120、10240、20480、40960、81920 和 163840。七档均可自动选长或显式指定。固定加权、采用保守界和自动 tile 时，393217–491520 位选 20480 点，786433–942080 位选 40960 点；原生 Edwards NAF 开启收紧界时按单独的边界选长。显式 `ntt_tile` 以二次幂子变换的层数为上限。日志以 `r5` 表示 radix-5 pass。[完整尺寸表](../usage/TUNE.md#ntt-and-transform-sizes)
+[加权混合长度表](../architecture/NTT.md#stage1-长度和指数)列出了三平面和五平面长度。下列示例采用 radix-5。固定加权、采用保守界和自动 tile 时，393217–491520 位选 20480 点，786433–942080 位选 40960 点；原生 Edwards NAF 开启收紧界时按单独的边界选长。显式 `ntt_tile` 以二次幂子变换的层数为上限。日志以 `r5` 表示 radix-5 pass。[完整尺寸表](../usage/TUNE.md#ntt-and-transform-sizes)
 
 `[stage1]` 下的 `ntt_tight_weighted_bound` 默认为 `true`。启用原生 Edwards 2XY NAF 后，自动选型将通过收紧界的短加权计划和其他合法计划一同按 NAF 列吞吐比较。固定 `"weighted"` 且长度为 0 时，程序选择通过检查的最短长度。M65521 可用 2560 点，把 `ntt_bits_per_word` 限为 25 或把 `ntt_tight_weighted_bound` 设为 `false`，加权计划改用 4096 点。强制指定不合格长度时报错。x-only 和异常曲线的 x-only 重放按保守界准入。 [配置参考](../ECM_TOML_REFERENCE.zh-CN.md#ntt_tight_weighted_bound) · [系数界](../architecture/NTT.md#stage1-加权卷积的无符号系数界) · [实测](../performance/STAGE1_MERSENNE_NTT.md#双卡加权自动选长矩阵)
 
@@ -335,13 +333,13 @@ linear 和 weighted 按各自 NTT 长度估算每条曲线的工作区和 NAF �
 
 ### Edwards PRPLL（type 71、74）
 
-Edwards 的 `ntt_convolution = "auto"` 在指数超过 Goldilocks 的容量，或显式长度超过 Goldilocks 上限时，选择可用的 FFT3161 形状。`"prpll-3161"` 或 `"71"` 固定精确 FFT3161，`"prpll-323161"` 或 `"74"` 固定带数值保护的 FFT323161。最低 128K 长度的指数下限为 1,310,720。Edwards PRPLL 的梅森承载指数上限为 260,046,848，最长 8192K。各形状按[短进位下限、算术容量](#prpll-range)和显存条件准入。两种后端均支持完整梅森数和已启用的梅森余因子承载。Edwards 使用自己的 NAF 调优记录，见[计算链和表的对应关系](../architecture/NTT.md#prpll-的选型与调优边界)。
+Edwards 的 `ntt_convolution = "auto"` 在指数超过 Goldilocks 的容量，或显式长度超过 Goldilocks 上限时，选择可用的 FFT3161 形状。`"prpll-3161"` 或 `"71"` 固定精确 FFT3161，`"prpll-323161"` 或 `"74"` 固定带数值保护的 FFT323161。具体长度和指数见[PRPLL 范围](#prpll-range)。两种后端均支持完整梅森数和已启用的梅森余因子承载。Edwards 使用自己的 NAF 调优记录，见[计算链和表的对应关系](../architecture/NTT.md#prpll-的选型与调优边界)。
 
 两种类型均可在独立 CUDA 流上并行推进同批多条曲线。GPU 生成奇数倍点、构造分母乘积树并归一化，在主机用 GMP 求逆检查根。`edwards_naf_window_bits = 0` 使用兼容的实测窗口，缺失时用 w6。`ntt_window_bits = 0` 使用直接提交。Type 74 在回读坐标和保存检查点前核对 FP32 保护状态，超限时从最后一次已保存的游标或批次起点改用 type 71。NAF 检查点可在两种 PRPLL 和 Goldilocks 后端之间恢复，只要指数、窗口和批量符合接收后端的范围。x-only 活动批次继续由 Goldilocks 恢复。 [批量选型和调优文件](TUNE.md#edwards-prpll-调优)
 
 Worker 可复用同设备、同 NAF 窗口且覆盖当前指数的 tune 配方。缓存缺失时由 Stage1 内建规划器按当前指数编译内核、建表并缓存，目录默认为 `cache/kernel/prpll-plans`。Windows 构建和发布目录随 worker 提供 NVRTC 及其 builtins DLL。 [调优和缓存配置](TUNE.md#edwards-prpll-调优)
 
-`stage1_ntt_prpll_reuse` 报告同列频谱复用、设备字典频谱的分配量和零列 Graph 分组上限。字典可按显存预算回退到整数字表示，整数字典也可使用同列频谱复用。[算术与调度](../architecture/NTT.md#edwards-fft3161-的同列频谱)
+`stage1_ntt_prpll_reuse` 报告同列频谱复用、设备字典频谱的分配量和零列 Graph 分组上限。字典可按显存预算回退到整数字表示，整数字典也可使用同列频谱复用。[算术与调度](../architecture/NTT.md#edwards-prpll-批量与同列频谱)
 
 命令行筛选、采样和日志字段见 [Stage1 NTT 调优](TUNE.md)。
 

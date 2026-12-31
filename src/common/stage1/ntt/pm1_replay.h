@@ -110,8 +110,11 @@ void replay(const std::vector<uint32_t>& exponent, Pm1Progress& saved,
     }
 }
 
+constexpr unsigned kMaxChunkBits = 1024u;
+constexpr unsigned kMaxGerbiczChunks = 256u;
+
 struct ChunkBits {
-    uint32_t words[8]{};
+    uint32_t words[kMaxChunkBits / 32u]{};
     unsigned count = 0;
 };
 
@@ -131,14 +134,14 @@ void replay_chunks(const std::vector<uint32_t>& exponent, Pm1Progress& saved,
                    ChunkStep chunk_step, Copy copy, Mul mul, Read read, Restore restore,
                    unsigned requested_length = 0) {
     const uint64_t bits = exponent_bits(exponent);
-    const auto full_length = requested_length ? std::min(requested_length, 256u) : chunk_length(bits);
+    const auto full_length = requested_length ? std::min(requested_length, kMaxChunkBits) : chunk_length(bits);
     unsigned length_limit = full_length;
     unsigned consecutive_errors = 0;
     ecm_edwards::Integer sum, chunk;
     const auto run_long = [&](unsigned total, auto bit_fn) {
         unsigned rem = total;
         while (rem) {
-            const unsigned w = std::min(rem, 256u);
+            const unsigned w = std::min(rem, kMaxChunkBits);
             const unsigned base_off = rem - w;
             chunk_step(pack_chunk_bits(w, [&](unsigned i) { return bit_fn(base_off + i); }), false);
             rem -= w;
@@ -147,7 +150,7 @@ void replay_chunks(const std::vector<uint32_t>& exponent, Pm1Progress& saved,
     while (saved.k < bits) {
         const uint64_t left = bits - saved.k;
         const unsigned length = unsigned(std::min<uint64_t>(left, length_limit));
-        const unsigned chunks = unsigned(std::min<uint64_t>(left / length, length));
+        const unsigned chunks = unsigned(std::min<uint64_t>(left / length, std::min(length, kMaxGerbiczChunks)));
         copy(BlockStart, Current);
         copy(Product, Current);
         mpz_set_ui(sum.v, 0);
@@ -227,14 +230,14 @@ void replay_windowed(const std::vector<uint32_t>& exponent, Pm1Progress& saved,
                      SquareN square_n, MulTable mul_table, Copy copy, Mul mul, Read read,
                      Restore restore, unsigned requested_length = 0) {
     const uint64_t bits = exponent_bits(exponent);
-    const auto full_length = requested_length ? std::min(requested_length, 256u) : chunk_length(bits);
+    const auto full_length = requested_length ? std::min(requested_length, kMaxChunkBits) : chunk_length(bits);
     unsigned length_limit = full_length;
     unsigned consecutive_errors = 0;
     ecm_edwards::Integer sum, chunk;
     while (saved.k < bits) {
         const uint64_t left = bits - saved.k;
         const unsigned length = unsigned(std::min<uint64_t>(left, length_limit));
-        const unsigned chunks = unsigned(std::min<uint64_t>(left / length, length));
+        const unsigned chunks = unsigned(std::min<uint64_t>(left / length, std::min(length, kMaxGerbiczChunks)));
         copy(BlockStart, Current);
         copy(Product, Current);
         mpz_set_ui(sum.v, 0);

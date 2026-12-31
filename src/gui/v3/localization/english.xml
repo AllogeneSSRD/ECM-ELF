@@ -406,6 +406,8 @@
       <Item id="field.stage1.ntt_type_pm1" name="Ntt type pm1" />
       <Item id="field.stage1.pm1_stage0_max_b1" name="P-1 Stage 0 max B1" />
       <Item id="field.stage1.pm1_extension_window_bits" name="P-1 extension window bits" />
+      <Item id="field.stage1.pm1_stage1_cost_budget" name="P-1 Stage 1 NTT cost budget" />
+      <Item id="field.stage1.pm1_stage_group_batch" name="Group P-1 batches by stage" />
       <Item id="field.stage1.exp_build_threads" name="Exponent build threads" />
       <Item id="field.stage1.ntt_warp_tail" name="Ntt warp tail" />
       <Item id="field.stage1.ntt_window.ntt_window_bits" name="Ntt window bits" />
@@ -565,6 +567,19 @@
       <Item id="group.cancel" name="Cancel" />
       <Item id="group.choose_a_result_file" name="Choose a result file…" />
       <Item id="group.complete" name="Complete" />
+      <Item id="group.construct_curve" name="Construct Curve" />
+      <Item id="group.constructing" name="Constructing…" />
+      <Item id="group.copied_gp" name="Copied PARI/GP verification snippet" />
+      <Item id="group.copy_gp" name="Copy PARI/GP" />
+      <Item id="group.curve_constructed" name="Curve constructed" />
+      <Item id="group.curve_equations" name="Curve Equations &amp; Starting Point" />
+      <Item id="group.factor_optional_hint" name="Optional for Construct Curve (leave empty to compute exact rational curve over Q); required for group order." />
+      <Item id="group.field_prime" name="Over F_p (mod p)" />
+      <Item id="group.field_rational" name="Over Q (exact rational)" />
+      <Item id="group.native_equation" name="Native Form" />
+      <Item id="group.point_infinity" name="O (point at infinity)" />
+      <Item id="group.starting_point" name="Starting point" />
+      <Item id="group.weierstrass_equation" name="Short Weierstrass Standard Form" />
       <Item id="group.composite_input" name="Composite Input" />
       <Item id="group.configured_on_host_desktop_managed" name="Configured on host (desktop-managed)" />
       <Item id="group.copy" name="Copy" />

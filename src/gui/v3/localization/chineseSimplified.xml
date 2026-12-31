@@ -406,6 +406,8 @@
       <Item id="field.stage1.ntt_type_pm1" name="P−1 NTT 类型" />
       <Item id="field.stage1.pm1_stage0_max_b1" name="P−1 Stage 0 最大 B1" />
       <Item id="field.stage1.pm1_extension_window_bits" name="P−1 扩展滑动窗口位数" />
+      <Item id="field.stage1.pm1_stage1_cost_budget" name="P−1 Stage 1 NTT 耗时预算" />
+      <Item id="field.stage1.pm1_stage_group_batch" name="P−1 优先按阶段分批" />
       <Item id="field.stage1.exp_build_threads" name="B1 指数构建线程数" />
       <Item id="field.stage1.ntt_warp_tail" name="NTT Warp 尾部" />
       <Item id="field.stage1.ntt_window.ntt_window_bits" name="NTT 窗口位数" />
@@ -565,6 +567,19 @@
       <Item id="group.cancel" name="取消分析" />
       <Item id="group.choose_a_result_file" name="选择结果文件…" />
       <Item id="group.complete" name="已完成" />
+      <Item id="group.construct_curve" name="构造曲线" />
+      <Item id="group.constructing" name="构造中…" />
+      <Item id="group.copied_gp" name="已复制 PARI/GP 验算语句" />
+      <Item id="group.copy_gp" name="复制 PARI/GP 验算" />
+      <Item id="group.curve_constructed" name="曲线构造完成" />
+      <Item id="group.curve_equations" name="椭圆曲线方程与起始点" />
+      <Item id="group.factor_optional_hint" name="仅构造曲线时可留空（在有理数域 ℚ 上按 σ 精确构造）；群阶分解需填写素数 p 或合数 n。" />
+      <Item id="group.field_prime" name="素域 𝔽_p（模 p）" />
+      <Item id="group.field_rational" name="有理数域 ℚ（精确分数）" />
+      <Item id="group.native_equation" name="原生构造方程" />
+      <Item id="group.point_infinity" name="O（无穷远点）" />
+      <Item id="group.starting_point" name="起始点" />
+      <Item id="group.weierstrass_equation" name="短 Weierstrass 标准方程" />
       <Item id="group.composite_input" name="输入合数分解" />
       <Item id="group.configured_on_host_desktop_managed" name="主机已配置自定义路径（网页端只读）" />
       <Item id="group.copy" name="复制报告" />

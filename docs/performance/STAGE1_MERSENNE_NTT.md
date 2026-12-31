@@ -2156,3 +2156,36 @@ python tools/bench/bench_stage1_mersenne_ntt.py --probe build_dev/stage1_mersenn
 ```powershell
 build_dev/stage1_ntt_auto_probe/stage1_ntt_auto_probe.exe 1 225287 1 2000 data/experiments/unused.toml 1 10240 0 11 4 16 1 --square
 ```
+
+## CUDA P−1 CRT32 低延迟、大步长与大长度 CrtTile 特化（0.108.5）
+
+针对 CUDA P−1 CRT32（Type 20/21，`10K–150K` 位单 Block 区间）在低并行度（单波）、高吞吐多路及大长度（`L ∈ {3072, 4096, 6144}`）下的延迟与 SM 利用率瓶颈，0.108.5 在 [pm1_crt32.cu](../../src/cuda/stage1/ntt/pm1_crt32.cu)、[crt32.cuh](../../src/cuda/stage1/ntt/crt32.cuh) 和 [pm1_replay.h](../../src/common/stage1/ntt/pm1_replay.h) 中落地四项优化：
+
+1. **Warp-Ballot 单栅栏循环进位扫描**：将 `store_cyclic_carry` 中的 `cub::BlockScan` 替换为基于 `__ballot_sync` 的单 `__syncthreads()` 跨 Warp 前缀扫描（支持最多 32 个 Warp / 1024 线程），静态共享内存从 `2,672 B` 降至 `400 B`，全 batch 档位提速约 `1.8%–2.9%`。
+2. **纯 Stage 0 `scale == 1` 编译期特化**：为 `square_step_tile` 引入 `HasScale` 模板参数，在纯 Stage 0（`!HasWindow`）路径对无乘 3 步跳过 64 位进位乘法；保留 `HasWindow` 路径不拆分以避免寄存器溢出。
+3. **大步长 `replay_chunks` 与 Stage 0/1 精确对齐**：将 `ChunkBits`、`replay_chunks` 与 `replay_windowed` 的步长上限由 `256` 扩展至 `1024`（`kMaxChunkBits = 1024`），同时将单次 Gerbicz 校验块数限制在 `kMaxGerbiczChunks = 256` 以保持校验开销恒定（~0.78%）且进度与取消响应流畅。`pm1_crt32.cu` 按变换长度分级选取默认步长（`L ≤ 2048 → 1024`，`L ≤ 4096 → 512`，`L > 4096 → 256`，支持环境变量 `ECM_PM1_CHUNK_BITS` 调试覆盖），并同步扩展 `max_window_ops = 192` 使 Stage 1 滑动窗口预算与 Stage 0 步长精确对齐。
+4. **`CrtTile` 扩展至 `L ∈ {3072, 4096, 6144}` 与 SMEM 感知线程档位**：在 `CrtTile::transform` 中补齐 `outer == 16 * boundary` 外层 radix-4 阶段，覆盖 `3072 / 4096 / 6144` 三档单 Block 长度；`launch_steps_batch` 结合 `cudaDevAttrMaxSharedMemoryPerMultiprocessor` 计算 `max_blocks_by_smem = smem_per_sm / (max_smem + 2048)`：
+   - 当动态共享内存已将驻留限制在 **1 Block/SM**（如 `L=4096 / 6144` 或高位宽 `L=3072`）时，不限 batch 大小全程使用 `768t / 1024t`（零占用率损失、全 Warp 槽位利用）；
+   - 当限制在 **2 Block/SM** 时，单波走 `768t / 1024t`，多波走 `512t`（满载 1024 线程/SM，不回退至 `256t`）；
+   - 当允许 **≥ 3 Block/SM**（如 `L=1536`）时，按 `1 / 2 / 4+` 波自适应切换 `768t → 512t → 256t`。
+   全部 17 个纯 Stage 0 `CrtTile` 内核在 `sm_89` 下经 `ptxas` 验证为 `0 bytes stack frame / 0 bytes spill`。
+
+### RTX 4060 Laptop（GPU 1，24 SM，100 KB SMEM/SM）实测
+
+在空闲 RTX 4060 Laptop（`stage1_gpu_device = 1`，0% 后台占用，CUDA 13.3 / sm89）上对 `L = 1536`（`M33013`，`type = 20`）对比步长：
+
+| 步长 / launch | `probe b1`（iter/s） | `probe b24`（iter/s） | `probe b48`（iter/s） | `probe b96`（iter/s） | 真实 24 路 `e2e24`（iter/s） | `e2e24 / b24` |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 256 | 160,340（6.24 µs） | 3,496,604 | 3,728,180 | 3,931,547 | 3,235,543（24/24 `err=0`） | 92.5% |
+| 512 | 162,236（6.16 µs） | 3,496,774 | 3,711,544 | 3,904,198 | 3,336,591（`+3.1%`） | 95.4% |
+| **1024（默认）** | **165,709（6.03 µs）** | **3,549,549** | **3,748,463** | **3,933,942** | **3,398,068（`+5.0%`）** | **95.7%** |
+
+`L ∈ {3072, 4096, 6144}` 在同卡上的吞吐与端到端校验（`type = 20`）：
+
+| 长度 & 测试指数 | 线程档位 | `b1`（iter/s） | `b24`（iter/s） | `b48`（iter/s） | 校验结果 |
+| --- | --- | ---: | ---: | ---: | --- |
+| `L=3072`（`M65003`） | `b1/b24: 768t` · `b48: 512t` | 80,136（12.5 µs） | 1,662,656 | 1,922,846 | GMP + Gerbicz `err=0` |
+| `L=4096`（`M90001`） | 全程 `1024t`（1 Block/SM） | 65,063（15.4 µs） | 1,297,178 | 1,308,784 | GMP + Gerbicz `err=0` |
+| `L=6144`（`M140009`） | 全程 `1024t`（1 Block/SM） | 42,677（23.4 µs） | 851,393 | 851,560 | GMP + Gerbicz `err=0`（命中因子 `1120073`） |
+
+正确性方面，`M33013`（`B1 = 2,000,000`，含 Stage 0 与 Stage 1 扩展段）在 `chunk = 512` 和 `chunk = 1024` 下均精确输出 `result = 2639606075922776599, errors = 0`，`python -B test/run.py quick` 8/8 全部通过。
