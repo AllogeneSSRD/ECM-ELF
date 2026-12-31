@@ -62,11 +62,15 @@ function orderPointText(pt){
 }
 
 function orderCurveLines(c){
-  if(!c?.valid)return [];
-  const mod=c.rational?'(over Q)':`(mod ${c.prime})`;
+  if(!c)return [];
+  if(c.discovered_factor)return [`${t('group.lucky_factor')}: ${c.discovered_factor}`,c.note||''].filter(Boolean);
+  if(!c.valid)return [];
+  const dom=c.rational?'Q':c.composite?'Z/NZ':'F_p';
+  const mod=c.rational?'(over Q)':c.composite?`(mod N)`:`(mod ${c.prime})`;
   const eq=c.rational?'=':'≡';
   const nat=c.native||{},w=c.weierstrass||{};
-  const lines=[`${t('group.curve_equations')} [${c.rational?'Q':'F_p'} · ${orderCurveProfileLabel(c)} · sigma = ${c.sigma}]`];
+  const lines=[`${t('group.curve_equations')} [${dom} · ${orderCurveProfileLabel(c)} · sigma = ${c.sigma}${c.modulus_expr?' · N = '+c.modulus_expr:''}]`];
+  if(c.composite&&c.prime)lines.push(`  N = ${c.prime}`);
   if(c.family==='edwards'){
     lines.push(`  ${t('group.native_equation')}: x^2 + y^2 ${eq} 1 + d*x^2*y^2 ${mod}`);
     lines.push(`    d = ${nat.d}`);
@@ -91,15 +95,32 @@ function orderGpSnippet(c){
     const pt=wp.infinity?'[0]':`[${wp.x}, ${wp.y}]`;
     return `E = ellinit([${w.a}, ${w.b}]);\nP = ${pt};\nellisoncurve(E, P)`;
   }
+  if(c.composite){
+    if(wp.infinity)return `N = ${c.prime};\na = Mod(${w.a}, N); b = Mod(${w.b}, N);\n/* P_W = O (point at infinity) */`;
+    return `N = ${c.prime};\na = Mod(${w.a}, N); b = Mod(${w.b}, N);\nX = Mod(${wp.x}, N); Y = Mod(${wp.y}, N);\nY^2 - (X^3 + a*X + b)`;
+  }
   const pt=wp.infinity?'[0]':`[Mod(${wp.x}, p), Mod(${wp.y}, p)]`;
   return `p = ${c.prime};\nE = ellinit([${w.a}, ${w.b}], p);\nP = ${pt};\nellisoncurve(E, P)`;
 }
 
 function renderOrderCurve(c,copyKey,defaultOpen=true){
-  if(!c?.valid)return '';
+  if(!c)return '';
+  if(c.discovered_factor){
+    orderCurveMap.set(copyKey,c);
+    return `<div class="order-curve-box">
+      <div class="order-curve-head">
+        <span class="pill ok">${t('group.lucky_factor')}</span>
+        ${button('order:useFactor:'+copyKey,t('group.use_factor'),'play',t('group.use_factor'))}
+      </div>
+      <pre class="order-math">${esc(c.discovered_factor)}</pre>
+      ${c.note?`<p class="tool-hint">${esc(c.note)}</p>`:''}
+    </div>`;
+  }
+  if(!c.valid)return '';
   orderCurveMap.set(copyKey,c);
-  const mod=c.rational?'(over ℚ)':`(mod p)`;
+  const mod=c.rational?'(over ℚ)':c.composite?'(mod N)':'(mod p)';
   const eq=c.rational?'=':'≡';
+  const domPill=c.rational?t('group.field_rational'):c.composite?t('group.field_ring'):t('group.field_prime');
   const nat=c.native||{},w=c.weierstrass||{};
   const natFormula=c.family==='edwards'?`x² + y² ${eq} 1 + d·x²·y² ${mod}`:`B·y² ${eq} x³ + A·x² + x ${mod}`;
   const wFormula=`Y² ${eq} X³ + a·X + b ${mod}`;
@@ -109,15 +130,18 @@ function renderOrderCurve(c,copyKey,defaultOpen=true){
   const wText=`a = ${w.a}\nb = ${w.b}\n${t('group.starting_point')} P_W = ${orderPointText(w.point)}`;
   const huge=(w.a?.length||0)+(w.b?.length||0)>360;
   const open=defaultOpen&&!huge;
+  const modLabel=c.modulus_expr
+    ?` · N = ${c.modulus_expr}${c.modulus_bits?' ('+c.modulus_bits+' bit)':''}`
+    :c.prime?` · ${c.composite?'N':'p'} = ${c.prime.length>40?c.prime.slice(0,20)+'…'+c.prime.slice(-12):c.prime}${c.modulus_bits?' ('+c.modulus_bits+' bit)':''}`:'';
   return `<details class="order-curve-box" ${open?'open':''}>
     <summary>
       <span>${t('group.curve_equations')}</span>
-      <span class="pill accent">${c.rational?t('group.field_rational'):t('group.field_prime')}</span>
+      <span class="pill accent">${domPill}</span>
       <span class="pill">${esc(orderCurveProfileLabel(c))}</span>
     </summary>
     <div class="order-curve-body">
       <div class="order-curve-head">
-        <span class="tool-hint">sigma = ${esc(c.sigma)}${c.prime?' · p = '+esc(c.prime.length>40?c.prime.slice(0,20)+'…'+c.prime.slice(-12):c.prime):''}</span>
+        <span class="tool-hint">sigma = ${esc(c.sigma)}${esc(modLabel)}</span>
         ${button('order:copyGp:'+copyKey,t('group.copy_gp'),'copy',t('group.copy_gp'))}
       </div>
       <div class="order-curve-sec">
@@ -246,10 +270,10 @@ function orderBody(){
           <div class="tool-card-head">
             <div><small>03 / ${t('caption.factorization')}</small><h3>${t('group.order_factorization_proof')}</h3></div>
             <div class="tool-badges">
-              ${r||cSnap?.curve?.valid?button('order:copy',t('group.copy_full_report'),'copy',t('group.copy')):''}
+              ${r||cSnap?.curve?.valid||cSnap?.curve?.discovered_factor?button('order:copy',t('group.copy_full_report'),'copy',t('group.copy')):''}
             </div>
           </div>
-          ${cSnap?.curve?.valid&&(!r||stale)?`<div class="order-block">
+          ${(cSnap?.curve?.valid||cSnap?.curve?.discovered_factor)&&(!r||stale)?`<div class="order-block">
             ${cStale?`<div class="tool-badges wrap-badges"><span class="pill warn">${t('group.inputs_changed')}</span></div>`:''}
             ${renderOrderCurve(cSnap.curve,'constructed',true)}
           </div>`:''}
@@ -281,7 +305,7 @@ function orderBody(){
             ${renderOrderCurve(r.curve,'prime',true)}
           </div>`}
           ${r.reason?`<p class="kit-alert">${esc(r.reason)}</p>`:''}`:
-          cSnap?.curve?.valid?'':`<div class="tool-empty-box">${icon('grid')}<p>${t('group.input_hint')}</p></div>`}
+          cSnap?.curve?.valid||cSnap?.curve?.discovered_factor?'':`<div class="tool-empty-box">${icon('grid')}<p>${t('group.input_hint')}</p></div>`}
         </div>
       </div>
     </div>
@@ -296,6 +320,11 @@ async function orderAction(action,extra){
   if(action==='copyGp'){
     const c=orderCurveMap.get(extra);
     if(c){await copyLines(orderGpSnippet(c));toast(t('group.copied_gp'))}
+    return;
+  }
+  if(action==='useFactor'){
+    const c=orderCurveMap.get(extra);
+    if(c?.discovered_factor){o.factor=c.discovered_factor;draw()}
     return;
   }
   if(action==='construct'){

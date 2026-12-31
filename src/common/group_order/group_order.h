@@ -86,10 +86,12 @@ struct CurveRequest {
     uint64_t sigma = 6;
 };
 // Full curve equations and starting points in both native (Edwards/Montgomery)
-// and short Weierstrass form, either over F_p (rational == false) or Q (rational == true).
+// and short Weierstrass form, over F_p (prime), Z/NZ (composite Stage 1 mod N),
+// or Q (exact rational when no modulus is supplied).
 struct CurveDetails {
     bool valid = false;
     bool rational = false;
+    bool composite = false;
     Family family = Family::Montgomery;
     int parameter = -1;
     uint64_t sigma = 0;
@@ -106,6 +108,7 @@ struct CurveDetails {
     std::string w_x;
     std::string w_y;
     bool w_infinity = false;
+    std::string discovered_factor;
     std::string note;
 };
 struct Analysis {
@@ -125,6 +128,7 @@ struct Analysis {
 // Throws std::invalid_argument for malformed or singular input.
 Curve construct_curve(const CurveRequest &request);
 CurveDetails construct_curve_details(const CurveRequest &request);
+CurveDetails construct_modular_curve_details(const CurveRequest &request, bool allow_composite = true);
 CurveDetails construct_rational_curve_details(Family family, int parameter, uint64_t sigma);
 bool point_on_curve(const Curve &curve, const Point &point);
 // Curve and point must be valid over a prime field. Negative scalars are rejected.

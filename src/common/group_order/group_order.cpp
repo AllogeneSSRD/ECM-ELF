@@ -479,89 +479,183 @@ QPoint q_mul(const Rational& a, const QPoint& P, uint64_t s) {
     }
     return R;
 }
+struct LuckyFactor {
+    std::string factor;
+};
+Integer inv_mod_lucky(const Integer& a, const Integer& n) {
+    Integer r;
+    if (mpz_invert(r.v, a.v, n.v)) return r;
+    Integer g = gcd(a, n);
+    if (mpz_cmp_ui(g.v, 1) > 0 && mpz_cmp(g.v, n.v) < 0)
+        throw LuckyFactor{g.str()};
+    throw std::invalid_argument("noninvertible curve denominator");
+}
+// Jacobian scalar multiplication on y^2 = x^3 + b (a = 0) modulo arbitrary odd N > 3.
+Point aux_a0_mul_mod(const Integer& n, const Integer& px, const Integer& py, uint64_t s) {
+    Integer X, Y, Z;
+    mpz_set_ui(Y.v, 1);
+    auto reduce = [&](const Integer& v) { return mod(v, n); };
+    for (int bit = 63; bit >= 0; --bit) {
+        if (!zero(Z)) {
+            Integer xx = reduce(X * X), yy = reduce(Y * Y), yyyy = reduce(yy * yy);
+            Integer S = reduce(X * yy * 4), M = reduce(xx * 3);
+            Integer nx = reduce(M * M - S * 2), ny = reduce(M * (S - nx) - yyyy * 8);
+            Z = reduce(Y * Z * 2);
+            X = std::move(nx);
+            Y = std::move(ny);
+        }
+        if (!((s >> bit) & 1ULL)) continue;
+        if (zero(Z)) { X = px; Y = py; mpz_set_ui(Z.v, 1); continue; }
+        Integer zz = reduce(Z * Z), U = reduce(px * zz), V = reduce(py * Z * zz);
+        Integer H = reduce(U - X), J = reduce(V - Y);
+        if (zero(H)) {
+            if (zero(J)) {
+                Integer slope = reduce(px * px * 3 * inv_mod_lucky(py * 2, n));
+                Integer nx = reduce(slope * slope - px * 2);
+                Integer ny = reduce(slope * (px - nx) - py);
+                X = std::move(nx); Y = std::move(ny); mpz_set_ui(Z.v, 1);
+            } else {
+                mpz_set_ui(Z.v, 0);
+            }
+            continue;
+        }
+        Integer hh = reduce(H * H), hhh = reduce(hh * H), K = reduce(X * hh);
+        Integer nx = reduce(J * J - hhh - K * 2), ny = reduce(J * (K - nx) - Y * hhh);
+        Z = reduce(Z * H);
+        X = std::move(nx);
+        Y = std::move(ny);
+    }
+    if (zero(Z)) return {};
+    Integer iz = inv_mod_lucky(Z, n), iz2 = reduce(iz * iz);
+    Point R; R.infinity = false;
+    R.x = reduce(X * iz2);
+    R.y = reduce(Y * iz2 * iz);
+    return R;
+}
 } // namespace
 
 CurveDetails construct_curve_details(const CurveRequest& r) {
+    return construct_modular_curve_details(r, false);
+}
+
+CurveDetails construct_modular_curve_details(const CurveRequest& r, bool allow_composite) {
     const Integer& p = r.prime;
-    if (mpz_cmp_ui(p.v, 3) <= 0 || classify_prime(p) == Primality::Composite)
+    if (mpz_cmp_ui(p.v, 3) <= 0)
+        throw std::invalid_argument("modulus must be > 3");
+    const bool is_composite = classify_prime(p) == Primality::Composite;
+    if (is_composite && !allow_composite)
         throw std::invalid_argument("modulus must be a prime >3");
     if (!r.sigma) throw std::invalid_argument("sigma must be nonzero uint64");
     CurveDetails out;
     out.rational = false;
+    out.composite = is_composite;
     out.family = r.family;
     out.parameter = r.parameter;
     out.sigma = r.sigma;
     out.prime = p.str();
-    Integer A, B, x, y, s(r.sigma);
-    Point P;
-    if (r.family == Family::Edwards) {
-        if (r.parameter != -1) throw std::invalid_argument("Edwards does not have a Montgomery parameter");
-        Integer d, ex, ey, a24, f;
-        if (ecm_edwards::construct(d.v, ex.v, ey.v, a24.v, f.v, r.sigma, p.v) != ecm_edwards::Setup::Ready)
-            throw std::invalid_argument("degenerate Edwards construction");
-        out.native_d = d.str();
-        out.native_x = ex.str();
-        out.native_y = ey.str();
-        out.native_infinity = false;
-        A = mod((d + 1) * 2 * inv(z(1) - d, p), p);
-        B = mod(z(4) * inv(z(1) - d, p), p);
-        out.native_A = A.str();
-        out.native_B = B.str();
-        out.native_a24 = a24.str();
-        if (!eq(ey, z(1))) {
-            P.infinity = false;
-            if (eq(ey, p - 1)) { P.x = Integer(0); P.y = Integer(0); }
-            else {
-                Integer u = mod((ey + 1) * inv(z(1) - ey, p), p);
-                P.x = mod(B * u, p);
-                P.y = mod(B * B * u * inv(ex, p), p);
+    if (is_composite && mpz_even_p(p.v)) {
+        out.discovered_factor = "2";
+        out.note = "Modulus is even; nontrivial factor 2 found before curve construction.";
+        return out;
+    }
+    try {
+        Integer A, B, x, y, s(r.sigma);
+        Point P;
+        if (r.family == Family::Edwards) {
+            if (r.parameter != -1) throw std::invalid_argument("Edwards does not have a Montgomery parameter");
+            Integer d, ex, ey, a24, f;
+            const auto setup = ecm_edwards::construct(d.v, ex.v, ey.v, a24.v, f.v, r.sigma, p.v);
+            if (setup == ecm_edwards::Setup::Factor) {
+                out.discovered_factor = f.str();
+                out.note = "Stage 1 Edwards construction exposed a nontrivial factor of N.";
+                return out;
             }
-        }
-    } else {
-        if (r.parameter < 0 || r.parameter > 3) throw std::invalid_argument("Montgomery parameter must be 0..3");
-        x = Integer(2); y = Integer(1);
-        if (r.parameter == 0) {
-            if (r.sigma < 6) throw std::invalid_argument("Suyama sigma must be >=6");
-            Integer u = mod(s * s - 5, p), v = mod(s * 4, p);
-            A = mod((u * 3 + v) * power(v - u, 3) * inv(power(u, 3) * v * 4, p) - 2, p);
-            x = mod(power(mod(u * inv(v, p), p), 3), p);
-            B = mod(x * (x * (x + A) + 1), p);
-        } else if (r.parameter == 1 || r.parameter == 3) {
-            A = mod((r.parameter == 1 ? s * s : s) * 4 * inv(power(z(2), r.parameter == 1 ? 64 : 32), p) - 2, p);
-            B = mod(A * 4 + 10, p);
+            if (setup != ecm_edwards::Setup::Ready)
+                throw std::invalid_argument("degenerate Edwards construction");
+            out.native_d = d.str();
+            out.native_x = ex.str();
+            out.native_y = ey.str();
+            out.native_infinity = false;
+            A = mod((d + 1) * 2 * inv_mod_lucky(z(1) - d, p), p);
+            B = mod(z(4) * inv_mod_lucky(z(1) - d, p), p);
+            out.native_A = A.str();
+            out.native_B = B.str();
+            out.native_a24 = a24.str();
+            if (!eq(ey, z(1))) {
+                P.infinity = false;
+                if (eq(ey, p - 1)) { P.x = Integer(0); P.y = Integer(0); }
+                else {
+                    Integer u = mod((ey + 1) * inv_mod_lucky(z(1) - ey, p), p);
+                    P.x = mod(B * u, p);
+                    P.y = mod(B * B * u * inv_mod_lucky(ex, p), p);
+                }
+            }
         } else {
-            Curve aux; aux.prime = p; aux.a = Integer(0); aux.b = Integer(36); aux.point.infinity = false;
-            aux.point.x = mod(z(-3), p); aux.point.y = mod(z(3), p);
-            Point t = scalar_mul(aux, aux.point, s);
-            if (t.infinity) throw std::invalid_argument("auxiliary point at infinity");
-            Integer x3 = mod((t.x * 3 + t.y + 6) * inv((t.y - 3) * 2, p), p);
-            A = mod((z(1) - power(x3, 4) * 3 - x3 * x3 * 6) * inv(power(x3, 3) * 4, p), p);
-            y = mod(A * 4 + 10, p);
-            B = inv(y, p);
+            if (r.parameter < 0 || r.parameter > 3) throw std::invalid_argument("Montgomery parameter must be 0..3");
+            x = Integer(2); y = Integer(1);
+            if (r.parameter == 0) {
+                if (r.sigma < 6) throw std::invalid_argument("Suyama sigma must be >=6");
+                Integer u = mod(s * s - 5, p), v = mod(s * 4, p);
+                A = mod((u * 3 + v) * power(v - u, 3) * inv_mod_lucky(power(u, 3) * v * 4, p) - 2, p);
+                x = mod(power(mod(u * inv_mod_lucky(v, p), p), 3), p);
+                B = mod(x * (x * (x + A) + 1), p);
+            } else if (r.parameter == 1 || r.parameter == 3) {
+                A = mod((r.parameter == 1 ? s * s : s) * 4 * inv_mod_lucky(power(z(2), r.parameter == 1 ? 64 : 32), p) - 2, p);
+                B = mod(A * 4 + 10, p);
+            } else {
+                Point t = aux_a0_mul_mod(p, mod(z(-3), p), mod(z(3), p), r.sigma);
+                if (t.infinity) throw std::invalid_argument("auxiliary point at infinity");
+                Integer x3 = mod((t.x * 3 + t.y + 6) * inv_mod_lucky((t.y - 3) * 2, p), p);
+                A = mod((z(1) - power(x3, 4) * 3 - x3 * x3 * 6) * inv_mod_lucky(power(x3, 3) * 4, p), p);
+                y = mod(A * 4 + 10, p);
+                B = inv_mod_lucky(y, p);
+            }
+            Integer gb = gcd(B, p);
+            if (mpz_cmp_ui(gb.v, 1) > 0 && mpz_cmp(gb.v, p.v) < 0) throw LuckyFactor{gb.str()};
+            Integer ga = gcd(mod(A * A - 4, p), p);
+            if (mpz_cmp_ui(ga.v, 1) > 0 && mpz_cmp(ga.v, p.v) < 0) throw LuckyFactor{ga.str()};
+            if (zero(B) || zero(mod(A * A - 4, p))) throw std::invalid_argument("singular Montgomery curve");
+            if (!zero(mod(B * y * y - (x * x * x + A * x * x + x), p)))
+                throw std::invalid_argument("Montgomery base point verification failed");
+            out.native_A = A.str();
+            out.native_B = B.str();
+            out.native_a24 = mod((A + 2) * inv_mod_lucky(z(4), p), p).str();
+            out.native_x = x.str();
+            out.native_y = y.str();
+            out.native_infinity = false;
+            P.infinity = false;
+            P.x = mod(B * x, p);
+            P.y = mod(B * B * y, p);
         }
-        if (zero(B) || zero(mod(A * A - 4, p))) throw std::invalid_argument("singular Montgomery curve");
-        if (!zero(mod(B * y * y - (x * x * x + A * x * x + x), p)))
-            throw std::invalid_argument("Montgomery base point verification failed");
-        out.native_A = A.str();
-        out.native_B = B.str();
-        out.native_a24 = mod((A + 2) * inv(z(4), p), p).str();
-        out.native_x = x.str();
-        out.native_y = y.str();
-        out.native_infinity = false;
-        P.infinity = false;
-        P.x = mod(B * x, p);
-        P.y = mod(B * B * y, p);
+        const Integer a2 = mod(B * A, p);
+        const Integer a4 = mod(B * B, p);
+        const Integer third = inv_mod_lucky(z(3), p);
+        const Integer shift = mod(a2 * third, p);
+        const Integer wa = mod(a4 - a2 * shift, p);
+        const Integer wb = mod(shift * shift * shift * 2 - a4 * shift, p);
+        const Integer disc = mod(power(wa, 3) * 4 + power(wb, 2) * 27, p);
+        const Integer gd = gcd(disc, p);
+        if (mpz_cmp_ui(gd.v, 1) > 0 && mpz_cmp(gd.v, p.v) < 0) throw LuckyFactor{gd.str()};
+        if (zero(disc)) throw std::invalid_argument("singular short Weierstrass curve");
+        out.w_a = wa.str();
+        out.w_b = wb.str();
+        out.w_infinity = P.infinity;
+        if (!P.infinity) {
+            const Integer wx = mod(P.x + shift, p);
+            const Integer wy = mod(P.y, p);
+            if (!zero(mod(wy * wy - wx * wx * wx - wa * wx - wb, p)))
+                throw std::invalid_argument("Weierstrass base point mapping failed");
+            out.w_x = wx.str();
+            out.w_y = wy.str();
+        }
+        out.valid = true;
+        return out;
+    } catch (const LuckyFactor& lf) {
+        out.valid = false;
+        out.discovered_factor = lf.factor;
+        out.note = "Modular inversion exposed a nontrivial factor of N during curve construction.";
+        return out;
     }
-    const Curve w = short_model(p, mod(B * A, p), mod(B * B, p), P);
-    out.w_a = w.a.str();
-    out.w_b = w.b.str();
-    out.w_infinity = w.point.infinity;
-    if (!w.point.infinity) {
-        out.w_x = w.point.x.str();
-        out.w_y = w.point.y.str();
-    }
-    out.valid = true;
-    return out;
 }
 
 CurveDetails construct_rational_curve_details(Family family, int parameter, uint64_t sigma) {

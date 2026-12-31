@@ -966,7 +966,7 @@ Station::Reply Station::group_order_request(HWND owner, const std::string& metho
         return {200, group_order_state(remote).dump()};
     if (method != "POST") return {405};
     if (path == "/local/group-order/construct") {
-        const std::string factor_text(trim_number(payload.get("factor").text()));
+        const std::string raw_modulus(trim_number(payload.get("factor").text()));
         const std::string sigma_text(trim_number(payload.get("sigma").text()));
         const int profile = parse_int(payload.get("profile").text(), 0, 7, 1, false);
         if (profile != 0 && profile != 1 && profile != 3 && profile != 4 && profile != 5)
@@ -982,34 +982,98 @@ Station::Reply Station::group_order_request(HWND owner, const std::string& metho
         const auto family = profile == 1 ? ecm_group_order::Family::Edwards : ecm_group_order::Family::Montgomery;
         const int param = profile == 1 ? -1 : profile == 3 ? 1 : profile == 5 ? 2 : profile == 4 ? 3 : 0;
 
+        constexpr size_t max_construct_bits = 65536;
+        std::string modulus_expr;
+        size_t modulus_bits = 0;
         ecm_group_order::CurveDetails details;
-        if (factor_text.empty()) {
+        if (raw_modulus.empty()) {
             details = ecm_group_order::construct_rational_curve_details(family, param, sigma);
         } else {
-            if (factor_text.size() > 1236 || factor_text.find_first_not_of("0123456789") != std::string::npos)
-                throw std::runtime_error("Factor must be a decimal integer (<= 4096 bits).");
-            ecm_group_order::Integer p(factor_text);
-            if (mpz_sizeinbase(p.v, 2) > 4096)
-                throw std::runtime_error("Factor exceeds 4096 bits.");
-            if (mpz_cmp_ui(p.v, 3) <= 0)
-                throw std::runtime_error("Prime modulus must be > 3.");
-            if (ecm_group_order::classify_prime(p) == ecm_group_order::Primality::Composite)
-                throw std::runtime_error("Composite modulus has no single field curve; run Calculate to split into prime components, or clear factor to construct over Q.");
+            // Strip internal spaces for expressions like "2^127 - 1" or "3 * 2^100 + 1".
+            std::string expr;
+            for (char ch : raw_modulus)
+                if (!std::isspace(static_cast<unsigned char>(ch))) expr += ch;
+            ecm_group_order::Integer n;
+            auto parse_u64 = [](std::string_view sv, const char* label) -> uint64_t {
+                if (sv.empty() || sv.find_first_not_of("0123456789") != std::string_view::npos)
+                    throw std::runtime_error(std::string("Invalid ") + label + ".");
+                uint64_t val = 0;
+                const auto r = std::from_chars(sv.data(), sv.data() + sv.size(), val);
+                if (r.ec != std::errc{} || r.ptr != sv.data() + sv.size())
+                    throw std::runtime_error(std::string("Invalid ") + label + ".");
+                return val;
+            };
+            if ((expr[0] == 'M' || expr[0] == 'm') && expr.size() > 1) {
+                const uint64_t exp = parse_u64(std::string_view(expr).substr(1), "Mersenne exponent");
+                if (exp < 3 || exp > max_construct_bits)
+                    throw std::runtime_error("Mersenne exponent for direct curve construction must be in 3 .. 65536.");
+                mpz_set_ui(n.v, 0);
+                mpz_setbit(n.v, static_cast<mp_bitcnt_t>(exp));
+                mpz_sub_ui(n.v, n.v, 1);
+                modulus_expr = "2^" + std::to_string(exp) + " - 1";
+            } else if (expr.find('^') != std::string::npos) {
+                const auto caret = expr.find('^');
+                const auto star = expr.find('*');
+                uint64_t k = 1, b = 0, exp = 0;
+                if (star != std::string::npos) {
+                    if (star >= caret) throw std::runtime_error("Invalid k*b^n+c expression.");
+                    k = parse_u64(std::string_view(expr).substr(0, star), "multiplier k");
+                    b = parse_u64(std::string_view(expr).substr(star + 1, caret - star - 1), "base b");
+                } else {
+                    b = parse_u64(std::string_view(expr).substr(0, caret), "base b");
+                }
+                if (k == 0 || b < 2) throw std::runtime_error("Expression requires k >= 1 and b >= 2.");
+                const auto sign_pos = expr.find_first_of("+-", caret + 1);
+                const auto exp_sv = sign_pos == std::string::npos
+                    ? std::string_view(expr).substr(caret + 1)
+                    : std::string_view(expr).substr(caret + 1, sign_pos - caret - 1);
+                exp = parse_u64(exp_sv, "exponent n");
+                const double est_bits = std::log2(static_cast<double>(k)) +
+                                        static_cast<double>(exp) * std::log2(static_cast<double>(b));
+                if (!std::isfinite(est_bits) || est_bits > static_cast<double>(max_construct_bits) + 1.0)
+                    throw std::runtime_error("Target modulus exceeds 65536 bits for direct curve construction.");
+                mpz_ui_pow_ui(n.v, static_cast<unsigned long>(b), static_cast<unsigned long>(exp));
+                if (k > 1) {
+                    ecm_group_order::Integer kv(k);
+                    mpz_mul(n.v, n.v, kv.v);
+                }
+                if (sign_pos != std::string::npos) {
+                    const bool neg = expr[sign_pos] == '-';
+                    const uint64_t c_mag = parse_u64(std::string_view(expr).substr(sign_pos + 1), "offset c");
+                    ecm_group_order::Integer cv(c_mag);
+                    if (neg) mpz_sub(n.v, n.v, cv.v);
+                    else mpz_add(n.v, n.v, cv.v);
+                }
+                modulus_expr = raw_modulus;
+            } else {
+                if (expr.size() > 20000 || expr.find_first_not_of("0123456789") != std::string::npos)
+                    throw std::runtime_error("Modulus must be a decimal integer (<= 65536 bits), M<p>, or k*b^n±c.");
+                n = ecm_group_order::Integer(expr);
+            }
+            if (mpz_cmp_ui(n.v, 3) <= 0)
+                throw std::runtime_error("Target modulus must be > 3.");
+            modulus_bits = mpz_sizeinbase(n.v, 2);
+            if (modulus_bits > max_construct_bits)
+                throw std::runtime_error("Target modulus exceeds 65536 bits for direct curve construction.");
             ecm_group_order::CurveRequest req;
-            req.prime = std::move(p);
+            req.prime = std::move(n);
             req.family = family;
             req.parameter = param;
             req.sigma = sigma;
-            details = ecm_group_order::construct_curve_details(req);
+            details = ecm_group_order::construct_modular_curve_details(req, true);
         }
 
         Value curve; curve.type = 'o';
         curve.set("valid", flag(details.valid));
         curve.set("rational", flag(details.rational));
+        curve.set("composite", flag(details.composite));
         curve.set("family", Value::string(details.family == ecm_group_order::Family::Edwards ? "edwards" : "montgomery"));
         curve.set("parameter", number(details.parameter));
         curve.set("sigma", Value::string(std::to_string(details.sigma)));
         if (!details.prime.empty()) curve.set("prime", Value::string(details.prime));
+        if (!modulus_expr.empty()) curve.set("modulus_expr", Value::string(modulus_expr));
+        if (modulus_bits > 0) curve.set("modulus_bits", number(modulus_bits));
+        if (!details.discovered_factor.empty()) curve.set("discovered_factor", Value::string(details.discovered_factor));
         if (!details.note.empty()) curve.set("note", Value::string(details.note));
         Value nat; nat.type = 'o';
         if (!details.native_d.empty()) nat.set("d", Value::string(details.native_d));

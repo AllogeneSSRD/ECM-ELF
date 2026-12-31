@@ -573,12 +573,15 @@
       <Item id="group.copy_gp" name="复制 PARI/GP 验算" />
       <Item id="group.curve_constructed" name="曲线构造完成" />
       <Item id="group.curve_equations" name="椭圆曲线方程与起始点" />
-      <Item id="group.factor_optional_hint" name="仅构造曲线时可留空（在有理数域 ℚ 上按 σ 精确构造）；群阶分解需填写素数 p 或合数 n。" />
+      <Item id="group.factor_optional_hint" name="构造曲线支持：留空（有理数域 ℚ）、素数 p（素域 𝔽_p），或目标合数 N（Stage 1 模 N 构造，支持十进制、M127、2^521-1，≤ 65536 bit）。群阶分解需填 ≤ 4096 bit 十进制整数。" />
       <Item id="group.field_prime" name="素域 𝔽_p（模 p）" />
       <Item id="group.field_rational" name="有理数域 ℚ（精确分数）" />
+      <Item id="group.field_ring" name="剩余类环 ℤ/Nℤ（Stage 1 模 N）" />
+      <Item id="group.lucky_factor" name="曲线构造求逆过程中发现非平凡因子" />
       <Item id="group.native_equation" name="原生构造方程" />
       <Item id="group.point_infinity" name="O（无穷远点）" />
       <Item id="group.starting_point" name="起始点" />
+      <Item id="group.use_factor" name="填入因子框" />
       <Item id="group.weierstrass_equation" name="短 Weierstrass 标准方程" />
       <Item id="group.composite_input" name="输入合数分解" />
       <Item id="group.configured_on_host_desktop_managed" name="主机已配置自定义路径（网页端只读）" />
