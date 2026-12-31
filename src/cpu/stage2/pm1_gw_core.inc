@@ -157,17 +157,16 @@ inline uint64_t array_gwnum_bytes(const gwhandle& gw) {
 }
 
 inline uint64_t max_safe_poly2(gwhandle& gw, uint64_t poly1_size, uint64_t upper_bound) {
-    const float extra = 0.25f;
     const uint64_t min_p2 = 2 * poly1_size + 1;
     if (upper_bound < min_p2) return 0;
-    if (!gw_passes_safety_margin(&gw, polymult_safety_margin(2 * poly1_size, min_p2) + extra))
+    if (!gw_passes_safety_margin(&gw, polymult_safety_margin(2 * poly1_size, min_p2)))
         return 0;
-    if (gw_passes_safety_margin(&gw, polymult_safety_margin(2 * poly1_size, upper_bound) + extra))
+    if (gw_passes_safety_margin(&gw, polymult_safety_margin(2 * poly1_size, upper_bound)))
         return upper_bound;
     uint64_t lo = min_p2, hi = upper_bound;
     while (hi - lo > 1) {
         const uint64_t mid = lo + (hi - lo) / 2;
-        if (gw_passes_safety_margin(&gw, polymult_safety_margin(2 * poly1_size, mid) + extra))
+        if (gw_passes_safety_margin(&gw, polymult_safety_margin(2 * poly1_size, mid)))
             lo = mid;
         else
             hi = mid;
@@ -251,122 +250,158 @@ inline ecm_gw_pm1_plan_v1_data plan_pm1(const ecm_gw_pm1_request_v1& req) {
 
     ecm_gw_pm1_plan_v1_data best{};
     bool found = false;
-    uint64_t base_fftlen = 0;
-    unsigned worse_streak = 0;
+    auto run_search = [&](bool keep_resume_only) -> bool {
+        ecm_gw_pm1_plan_v1_data search_best{};
+        bool search_found = false;
+        uint64_t base_fftlen = 0;
+        unsigned worse_streak = 0;
 
-    for (unsigned extra = 0; extra < 6; ++extra) {
-        GwSession sess;
-        if (!sess.setup(req.exponent, extra, threads, req.fft_layouts, req.fft_layout_count, false, true))
-            break;
-        const uint64_t fftlen = gwfftlen(&sess.gw);
-        if (extra == 0) base_fftlen = fftlen;
-        const uint64_t gw_bytes = array_gwnum_bytes(sess.gw);
-        if (budget_bytes <= binary_reserve_bytes + 20.0 * static_cast<double>(gw_bytes))
-            break;
-        const uint64_t avail_numvals = static_cast<uint64_t>((budget_bytes - binary_reserve_bytes) / static_cast<double>(gw_bytes));
-        if (avail_numvals < 16) break;
+        for (unsigned extra = 0; extra < 6; ++extra) {
+            GwSession sess;
+            if (!sess.setup(req.exponent, extra, threads, req.fft_layouts, req.fft_layout_count, false, true))
+                break;
+            const uint64_t fftlen = gwfftlen(&sess.gw);
+            if (extra == 0) base_fftlen = fftlen;
+            const uint64_t gw_bytes = array_gwnum_bytes(sess.gw);
+            if (budget_bytes <= binary_reserve_bytes + 20.0 * static_cast<double>(gw_bytes))
+                break;
+            const uint64_t avail_numvals = static_cast<uint64_t>((budget_bytes - binary_reserve_bytes) / static_cast<double>(gw_bytes));
+            if (avail_numvals < 16) break;
 
-        ecm_gw_pm1_plan_v1_data tier_best{};
-        bool tier_found = false;
+            ecm_gw_pm1_plan_v1_data tier_best{};
+            bool tier_found = false;
 
-        auto evaluate_entry = [&](const ecm_pm1_stage2::PolyDEntry& e, bool keep_resume) {
-            const uint64_t m = static_cast<uint64_t>(e.numrels);
-            double pm_mem = 0.0;
-            const uint64_t poly2 = max_memory_poly2(sess, m, avail_numvals, req.compress_mode, pm_mem);
-            if (poly2 <= 2 * m) return;
-            const uint64_t num_points = poly2 - 2 * m;
+            auto evaluate_entry = [&](const ecm_pm1_stage2::PolyDEntry& e, bool keep_resume) {
+                const uint64_t m = static_cast<uint64_t>(e.numrels);
+                double pm_mem = 0.0;
+                uint64_t poly2 = max_memory_poly2(sess, m, avail_numvals, req.compress_mode, pm_mem);
+                if (poly2 <= 2 * m) return;
+                uint64_t num_points = poly2 - 2 * m;
 
-            uint64_t b2_start = 0, b2_end = 0, num_sections = 0, start_section = 0, evals = 0;
-            int32_t req_missing = req.required_missing;
-            if (keep_resume) {
-                b2_start = req.resume_b2_start;
-                num_sections = req.resume_num_d_sections;
-                start_section = req.resume_d_section;
-                b2_end = b2_start + num_sections * static_cast<uint64_t>(e.d);
-                const uint64_t remaining = num_sections - start_section;
-                evals = std::max<uint64_t>(1, ecm_pm1_stage2::div_ceil_u64(remaining, num_points));
-                if (!req_missing && b2_start > req.b1) req_missing = e.first_missing_prime;
+                // If a single convolution already covers the requested range with plenty of room,
+                // shrink poly2 down to the smallest polymult FFT tier that covers the needed sections
+                // so small-B2 jobs do not inflate B2_end by 100x and skew D/FFT selection.
+                if (!keep_resume) {
+                    const uint64_t effective_start = std::max(c_start, resume_covered);
+                    const uint64_t gap_end = resume_covered > req.b1 ? resume_covered : (req.b2_start > req.b1 ? req.b2_start : 0);
+                    const uint64_t D_u = static_cast<uint64_t>(e.d);
+                    const uint64_t q = static_cast<uint64_t>(std::max<int32_t>(e.first_missing_prime, 2));
+                    uint64_t min_start = ecm_pm1_stage2::round_up_multiple(req.b2, D_u) / q;
+                    if (min_start < effective_start) min_start = effective_start;
+                    if (gap_end && min_start < gap_end) min_start = gap_end;
+                    min_start = ecm_pm1_stage2::round_down_multiple(min_start, D_u);
+                    const uint64_t min_end = std::max(min_start + D_u, ecm_pm1_stage2::round_up_multiple(req.b2, D_u));
+                    const uint64_t needed_sections = (min_end - min_start) / D_u;
+                    if (needed_sections < num_points) {
+                        const uint64_t min_poly2 = 2 * m + std::max<uint64_t>(1, needed_sections);
+                        const uint64_t tier_fft = polymult_fft_size(min_poly2);
+                        // Fill up to the same polymult FFT tier (no extra FFT cost), capped by poly2.
+                        uint64_t target_poly2 = std::min(poly2, std::max(min_poly2, tier_fft > 2 * m ? tier_fft : min_poly2));
+                        if (target_poly2 < poly2) {
+                            poly2 = target_poly2;
+                            num_points = poly2 - 2 * m;
+                            pm_mem = static_cast<double>(polymult_mem_required(
+                                &sess.pm, m, poly2, POLYMULT_INVEC1_MONIC_RLP | POLYMULT_CIRCULAR));
+                        }
+                    }
+                }
+
+                uint64_t b2_start = 0, b2_end = 0, num_sections = 0, start_section = 0, evals = 0;
+                int32_t req_missing = req.required_missing;
+                if (keep_resume) {
+                    b2_start = req.resume_b2_start;
+                    num_sections = req.resume_num_d_sections;
+                    start_section = req.resume_d_section;
+                    b2_end = b2_start + num_sections * static_cast<uint64_t>(e.d);
+                    const uint64_t remaining = num_sections - start_section;
+                    evals = std::max<uint64_t>(1, ecm_pm1_stage2::div_ceil_u64(remaining, num_points));
+                    if (!req_missing && b2_start > req.b1) req_missing = e.first_missing_prime;
+                } else {
+                    const uint64_t effective_start = std::max(c_start, resume_covered);
+                    const uint64_t gap_end = resume_covered > req.b1 ? resume_covered : (req.b2_start > req.b1 ? req.b2_start : 0);
+                    const auto rng = ecm_pm1_stage2::compute_relocated_range(
+                        effective_start, req.b2, gap_end, e.d, e.first_missing_prime, num_points);
+                    if (!rng.num_d_sections) return;
+                    b2_start = rng.b2_start;
+                    b2_end = rng.b2_end;
+                    num_sections = rng.num_d_sections;
+                    start_section = 0;
+                    evals = rng.num_polyevals;
+                    if (b2_start > std::max(req.b1, resume_covered) && req_missing == 0)
+                        req_missing = e.first_missing_prime;
+                }
+
+                const uint64_t work_sections = num_sections - start_section;
+                const double cost = ecm_pm1_stage2::estimate_pm1_polymult_cost(
+                    e.d, m, poly2, b2_start + start_section * static_cast<uint64_t>(e.d),
+                    work_sections, evals, fftlen, base_fftlen, pm_mem, threads, l2_bytes);
+                if (cost <= 0.0) return;
+                if (!tier_found || cost < tier_best.estimated_cost) {
+                    tier_found = true;
+                    tier_best = {};
+                    tier_best.d = e.d;
+                    tier_best.numrels = e.numrels;
+                    tier_best.first_missing_prime = e.first_missing_prime;
+                    tier_best.required_missing = req_missing;
+                    tier_best.poly1_size = m;
+                    tier_best.poly2_size = poly2;
+                    tier_best.outpoly_size = polymult_fft_size(poly2);
+                    tier_best.num_points = num_points;
+                    tier_best.b2_start = b2_start;
+                    tier_best.b2_end = b2_end;
+                    tier_best.num_d_sections = num_sections;
+                    tier_best.start_d_section = start_section;
+                    tier_best.fft_length = fftlen;
+                    tier_best.fft_extra_steps = extra;
+                    tier_best.resumed_same_plan = keep_resume ? 1u : 0u;
+                    double compression = 1.0;
+                    if (req.compress_mode == 1)
+                        compression = static_cast<double>(sess.gw.FFTLEN) * sizeof(double) / static_cast<double>(gw_bytes);
+                    else if (req.compress_mode >= 2)
+                        compression = (static_cast<double>(sess.gw.FFTLEN) * sizeof(double) / static_cast<double>(gw_bytes)) * 0.875;
+                    const double total_bytes = binary_reserve_bytes +
+                        (static_cast<double>(m) * compression + static_cast<double>(poly2 + 4)) * static_cast<double>(gw_bytes) +
+                        pm_mem;
+                    tier_best.estimated_memory_mib = total_bytes / (1024.0 * 1024.0);
+                    tier_best.estimated_cost = cost;
+                    sess.fill_description(tier_best.fft_description, tier_best.polymult_isa);
+                }
+            };
+
+            if (keep_resume_only) {
+                if (const auto* entry = ecm_pm1_stage2::find_poly_d(req.resume_d)) {
+                    evaluate_entry(*entry, true);
+                }
             } else {
-                const uint64_t effective_start = std::max(c_start, resume_covered);
-                const uint64_t gap_end = resume_covered > req.b1 ? resume_covered : (req.b2_start > req.b1 ? req.b2_start : 0);
-                const auto rng = ecm_pm1_stage2::compute_relocated_range(
-                    effective_start, req.b2, gap_end, e.d, e.first_missing_prime, num_points);
-                if (!rng.num_d_sections) return;
-                b2_start = rng.b2_start;
-                b2_end = rng.b2_end;
-                num_sections = rng.num_d_sections;
-                start_section = 0;
-                evals = rng.num_polyevals;
-                if (b2_start > std::max(req.b1, resume_covered) && req_missing == 0)
-                    req_missing = e.first_missing_prime;
-            }
-
-            const uint64_t work_sections = num_sections - start_section;
-            const double cost = ecm_pm1_stage2::estimate_pm1_polymult_cost(
-                e.d, m, poly2, b2_start + start_section * static_cast<uint64_t>(e.d),
-                work_sections, evals, fftlen, base_fftlen, pm_mem, threads, l2_bytes);
-            if (cost <= 0.0) return;
-            if (!tier_found || cost < tier_best.estimated_cost) {
-                tier_found = true;
-                tier_best = {};
-                tier_best.d = e.d;
-                tier_best.numrels = e.numrels;
-                tier_best.first_missing_prime = e.first_missing_prime;
-                tier_best.required_missing = req_missing;
-                tier_best.poly1_size = m;
-                tier_best.poly2_size = poly2;
-                tier_best.outpoly_size = polymult_fft_size(poly2);
-                tier_best.num_points = num_points;
-                tier_best.b2_start = b2_start;
-                tier_best.b2_end = b2_end;
-                tier_best.num_d_sections = num_sections;
-                tier_best.start_d_section = start_section;
-                tier_best.fft_length = fftlen;
-                tier_best.fft_extra_steps = extra;
-                tier_best.resumed_same_plan = keep_resume ? 1u : 0u;
-                double compression = 1.0;
-                if (req.compress_mode == 1)
-                    compression = static_cast<double>(sess.gw.FFTLEN) * sizeof(double) / static_cast<double>(gw_bytes);
-                else if (req.compress_mode >= 2)
-                    compression = (static_cast<double>(sess.gw.FFTLEN) * sizeof(double) / static_cast<double>(gw_bytes)) * 0.875;
-                const double total_bytes = binary_reserve_bytes +
-                    (static_cast<double>(m) * compression + static_cast<double>(poly2 + 4)) * static_cast<double>(gw_bytes) +
-                    pm_mem;
-                tier_best.estimated_memory_mib = total_bytes / (1024.0 * 1024.0);
-                tier_best.estimated_cost = cost;
-                sess.fill_description(tier_best.fft_description, tier_best.polymult_isa);
-            }
-        };
-
-        if (can_keep_resume_plan) {
-            if (const auto* entry = ecm_pm1_stage2::find_poly_d(req.resume_d)) {
-                evaluate_entry(*entry, true);
-            }
-        }
-        if (!tier_found) {
-            unsigned d_worse = 0;
-            for (const auto& entry : ecm_pm1_stage2::kPolyDTable) {
-                if (req.forced_d && static_cast<uint64_t>(entry.d) != req.forced_d) continue;
-                if (req.required_missing && (entry.d % req.required_missing == 0)) continue;
-                if (static_cast<uint64_t>(entry.numrels) * 3 + 8 > avail_numvals) break;
-                const double prev = tier_found ? tier_best.estimated_cost : 0.0;
-                evaluate_entry(entry, false);
-                if (tier_found && prev > 0.0 && tier_best.estimated_cost >= prev) {
-                    if (++d_worse >= 4) break;
-                } else if (tier_found) {
-                    d_worse = 0;
+                for (const auto& entry : ecm_pm1_stage2::kPolyDTable) {
+                    if (req.forced_d && static_cast<uint64_t>(entry.d) != req.forced_d) continue;
+                    if (req.required_missing && (entry.d % req.required_missing == 0)) continue;
+                    if (static_cast<uint64_t>(entry.numrels) * 3 + 8 > avail_numvals) break;
+                    evaluate_entry(entry, false);
                 }
             }
-        }
 
-        if (tier_found && (!found || tier_best.estimated_cost < best.estimated_cost)) {
-            best = tier_best;
-            found = true;
-            worse_streak = 0;
-        } else if (found) {
-            if (++worse_streak >= 2) break;
+            if (tier_found && (!search_found || tier_best.estimated_cost < search_best.estimated_cost)) {
+                search_best = tier_best;
+                search_found = true;
+                worse_streak = 0;
+            } else if (search_found) {
+                if (++worse_streak >= 2) break;
+            }
+            if (search_found && avail_numvals < 60) break;
         }
-        if (found && avail_numvals < 60) break;
+        if (search_found) {
+            best = search_best;
+            found = true;
+        }
+        return search_found;
+    };
+
+    if (can_keep_resume_plan) {
+        run_search(true);
+    }
+    if (!found) {
+        run_search(false);
     }
 
     if (!found) {
@@ -392,6 +427,7 @@ inline void check_gw(gwhandle& gw, double& max_roundoff, int (*stop_fn)(), const
 }
 
 inline void gw_pow_u64(gwhandle& gw, gwnum x, uint64_t exp, double& max_roundoff, int (*stop_fn)()) {
+    // Input x must be un-FFT'd; output x is guaranteed un-FFT'd.
     if (exp == 0) {
         u64togw(&gw, 1, x);
         return;
@@ -401,14 +437,16 @@ inline void gw_pow_u64(gwhandle& gw, gwnum x, uint64_t exp, double& max_roundoff
     if (!base) throw std::bad_alloc();
     gwcopy(&gw, x, base);
     gwfft(&gw, base, base);
+    gwfft(&gw, x, x);
     unsigned msb = 63;
     while (msb > 0 && ((exp >> msb) & 1ull) == 0) --msb;
     for (unsigned bit = msb; bit-- > 0;) {
         gwsquare2(&gw, x, x, GWMUL_STARTNEXTFFT);
         if ((exp >> bit) & 1ull)
-            gwmul3(&gw, x, base, x, GWMUL_FFT_S2 | GWMUL_STARTNEXTFFT);
+            gwmul3(&gw, x, base, x, GWMUL_STARTNEXTFFT);
         if ((bit & 15u) == 0) check_gw(gw, max_roundoff, stop_fn, "exponentiate");
     }
+    gwunfft(&gw, x, x);
     gwfree(&gw, base);
     check_gw(gw, max_roundoff, stop_fn, "exponentiate");
 }
@@ -461,7 +499,7 @@ inline void pm1_helper_cb(int /*helper_num*/, gwhandle* gwdata, void* opaque) {
             gwnum diff2 = st->r_2helper2;
             for (uint64_t j = st->remaining_poly2 - 1 - h;; j -= st->helper_count) {
                 gwmul3(gwdata, st->poly2[j + st->helper_count], diff, st->poly2[j],
-                       GWMUL_FFT_S12 | GWMUL_STARTNEXTFFT);
+                       GWMUL_STARTNEXTFFT);
                 if (j == 0) {
                     // Save the exact stride-H difference used to compute poly2[0].
                     gwcopy(gwdata, diff, st->diff1_out);
@@ -563,7 +601,7 @@ inline int run_pm1(const ecm_gw_pm1_request_v1& req, uint32_t* gg_out, ecm_gw_pm
     GwSession sess;
     if (!sess.setup(req.exponent, plan.fft_extra_steps, threads, req.fft_layouts, req.fft_layout_count, false, true))
         throw std::runtime_error("Failed to initialize GWNUM session for P-1 Stage2");
-    gwset_polymult_safety_margin(&sess.gw, polymult_safety_margin(2 * m, poly2_size) + 0.25f);
+    gwset_polymult_safety_margin(&sess.gw, polymult_safety_margin(2 * m, poly2_size));
     gw_clear_fft_count(&sess.gw);
 
     const auto init_start = Clock::now();
@@ -672,13 +710,13 @@ inline int run_pm1(const ecm_gw_pm1_request_v1& req, uint32_t* gg_out, ecm_gw_pm
     }
 
     // Chirp pre-scaling: multiply poly1[j] by r^(m^2 - j^2) to preserve monic RLP.
+    // All gw_pow_u64 inputs/outputs are un-FFT'd.
     emit_progress(3, plan.start_d_section, false);
     gwnum r = x; x = nullptr;
     gw_pow_u64(sess.gw, r, D / 2, stats.max_roundoff, req.stop);
     gwnum r_squared = gwalloc(&sess.gw);
     if (!r_squared) throw std::bad_alloc();
-    gwsquare2(&sess.gw, r, r_squared, GWMUL_FFT_S1 | GWMUL_STARTNEXTFFT);
-    gwfft(&sess.gw, r_squared, r_squared);
+    gwsquare2(&sess.gw, r, r_squared, GWMUL_FFT_S1);
 
     gwnum invr = invx; invx = nullptr;
     gw_pow_u64(sess.gw, invr, D / 2, stats.max_roundoff, req.stop);
@@ -689,6 +727,7 @@ inline int run_pm1(const ecm_gw_pm1_request_v1& req, uint32_t* gg_out, ecm_gw_pm
         if (!diff2 || !diff1 || !mult) throw std::bad_alloc();
         gwsquare2(&sess.gw, invr, diff2, GWMUL_FFT_S1 | GWMUL_STARTNEXTFFT);
         gwcopy(&sess.gw, invr, diff1);
+        gwfft(&sess.gw, diff1, diff1);
         if (m & 1ull) {
             gwcopy(&sess.gw, r, mult);
             gw_pow_u64(sess.gw, mult, m * m, stats.max_roundoff, req.stop);
@@ -696,14 +735,16 @@ inline int run_pm1(const ecm_gw_pm1_request_v1& req, uint32_t* gg_out, ecm_gw_pm
             gwcopy(&sess.gw, r_squared, mult);
             gw_pow_u64(sess.gw, mult, (m * m) / 2, stats.max_roundoff, req.stop);
         }
-        gwmul3(&sess.gw, poly1[0], mult, poly1[0], GWMUL_FFT_S2 | GWMUL_STARTNEXTFFT);
+        gwfft(&sess.gw, mult, mult);
+        // poly1[j] is already FFT'd (from poly_unfft_fft_coefficients); mult/diff1/diff2 are FFT'd.
+        gwmul3(&sess.gw, poly1[0], mult, poly1[0], GWMUL_STARTNEXTFFT);
         if (m > 1) {
-            gwmul3(&sess.gw, mult, diff1, mult, GWMUL_FFT_S2 | GWMUL_STARTNEXTFFT);
-            gwmul3(&sess.gw, poly1[1], mult, poly1[1], GWMUL_FFT_S2 | GWMUL_STARTNEXTFFT);
+            gwmul3(&sess.gw, mult, diff1, mult, GWMUL_STARTNEXTFFT);
+            gwmul3(&sess.gw, poly1[1], mult, poly1[1], GWMUL_STARTNEXTFFT);
             for (uint64_t j = 2; j < m; ++j) {
-                gwmul3(&sess.gw, diff1, diff2, diff1, GWMUL_FFT_S2 | GWMUL_STARTNEXTFFT);
-                gwmul3(&sess.gw, mult, diff1, mult, GWMUL_FFT_S2 | GWMUL_STARTNEXTFFT);
-                gwmul3(&sess.gw, poly1[j], mult, poly1[j], GWMUL_FFT_S2 | GWMUL_STARTNEXTFFT);
+                gwmul3(&sess.gw, diff1, diff2, diff1, GWMUL_STARTNEXTFFT);
+                gwmul3(&sess.gw, mult, diff1, mult, GWMUL_STARTNEXTFFT);
+                gwmul3(&sess.gw, poly1[j], mult, poly1[j], GWMUL_STARTNEXTFFT);
                 if ((j & 255ull) == 0) check_gw(sess.gw, stats.max_roundoff, req.stop, "poly1 chirp scaling");
             }
         }
@@ -730,7 +771,7 @@ inline int run_pm1(const ecm_gw_pm1_request_v1& req, uint32_t* gg_out, ecm_gw_pm
     gw_pow_u64(sess.gw, e, (start_b2 + D / 2) / (D / 2), stats.max_roundoff, req.stop);
     gw_pow_u64(sess.gw, invr, 2 * m - 1, stats.max_roundoff, req.stop);
     gwnum diff1 = e; e = nullptr;
-    gwmul3(&sess.gw, diff1, invr, diff1, GWMUL_STARTNEXTFFT);
+    gwmul3(&sess.gw, diff1, invr, diff1, GWMUL_FFT_S12 | GWMUL_STARTNEXTFFT);
     gwfree(&sess.gw, invr); invr = nullptr;
 
     // Choose safe helper count H so every iteration has remaining >= H >= 1.
@@ -746,11 +787,12 @@ inline int run_pm1(const ecm_gw_pm1_request_v1& req, uint32_t* gg_out, ecm_gw_pm
         if (!r_2helper || !r_2helper2) throw std::bad_alloc();
         gwcopy(&sess.gw, r_squared, r_2helper);
         gw_pow_u64(sess.gw, r_2helper, helper_count, stats.max_roundoff, req.stop);
-        gwfft(&sess.gw, r_2helper, r_2helper);
         gwcopy(&sess.gw, r_2helper, r_2helper2);
         gw_pow_u64(sess.gw, r_2helper2, helper_count, stats.max_roundoff, req.stop);
+        gwfft(&sess.gw, r_2helper, r_2helper);
         gwfft(&sess.gw, r_2helper2, r_2helper2);
     }
+    gwfft(&sess.gw, r_squared, r_squared);
 
     gwfree_internal_memory(&sess.gw);
     gwnum* poly2 = gwalloc_array(&sess.gw, poly2_size);
@@ -771,8 +813,8 @@ inline int run_pm1(const ecm_gw_pm1_request_v1& req, uint32_t* gg_out, ecm_gw_pm
     } diff_guard{&sess.gw, helper_diffs};
     std::vector<gwnum> accumulators(std::max<size_t>(threads, static_cast<size_t>(helper_count)) + 4, nullptr);
 
-    // Seed top H+1 coefficients of poly2 and initial stride-H big diff1.
-    gwsquare2(&sess.gw, diff1, poly2[poly2_size - 2], GWMUL_FFT_S1 | GWMUL_STARTNEXTFFT);
+    // Seed top H+1 coefficients of poly2 and initial stride-H big diff1 (all FFT'd).
+    gwsquare2(&sess.gw, diff1, poly2[poly2_size - 2], GWMUL_STARTNEXTFFT);
     gwcopy(&sess.gw, diff1, poly2[poly2_size - 1]);
     if (helper_count > 1) {
         gwnum small_diff1 = gwalloc(&sess.gw);
@@ -781,7 +823,7 @@ inline int run_pm1(const ecm_gw_pm1_request_v1& req, uint32_t* gg_out, ecm_gw_pm
         for (uint64_t j = 1; j < helper_count; ++j) {
             gwmul3(&sess.gw, small_diff1, r_squared, small_diff1, GWMUL_STARTNEXTFFT);
             gwmul3(&sess.gw, poly2[poly2_size - 1 - j], small_diff1, poly2[poly2_size - 2 - j],
-                   GWMUL_FFT_S12 | GWMUL_STARTNEXTFFT);
+                   GWMUL_STARTNEXTFFT);
             gwmul3(&sess.gw, diff1, small_diff1, diff1, GWMUL_STARTNEXTFFT);
         }
         gwfree(&sess.gw, small_diff1);
@@ -833,6 +875,7 @@ inline int run_pm1(const ecm_gw_pm1_request_v1& req, uint32_t* gg_out, ecm_gw_pm
     helper_wrap.base.helper_count = helper_count;
     helper_wrap.acc_capacity = accumulators.size();
 
+    gwfft(&sess.gw, gg, gg);
     bool stopped_cleanly = false;
     for (bool first_iter = true; done_sections < plan.num_d_sections; first_iter = false) {
         const uint64_t rem_poly2 = first_iter ? (poly2_size - (helper_count + 1)) : num_points;
@@ -841,7 +884,7 @@ inline int run_pm1(const ecm_gw_pm1_request_v1& req, uint32_t* gg_out, ecm_gw_pm
             if (j == 0)
                 gwmul3(&sess.gw, diff1, r_2helper, helper_diffs[0], GWMUL_STARTNEXTFFT);
             else
-                gwmul3(&sess.gw, helper_diffs[j - 1], r_2helper, helper_diffs[j], GWMUL_FFT_S1 | GWMUL_STARTNEXTFFT);
+                gwmul3(&sess.gw, helper_diffs[j - 1], r_2helper, helper_diffs[j], GWMUL_STARTNEXTFFT);
         }
 
         // Compute remaining poly2 coefficients in parallel.

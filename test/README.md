@@ -463,6 +463,10 @@ CPU Stage1 进度统计与 GPU 速度窗口共用[原生测试](stage1/stage1_gp
 
 故障注入场景会检查预期的非零退出码和具体错误内容。排查时先看报错中的子项名，再看同名日志和 `summary.json`、`checks.json` 或 `result.json`。部分脚本只在完成后生成报告。保留首次失败目录，重试另选目录。
 
+### Prime95 实验工具
+
+`python -B test/tools/test_prime95_runner.py -v` 单独检查 [Prime95 实验入口](../tools/prime95/README.md)。模拟日志覆盖提前结束、计时重复、阶段与任务身份不符、端点不匹配和恢复后的规划记录。P−1 用例检查工作行拆分、原存档保护、损坏或错配的 DONE 存档、两种 Stage2 日志和意外重跑 Stage1。用 Python 子进程验证正常采集、异常退出、超时清理和输出目录隔离。测试不需要安装 Prime95，不运行真实计算。
+
 ### 构建探针
 
 以下脚本位于 [test/build/native/](build/native/)。每次用 `-Target` 选择一个目标。编译参数只对相应目标有效，使用 `-Build` 指定独立的构建目录。

@@ -1405,6 +1405,7 @@ M65521 的新版耗时比本次 Prime95 低约 1%。单机波动足以改变排�
 - **计时**用 `stage1-engine.batch-seconds`，含准备、GCD、保存和校验，排除完整进程启动及最终 JSON 发布。Prime95 用 `Stage 1 complete`，截止于 GCD 前。
 - **二进制 SHA-256 前缀**为 0.88.1 宿主 `9d189590`、插件 `e15c4b5c`，0.88.2 宿主 `e35ca210`、插件 `9134bec9`，Prime95 `db0be3f8`。
 - **本机证据**在 `data/experiments/cpu_gw_0882/`。`paired/pairs.jsonl` 和 `paired/prime95/` 对应长链，`pairs/measurements.jsonl` 对应短链，`cold.jsonl` 对应首次建计划。`summary.txt` 含完整散列和统计。
+- **原生计时复核**使用 [Prime95 实验工具](../../tools/prime95/README.md) 的 `stage1 --inspect` 读取单个工作目录。交错顺序和 ECM-ELF 对照以配对记录为准。
 
 ### CPU IFMA 和差复用与 PRAC
 

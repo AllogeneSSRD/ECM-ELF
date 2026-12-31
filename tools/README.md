@@ -9,6 +9,7 @@
 | bench | 计时、NTT/点算术探针、剖析、规划、标定和图表 |
 | [ecm_dataset](ecm_dataset/README.md) | 梅森数/因子核心数据及每因子一个 sigma |
 | ecm_worktodo | 任务生成、分配和转换 |
+| [prime95](prime95/README.md) | 在独立目录中调用 Prime95 或 mprime，支持 ECM、P−1 分阶段执行与存档交接，也可只读复核历史日志 |
 | [log_parser](log_parser/README_PRIME95_ECM_BENCH.md) | Prime95 ECM 日志、完整/提前结束样本和 CPU/GPU配对 |
 | stat / ecm_prob | 参数化、点阶、成功率与吞吐模型 |
 | ecm_report | 因子结果汇总与外部因子资料 |

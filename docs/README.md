@@ -91,6 +91,7 @@ CUDA 支持 Atkin–Morain Edwards Stage1 与同曲线的 NTT Stage2 交接；�
 - [CGBN专用平方](performance/CGBN_SQUARE.md)：共享分块原语、装配／REDC融合、4060 Laptop算子吞吐及Mont0／Edwards真实Stage1对照、GMP与点核NCU；默认保持原CGBN。数学和CGBN源码依据见[专用平方资料](reference/CGBN_SQUARE.md)。
 - [整数NTT／CGBN交叉点](performance/CGBN_NTT_MULTIPLY.md)：4K～128K完整乘积／普通模乘、单整数和批量吞吐、Graph、指令／local访问及适用范围；不改变生产点算术。
 - [Stage2 性能](performance/STAGE2.md)：小B2自动点后端、大B2固定归约对照、布局及阶段占比；Prime95与Montgomery参考。
+- [P−1 Stage2 性能](performance/PM1_STAGE2.md)：521–500K 位 × 4 档 $B_2$ 的 GWNUM RLP-Chirp 与 Prime95 31.7 b01 同端点对照及双向存档互通实测。
 - [Stage2大B2矩阵](performance/STAGE2_LARGE_B2.md)：13位宽普通/承载、固定几何S4缓存资格、NTT打包与显存拐点、准备阶段及默认保护。
 - [Stage2 位宽增长与优化](performance/STAGE2_BIT_SCALING.md)：26格主矩阵及固定D控制的经验指数、各阶段占比、NTT与平方工作量、宽位点核资源；[复杂度推导](reference/ECM_STAGE2_BIT_COMPLEXITY.md)和[离线图表](web/stage2-bit-complexity-20261101.html)。
 - [普通S4归约性能](performance/STAGE2_S4_REDUCTION.md)：高位宽长除法的warp协作、GMP资格、NCU、固定D整曲线对照及默认保护。

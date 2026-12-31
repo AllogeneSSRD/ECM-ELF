@@ -157,6 +157,8 @@
 
 53 组配对覆盖 521–499,986 位（15 个目标位宽），使用同一 Edwards Stage 1 存档并逐格对齐实际 $B_2$ 端点。
 
+单个原生工作目录可用 [Prime95 实验工具](../../tools/prime95/README.md) 的 `stage2 --inspect` 复核分段计时，端点与参考存档的核对使用 `point --inspect` 和 `--save`。
+
 ![Prime95 乘积树与 EDS 速度比，蓝色表示 EDS 更快](attachments/stage2-prime95-eds-width-b2-ratio.png)
 
 ### ELF 与 Prime95 同后端对照
