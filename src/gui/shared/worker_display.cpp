@@ -31,7 +31,7 @@ void WorkerDisplay::tick(const Workflow& workflow,unsigned long long now,const D
     if(!timing_file.empty())timing_file+=".stage2-timing.json";
     history.load(timing_file);
     const bool poll_tune=now>=stage2_tune_poll_;if(poll_tune)stage2_tune_poll_=now+1000;
-    for(const auto& worker:controller.workers())if(worker.stage2){
+    for(const auto& worker:controller.workers())if(worker.stage2 && !worker.pm1_stage2.exponent){
         const auto device=devices_[worker.index]=id(worker.device);
         history.observe(worker,device);
         const auto& stage2_status=worker.stage2_status;
@@ -120,14 +120,27 @@ web_snapshot::Value WorkerSnapshots::build(const Workflow& workflow,WorkerDispla
     snapshot.set("sample_ms",web_snapshot::number(sample_ms));
     for(const auto& worker:controller.workers()){
         Value row;row.type='o';
-        const auto progress=ui::worker_progress(worker,language);
+        const auto& pm=worker.pm1_stage2;
+        const bool sections=pm.exponent!=0;
+        auto progress=sections?ui::WorkerProgress{}:ui::worker_progress(worker,language);
+        if(sections){
+            progress.known=pm.total || pm.phase=="complete";
+            if(pm.total){
+                progress.fraction=static_cast<float>(double(pm.done)/pm.total);
+                progress.label=std::to_string(pm.done)+" / "+std::to_string(pm.total);
+            }else if(pm.phase=="complete"){
+                progress.fraction=1;progress.label="100%";
+            }
+            if(pm.seconds_per_section>0)progress.speed=std::to_string(pm.seconds_per_section);
+            if(pm.eta>=0)progress.eta=ui::eta_text(pm.eta);
+        }
         const auto run_state=worker.state();
         alerts.observe(worker.index,worker.hits,
             run_state==ecmgui::WorkerRunState::Error,
             run_state==ecmgui::WorkerRunState::QueueEmpty&&!worker.stop_requested,sample_ms,worker.state_text(),
             workflow.task_watch_enabled(),worker.tasks_done,worker.last_sample_ms);
         const auto task=ecmgui::task_display(worker.task);
-        const bool iteration=!worker.stage2 && (task.iterations() || worker.progress.pm1 || worker.progress.prp ||
+        const bool iteration=!sections && !worker.stage2 && (task.iterations() || worker.progress.pm1 || worker.progress.prp ||
             !worker.iteration_lanes.empty());
         web_snapshot::describe(row,worker,task,now,workflow.paused(worker.index));
         if (run_state==ecmgui::WorkerRunState::QueueEmpty && worker.tasks_done>0) {
@@ -143,10 +156,11 @@ web_snapshot::Value WorkerSnapshots::build(const Workflow& workflow,WorkerDispla
         row.set("id",Value::number(std::to_string(worker.index)));
         row.set("device",Value::string(ui::worker_device_name(worker)));
         row.set("state",Value::string(state_label(worker)));
-        row.set("task",Value::string(worker.iteration_lanes.empty()?task_label(worker):
+        row.set("task",Value::string(sections?"P-1 Stage2 M"+std::to_string(pm.exponent):
+                                     worker.iteration_lanes.empty()?task_label(worker):
                                      ui::iteration_details(worker,language,false)));
         Value lanes;lanes.type='a';
-        for (const auto& lane:worker.iteration_lanes)
+        if(!sections)for (const auto& lane:worker.iteration_lanes)
             lanes.items.push_back(Value::string(ui::iteration_detail(lane,language)));
         row.set("lanes",std::move(lanes));
         row.set("progress",Value::string(progress.label));
@@ -155,8 +169,8 @@ web_snapshot::Value WorkerSnapshots::build(const Workflow& workflow,WorkerDispla
         row.set("iterations",Value::string(progress.iterations));
         row.set("progress_known",flag(progress.known));
         row.set("rate",Value::string(iteration?progress.iterations:progress.speed));
-        row.set("rate_unit",Value::string(iteration?"iter/s":"s/curve"));
-        row.set("stage",Value::string(worker.stage2?"stage2":"stage1"));
+        row.set("rate_unit",Value::string(sections?"s/section":iteration?"iter/s":"s/curve"));
+        row.set("stage",Value::string(sections||worker.stage2?"stage2":"stage1"));
         row.set("state_mark",Value::string(run_state==ecmgui::WorkerRunState::Error?"error":
             worker.stop_requested||run_state==ecmgui::WorkerRunState::Restarting?"pending":worker.running()?"active":"idle"));
         row.set("eta",Value::string(progress.eta));
@@ -172,7 +186,7 @@ web_snapshot::Value WorkerSnapshots::build(const Workflow& workflow,WorkerDispla
             if(std::isfinite(fraction))item.set("fraction",web_snapshot::number(std::clamp(fraction,0.f,1.f)));
             return item;
         };
-        if(worker.stage2&&worker.running()){
+        if(!sections&&worker.stage2&&worker.running()){
             const auto visible=worker.stage2_status.visible_curves();
             if(visible.size()>1 && worker.stage2_status.workers>1){
                 // Multi-curve Stage2 parallel execution uses the same aggregated batch + expandable parts template
@@ -227,7 +241,7 @@ web_snapshot::Value WorkerSnapshots::build(const Workflow& workflow,WorkerDispla
                     item.set("phases",web_snapshot::phase_segments(*curve,view.timing));
                 }
             }
-        }else if(!worker.stage2){
+        }else if(!sections&&!worker.stage2){
             const auto batch=ui::worker_stage1_batch(worker,language);
             if(batch.visible){
                 auto& item=add_batch(batch.label,batch.fraction);
@@ -261,7 +275,7 @@ web_snapshot::Value WorkerSnapshots::build(const Workflow& workflow,WorkerDispla
             }
         }
         row.set("batches",std::move(batches));
-        const auto& samples=iteration?worker.pm1_iter_history:worker.hist_s_per_curve;
+        const auto& samples=sections?pm.history:iteration?worker.pm1_iter_history:worker.hist_s_per_curve;
         Value history;history.type='a';
         constexpr size_t max_web_samples=180;
         const auto first=samples.size()-std::min(samples.size(),max_web_samples);

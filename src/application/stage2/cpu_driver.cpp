@@ -3118,26 +3118,7 @@ int ecm_stage2::run_cpu_stage2(int argc,char **argv,const ecm_stage2::LaunchConf
             pm1.skip_stage1_gcd = o.pm1_skip_stage1_gcd;
             pm1.fft_layouts = o.fft_layouts;
             pm1.stop = stopped;
-            pm1.on_progress = [&](const ecm_gw_pm1_progress_v1& ev) {
-                if (ev.phase == 0) {
-                    std::cout << "pm1_stage2_plan: M" << pm1.p
-                              << " D=" << ev.d << " poly=" << ev.poly1_size << "x" << ev.poly2_size
-                              << " B2=" << ev.b2_start << ".." << ev.target_b2
-                              << " sections=" << ev.total_d_sections
-                              << " mem_mib=" << std::fixed << std::setprecision(1) << ev.estimated_memory_mib
-                              << std::endl;
-                } else if (ev.phase == 4) {
-                    const double pct = ev.total_d_sections
-                        ? 100.0 * double(ev.completed_d_sections) / double(ev.total_d_sections) : 100.0;
-                    std::cout << "pm1_stage2_progress: M" << pm1.p
-                              << " section=" << ev.completed_d_sections << "/" << ev.total_d_sections
-                              << " " << std::fixed << std::setprecision(2) << pct << "%"
-                              << " B2=" << ev.current_b2 << "/" << ev.target_b2
-                              << " elapsed=" << std::setprecision(2) << ev.elapsed_seconds << "s"
-                              << (ev.is_checkpoint ? " checkpoint=1" : "")
-                              << std::endl;
-                }
-            };
+            pm1.on_progress_line = [](const std::string& line) { std::cout << line << std::endl; };
             const auto res = ecm_pm1_stage2::run_pm1_stage2(pm1);
             if (o.dry) {
                 const auto& p = res.stats.plan;

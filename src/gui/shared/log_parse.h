@@ -116,6 +116,22 @@ struct HitInfo {
     std::string task_key;                // P-1 modulus and B1 for retry deduplication.
 };
 
+// P-1 sections are independent of ECM curves and of the launching queue.
+struct Pm1Stage2Event {
+    unsigned exponent=0,threads=0;
+    unsigned long long b1=0,start_b2=0,b2=0,current_b2=0,d=0,poly1=0,poly2=0;
+    unsigned long long done=0,total=0,budget=0,fft=0;
+    double memory=0,elapsed=0,init_s=0,main_s=0,gcd_s=0,maxerr=0;
+    bool checkpoint=false;
+    std::string phase,result,fft_description,polymult_isa;
+};
+struct Pm1Stage2Status : Pm1Stage2Event {
+    unsigned long long baseline_done=0,checkpoint_done=0;
+    double baseline_s=-1,seconds_per_section=0,eta=-1;
+    std::vector<float> history;
+    void apply(const Pm1Stage2Event& event);
+};
+
 struct Stage2Memory {
     enum class Scope {None,Ram,CudaArena,OpenClBuffers};
     Scope scope=Scope::None;
@@ -229,6 +245,7 @@ struct ParsedLine {
     Stage1HandoffStatus handoff;
     Stage1NttEvent stage1_ntt;
     Stage2Event stage2;
+    Pm1Stage2Event pm1_stage2;
     std::optional<CpuThreadLayout> cpu_layout;
     bool is_hit = false;
     std::string factor;      // decimal factor of a hit ("factor[i]=<dec>")

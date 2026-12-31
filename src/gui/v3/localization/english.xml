@@ -1792,6 +1792,14 @@
       <Item id="worker.pin_alongside_sensors" name="Pin alongside sensors" />
       <Item id="worker.placeholder_widths_awaiting_timing" name="Placeholder widths · awaiting timing" />
       <Item id="worker.plan" name="Plan" />
+      <Item id="worker.per_section" name="s/sect" />
+      <Item id="worker.pm1_section" name="Section" />
+      <Item id="worker.pm1_sections" name="Stage 2 sections" />
+      <Item id="worker.pm1_main" name="Main loop" />
+      <Item id="worker.pm1_tree" name="Product tree" />
+      <Item id="worker.pm1_done" name="Finished" />
+      <Item id="worker.pm1_memory" name="Est. RAM" />
+      <Item id="worker.pm1_checkpoint" name="Checkpoint" />
       <Item id="worker.plan_label" name="Plan" />
       <Item id="worker.plan_short" name="Plan" />
       <Item id="worker.prepare" name="Prepare" />

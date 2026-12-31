@@ -249,7 +249,7 @@ bool read_kv_int(const std::string &s, const char *key, T &out) {
            ecm_log::number(ecm_log::token(std::string_view(s).substr(start)), out);
 }
 
-bool read_kv_str(const std::string &s, const char *key, std::string &out) {
+bool read_kv_str(const std::string &s, const char *key, std::string &out, std::size_t* end=nullptr) {
     std::size_t v = 0;
     if (!kv_pos(s, key, v)) return false;
     if (v >= s.size() || s[v] != '"') return false;
@@ -264,7 +264,11 @@ bool read_kv_str(const std::string &s, const char *key, std::string &out) {
             ++i;
             continue;
         }
-        if (c == '"') { out = text; return true; }
+        if (c == '"') {
+            if(end)*end=i+1;
+            out=std::move(text);
+            return true;
+        }
         text += c;
     }
     return false;                            // unterminated: keep the caller's default
@@ -290,6 +294,97 @@ bool parse_p95_notice(const std::string &p, P95Notice &out) {
     read_kv_str(rest, "file", out.file);
     read_kv_str(rest, "note", out.note);
     read_kv_str(rest, "error", out.error);
+    return true;
+}
+
+bool parse_pm1_stage2(const std::string& line,ParsedLine& out) {
+    // The optional quoted GWNUM description is the final field and may
+    // contain spaces, commas and key=value pairs of its own.
+    const auto desc=starts_with(line,"pm1_stage2_plan:")?line.find(" fft_description="):line.npos;
+    ecm_log::Row row(std::string_view(line).substr(0,desc));
+    const auto tag=row.take(),number=row.take();
+    Pm1Stage2Event e;
+    if(number.size()<2 || number.front()!='M' || !ecm_log::number(number.substr(1),e.exponent) || !e.exponent)return false;
+    const auto elapsed=[&]{
+        const auto text=row.value("elapsed");
+        return !text.empty() && text.back()=='s' && ecm_log::number(text.substr(0,text.size()-1),e.elapsed) &&
+            e.elapsed>=0;
+    };
+    const auto geometry=[&]{
+        return row.read("D",e.d) && ecm_log::pair(row.value("poly"),e.poly1,e.poly2,'x');
+    };
+    std::string_view factor;
+    if(tag=="pm1_stage2_start:"){
+        if(!row.read("B1",e.b1)||!e.b1||!row.read("B2",e.b2)||!e.b2||!row.read("C_done",e.current_b2))return false;
+        e.phase="read";
+    }else if(tag=="pm1_stage2_plan:"){
+        if(!geometry()||!e.d||!e.poly1||!e.poly2)return false;
+        const auto range=row.value("B2");
+        const auto pos=range.find("..");
+        if(pos==range.npos||!ecm_log::number(range.substr(0,pos),e.start_b2)||
+           !ecm_log::number(range.substr(pos+2),e.b2)||e.b2<=e.start_b2||
+           !row.read("sections",e.total)||!e.total||!row.read("mem_mib",e.memory)||e.memory<0||
+           !row.optional("start",e.done)||e.done>e.total||!row.optional("threads",e.threads)||
+           !row.optional("budget_mib",e.budget))return false;
+        if(row.has("fft_length")){
+            if(!row.read("fft_length",e.fft)||!e.fft)return false;
+            if(row.has("polymult_isa")){
+                const auto isa=row.value("polymult_isa");
+                if(isa.empty() || isa.size()>=16 ||
+                   isa.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")!=isa.npos)return false;
+                e.polymult_isa=isa;
+            }
+        }
+        if(desc!=line.npos){
+            std::size_t end=0;
+            if(!e.fft || line.size()-desc>540 || !read_kv_str(line,"fft_description",e.fft_description,&end) ||
+               e.fft_description.empty() || e.fft_description.size()>=256 ||
+               line.find_first_not_of(" \t",end)!=line.npos)return false;
+        }
+        e.phase="plan";
+    }else if(tag=="pm1_stage2_phase:"){
+        e.phase=row.value("phase");
+        if((e.phase!="lucas"&&e.phase!="tree"&&e.phase!="chirp"&&e.phase!="gcd")||!elapsed())return false;
+    }else if(tag=="pm1_stage2_progress:"){
+        if(!ecm_log::pair(row.value("section"),e.done,e.total)||!e.total||e.done>e.total)return false;
+        const auto pct=row.take();
+        double percent=0;
+        unsigned checkpoint=0;
+        if(pct.empty()||pct.back()!='%'||!ecm_log::number(pct.substr(0,pct.size()-1),percent)||
+           std::abs(percent-100.*e.done/e.total)>.00501||
+           !ecm_log::pair(row.value("B2"),e.current_b2,e.b2)||!e.b2||!elapsed()||
+           !row.optional("checkpoint",checkpoint)||checkpoint>1)return false;
+        e.checkpoint=checkpoint!=0;
+        e.phase="main";
+    }else if(tag=="pm1_stage2_stopped:"){
+        if(!row.read("B1",e.b1)||!row.read("B2_progress",e.current_b2)||
+           !ecm_log::pair(row.value("sections"),e.done,e.total)||e.done>e.total)return false;
+        e.phase="stopped";
+    }else if(tag=="pm1_stage2_complete:"){
+        if(!row.read("B1",e.b1)||!row.read("B2",e.current_b2)||!geometry()||!row.read("fft",e.fft)||
+           !row.read("init_s",e.init_s)||e.init_s<0||!row.read("main_s",e.main_s)||e.main_s<0||
+           !row.read("gcd_s",e.gcd_s)||e.gcd_s<0||!row.read("maxerr",e.maxerr)||e.maxerr<0)return false;
+        const auto result=row.value("result");
+        if(result.substr(0,7)=="factor="){
+            factor=result.substr(7);
+            unsigned stage=0;
+            if(factor.empty()||factor.size()>65536||factor.find_first_not_of("0123456789")!=factor.npos||
+               !row.read("stage",stage)||(stage!=1&&stage!=2))return false;
+            e.result="factor";
+        }else if(result=="NF"||result=="already_covered"||result=="gcd=target")e.result=result;
+        else return false;
+        e.phase="complete";
+    }else return false;
+    if(!row.empty())return false;
+    if(!factor.empty()){
+        out.is_hit=true;
+        out.hit.factor=out.factor=factor;
+        out.hit.curve_model="P-1";
+        out.hit.execution_target="cpu";
+        out.hit.task_key="M"+std::to_string(e.exponent)+" B1="+std::to_string(e.b1);
+    }
+    out.kind=e.phase=="main"&&!e.checkpoint?LogKind::Progress:LogKind::Event;
+    out.pm1_stage2=std::move(e);
     return true;
 }
 
@@ -855,6 +950,56 @@ static void parse_cpu_batches(std::string_view tail, ProgressInfo& progress) {
     progress.cpu_batches = std::move(batches);
 }
 
+void Pm1Stage2Status::apply(const Pm1Stage2Event& e) {
+    // A process can dispatch P-1 Stage2 and Stage1 in succession. An empty
+    // event marks a new task boundary, including retries of the same M.
+    if(!e.exponent || e.phase=="read" || e.exponent!=exponent ||
+       (e.phase=="plan" && phase!="read"))*this={};
+    if(!e.exponent)return;
+    exponent=e.exponent;
+    if(e.phase=="read" || e.phase=="plan"){
+        const auto previous_b1=b1,previous_b2=current_b2;
+        static_cast<Pm1Stage2Event&>(*this)=e;
+        if(e.phase=="plan"){b1=previous_b1;current_b2=previous_b2;}
+        return;
+    }
+    if(phase=="complete" || phase=="stopped")return;
+    if(e.phase=="main"){
+        if((total && total!=e.total)||e.done<done||e.elapsed<elapsed||phase=="gcd")return;
+        // The first main-loop report includes restored sections and setup time.
+        // Neither contributes to this run's measured seconds per section.
+        if(baseline_s<0){
+            baseline_s=e.elapsed;baseline_done=e.done;
+        }else if(e.done>done && e.elapsed>baseline_s && e.elapsed>elapsed){
+            const double sample=(e.elapsed-elapsed)/(e.done-done);
+            if(sample<=INT32_MAX){
+                history.push_back(static_cast<float>(sample));
+                if(history.size()>180)history.erase(history.begin());
+            }
+            seconds_per_section=(e.elapsed-baseline_s)/(e.done-baseline_done);
+            eta=seconds_per_section*(e.total-e.done);
+            if(!ecm_log::valid_eta(eta))eta=-1;
+        }
+        if(e.checkpoint){checkpoint=true;checkpoint_done=e.done;}
+        total=e.total;done=e.done;current_b2=e.current_b2;b2=e.b2;
+        if(done==total)eta=-1;
+    }else if(e.phase=="stopped"){
+        done=e.done;total=e.total;current_b2=e.current_b2;b1=e.b1;eta=-1;
+    }else if(e.phase=="complete"){
+        done=total;b1=e.b1;current_b2=e.current_b2;
+        if(!b2)b2=current_b2;
+        d=e.d;poly1=e.poly1;poly2=e.poly2;
+        if(e.fft && e.fft!=fft){
+            fft=e.fft;fft_description.clear();polymult_isa.clear();
+        }
+        init_s=e.init_s;main_s=e.main_s;gcd_s=e.gcd_s;maxerr=e.maxerr;
+        result=e.result;eta=-1;
+    }else if(e.phase=="gcd")eta=-1;
+    elapsed=std::max(elapsed,e.elapsed);
+    if(e.phase=="complete" && phase=="gcd")elapsed+=e.gcd_s;
+    phase=e.phase;
+}
+
 ParsedLine parse_line(const std::string &line) {
     ParsedLine out;
     out.text = strip_ansi(line);
@@ -863,6 +1008,19 @@ ParsedLine parse_line(const std::string &line) {
     out.text.resize(row_text.size());
     split_timestamp(out.text, out.timestamp, out.plain);
     const std::string &p = out.plain;
+    if(p=="pm1_stage2_task_done:"){
+        out.kind=LogKind::Event;
+        out.task_completed=true;
+        return out;
+    }
+    if(starts_with(p,"pm1_stage2_")){
+        parse_pm1_stage2(p,out);
+        return out;
+    }
+    if(starts_with(p,"P-1 Stage2 ") && contains(p,"worktodo retained")){
+        out.kind=LogKind::Error;
+        return out;
+    }
     const auto batch_selection = [&] {
         if (p.find(" policy=")==p.npos) return;
         for (const auto* key:{"policy","batch","reason","penalty","max_latency_factor","peak_pct","threshold_pct","rejected",

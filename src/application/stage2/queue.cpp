@@ -688,8 +688,11 @@ int run_task_queue(const TaskEngine &engine,Options worker_options,const TaskPat
         try {
             if (queue && engine.run_pm1 && ecm_is_pm1_line(task_line)) {
                 if (persist) { fatal_log = log; fatal_log_worker = o.worker; fatal_log_max_kb = o.log_max_kb; }
+                if(o.gui_events)std::cout<<"START: "<<task_line<<std::endl;
                 const int pm1_rc = engine.run_pm1(task_line, paths, o.worker, report);
                 if (pm1_rc == 0) {
+                    if(o.gui_events && !startup.dry && !startup.plan_only)
+                        std::cout<<"pm1_stage2_task_done:"<<std::endl;
                     if (startup.dispatch_row) return DispatchAdvanced;
                     if (o.once) break;
                     continue;

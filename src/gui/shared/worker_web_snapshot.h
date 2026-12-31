@@ -189,7 +189,7 @@ inline void handoff_fields(Value& fields,const WorkerView& worker,const TaskDisp
     if (worker.stage2 || task.prp) return;
     const auto& plan=worker.stage1_handoff;
     if (task.pm1) {
-        fields.set("handoff",Value::string(plan.pm1_prime95?"prime95":"off"));
+        fields.set("handoff",Value::string(plan.pm1_local?"ecm_elf":plan.pm1_prime95?"prime95":"off"));
         return;
     }
     bool local=plan.local,prime=plan.prime95,fallback=plan.local_fallback;
@@ -216,6 +216,47 @@ inline void handoff_fields(Value& fields,const WorkerView& worker,const TaskDisp
 inline Value details(const ecmgui::WorkerView& worker, const ecmgui::TaskDisplay& task) {
     Value fields;
     fields.type='o';
+    if(const auto& s=worker.pm1_stage2;s.exponent){
+        const auto digits=[&](const char* key,unsigned long long value){
+            fields.set(key,Value::string(std::to_string(value)));
+        };
+        const auto id="M"+std::to_string(s.exponent);
+        fields.set("number",Value::string(id));
+        fields.set("type",Value::string("P-1"));
+        fields.set("pm1_stage2",flag(true));
+        fields.set("backend",Value::string("gwnum"));
+        fields.set("phase",Value::string(s.phase));
+        if(!worker.application_version.empty())fields.set("version",Value::string(worker.application_version));
+        if(task.pm1 && task.number==id){
+            if(task.has_factors)fields.set("has_factors",flag(true));
+            if(!s.b1)fields.set("B1",Value::string(task.b1));
+            if(!s.b2)fields.set("B2",Value::string(task.b2));
+        }
+        if(s.b1)digits("B1",s.b1);
+        if(s.b2)digits("B2",s.b2);
+        if(s.start_b2)digits("start_b2",s.start_b2);
+        if(s.current_b2)digits("current_b2",s.current_b2);
+        if(s.d)digits("D",s.d);
+        if(s.poly1 && s.poly2){digits("poly1",s.poly1);digits("poly2",s.poly2);}
+        if(s.fft)digits("fft_length",s.fft);
+        if(!s.fft_description.empty())fields.set("fft_description",Value::string(s.fft_description));
+        if(!s.polymult_isa.empty())fields.set("polymult_isa",Value::string(s.polymult_isa));
+        if(s.threads)fields.set("threads",number(s.threads));
+        if(s.memory>0)fields.set("estimated_mib",number(s.memory));
+        if(s.budget)digits("budget_mib",s.budget);
+        if(s.total){digits("completed",s.done);digits("total",s.total);}
+        if(s.checkpoint)digits("checkpoint_done",s.checkpoint_done);
+        if(s.elapsed>0)fields.set("elapsed_s",number(s.elapsed));
+        if(s.eta>=0)fields.set("phase_eta_s",number(s.eta));
+        if(!s.result.empty()){
+            fields.set("result",Value::string(s.result));
+            fields.set("init_s",number(s.init_s));
+            fields.set("main_s",number(s.main_s));
+            fields.set("gcd_s",number(s.gcd_s));
+            fields.set("maxerr",number(s.maxerr));
+        }
+        return fields;
+    }
     if (task.valid) {
         fields.set("number",Value::string(task.number));
         fields.set("type",Value::string(task.prp?task.prp_name():task.pm1?"P-1":"ECM"));
@@ -316,8 +357,8 @@ inline void describe(Value& row, const ecmgui::WorkerView& worker, const ecmgui:
         state==State::Running?"running":scheduled_pause?"paused":state==State::QueueEmpty?"empty":"stopped";
     row.set("state_code",Value::string(code));
     row.set("name",Value::string(worker.name));
-    row.set("target",Value::string(worker.execution_target));
-    if (worker.execution_target=="gpu") {
+    row.set("target",Value::string(worker.pm1_stage2.exponent?"cpu":worker.execution_target));
+    if (!worker.pm1_stage2.exponent && worker.execution_target=="gpu") {
         row.set("device_index",number(worker.device));
         row.set("gpu_backend",Value::string(worker.gpu_backend));
     }

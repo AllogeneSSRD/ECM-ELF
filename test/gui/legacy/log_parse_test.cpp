@@ -407,6 +407,63 @@ int main() {
               "unknown lines stay raw");
     }
 
+    std::printf("[6pm] P-1 Stage2, restored baseline, duplicate, stop, complete\n");
+    {
+        Pm1Stage2Status state;
+        const auto apply=[&](const char* line){
+            const auto row=parse_line(line);
+            check(row.pm1_stage2.exponent!=0 && !row.task_completed && !row.progress.valid,
+                  "section telemetry is not a queue completion or a Stage1 sample");
+            state.apply(row.pm1_stage2);
+        };
+        apply(TS "pm1_stage2_plan: M3313 D=30030 poly=2880x13117 B2=20000..60000 sections=400 mem_mib=42.5 start=100 threads=3 budget_mib=4096 fft_length=4096 polymult_isa=AVX-512 fft_description=\"FMA3 FFT length 4K, Pass1=64, Pass2=64, clm=1\"");
+        check(state.d==30030 && state.poly1==2880 && state.poly2==13117 && state.fft==4096 &&
+              state.fft_description=="FMA3 FFT length 4K, Pass1=64, Pass2=64, clm=1" &&
+              state.polymult_isa=="AVX-512","P-1 plan reports actual FFT and separate polynomial ISA");
+        apply("pm1_stage2_phase: M3313 phase=tree elapsed=0.20s");
+        apply("pm1_stage2_complete: M3313 B1=20000 B2=60000 D=30030 poly=2880x13117 fft=4096 init_s=0.123 main_s=12.200 gcd_s=0.001 maxerr=0.005000 result=NF");
+        check(state.fft==4096 && !state.fft_description.empty() && state.polymult_isa=="AVX-512",
+              "execution and summary keep matching FFT description");
+        apply(TS "pm1_stage2_start: M3313 B1=20000 B2=60000 C_done=30000");
+        check(!state.fft && state.fft_description.empty() && state.polymult_isa.empty(),"new task clears FFT metadata");
+        apply(TS "pm1_stage2_plan: M3313 D=100 poly=12x48 B2=20000..60000 sections=400 mem_mib=42.5 start=100 threads=3 budget_mib=4096");
+        check(state.b1==20000 && state.done==100 && state.threads==3 && state.budget==4096 &&
+              state.poly2==48 && state.memory==42.5 && state.current_b2==30000,"plan metadata");
+        apply("pm1_stage2_phase: M3313 phase=chirp elapsed=9.50s");
+        apply("pm1_stage2_progress: M3313 section=100/400 25.00% B2=30000/60000 elapsed=10.00s");
+        check(state.eta<0 && state.history.empty(),"no ETA from restored work");
+        apply("pm1_stage2_progress: M3313 section=120/400 30.00% B2=32000/60000 elapsed=15.00s checkpoint=1");
+        apply("pm1_stage2_progress: M3313 section=120/400 30.00% B2=32000/60000 elapsed=15.00s");
+        apply("pm1_stage2_progress: M3313 section=110/400 27.50% B2=31000/60000 elapsed=14.00s");
+        check(state.eta==70 && state.history.size()==1 && state.seconds_per_section==.25 &&
+              state.checkpoint_done==120 && state.current_b2==32000,"no duplicate, old or setup samples");
+        apply("pm1_stage2_stopped: M3313 B1=20000 B2_progress=32000 sections=120/400");
+        check(state.done==120 && state.total==400 && state.eta<0,"stop is not completion");
+        apply("pm1_stage2_plan: M3313 D=100 poly=12x48 B2=20000..60000 sections=400 mem_mib=42.5");
+        check(!state.checkpoint && state.history.empty() && !state.done,"old plan format resets prior run");
+        apply("pm1_stage2_progress: M3313 section=400/400 100.00% B2=60000/60000 elapsed=12.00s");
+        apply("pm1_stage2_phase: M3313 phase=gcd elapsed=12.10s");
+        check(state.phase=="gcd" && state.eta<0,"no speculative GCD ETA");
+        apply("pm1_stage2_complete: M3313 B1=20000 B2=60000 D=100 poly=12x48 fft=2048 init_s=0.123 main_s=12.200 gcd_s=0.001 maxerr=0.005000 result=NF");
+        check(state.result=="NF" && state.fft==2048 && state.done==400 && state.gcd_s==.001 &&
+              parse_line("pm1_stage2_task_done:").task_completed,"final statistics and separate receipt");
+        state.apply({});
+        check(!state.exponent && !state.total && state.phase.empty() && state.history.empty(),
+              "next START clears section telemetry");
+        const auto hit=parse_line("pm1_stage2_complete: M3313 B1=20000 B2=60000 D=100 poly=12x48 fft=2048 init_s=0 main_s=1 gcd_s=0 maxerr=0 result=factor=123 stage=2");
+        check(hit.is_hit && hit.hit.factor=="123" && !hit.queue_done,"reported hit");
+        for(const auto* suffix:{" fft_length=0"," fft_length=4096 fft_description=\"unfinished",
+                                " fft_length=4096 fft_description=\"FMA3\" trailing",
+                                " fft_length=4096 polymult_isa=AVX?"," fft_description=\"FMA3\""})
+            check(!parse_line(std::string("pm1_stage2_plan: M3313 D=100 poly=12x48 B2=20000..60000 sections=400 mem_mib=42.5")+suffix).pm1_stage2.exponent,
+                  "invalid FFT metadata is not a valid plan");
+        for(const auto* invalid:{"pm1_stage2_progress: M3313 section=301/300 100.00% B2=100/200 elapsed=1s",
+                "pm1_stage2_progress: M3313 section=1/2 50.00% B2=100/200 elapsed=nans",
+                "pm1_stage2_progress: M3313 section=1/2 50.00% B2=100/200 elapsed=1s checkpoint=2",
+                "pm1_stage2_plan: M3313 D=10 poly=1x2 B2=1..18446744073709551616 sections=2 mem_mib=10"})
+            check(!parse_line(invalid).pm1_stage2.exponent,"reject invalid section row");
+    }
+
     std::printf("[6a] Interleaved Stage2 queue progress\n");
     {
         Stage2Status status;
@@ -441,14 +498,26 @@ int main() {
         apply("curve_start: 5/7 record=14 sigma=20 B1=20");
         check(status.visible_curves()[1]->current==5&&status.curve_for(5).phase=="Plan Stage2 bounds and memory",
               "handoff replaces a publishing curve and preserves preparation state");
-        apply("curve_done: 4/7 record=13 completed=3 eta=11.5 wall=60 s active=3 queue_s_per_curve=40");
+        // A reported parallel queue rate takes priority over the individual active time.
+        auto parallel=status;
+        parallel.apply(parse_line("curve_done: 4/7 record=13 completed=3 eta=11.5 wall=60 s active=3 queue_s_per_curve=40").stage2);
+        check(parallel.done==3 && parallel.progress(false).s_per_curve==40 && parallel.progress().eta_s==11.5,
+              "parallel display uses the reported queue rate and ETA");
+        parallel.apply(parse_line("curve_done: 2/7 record=10 completed=4 eta=8 wall=100 s active=7 queue_s_per_curve=55").stage2);
+        check(parallel.done==4 && parallel.current==5 && parallel.progress(false).s_per_curve==55 &&
+              parallel.progress().s_per_curve==47.5,"queue samples retain latest and mean");
+        parallel.apply(parse_line("curve_done: 5/7 record=14 completed=5 eta=4 wall=90 s queue_s_per_curve=60").stage2);
+        check(parallel.progress(false).s_per_curve==60 && parallel.progress().s_per_curve==155./3,
+              "queue samples remain valid without individual active time");
+        // Older drivers without queue throughput fall back to active time only.
+        apply("curve_done: 4/7 record=13 completed=3 eta=11.5 wall=60 s active=3");
         check(status.done==3&&status.progress(false).s_per_curve==3&&status.progress(false).eta_s==11.5,
               "out-of-order completion uses active curve time and queue ETA");
-        apply("curve_done: 2/7 record=10 completed=4 eta=8 wall=100 s active=7 queue_s_per_curve=55");
+        apply("curve_done: 2/7 record=10 completed=4 eta=8 wall=100 s active=7");
         check(status.done==4&&status.progress(false).s_per_curve==7&&status.current==5&&
               status.progress().s_per_curve==5,
               "latest and average speed both exclude queue waits");
-        apply("curve_done: 5/7 record=14 completed=5 eta=4 wall=90 s queue_s_per_curve=60");
+        apply("curve_done: 5/7 record=14 completed=5 eta=4 wall=90 s");
         check(status.progress(false).s_per_curve==0&&status.progress().s_per_curve==5,
               "legacy parallel queue timing is not used as an active sample");
         apply("stage2_queue: workers=1 completed=5");

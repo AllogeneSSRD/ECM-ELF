@@ -101,6 +101,7 @@ public:
         bool stage1_ntt_curve_time_sample=false;
         bool stage1_task_started=false;
         Stage2Status stage2;
+        std::vector<Pm1Stage2Event> pm1_stage2;
         std::optional<CpuThreadLayout> cpu_layout;
         std::vector<std::pair<double,double>> stage2_speed_samples; // v2 queue speed, legacy mean
         bool stage2_task_started=false;

@@ -72,7 +72,7 @@ function linePlot(key,series,axis,{stamps=null,ceiling=0,caption=''}={}){
 }
 function workerPlot(w,name,axis=true){
   const iter=w.rate_unit==='iter/s';
-  return linePlot(name+'-'+w.id,[series(iter?t('chart.iterations'):t('worker.curve_time'),
+  return linePlot(name+'-'+w.id,[series(iter?t('chart.iterations'):w.details.pm1_stage2?t('worker.pm1_section'):t('worker.curve_time'),
     w.history.slice(-pref.samples),'s'+stage(w),w.rate_unit,iter?0:2)],axis,{caption:workerNo(w)+' / '+w.rate_unit});
 }
 function stats(w){

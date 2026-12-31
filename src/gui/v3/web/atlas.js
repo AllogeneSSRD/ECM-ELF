@@ -63,7 +63,7 @@ function matchesLife(w,key){
   return code===key;
 }
 const iterationTask=d=>d.type==='P-1'||d.type?.startsWith('PRP')||!!d.iteration||!!d.iterations?.length;
-const workerType=w=>iterationTask(w.details)?w.details.type||w.details.iterations?.[0]?.type||w.details.iteration?.type:
+const workerType=w=>w.details.pm1_stage2?'P-1 S2':iterationTask(w.details)?w.details.type||w.details.iterations?.[0]?.type||w.details.iteration?.type:
   (w.details.type==='ECM'?'ECM ':'')+'S'+stage(w);
 const tag=w=>`<b class="stage">${show(workerType(w))}</b>`;
 const activeReading=w=>['running','stopping'].includes(lifecycle(w));
@@ -88,12 +88,14 @@ function taskName(w){
 }
 function workProgress(w){
   const d=w.details;
+  if(d.pm1_stage2&&!present(d.total))return esc(phaseName(d));
   const item=d.iterations?.[0]||d.iteration;
   if(item?.segment&&laneCount(w)===1)return 'B1';
   return present(d.completed)&&present(d.total)?integer(d.completed)+' / '+integer(d.total):
     present(w.progress)&&w.progress!==pc(w.fraction)?esc(w.progress):dash;
 }
 const rate=w=>w.rate_unit==='iter/s'?w.rate:w.speed??w.rate;
+const sectionTime=w=>Number(rate(w))>0?(Number(rate(w))<.01?'&lt;0.01':fmt(Number(rate(w)),2)):dash;
 function orderValue(w,key){
   switch(key){
     case 'device':return deviceName(w);
@@ -230,10 +232,11 @@ function workerTools(){
       button('expand',t('worker.expand_filtered_workers'),'expand',t('worker.expand_all'),'',null,!visible.some(w=>!ui.expanded.has(w.id)))+
       button('fold',t('worker.collapse_filtered_workers'),'fold',t('worker.collapse'),'',null,!visible.some(w=>ui.expanded.has(w.id)))}`;
 }
-function rowHeader(){
+function rowHeader(visible){
+  const hasSections=visible.some(w=>w.details.pm1_stage2);
   const columns=[['id',t('worker.id')],['',t('worker.action')],['device',t('worker.device_engine')],['state',t('worker.state')],
     ['task',t('worker.type_task')],['fraction',t('worker.progress')],
-    ['iterations','iter/s'],['speed','<span class="wide-rate">s/curve</span><span class="short-rate">'+t('worker.rate')+'</span>'],['',t('worker.eta')],['done',t('worker.done_hits')],
+    ['iterations','iter/s'],['speed','<span class="wide-rate">'+(hasSections?t('worker.rate'):'s/curve')+'</span><span class="short-rate">'+t('worker.rate')+'</span>'],['',t('worker.eta')],['done',t('worker.done_hits')],
     ['',t('worker.trend')]];
   const menus=['B','C'].includes(workbenchLayout());
   return `<div class="data-grid row-header">${columns.map(([k,v])=>{
@@ -264,7 +267,7 @@ function workerRow(w){
   const open=ui.expanded.has(w.id),picked=ui.selection===w.id;
   const desc=t('worker.inspect')+' '+workerNo(w),device=deviceName(w),backend=engine(w);
   const toggle=(open?t('worker.collapse'):t('worker.expand'))+' '+workerNo(w);
-  const d=w.details, iter=w.rate_unit==='iter/s'||iterationTask(d);
+  const d=w.details, iter=!d.pm1_stage2&&(w.rate_unit==='iter/s'||iterationTask(d));
   const classic=pref.workerStyle==='classic',code=lifecycle(w);
   const live=activeReading(w),empty=w.state_code==='empty',parallel=laneCount(w)>1;
   const iterations=live?integer(iter?w.rate:w.iterations):'';
@@ -288,7 +291,7 @@ function workerRow(w){
       <${classic?'span':'button'} class="task-label" ${classic?'':'data-action="inspect:'+w.id+'" aria-label="'+esc(desc)+'"'} title="${esc(empty?name:w.task||name)}">${empty?'':tag(w)}<b>${parallel&&live?integer(laneCount(w))+t('worker.parallel'):esc(name||dash)}</b></${classic?'span':'button'}>
       <div class="row-meter" title="${live?esc((w.progress||'')+equivalent):''}">${reading}</div>
       <span class="iterations" title="${iterations&&iterations!==dash?iterations+' iter/s':''}">${iterations}</span>
-      <span class="speed" title="${live?esc(rate(w)+' '+w.rate_unit):''}">${live?`<span class="wide-rate">${iter?dash:show(w.speed??w.rate)}</span>
+      <span class="speed" title="${live?esc(rate(w)+' '+w.rate_unit):''}">${live?d.pm1_stage2?(Number(rate(w))>0?sectionTime(w)+'<small> '+t('worker.per_section')+'</small>':dash):`<span class="wide-rate">${iter?dash:show(w.speed??w.rate)}</span>
         <span class="short-rate">${iter&&parallel?iterations:show(rate(w))}<small>${iter?' i/s':' s/c'}</small></span>`:''}</span>
       <span class="eta" title="${live?esc(eta):''}">${live&&!parallel?show(w.eta):''}</span>
       <span class="totals">${integer(w.done)} / <b class="${w.hits?'hit':''}">${integer(w.hits)}</b></span>
@@ -418,7 +421,11 @@ function runtimeFields(d,second,compact=false){
   if(!geometry&&present(d.kernel_weight))add(t('worker.kernel'),integer(d.kernel_weight));
   if(!geometry&&present(d.tpi))add('TPI',show(d.tpi));
   fields.push(transformField(d,name));
-  if(present(d.polymult_isa)&&d.polymult_isa!==fftIsa(d))add('Poly',esc(d.polymult_isa),'poly-isa');
+  if(d.pm1_stage2){
+    if(present(d.D))add('D',show(d.D));
+    if(d.poly1&&d.poly2)add('Poly',show(d.poly1)+'x'+show(d.poly2));
+  }
+  if(present(d.polymult_isa)&&d.polymult_isa!==fftIsa(d))add(d.pm1_stage2?'Poly ISA':'Poly',esc(d.polymult_isa),'poly-isa');
   const bits=d.modulus_bits??d.target_bits??d.ntt_bits??d.bits;
   if(present(bits))add(t('worker.width'),integer(bits)+' bit');
   if(!second&&!iterationTask(d)){
@@ -427,7 +434,7 @@ function runtimeFields(d,second,compact=false){
     else if(['binary','ladder'].includes(d.chain||d.algorithm))add('',esc(d.chain||d.algorithm));
     if(!compact&&present(d.prac_entries))add(t('worker.stage1_prac_entries'),integer(d.prac_entries));
   }
-  if(second)for(const key of ['D','P'])if(present(d[key]))add(key,integer(d[key]));
+  if(second&&!d.pm1_stage2)for(const key of ['D','P'])if(present(d[key]))add(key,integer(d[key]));
   if(compact&&present(d.threads))add(t('worker.threads'),integer(d.threads));
   if(d.parallel_layout)add(t('worker.parallel_layout'),esc(d.parallel_layout),'parallel-layout');
   if(d.active_slots)add(t('worker.active_label'),esc(d.active_slots),'active-slots');
@@ -437,6 +444,8 @@ function runtimeFields(d,second,compact=false){
     if(n!==null||limit!==null)add(label,(n??dash)+(limit!==null?' / '+(String(budget)==='0'?'∞':limit):'')+' MiB','mem',hint);
   };
   const ram=t('worker.ram'),vram=t('device.vram');
+  if(d.pm1_stage2&&finite(d.estimated_mib))
+    add(t('worker.pm1_memory'),fmt(d.estimated_mib,1)+(d.budget_mib?' / '+integer(d.budget_mib):'')+' MiB','mem');
   if(second&&d.memory_scope){
     const scope=String(d.memory_scope);
     const label=/^RAM$/i.test(scope)?ram:/^(CUDA|OpenCL|VRAM)$/i.test(scope)?vram:esc(scope);
@@ -473,6 +482,11 @@ function cpuWork(d){
   </div>`;
 }
 function phaseName(d){
+  if(d.pm1_stage2){
+    const phases={read:t('worker.read'),plan:t('worker.plan_label'),lucas:'Lucas',tree:t('worker.pm1_tree'),
+      chirp:'Chirp',main:t('worker.pm1_main'),gcd:'GCD',stopped:t('status.stopped'),complete:t('worker.pm1_done')};
+    return Object.hasOwn(phases,d.phase)?phases[d.phase]:dash;
+  }
   const titles={read:t('worker.read'),plan:t('worker.plan_label'),baby:t('stage2.phase.baby'),
     ftree:t('worker.f_tree'),inverse:t('worker.inverse'),giant:t('worker.giant_points'),
     descent:t('worker.descent'),gcd:t('worker.product_gcd'),check:t('worker.check'),
@@ -500,7 +514,26 @@ function phaseBreakdown(phases,d,identity){
   return `<details class="phase-list" data-key="phases-${esc(identity)}"><summary>${icon('next')}${label}
     <span class="phase-strip">${strip}</span><small>${hint}</small></summary>${rows}</details>`;
 }
+function sectionProgress(w,detailed){
+  const d=w.details;
+  const scope=[esc(phaseName(d)),present(d.current_b2)?'B2 '+integer(d.current_b2):''].filter(Boolean).join('　');
+  const eta=finite(d.phase_eta_s)?'ETA '+duration(d.phase_eta_s):'';
+  const line=subProgress(t('worker.pm1_section'),scope,w.fraction,eta);
+  if(!detailed)return line;
+  const fields=[];
+  if(d.total)fields.push(pair(t('worker.pm1_section'),workProgress(w)));
+  if(d.start_b2)fields.push(pair('B2',integer(d.start_b2)+' → '+integer(d.B2)));
+  if(present(d.checkpoint_done))fields.push(pair(t('worker.pm1_checkpoint'),integer(d.checkpoint_done)));
+  if(d.result){
+    fields.push(pair(t('worker.pm1_done'),show(d.result)));
+    for(const [key,label] of [['init_s',t('worker.plan_label')],['main_s',t('worker.pm1_main')],['gcd_s','GCD']])
+      if(finite(d[key]))fields.push(pair(label,fmt(d[key],3)+' s'));
+    if(finite(d.maxerr))fields.push(pair('MaxErr',fmt(d.maxerr,6)));
+  }
+  return line+(fields.length?'<div class="parameters">'+fields.join('')+'</div>':'');
+}
 function batches(w,detailed=false){
+  if(w.details.pm1_stage2)return sectionProgress(w,detailed);
   const toggle=laneToggle(w,false);
   if(toggle&&w.details.iterations?.some(p=>p.segment))
     return `<div class="parallel-detail">${iterationRows(w,toggle,detailed)}</div>`;
@@ -685,6 +718,7 @@ function batchRange(b){
   return b.first+(String(b.count)==='1'?'':'–'+String(BigInt(b.first)+BigInt(b.count)-1n));
 }
 function batchRows(w,d){
+  if(d.pm1_stage2)return sectionProgress(w,false);
   const toggle=laneToggle(w,true);
   if(iterationTask(d)||laneCount(w)>1)return iterationRows(w,toggle);
   const second=stage(w)===2;
@@ -729,7 +763,7 @@ function expanded(w){
   const summary=setupFields(d,true);
   const last=finite(w.fraction)&&w.progress_known!==false;
   const totalTime=finite(d.elapsed_s)&&d.elapsed_s>0?pair(t('worker.total_time'),duration(d.elapsed_s),'elapsed'):'';
-  const recorded=history&&present(rate(w))?pair(t('worker.last_rate'),show(rate(w))+' '+esc(w.rate_unit)):'';
+  const recorded=history&&present(rate(w))&&(!d.pm1_stage2||Number(rate(w))>0)?pair(t('worker.last_rate'),(d.pm1_stage2?sectionTime(w):show(rate(w)))+' '+esc(w.rate_unit)):'';
   let info='';
   // The first visible row can be an alert, last task, setup or execution.
   const line=(key,value,cls='setup-line')=>{
@@ -799,7 +833,7 @@ function workerList(){
   if(!workers().length)return empty(t('worker.no_workers'),t('worker.waiting_for_a_workflow_snapshot'));
   if(!visible.length)return empty(t('worker.no_matching_workers'),button('resetFilter',t('worker.reset_filters'),'refresh',t('worker.reset_filters')));
   if(ui.view==='matrix')return `<div class="matrix ${visible.length<=4?'few':visible.length%4===0?'balanced':''}">${visible.map(matrixCell).join('')}</div>`;
-  return `<div class="worker-list">${rowHeader()}${visible.map(workerRow).join('')}</div>`+(showFocus()?focusBoard(selected()):'');
+  return `<div class="worker-list">${rowHeader(visible)}${visible.map(workerRow).join('')}</div>`+(showFocus()?focusBoard(selected()):'');
 }
 function matrixCell(w){
   const [last,min,avg,max,n]=stats(w);
@@ -853,7 +887,7 @@ function detailsBody(w,full){
       <div class="big-meter"><b>${pc(w.fraction)}</b>${progress(w.fraction)}<span>${workProgress(w)}</span></div>
       <div class="parameters">
        ${pair('ETA',show(w.eta))}${pair(t('worker.total_time'),duration(d.elapsed_s))}
-       ${pair('iter/s',integer(w.rate_unit==='iter/s'?w.rate:w.iterations))}${iterationTask(d)?'':pair('s/curve',show(w.speed))}
+       ${d.pm1_stage2?pair('s/section',sectionTime(w)):pair('iter/s',integer(w.rate_unit==='iter/s'?w.rate:w.iterations))}${iterationTask(d)?'':pair('s/curve',show(w.speed))}
        ${pair(t('worker.tasks'),integer(w.done))}${pair(t('worker.hits_label'),integer(w.hits))}
        ${pair(t('worker.restarts_label'),integer(w.restarts))}
        ${pair(t('worker.last_update'),finite(w.sample_age_ms)?duration(w.sample_age_ms/1000):dash)}
@@ -874,7 +908,7 @@ function detailsBody(w,full){
       ${parameters(d,stage(w)===2)}<div class="parameters">${info}</div>${cpuWork(d)}
       <div class="task-desc">${show(w.task)} ${historyLink(d.number||w.task)}</div><small>${show(d.version)}</small>
     </section>
-    <section class="detail-batch">${title('03',t('worker.batches_and_lanes'))}${batches(w,true)||`<p>${t('worker.no_batch_reported')}</p>`}</section>
+    <section class="detail-batch">${title('03',t(d.pm1_stage2?'worker.pm1_sections':'worker.batches_and_lanes'))}${batches(w,true)||`<p>${t('worker.no_batch_reported')}</p>`}</section>
     <section class="detail-journal">${full?distribution(w):''}<div class="event-heading">${title('04',t('worker.recent_events'))}
         ${onDesktop()?button('work:worker:'+w.id,t('worker.configure_worker'),'style',t('worker.settings'),'link')+button('console:'+w.id,t('worker.output'),'events',t('worker.output'),'link'):''}</div>
       <div class="log-scroll">${logLines(true,15,true)}</div></section>

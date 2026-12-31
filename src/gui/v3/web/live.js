@@ -201,7 +201,7 @@ function validate(data){
     w.history=Array.isArray(w.history)?w.history.slice(-maxSamples).map(v=>finite(v)&&v>0?v:null):[];
     w.state_mark=['active','error','pending','idle'].includes(w.state_mark)?w.state_mark:'idle';
     w.fraction=finite(w.fraction)&&w.progress_known!==false?clamp(w.fraction,0,1):null;
-    w.rate_unit=w.rate_unit==='iter/s'?'iter/s':'s/curve';
+    w.rate_unit=w.details.pm1_stage2?'s/section':w.rate_unit==='iter/s'?'iter/s':'s/curve';
     w.can_start=w.can_start===true;
     w.can_stop=w.can_stop===true;
   }

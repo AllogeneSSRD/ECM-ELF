@@ -34,6 +34,7 @@ static Stage1HandoffPlan make_stage1_handoff(const ecm_config::TomlFile& config,
                                              const ecm_config::Stage1Values& stage1) {
     Stage1HandoffPlan handoff;
     handoff.pm1_prime95 = stage1.handoff_mode_pm1 == "prime95";
+    handoff.pm1_local = stage1.handoff_mode_pm1 == "ecm-elf";
     handoff.legacy = config.config_version() < 3;
     if (!handoff.legacy) {
         handoff.local = stage1.handoff_mode == "ecm-elf";
@@ -558,6 +559,7 @@ void WorkerController::tick() {
             w.version_pid=w.proc->pid();
             w.last_sample_ms=0;
             w.application_version.clear();
+            w.pm1_stage2={};
             w.stage1_execution = {};
             w.cpu_layout.reset();
             update_local_handoff(w);
@@ -570,6 +572,7 @@ void WorkerController::tick() {
             task_log_.push_back(std::move(entry));
         }
         if(d.cpu_layout)w.cpu_layout=d.cpu_layout;
+        for(const auto& event:d.pm1_stage2)w.pm1_stage2.apply(event);
         if(w.stage2) for(const auto& line:d.raw) {
             const auto target = parse_stage2_device(line);
             if (!target || (target->backend.empty() && w.execution_target != "auto")) continue;
@@ -587,6 +590,7 @@ void WorkerController::tick() {
             w.progress={};w.iteration_lanes.clear();w.resume_pct=-1;w.last_traced_pct=-1;
             w.hist_s_per_curve.clear();w.pm1_iter_history.clear();w.stage1_ntt={};
         }
+        if(!d.pm1_stage2.empty() && w.pm1_stage2.exponent)w.last_sample_ms=now;
         if(d.stage1_ntt.valid)w.stage1_ntt=d.stage1_ntt;
         for (const auto& event:d.iteration_events) apply_iteration_event(w.iteration_lanes,event);
         const bool retired_batch=!d.iteration_events.empty() && w.iteration_lanes.empty();

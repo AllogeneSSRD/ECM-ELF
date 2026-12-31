@@ -393,6 +393,16 @@ void WorkerProc::drain(DrainedOutput &out) {
         const auto record_task = [&](const std::string& label, long long completed = 0) {
             out.task_events.push_back({spawn_.worker_index, task_timestamp(pl, line.received), label, completed});
         };
+        if(!pl.start_line.empty() || pl.stage2.kind==Stage2Event::Kind::Plan)
+            out.pm1_stage2.assign(1,Pm1Stage2Event{});
+        if(pl.pm1_stage2.exponent){
+            out.pm1_stage2.push_back(pl.pm1_stage2);
+            if(pl.pm1_stage2.phase=="read" || pl.pm1_stage2.phase=="plan"){
+                task_label_="P-1 Stage2 M"+std::to_string(pl.pm1_stage2.exponent);
+                if(!start_reported_)record_task(task_label_);
+                start_reported_=true;
+            }
+        }
         if (!pl.start_line.empty()) {
             const auto task = task_display(pl.start_line);
             task_label_ = task.prp ? task.prp_name() : task.pm1 ? "P-1" : spawn_.stage2 ? "ECM Stage2" : "ECM Stage1";

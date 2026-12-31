@@ -1792,6 +1792,14 @@
       <Item id="worker.pin_alongside_sensors" name="固定并排" />
       <Item id="worker.placeholder_widths_awaiting_timing" name="占位区间，暂无计时" />
       <Item id="worker.plan" name="计划" />
+      <Item id="worker.per_section" name="s/段" />
+      <Item id="worker.pm1_section" name="分段" />
+      <Item id="worker.pm1_sections" name="Stage 2 分段" />
+      <Item id="worker.pm1_main" name="主循环" />
+      <Item id="worker.pm1_tree" name="乘积树" />
+      <Item id="worker.pm1_done" name="已完成" />
+      <Item id="worker.pm1_memory" name="预估内存" />
+      <Item id="worker.pm1_checkpoint" name="检查点" />
       <Item id="worker.plan_label" name="规划与初始化" />
       <Item id="worker.plan_short" name="规划" />
       <Item id="worker.prepare" name="证明准备" />

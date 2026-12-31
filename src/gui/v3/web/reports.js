@@ -9,6 +9,7 @@ const reportWorker=value=>{
   return m&&+m[1]?'W'+pad(+m[1]):'—';
 };
 function reportTask(text){
+  if(/\b(?:pm1_stage2_\w+|P-1 Stage2)\b/i.test(text))return 'P-1 S2';
   if(/\b(?:P-?1|Pminus1|Pfactor|PM1)\b/i.test(text))return 'P-1';
   if(/\bPRP(?:DC|-3|-CF)?\b/i.test(text))return 'PRP';
   if(/\b(?:ECM)?Stage[- ]?2(?:PART)?\b/i.test(text))return 'ECM S2';
@@ -29,7 +30,11 @@ function logEvent(line,raw,context){
   const target=exponent?'M'+exponent:prior?.target||'—';
   if(worker!=='—'&&+worker.slice(1)<=64&&(start||/^ECM-ELF\b/i.test(msg)))context.set(worker,{task,target});
   if(/^(?:STOP|DONE|END)\s*:|^=+\s*queue done/i.test(msg))context.delete(worker);
-  const level=/^\[?WARN(?:ING)?\b/i.test(msg)?'WARN':
+  const level=/^pm1_stage2_complete:.*\bresult=factor=\d+/i.test(msg)?'HIT':
+    /^pm1_stage2_complete:/i.test(msg)?'OK':
+    /^P-1 Stage2 .*worktodo retained/i.test(msg)?'ERROR':
+    /^pm1_stage2_stopped:/i.test(msg)?'WARN':
+    /^\[?WARN(?:ING)?\b/i.test(msg)?'WARN':
     /\b(?:ERROR|FATAL|FAILED|FAILURE|EXCEPTION|ABORTED)\b/i.test(msg)?'ERROR':
     /\bWARN(?:ING)?\b/i.test(msg)?'WARN':
     /(?:\bFACTOR FOUND|\bFOUND FACTOR|^FACTOR:|\bfound in Step 1)/i.test(msg)&&!/\bno factor/i.test(msg)?'HIT':
@@ -50,7 +55,8 @@ function resultEvent(line,raw){
   const status=scalar(obj.status).toUpperCase();
   const stage=s2?2:s1?1:Number(scalar(obj.stage));
   const kind=reportTask(scalar(obj.worktype));
-  const task=(kind==='ECM'||engine)&&(stage===1||stage===2)?'ECM S'+stage:kind;
+  const task=kind==='P-1'?(stage===2||obj['stage2-fft-length']||obj['poly2-size']?'P-1 S2':kind):
+    (kind==='ECM'||engine)&&(stage===1||stage===2)?'ECM S'+stage:kind;
   const power=scalar(obj.exponent);
   const target=power?'M'+power:scalar(obj.N)||(obj.k!=null&&obj.b!=null&&obj.n!=null&&obj.c!=null?
     scalar(obj.k)+'×'+scalar(obj.b)+'^'+scalar(obj.n)+(Number(scalar(obj.c))>=0?'+':'')+scalar(obj.c):'—');
@@ -59,6 +65,11 @@ function resultEvent(line,raw){
   for(const [label,value] of [['B1',obj.b1],['B2',obj.b2],['curves',obj.curves],['curve',s1?.curve],['record',s2?.record],
     ['engine',s1?.target??s2?.name],['σ',obj.sigma??obj.Edwards?.sigma??obj['GMP-ECM-param3']?.sigma],['res64',obj.res64]])
     if(scalar(value))fields.push(label+'='+scalar(value));
+  if(task==='P-1 S2'){
+    if(scalar(obj.d))fields.push('D='+scalar(obj.d));
+    if(scalar(obj['poly1-size'])&&scalar(obj['poly2-size']))fields.push('Poly='+scalar(obj['poly1-size'])+'×'+scalar(obj['poly2-size']));
+    if(scalar(obj['stage2-fft-length']))fields.push('FFT='+scalar(obj['stage2-fft-length']));
+  }
   if(Array.isArray(obj.factors))fields.push(obj.factors.map(scalar).join(' × '));
   return [line,stamp?stamp[1]+' '+stamp[2]:'—',worker,task,level,target,fields.join('  ·  '),raw];
 }

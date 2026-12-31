@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cstdio>
 #include <iomanip>
+#include <iterator>
 #include <sstream>
 #include <stdexcept>
 
@@ -100,6 +101,50 @@ uint64_t effective_memory_budget_mib(uint64_t requested_mib) {
 
 bool words_nonzero(const std::vector<uint32_t>& words) {
     return std::any_of(words.begin(), words.end(), [](uint32_t w) { return w != 0; });
+}
+
+// Keep direct CLI and queue telemetry identical. The first main-loop sample
+// is the baseline after setup, including any sections restored from a save.
+std::string progress_line(const RunOptions& opt, const ecm_gw_pm1_progress_v1& ev,
+                          const ecm_gw_pm1_plan_v1_data& plan) {
+    std::ostringstream oss;
+    oss << std::fixed;
+    if (ev.phase == 0) {
+        oss << "pm1_stage2_plan: M" << opt.p
+            << " D=" << ev.d << " poly=" << ev.poly1_size << "x" << ev.poly2_size
+            << " B2=" << ev.b2_start << ".." << ev.target_b2
+            << " sections=" << ev.total_d_sections
+            << " mem_mib=" << std::setprecision(1) << ev.estimated_memory_mib
+            << " start=" << ev.completed_d_sections << " threads=" << opt.threads
+            << " budget_mib=" << opt.memory_mib;
+        if (plan.fft_length) {
+            oss << " fft_length=" << plan.fft_length;
+            const auto text = [](const auto& field) {
+                const auto end = std::find(std::begin(field), std::end(field), '\0');
+                return end == std::end(field) ? std::string{} : std::string(field, end);
+            };
+            const auto isa = text(plan.polymult_isa);
+            const auto description = text(plan.fft_description);
+            if (!isa.empty() && isa.find_first_of(" \t\r\n") == std::string::npos)
+                oss << " polymult_isa=" << isa;
+            if (!description.empty() && description.find_first_of("\r\n") == std::string::npos)
+                oss << " fft_description=" << std::quoted(description);
+        }
+    } else if (ev.phase == 4) {
+        const double pct = ev.total_d_sections
+            ? 100.0 * double(ev.completed_d_sections) / double(ev.total_d_sections) : 100.0;
+        oss << "pm1_stage2_progress: M" << opt.p
+            << " section=" << ev.completed_d_sections << "/" << ev.total_d_sections
+            << " " << std::setprecision(2) << pct << "%"
+            << " B2=" << ev.current_b2 << "/" << ev.target_b2
+            << " elapsed=" << ev.elapsed_seconds << "s"
+            << (ev.is_checkpoint ? " checkpoint=1" : "");
+    } else if (ev.phase <= 5) {
+        constexpr const char* names[] = {"plan", "lucas", "tree", "chirp", "main", "gcd"};
+        oss << "pm1_stage2_phase: M" << opt.p << " phase=" << names[ev.phase]
+            << " elapsed=" << std::setprecision(2) << ev.elapsed_seconds << "s";
+    }
+    return oss.str();
 }
 
 } // namespace
@@ -333,6 +378,7 @@ RunOutcome run_pm1_stage2(const RunOptions& opt) {
 
     struct CallbackContext {
         const RunOptions* opt = nullptr;
+        const ecm_gw_pm1_plan_v1_data* plan = nullptr;
         const std::vector<uint32_t>* x = nullptr;
         const std::vector<uint32_t>* invx = nullptr;
         const std::string* more_info = nullptr;
@@ -345,6 +391,9 @@ RunOutcome run_pm1_stage2(const RunOptions& opt) {
         std::string error;
     } cb_ctx;
     cb_ctx.opt = &opt;
+    // The plugin populates the caller's stats.plan before emitting phase 0.
+    // Read it in the synchronous callback, without changing the v1 event ABI.
+    cb_ctx.plan = &out.stats.plan;
     cb_ctx.x = &x_words;
     cb_ctx.invx = &invx_words;
     cb_ctx.more_info = &loaded->more_info_json;
@@ -357,8 +406,11 @@ RunOutcome run_pm1_stage2(const RunOptions& opt) {
         auto* c = static_cast<CallbackContext*>(opaque);
         if (!ev) return;
         c->numrels = static_cast<int32_t>(ev->poly1_size);
-        if (c->opt->on_progress) {
-            try { c->opt->on_progress(*ev); } catch (...) {}
+        if (c->opt->on_progress_line) {
+            try {
+                const auto line = progress_line(*c->opt, *ev, *c->plan);
+                if (!line.empty()) c->opt->on_progress_line(line);
+            } catch (...) {}
         }
     };
 
@@ -485,28 +537,9 @@ QueueTaskStatus run_pm1_queue_task(const QueueTaskRequest& req) {
     opt.dry_run = req.dry_run;
     opt.fft_layouts = req.fft_layouts;
     opt.stop = req.stop;
-    opt.on_progress = [&](const ecm_gw_pm1_progress_v1& ev) {
-        std::ostringstream oss;
-        oss << std::fixed;
-        if (ev.phase == 0) {
-            oss << "pm1_stage2_plan: M" << task.p
-                << " D=" << ev.d << " poly=" << ev.poly1_size << "x" << ev.poly2_size
-                << " B2=" << ev.b2_start << ".." << ev.target_b2
-                << " sections=" << ev.total_d_sections
-                << " mem_mib=" << std::setprecision(1) << ev.estimated_memory_mib;
-            emit(oss.str());
-        } else if (ev.phase == 4) {
-            const double pct = ev.total_d_sections
-                ? 100.0 * double(ev.completed_d_sections) / double(ev.total_d_sections) : 100.0;
-            oss << "pm1_stage2_progress: M" << task.p
-                << " section=" << ev.completed_d_sections << "/" << ev.total_d_sections
-                << " " << std::setprecision(2) << pct << "%"
-                << " B2=" << ev.current_b2 << "/" << ev.target_b2
-                << " elapsed=" << ev.elapsed_seconds << "s"
-                << (ev.is_checkpoint ? " checkpoint=1" : "");
-            emit(oss.str());
-        }
-    };
+    emit("pm1_stage2_start: M" + std::to_string(task.p) + " B1=" + std::to_string(found->save.b1) +
+         " B2=" + std::to_string(target_b2) + " C_done=" + std::to_string(found->save.c_done));
+    opt.on_progress_line = [&](const std::string& line) { emit(line); };
 
     const auto outcome = run_pm1_stage2(opt);
     if (!outcome.completed) {

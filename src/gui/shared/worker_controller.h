@@ -18,7 +18,7 @@ const char *state_key(WorkerRunState state);
 const WorkerRunState *all_worker_states(int *count);
 
 struct Stage1HandoffPlan {
-    bool pm1_prime95=true;
+    bool pm1_prime95=true,pm1_local=false;
     bool local = false, prime95 = false, local_fallback = false, edwards_only = false, legacy = false;
     std::string local_queue, local_workers, prime95_queue, prime95_workers, prime95_save_dir;
     std::vector<Stage2WorkerRule> local_worker_rules;
@@ -58,6 +58,7 @@ struct WorkerView {
     Stage1NttStatus stage1_ntt;
     Stage1HandoffPlan stage1_handoff;
     Stage2Status stage2_status;
+    Pm1Stage2Status pm1_stage2;
     std::optional<CpuThreadLayout> cpu_layout;
     std::string application_version;  // observed banner of this worker process
     std::vector<std::string> events;  // event layer (timestamped, ANSI-free)

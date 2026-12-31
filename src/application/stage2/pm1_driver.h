@@ -30,7 +30,7 @@ struct RunOptions {
     bool keep_save = true;
     std::vector<ecm_gw_fft_layout> fft_layouts;
     int (*stop)() = nullptr;
-    std::function<void(const ecm_gw_pm1_progress_v1&)> on_progress;
+    std::function<void(const std::string&)> on_progress_line;
 };
 
 struct RunOutcome {

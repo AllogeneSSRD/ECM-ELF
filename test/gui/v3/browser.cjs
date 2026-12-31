@@ -3047,6 +3047,30 @@ async function transport(browser,url,assets=null){
   await p.setViewportSize({width:390,height:844});
   await checkMobileLanes(expanded,expanded.locator('.cpu-batch'),4);
   await p.setViewportSize(beforeBatches);
+  source[0]={...original,stage:'stage2',target:'cpu',task:'P-1 Stage2 M3313',lanes:[],batches:[],
+    history:[.25],speed:'0.25',rate_unit:'s/section',fraction:.3,progress_known:true,eta:'70 s',
+    details:{number:'M3313',type:'P-1',pm1_stage2:true,phase:'main',backend:'gwnum',threads:3,
+      B1:'20000',B2:'9007199254740993',D:'30030',poly1:'2880',poly2:'13117',estimated_mib:42.5,budget_mib:'4096',
+      fft_length:'4096',fft_description:'AVX-512 FFT length 4K, Pass1=64, Pass2=64, clm=1',polymult_isa:'AVX-512',
+      completed:'120',total:'400',current_b2:'32000',phase_eta_s:70,checkpoint_done:'120'}};
+  await row.locator('.stage').filter({hasText:'P-1 S2'}).waitFor();
+  assert.match(await row.locator('.row-meter').innerText(),/120\s*\/\s*400[\s\S]*30%/);
+  assert.match(await expanded.innerText(),/9,007,199,254,740,993/);
+  const pmExecution=expanded.locator('.runtime-fields');
+  assert.match(await pmExecution.innerText(),/AVX-512\/GWNUM\s*FFT length\s*4K, 64x64:1\s*D\s*30030\s*Poly\s*2880x13117/);
+  assert.equal(await pmExecution.locator('.poly-isa').count(),0);
+  assert.match(await pmExecution.locator('.transform').getAttribute('title'),/Pass1=64, Pass2=64, clm=1/);
+  assert.match(await expanded.locator('.batch').innerText(),/32,000[\s\S]*00:01:10/);
+  assert.doesNotMatch(await expanded.innerText(),/σ|Montgomery|Edwards|s\/curve|iter\/s/);
+  await act('inspect:1');
+  await p.locator('#inspector .detail-batch').filter({hasText:'检查点'}).waitFor();
+  const pmDetails=p.locator('#inspector .detail-params .runtime-fields');
+  assert.match(await pmDetails.innerText(),/64x64:1\s*D\s*30030\s*Poly\s*2880x13117/);
+  source[0].details.fft_description='FMA3 FFT length 4K, Pass1=64, Pass2=64';
+  await pmDetails.locator('.poly-isa').filter({hasText:'AVX-512'}).waitFor();
+  assert.match(await pmDetails.innerText(),/FMA3\/GWNUM[\s\S]*64x64(?!:)[\s\S]*Poly ISA\s*AVX-512/);
+  await p.keyboard.press('Escape');
+  await p.locator('#inspector').waitFor({state:'hidden'});
   const gw={number:'M123',type:'ECM',backend:'gwpoly',fft_length:'4096',fft_description:'AVX-512 FFT length 4K',
     polymult_isa:'AVX-512',current:'7',sigma:'17',D:'30',P:'5'};
   const eds={...gw,backend:'eds-gw',fft_description:'FMA3 FFT length 4K',current:'8',sigma:'29',P:undefined};

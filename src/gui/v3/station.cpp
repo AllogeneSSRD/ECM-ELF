@@ -598,7 +598,8 @@ Station::Reply Station::task_board(const Value& payload) {
             row.set("line", number(line));
             row.set("current", flag(current));
             row.set("label", Value::string(d.valid ? d.number : ""));
-            row.set("kind", Value::string(d.prp ? d.prp_name() : d.pm1 ? "P-1" :
+            row.set("kind", Value::string(d.prp ? d.prp_name() :
+                d.pm1 ? (current && w.pm1_stage2.exponent ? "P-1 S2" : "P-1") :
                 ecm_queue::task_stage(text) == WorktodoStage::Stage2 ? "S2" : d.valid ? "S1" : "?"));
             row.set("B1", Value::string(d.b1));
             row.set("B2", Value::string(d.b2));
