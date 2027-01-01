@@ -153,13 +153,15 @@ foreach(_source include/ecm/io/results.h src/io/json.h src/io/prp_assignment.h
                 include/ecm/stage1/selection.h include/ecm/stage1/scalar.h include/ecm/stage1/task.h
                 include/ecm/stage1/ntt_options.h src/cuda/stage1/ntt/profiles.h
                 include/ecm/stage1/gwnum_abi.h src/cpu/gwnum/gwnum_curve.h
-                src/common/stage1/execution.h src/platform/generated/configuration_defaults.h
+                src/common/stage1/execution.h src/io/generated/configuration_defaults.h
                 src/common/stage1/edwards/memory.h src/cuda/stage1/edwards/memory.h
-                src/cpu/stage1/edwards/ecm_edwards_cpu.h src/cpu/stage1/edwards/simd_edwards.h
+                src/cpu/stage1/edwards/scalar_edwards.h src/cpu/stage1/edwards/simd_edwards.h
                 src/cpu/stage1/edwards/ibdwt_edwards.h
                 src/cpu/arithmetic/ibdwt/ibdwt_plan.h src/cpu/arithmetic/ibdwt/ibdwt_dispatch.h
                 src/cpu/arithmetic/ibdwt/ibdwt_simd_traits.h src/cpu/arithmetic/ibdwt/ibdwt_kernel_impl.inl
-                src/opencl/stage1/montgomery/workflow.cpp
+                src/opencl/stage1/workflow.h src/opencl/stage1/tune_device.h
+                src/opencl/stage1/edwards/workflow.cpp src/opencl/stage1/montgomery/workflow.cpp
+                src/opencl/stage1/montgomery/checkpoint.cpp src/opencl/stage1/montgomery/tune.cpp
                 src/common/stage1/ntt/batches.cpp src/common/stage1/ntt/snapshot.h
                 src/opencl/stage1/ntt/workflow.cpp src/opencl/stage1/ntt/point.cpp
                 src/opencl/stage1/ntt/point_prpll.cpp src/opencl/stage1/ntt/point_prpll.h
@@ -212,13 +214,14 @@ set(_ecm_opencl_stage1_sources
     src/opencl/stage1/edwards/workflow.cpp
     src/opencl/stage1/montgomery/workflow.cpp
     src/opencl/stage1/montgomery/engine.cpp
+    src/opencl/stage1/montgomery/checkpoint.cpp
     src/opencl/stage1/montgomery/plan.cpp
     src/opencl/stage1/montgomery/program.cpp
     src/opencl/stage1/montgomery/tune.cpp
     src/opencl/factory.cpp
     src/opencl/runtime/device.cpp
     src/opencl/stage1/montgomery/debug_utils.cpp
-    src/opencl/stage1/montgomery/montgomery.cpp
+    src/opencl/arithmetic/montgomery.cpp
     src/opencl/arithmetic/path_registry.cpp
     src/opencl/diagnostics/selftest.cpp
 )
@@ -246,7 +249,7 @@ target_compile_definitions(ecm PRIVATE ECM_PRIMENET=1)
 set(ECM_PRIMENET_SOURCES
     src/primenet/command.cpp src/primenet/policy.cpp src/primenet/protocol.cpp
     src/primenet/sync.cpp src/primenet/schedule.cpp src/primenet/machine.cpp
-    src/primenet/prp_timing.cpp src/primenet/ecm_timing.cpp src/primenet/proof_upload.cpp
+    src/primenet/timing.cpp src/primenet/proof_upload.cpp
     src/io/toml_file.cpp src/platform/fingerprint.cpp)
 target_sources(ecm PRIVATE ${ECM_PRIMENET_SOURCES} src/primenet/https.cpp src/platform/cpu_inventory.cpp)
 set_property(SOURCE src/platform/cpu_inventory.cpp src/primenet/machine.cpp test/primenet/primenet_http_fixture.cpp
@@ -302,7 +305,7 @@ if(WIN32)
 endif()
 if(ECM_STAGE1_DLL_PILOT)
     include(tools/build/internal/ecm_stage2_cpu_host.cmake)
-    target_sources(ecm PRIVATE src/application/backend_module.cpp
+    target_sources(ecm PRIVATE src/application/module_loader.cpp
         src/common/runtime_config.cpp
         src/common/stage2/input.cpp src/application/stage2/queue.cpp
         src/application/stage2/process_control.cpp src/io/stage2_checkpoint.cpp)
@@ -317,18 +320,17 @@ endif()
 ecm_stage1_identity_sidecar(ecm)
 ecm_track_nmake_host_dependencies(ecm)
 
-# 鍙湁杩欎袱涓?SIMD TU 鎷?AVX512 codegen; 璋冪敤鐐瑰繀椤诲湪 edwards_simd_available()
-# (鍩虹嚎 TU 閲岀殑 CPUID 鎺㈡祴) 杩斿洖 1 涔嬪悗, 瑙?docs/architecture/STAGE1.md 搂13.8銆?
+# Compile ISA-specific objects separately. Keep feature detection on the baseline ISA.
 if(MSVC)
     set_source_files_properties(src/cpu/stage1/edwards/simd_edwards.cpp src/cpu/arithmetic/ifma/modular_ifma.cpp
-        src/cpu/stage1/montgomery/simd_mont_curve.cpp
+        src/cpu/stage1/montgomery/simd_montgomery.cpp
         src/cpu/arithmetic/ibdwt/ibdwt_avx512.cpp
         PROPERTIES COMPILE_OPTIONS "/arch:AVX512")
     set_source_files_properties(src/cpu/arithmetic/ibdwt/ibdwt_avx2.cpp
         PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
 else()
     set_source_files_properties(src/cpu/stage1/edwards/simd_edwards.cpp src/cpu/arithmetic/ifma/modular_ifma.cpp
-        src/cpu/stage1/montgomery/simd_mont_curve.cpp
+        src/cpu/stage1/montgomery/simd_montgomery.cpp
         PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512ifma;-mavx512dq")
     set_source_files_properties(src/cpu/arithmetic/ibdwt/ibdwt_avx512.cpp
         PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512dq;-mfma")
@@ -347,9 +349,9 @@ endif()
 
 ecm_target_link_gmp(ecm)
 
-function(ecm_stage1_module_target target filename)
+function(ecm_gpu_module_target target filename)
     set(module_sources ${ECM_STAGE1_COMMON_SOURCES} ${ECM_STAGE2_HOST_SOURCES}
-        src/application/stage2/module.cpp src/application/stage1/module.cpp ${ARGN})
+        src/application/module_exports.cpp ${ARGN})
     list(REMOVE_DUPLICATES module_sources)
     target_sources(${target} PRIVATE ${module_sources})
     target_compile_definitions(${target} PRIVATE ECM_STAGE1_MODULE_WORKER=1 ECM_STAGE2_MODULE=1 _CRT_SECURE_NO_WARNINGS)
@@ -366,7 +368,7 @@ endfunction()
 if(ECM_BUILD_OPENCL_STAGE1_MODULE)
     include(tools/build/internal/opencl_stage2_ops.cmake)
     add_library(ecm_opencl_module SHARED)
-    ecm_stage1_module_target(ecm_opencl_module ecm_opencl
+    ecm_gpu_module_target(ecm_opencl_module ecm_opencl
         ${_ecm_opencl_stage1_sources} src/opencl/stage2/engine.cpp)
     target_compile_definitions(ecm_opencl_module PRIVATE ECM_STAGE2_OPENCL=1)
     target_compile_options(cgbn_opencl PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
@@ -828,7 +830,7 @@ if(ECM_ENABLE_CUDA OR ECM_BUILD_CUDA_STAGE1_MODULE)
             set(_module_prac_sources ${ECM_STAGE1_PRAC_SOURCES})
         endif()
         add_library(ecm_cuda_module SHARED)
-        ecm_stage1_module_target(ecm_cuda_module ecm_cuda
+        ecm_gpu_module_target(ecm_cuda_module ecm_cuda
             ${ECM_STAGE1_CUDA_SOURCES} ${_module_prac_sources} ${ECM_STAGE2_PRODUCTION_SOURCES})
         set_target_properties(ecm_cuda_module PROPERTIES CUDA_RUNTIME_LIBRARY Static)
         target_compile_options(ecm_cuda_module PRIVATE "$<$<COMPILE_LANGUAGE:CUDA>:-O3;-Xcompiler=/utf-8>")

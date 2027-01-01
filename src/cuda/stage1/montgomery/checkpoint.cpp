@@ -5,7 +5,7 @@
 #include <cstring>
 #include <cstdlib>
 #include <stdexcept>
-#include "../../../io/stage1_binary.h"
+#include "../../../io/binary.h"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -103,7 +103,7 @@ bool ecm_stage1_import_legacy_gpu(ecm_stage1_checkpoint::Context &checkpoint, mp
         file.read(header.data(), 72);
         if (!file)
             continue;
-        ecm_stage1_binary::Reader h(header);
+        ecm_io::binary::Reader h(header);
         if (h.u32() != 0x45555047u || h.u32() != 5)
             continue;
         const auto done = h.u64(), total = h.u64();
@@ -135,7 +135,7 @@ bool ecm_stage1_import_legacy_gpu(ecm_stage1_checkpoint::Context &checkpoint, mp
         file.read(bytes.data() + 72, std::streamsize(size + 8));
         if (!file)
             continue;
-        ecm_stage1_binary::Reader footer(std::string_view(bytes).substr(bytes.size() - 8));
+        ecm_io::binary::Reader footer(std::string_view(bytes).substr(bytes.size() - 8));
         if (footer.u64() !=
             ecm_stage1_checksum(ECM_STAGE1_CHECKSUM_SEED, bytes.data(), bytes.size() - 8))
             continue;

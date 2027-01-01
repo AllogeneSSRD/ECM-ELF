@@ -3,7 +3,7 @@
 #include "memory.h"
 
 #include "../../../io/files.h"
-#include "../../../io/stage1_binary.h"
+#include "../../../io/binary.h"
 #include "../../../io/stage1_checkpoint.h"
 #include "ecm/io/save.h"
 #include "ecm/platform/logging.h"
@@ -21,14 +21,14 @@ static void binary_value(std::string& out, mpz_srcptr value) {
     const auto size = mpz_sgn(value) ? (mpz_sizeinbase(value, 2) + 7) / 8 : 0;
     if (size > UINT32_MAX)
         throw std::runtime_error("oversized Edwards checkpoint value");
-    ecm_stage1_binary::u32(out, uint32_t(size));
+    ecm_io::binary::u32(out, uint32_t(size));
     const auto at = out.size();
     out.resize(at + size);
     if (size)
         mpz_export(out.data() + at, nullptr, -1, 1, 0, 0, value);
 }
 
-static void binary_value(ecm_stage1_binary::Reader& in, mpz_ptr value, size_t maximum) {
+static void binary_value(ecm_io::binary::Reader& in, mpz_ptr value, size_t maximum) {
     const auto size = in.u32();
     if (size > maximum)
         throw std::runtime_error("oversized Edwards checkpoint value");
@@ -45,7 +45,7 @@ static uint64_t scalar_fingerprint(mpz_srcptr scalar) {
 }
 
 std::string checkpoint_body(Batch& b, const mpz_t n, const mpz_t scalar, uint64_t b1) {
-    using namespace ecm_stage1_binary;
+    using namespace ecm_io::binary;
     const bool downgraded = b.original_window != 0;
     std::string out(downgraded ? "ECMEDB4" : "ECMEDB3", 8);
     u32(out, downgraded ? 4 : 3);
@@ -85,7 +85,7 @@ ecm_stage1_checkpoint::RestoreResult decode_checkpoint(const std::string& text, 
     const bool v3 = text.size() >= 8 && !std::memcmp(text.data(), "ECMEDB3", 8);
     const bool v4 = text.size() >= 8 && !std::memcmp(text.data(), "ECMEDB4", 8);
     if (v3 || v4) {
-        using namespace ecm_stage1_binary;
+        using namespace ecm_io::binary;
         try {
             if (text.size() < 68)
                 return {RestoreState::Corrupt, "invalid GPU Edwards checkpoint payload"};

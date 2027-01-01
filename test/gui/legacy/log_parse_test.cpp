@@ -1,10 +1,9 @@
-// Unit test for the pure log/progress parsing layer (src/gui/log_parse.cpp).
+// Unit test for the pure log/progress parsing layer (src/gui/shared/log_parse.cpp).
 // Build: cmake --build <dir> --target ecm_gui_log_parse_test
 // Exit code: 0 = all checks passed.
 //
-// Every expected value here comes from a REAL driver line (the format strings are
-// quoted in log_parse.h with their source locations), so a format change shows up
-// as a failing test instead of a GUI that silently shows "—".
+// Representative Worker lines pin the expected fields. A changed output format
+// must fail the affected case before the GUI starts displaying unknown values.
 
 #include "log_parse.h"
 #include "common/stage2/console.h"
@@ -15,7 +14,7 @@
 #include <cstdio>
 #include <string>
 
-// The driver prefixes every line with this (src/opencl_ecm_log.cpp:39); tests must
+// The driver prefixes every line with this (src/platform/logging.cpp); tests must
 // use it too, otherwise they exercise the "no timestamp" path by accident.
 // A macro (not a variable) so TS "rest of the line" concatenates as a literal.
 #define TS "[2026-09-28 18:42:41] "

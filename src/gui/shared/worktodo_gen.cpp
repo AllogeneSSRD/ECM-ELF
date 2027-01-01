@@ -541,7 +541,6 @@ GenInput inspect_input(const std::string& input) {
     return info;
 }
 
-int count_assignments(const std::string& input) { return inspect_input(input).tasks; }
 
 std::string section_text(const GenSegment& section) {
     std::string text;

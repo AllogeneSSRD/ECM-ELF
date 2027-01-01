@@ -22,8 +22,6 @@
 
 namespace ecmgui {
 
-bool run_worker_log_scroll_selftest(std::string &error);
-
 // Telemetry charts go through App::draw_metric_plot so they all look
 // and read the same way: rounded card, subtle grid, filled area under the curve, the current
 // value + unit as the headline, min/max on the axis, an optional reference line (e.g. a power
@@ -97,7 +95,6 @@ public:
     // apply_ui_font() (main_win32.cpp) and then clear_font_reload_request().
     bool font_reload_requested() const { return font_reload_requested_; }
     void clear_font_reload_request() { font_reload_requested_ = false; }
-    void request_font_reload() { font_reload_requested_ = true; }
     // Called by the font layer when no font we could load can draw the current UI
     // language: fall back to English (readable) instead of showing "???" boxes.
     void fall_back_to_english(const std::string &reason);
@@ -197,10 +194,9 @@ private:
     int gen_lines_ = 0, gen_segments_ = 0, gen_duplicates_ = 0, gen_read_ = 0,
         gen_skipped_ = 0;
     std::string gen_trace_last_;
-    std::string p95AddPath() const;       // <dir of p95_worktodo_path>\worktodo.add
-    std::string p95PendingPath() const;   // <worker dir>\p95_add_pending.txt
-    std::string p95WorktodoPath() const;  // the ini value resolved against the worker dir
-    long long p95PendingCount();          // cached count; external file checked every 500 ms
+    std::string p95_pending_path() const;   // <worker dir>\p95_add_pending.txt
+    std::string p95_worktodo_path() const;  // the ini value resolved against the worker dir
+    long long p95_pending_count();          // cached count; external file checked every 500 ms
     // One-shot measurement of the default font (can it draw CJK?), traced so the tests
     // can check "Chinese renders" without a human looking at the screen.
     void trace_font_metrics();

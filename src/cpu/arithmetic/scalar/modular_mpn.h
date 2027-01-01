@@ -318,7 +318,3 @@ static inline void mont_set_ui(mont_t *r, unsigned long v, const mont_ctx_t *ctx
 static inline void mont_set(mont_t *r, const mont_t *a, const mont_ctx_t *ctx) {
     mpn_copyi(r->l, a->l, ctx->nlimbs);
 }
-
-static inline int mont_is_zero(const mont_t *a, const mont_ctx_t *ctx) {
-    return mpn_zero_p(a->l, ctx->nlimbs);
-}

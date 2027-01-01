@@ -1,20 +1,10 @@
-# tools/bench/CMakeLists.txt -- benchmark / A-B / standalone-dump executables.
-#
-# These targets used to be defined in the root CMakeLists.txt; they live here now because
-# they are tools, not part of the shipped `ecm`/`ecm_cuda` pair.  The root adds this
-# directory with add_subdirectory(); -DECM_BUILD_TOOLS=OFF skips all of them.
-#
-# Two things stay exactly as they were in the root file:
-#   * OUTPUT LOCATION: ecm_tool_output_root() keeps every tool executable in the build
-#     root (build_vs18\Release\<tool>.exe, build_cuda_cmake\<tool>.exe), which the docs and
-#     the tools/*.ps1 scripts reference by path.
-#   * AVX512 codegen: the SIMD translation units under src/cpu/ are shared with `ecm`, and
-#     their /arch:AVX512 flags were set as *source file properties* in the root directory.
-#     Source-file properties are directory-scoped, so each target that compiles those TUs
-#     re-applies them here via set_property(TARGET_DIRECTORY ...) (CMake >= 3.18).
-#
-# The measurements quoted in the comments are from docs/architecture/STAGE1.md and
-# docs/architecture/STAGE1.md.
+# ECM_BUILD_TOOLS enables the standalone tools in this directory.
+# Keep executables in the build root and scope instruction set flags to the
+# implementation files that require them.
+
+if(MSVC)
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/utf-8>")
+endif()
 
 # ---------------------------------------------------------------------------
 # opencl_ecm_addsub: OpenCL add/sub micro-benchmark (main() lives behind
@@ -101,10 +91,7 @@ target_include_directories(simd_mont_gate PRIVATE
 ecm_target_link_gmp(simd_mont_gate)
 ecm_tool_output_root(simd_mont_gate)
 
-# modular_mpn.h carries UTF-8 comments; without /utf-8 MSVC decodes it as CP936 and
-# the preprocessor trips over the comment bytes.
 if(MSVC)
-    target_compile_options(simd_mont_gate PRIVATE /utf-8)
     set_source_files_properties(${CMAKE_SOURCE_DIR}/src/cpu/arithmetic/ifma/modular_ifma.cpp
         TARGET_DIRECTORY simd_mont_gate PROPERTIES COMPILE_OPTIONS "/arch:AVX512")
 else()
@@ -114,53 +101,42 @@ endif()
 
 # ---------------------------------------------------------------------------
 # ecm_edwards_standalone: one-curve stage-1 dump for cross-checking against Prime95 or an
-# independent reference ladder.  Uses only the public API of src/cpu/stage1/edwards/ecm_edwards_cpu.h;
-# it used to be a main() inside that production TU behind BUILD_ECM_EDWARDS_STANDALONE.
+# independent reference ladder. Uses src/cpu/stage1/edwards/scalar_edwards.h.
 # ---------------------------------------------------------------------------
 add_executable(ecm_edwards_standalone
     ${CMAKE_CURRENT_SOURCE_DIR}/ecm_edwards_standalone.cpp
-    ${CMAKE_SOURCE_DIR}/src/cpu/stage1/edwards/ecm_edwards_cpu.cpp
+    ${CMAKE_SOURCE_DIR}/src/cpu/stage1/edwards/scalar_edwards.cpp
 )
 
 target_include_directories(ecm_edwards_standalone PRIVATE
     ${CMAKE_SOURCE_DIR}/include
     ${CMAKE_SOURCE_DIR}/src
-    ${CMAKE_SOURCE_DIR}/src/core
     ${CMAKE_SOURCE_DIR}/src/cpu
 )
 
 ecm_target_link_gmp(ecm_edwards_standalone)
 ecm_tool_output_root(ecm_edwards_standalone)
 
-if(MSVC)
-    target_compile_options(ecm_edwards_standalone PRIVATE /utf-8)
-endif()
-
 # ---------------------------------------------------------------------------
 # simd_edwards_bench: M2 verification + timing -- the batched Edwards stage-1
 # (src/cpu/stage1/edwards/simd_edwards.cpp) against the production scalar ladder
-# (src/cpu/stage1/edwards/ecm_edwards_cpu.cpp, without its standalone main).
+# (src/cpu/stage1/edwards/scalar_edwards.cpp, without its standalone main).
 # ---------------------------------------------------------------------------
 add_executable(simd_edwards_bench
     ${CMAKE_CURRENT_SOURCE_DIR}/simd_edwards_bench.cpp
     ${CMAKE_SOURCE_DIR}/src/cpu/stage1/edwards/simd_edwards.cpp
     ${CMAKE_SOURCE_DIR}/src/cpu/arithmetic/ifma/modular_ifma.cpp
-    ${CMAKE_SOURCE_DIR}/src/cpu/stage1/edwards/ecm_edwards_cpu.cpp
+    ${CMAKE_SOURCE_DIR}/src/cpu/stage1/edwards/scalar_edwards.cpp
 )
 
 target_include_directories(simd_edwards_bench PRIVATE
     ${CMAKE_SOURCE_DIR}/include
     ${CMAKE_SOURCE_DIR}/src
-    ${CMAKE_SOURCE_DIR}/src/core
     ${CMAKE_SOURCE_DIR}/src/cpu
 )
 
 ecm_target_link_gmp(simd_edwards_bench)
 ecm_tool_output_root(simd_edwards_bench)
-
-if(MSVC)
-    target_compile_options(simd_edwards_bench PRIVATE /utf-8)
-endif()
 
 # Only the two SIMD TUs get AVX512 codegen; the bench TU and the scalar reference stay at
 # the baseline so the binary reports a clean error on a CPU without AVX512-IFMA instead of

@@ -3,7 +3,7 @@
 #include "../../../common/curve/edwards_init.h"
 #include "ecm/platform/logging.h"
 #include "ecm/stage1/mersenne_target.h"
-#include "ecm_edwards_cpu.h"
+#include "scalar_edwards.h"
 
 #include <algorithm>
 #include <cmath>

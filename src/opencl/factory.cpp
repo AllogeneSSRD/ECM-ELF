@@ -8,7 +8,7 @@
 #include "../common/stage1/libecm_compat.h"                    /* ECM_ERROR */
 
 #include "stage1/montgomery/api.h"            /* gpu_prepare_opencl */
-#include "runtime/device.h"              /* configureOpenclDeviceIndex */
+#include "runtime/device.h"              /* ecm_opencl::configure_device_index */
 #include "../common/stage1/sigma.h"
 #include "arithmetic/path_registry.h" /* opencl_ecm_print_available_kernels */
 #include "../../include/ecm/platform/logging.h"         /* ecm_ts_fprintf */
@@ -34,7 +34,7 @@ extern "C" int ecm_backend_prepare(size_t n_log2, int verbose, int device_index,
                                    const char *gpu_mul_path, const char *gpu_sqr_path,
                                    const char *gpu_add_path, const char *gpu_sub_path,
                                    const char *gpu_special_mult_path) {
-    if (!configureOpenclDeviceIndex(device_index, true)) {
+    if (!ecm_opencl::configure_device_index(device_index, true)) {
         return 1;
     }
     return gpu_prepare_opencl(n_log2, verbose, gpu_mul_path, gpu_sqr_path,

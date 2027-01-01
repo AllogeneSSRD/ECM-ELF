@@ -12,7 +12,7 @@
 
 根目录的 [`ecm.readme.toml`](../../config/ecm.readme.toml) 列出当前配置键，旧版兼容键仅在逐键参考中说明，每项下方依次给出完整的英文和中文说明。[`example/ecm.example.toml`](../../config/ecm.toml.example) 将可选键保留为注释。每个赋值行末尾的 `#` 注释依次标出类型、取值范围和配置项的内置默认值。显式设置优先。例如 CPU 模板写入 `hardware = "cpu"` 时，行末的 `default="gpu"` 说明省略该键时的内置行为。`default=@…` 表示默认值由其他设置决定。双语说明与逐键参考共用 `config/ecm_options.json` 中的描述。
 
-配置定义还用于生成 C++ 绑定、[默认值头](../../src/platform/generated/configuration_defaults.h)、一致性清单和逐键参考。[中文](../ECM_TOML_REFERENCE.zh-CN.md) · [English](../ECM_TOML_REFERENCE.en.md)
+配置定义还用于生成 C++ 绑定、[默认值头](../../src/io/generated/configuration_defaults.h)、一致性清单和逐键参考。[中文](../ECM_TOML_REFERENCE.zh-CN.md) · [English](../ECM_TOML_REFERENCE.en.md)
 
 ## Worker CPU 资源
 

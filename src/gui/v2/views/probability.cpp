@@ -763,7 +763,7 @@ struct Page {
             const auto label="#"+std::to_string(task.worker)+"   M"+std::to_string(task.exponent)+
                 "   B1 "+ecmgui::format_rounded_bound(task.b1)+"   B2 "+
                 (task.b2?ecmgui::format_rounded_bound(task.b2):tr("probability.unresolved"))+
-                "   × "+std::to_string(task.curves)+"   "+ui::curve_presets[task.profile].label;
+                "   × "+std::to_string(task.curves)+"   "+ecmgui::curve_presets[task.profile].label;
             if(ImGui::Selectable(label.c_str()))app.import_probability_task(task);
             if(ImGui::IsItemHovered())ImGui::SetTooltip(tr("probability.source_line"),task.line);
             ImGui::PopID();
@@ -793,7 +793,7 @@ struct Page {
                 copy.factor_bits=params.factor_bits;
                 copy.scope=copy.stage2?params.scope:Scope::Stage1;
                 params=copy;
-                app.probability_profile=ui::custom_curve_profile;
+                app.probability_profile=ecmgui::custom_curve_profile;
                 plan.change();
             }
             if(next(tr("probability.replace_batch"))){rows[i]=params;plan.change();}
@@ -877,8 +877,8 @@ struct Page {
             return ui::curve_buttons("curve-profile",app.probability_profile,false,zh,app.probability_curve_controls);
         app.probability_curve_controls.clear();
         const auto label=[&](int index){
-            if(index==ui::custom_curve_profile)return std::string("D_eff = ")+std::to_string(params.effective_divisor);
-            const auto& preset=ui::curve_presets[index];
+            if(index==ecmgui::custom_curve_profile)return std::string("D_eff = ")+std::to_string(params.effective_divisor);
+            const auto& preset=ecmgui::curve_presets[index];
             return std::string(preset.edwards?"Edwards  ":"Montgomery  ")+preset.label;
         };
         ImGui::SetNextItemWidth(-1);
@@ -896,7 +896,7 @@ struct Page {
 
     void batch() {
         if(curve_picker()){
-            params.effective_divisor=ui::curve_divisor(app.probability_profile,app.probability_empirical);
+            params.effective_divisor=ecmgui::curve_divisor(app.probability_profile,app.probability_empirical);
             plan.change();
         }
         {
@@ -960,13 +960,13 @@ struct Page {
             ui::CompactForm form("divisor",audit,false);
             form.field("divisor","D_eff",[&]{
                 if(ImGui::InputDouble("##custom",&params.effective_divisor,0,0,"%.8g")){
-                    app.probability_profile=ui::custom_curve_profile;
+                    app.probability_profile=ecmgui::custom_curve_profile;
                     plan.change();
                 }
             },tr("use_stage1_empirical_calibration"),[&]{
                 if(ui::checkbox(tr("use_stage1_empirical_calibration"),&app.probability_empirical)
-                   &&app.probability_profile<ui::custom_curve_profile){
-                    params.effective_divisor=ui::curve_divisor(app.probability_profile,app.probability_empirical);
+                   &&app.probability_profile<ecmgui::custom_curve_profile){
+                    params.effective_divisor=ecmgui::curve_divisor(app.probability_profile,app.probability_empirical);
                     plan.change();
                 }
             });
@@ -1515,7 +1515,7 @@ void App::set_factor_digits(bool digits) {
 void App::import_probability_task(const ProbabilityTask& task) {
     auto& plan=probability_plan;
     if(task.factors.size()>=sizeof(plan.factors)||task.factors.find('\0')!=std::string::npos||
-       task.profile<0||task.profile>=ui::custom_curve_profile)return;
+       task.profile<0||task.profile>=ecmgui::custom_curve_profile)return;
     const std::string old_exponent=plan.exponent, old_factors=plan.factors;
     const auto exponent=std::to_string(task.exponent);
     std::copy_n(exponent.c_str(),exponent.size()+1,plan.exponent);
@@ -1531,7 +1531,7 @@ void App::import_probability_task(const ProbabilityTask& task) {
     batch.scope=batch.stage2?Scope::Combined:Scope::Stage1;
     batch.curves=task.curves;
     probability_profile=task.profile;
-    batch.effective_divisor=ui::curve_divisor(task.profile,probability_empirical);
+    batch.effective_divisor=ecmgui::curve_divisor(task.profile,probability_empirical);
     plan.change();
 }
 
@@ -1553,7 +1553,7 @@ void App::restore_probability() {
     probability_request.parameters.ratio_mode=state.ui_probability_ratio;
     probability_profile=state.ui_probability_profile;
     probability_empirical=false;
-    probability_request.parameters.effective_divisor=ui::curve_divisor(probability_profile);
+    probability_request.parameters.effective_divisor=ecmgui::curve_divisor(probability_profile);
 }
 
 void App::poll_probability(double now,bool force) {
@@ -1566,7 +1566,7 @@ void App::poll_probability(double now,bool force) {
         probability_due=now+0.4;
         state.ui_probability_mode=int(plan.mode);
         state.ui_probability_digits=probability_request.decimal_digits;
-        if(probability_profile<ui::custom_curve_profile)state.ui_probability_profile=probability_profile;
+        if(probability_profile<ecmgui::custom_curve_profile)state.ui_probability_profile=probability_profile;
     }
     if(force && (!probability_job.valid()||probability_discard))probability_force=true;
     try {

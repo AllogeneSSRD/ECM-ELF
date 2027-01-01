@@ -44,7 +44,7 @@ $targets = @{
             'test/io/publication_contract.cpp','test/support/adapters/publication_files.cpp',
             'src/io/results.cpp','src/io/save.cpp','src/io/expression.cpp',
             'src/io/stage1_checkpoint.cpp','src/platform/stop.cpp',
-            'src/opencl/stage1/montgomery/checkpoint.cpp','src/platform/logging.cpp',
+            'src/platform/logging.cpp',
             'src/common/runtime_config.cpp'
         )
     }
@@ -53,7 +53,7 @@ $targets = @{
         sources = @(
             'test/io/result_batch_contract.cpp','src/io/results.cpp','src/io/files.cpp',
             'src/io/save.cpp','src/io/expression.cpp','src/io/stage1_checkpoint.cpp',
-            'src/platform/stop.cpp','src/opencl/stage1/montgomery/checkpoint.cpp',
+            'src/platform/stop.cpp',
             'src/platform/logging.cpp','src/common/runtime_config.cpp'
         )
         evidence = $true

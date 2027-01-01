@@ -1,23 +1,22 @@
-"""Run Stage1 task or queue contracts using the matching fake-computation fixture."""
+"""Run the Stage1 task fixture or the standalone queue and host I/O fixture."""
 import argparse
 import hashlib
 import json
 from pathlib import Path
 import subprocess
+import sys
 
 
 CASES = {
-    'queue': (
-        'empty', 'read_error', 'mark', 'mark_failure', 'complete', 'factor', 'auto_stage2',
-        'prepare', 'publication', 'stop_before', 'stop', 'finished_failure', 'advance_failure',
-        'device', 'persistence',
-    ),
+    'queue': ('host_io',),
     'task': (
         'concurrent_append', 'legacy_failure', 'complete', 'factor', 'prepare', 'throw',
         'publication', 'stop', 'stop_publication', 'bad_begin', 'execution', 'execution_stop',
         'persistence', 'persistence_stop', 'device', 'device_stop', 'typed_complete',
-        'typed_no_point', 'typed_partial_point', 'typed_invalid', 'selection_snapshot',
+        'typed_no_point', 'typed_partial_point', 'typed_degenerate', 'typed_invalid',
+        'selection_snapshot',
         'cpu_policy_snapshot', 'cpu_policy_unavailable', 'save_failure',
+        *(('alias_save_internal', 'alias_save_submission') if sys.platform == 'win32' else ()),
     ),
 }
 
@@ -37,11 +36,17 @@ def main():
         (out / 'result.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
 
     for mode in CASES[args.contract]:
-        proc = subprocess.run([str(exe), mode, str(out / mode)], cwd=out, capture_output=True,
+        if args.contract == 'queue':
+            command = [exe, out / mode]
+            markers = ('pm1_edits=passed', 'host_io_contract=passed')
+        else:
+            command = [exe, mode, out / mode]
+            markers = (f'task_contract: mode={mode}',)
+        proc = subprocess.run(command, cwd=out, capture_output=True,
                               text=True, errors='replace', timeout=30)
         log = proc.stdout + proc.stderr
         (out / (mode + '.log')).write_text(log, encoding='utf-8')
-        if proc.returncode or f'{args.contract}_contract: mode={mode}' not in log:
+        if proc.returncode or any(marker not in log for marker in markers):
             raise AssertionError((args.contract, mode, log))
         report['cases'].append(mode)
         save()

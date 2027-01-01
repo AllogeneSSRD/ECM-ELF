@@ -10,36 +10,36 @@ namespace fs=std::filesystem;
 using namespace ecmgui_v2;
 static const std::string a="GPU-11111111-1111-1111-1111-111111111111",b="GPU-22222222-2222-2222-2222-222222222222";
 static void until(const std::function<bool()>& done){const auto end=GetTickCount64()+8000;while(!done()){assert(GetTickCount64()<end);Sleep(5);}}
-static ClockSnapshot wait(GpuClocks& clocks,int index){until([&]{const auto s=clocks.get(index);return s.queried&&!s.busy;});return clocks.get(index);}
+static ecmgui::ClockSnapshot wait(ecmgui::GpuClocks& clocks,int index){until([&]{const auto s=clocks.get(index);return s.queried&&!s.busy;});return clocks.get(index);}
 static void write(const fs::path& path,const std::string& text){std::ofstream f(path,std::ios::binary);f<<text;assert(f.good());}
 static std::string read(const fs::path& path){std::ifstream f(path,std::ios::binary);return {std::istreambuf_iterator<char>(f),{}};}
 static void automation_contract(){
-    ClockAutoPolicy policy;policy.range={2600,2600};policy.enabled=true;
+    ecmgui::ClockAutoPolicy policy;policy.range={2600,2600};policy.enabled=true;
     ecmgui::GpuSample sample;sample.valid=true;sample.clock_sm_mhz=2600;
     const auto at=[&](unsigned long long ms,long long hour,unsigned mhz,bool busy=false){sample.ts_ms=ms;sample.clock_sm_mhz=mhz;return policy.evaluate(ms,hour,sample,busy);};
-    assert(at(10000,1,2600,true)==ClockAutoReason::None&&policy.startup);
-    assert(at(10000,1,2600)==ClockAutoReason::Startup&&!policy.startup);
-    assert(at(10500,1,2600)==ClockAutoReason::None);
-    assert(at(11000,2,2600)==ClockAutoReason::Hourly); // Every hour, even in range.
-    assert(at(11500,2,2600)==ClockAutoReason::None);
-    for(unsigned long long ms=12000;ms<17000;ms+=500)assert(at(ms,2,2700)==ClockAutoReason::None);
-    assert(at(16999,2,2700)==ClockAutoReason::None);
-    assert(at(17000,2,2700)==ClockAutoReason::Deviation);
-    for(unsigned long long ms=17500;ms<23000;ms+=500)assert(at(ms,2,2700)==ClockAutoReason::None); // One write per episode.
-    assert(at(23000,2,2600)==ClockAutoReason::None);
-    for(unsigned long long ms=23500;ms<28500;ms+=500)assert(at(ms,2,2500)==ClockAutoReason::None);
-    assert(at(28500,2,2500)==ClockAutoReason::Deviation); // Lower bound is checked too.
-    sample.valid=false;assert(at(29000,2,2700)==ClockAutoReason::None);sample.valid=true;
-    assert(at(29500,2,2700)==ClockAutoReason::None);sample.ts_ms=29500;
-    assert(policy.evaluate(32000,2,sample,false)==ClockAutoReason::None&&!policy.outside); // Stale samples break continuity.
-    assert(at(32500,2,2700)==ClockAutoReason::None);
-    assert(at(35000,2,2700)==ClockAutoReason::None); // Missing sample gap starts a new interval.
-    assert(at(35500,3,2600)==ClockAutoReason::Hourly);
-    policy.enabled=false;assert(at(36000,4,3000)==ClockAutoReason::None);
+    assert(at(10000,1,2600,true)==ecmgui::ClockAutoReason::None&&policy.startup);
+    assert(at(10000,1,2600)==ecmgui::ClockAutoReason::Startup&&!policy.startup);
+    assert(at(10500,1,2600)==ecmgui::ClockAutoReason::None);
+    assert(at(11000,2,2600)==ecmgui::ClockAutoReason::Hourly); // Every hour, even in range.
+    assert(at(11500,2,2600)==ecmgui::ClockAutoReason::None);
+    for(unsigned long long ms=12000;ms<17000;ms+=500)assert(at(ms,2,2700)==ecmgui::ClockAutoReason::None);
+    assert(at(16999,2,2700)==ecmgui::ClockAutoReason::None);
+    assert(at(17000,2,2700)==ecmgui::ClockAutoReason::Deviation);
+    for(unsigned long long ms=17500;ms<23000;ms+=500)assert(at(ms,2,2700)==ecmgui::ClockAutoReason::None); // One write per episode.
+    assert(at(23000,2,2600)==ecmgui::ClockAutoReason::None);
+    for(unsigned long long ms=23500;ms<28500;ms+=500)assert(at(ms,2,2500)==ecmgui::ClockAutoReason::None);
+    assert(at(28500,2,2500)==ecmgui::ClockAutoReason::Deviation); // Lower bound is checked too.
+    sample.valid=false;assert(at(29000,2,2700)==ecmgui::ClockAutoReason::None);sample.valid=true;
+    assert(at(29500,2,2700)==ecmgui::ClockAutoReason::None);sample.ts_ms=29500;
+    assert(policy.evaluate(32000,2,sample,false)==ecmgui::ClockAutoReason::None&&!policy.outside); // Stale samples break continuity.
+    assert(at(32500,2,2700)==ecmgui::ClockAutoReason::None);
+    assert(at(35000,2,2700)==ecmgui::ClockAutoReason::None); // Missing sample gap starts a new interval.
+    assert(at(35500,3,2600)==ecmgui::ClockAutoReason::Hourly);
+    policy.enabled=false;assert(at(36000,4,3000)==ecmgui::ClockAutoReason::None);
 }
 int main(int argc,char** argv){
     if(argc==4&&std::strcmp(argv[1],"--read-only-probe")==0){
-        ecmgui::GpuMonitor monitor;GpuDetailsCache details;GpuClocks clocks;
+        ecmgui::GpuMonitor monitor;ecmgui::GpuDetailsCache details;ecmgui::GpuClocks clocks;
         const std::string mode=argv[2];assert(monitor.start(500));
         if(mode=="metadata")details.start(monitor.nvml_source(),monitor.devices());
         clocks.start(argv[3]);
@@ -55,27 +55,27 @@ int main(int argc,char** argv){
     const auto module=LoadLibraryW(fs::absolute(argv[1]).c_str());assert(module);
     const auto configure=reinterpret_cast<void(*)(int,int,int,int,int)>(GetProcAddress(module,"fakeConfigure"));
     const auto count=reinterpret_cast<int(*)(int)>(GetProcAddress(module,"fakeRead"));assert(configure&&count);
-    ClockProfiles profiles;assert(parse_clock_profiles("",profiles)&&profiles.empty());
-    assert(parse_clock_profiles(a+":2600-2600;"+b+":210-3000",profiles)&&profiles.size()==2);
-    assert(encode_clock_profiles(profiles)==a+":2600-2600;"+b+":210-3000");
-    std::set<std::string> autos;assert(parse_clock_profiles(a+":2600-2600:auto;"+b+":210-3000",profiles,&autos)&&autos==std::set<std::string>{a});
-    assert(encode_clock_profiles(profiles,autos)==a+":2600-2600:auto;"+b+":210-3000");
-    assert(!parse_clock_profiles(a+":2600-2600:false",profiles,&autos));
+    ecmgui::ClockProfiles profiles;assert(ecmgui::parse_clock_profiles("",profiles)&&profiles.empty());
+    assert(ecmgui::parse_clock_profiles(a+":2600-2600;"+b+":210-3000",profiles)&&profiles.size()==2);
+    assert(ecmgui::encode_clock_profiles(profiles)==a+":2600-2600;"+b+":210-3000");
+    std::set<std::string> autos;assert(ecmgui::parse_clock_profiles(a+":2600-2600:auto;"+b+":210-3000",profiles,&autos)&&autos==std::set<std::string>{a});
+    assert(ecmgui::encode_clock_profiles(profiles,autos)==a+":2600-2600:auto;"+b+":210-3000");
+    assert(!ecmgui::parse_clock_profiles(a+":2600-2600:false",profiles,&autos));
     for(const auto& text:{a+":0-2600",a+":2700-2600",a+":210-100001",a+":210-3000;",a+":210-3000;"+a+":210-3000",a+":+210-3000",a+":210-3000junk",std::string("GPU-bad:1-2")}){
-        const auto before=profiles;assert(!parse_clock_profiles(text,profiles)&&profiles==before);
+        const auto before=profiles;assert(!ecmgui::parse_clock_profiles(text,profiles)&&profiles==before);
     }
     {
-        GpuClocks clocks;clocks.start(fs::absolute(argv[1]).u8string());assert(clocks.query(0,a));auto s=wait(clocks,0);
-        assert(s.uuid==a&&s.supported==ClockRange({210,3105})&&s.can_apply&&s.can_reset&&!s.applied_known&&count(0)==0);
+        ecmgui::GpuClocks clocks;clocks.start(fs::absolute(argv[1]).u8string());assert(clocks.query(0,a));auto s=wait(clocks,0);
+        assert(s.uuid==a&&s.supported==ecmgui::ClockRange({210,3105})&&s.can_apply&&s.can_reset&&!s.applied_known&&count(0)==0);
         assert(!clocks.apply(0,b,{2600,2600})&&!clocks.apply(0,a,{200,2600})&&!clocks.apply(0,a,{2700,2600}));
         configure(0,0,1,0,0); // Index 0 now refers to the other GPU; writes must still resolve UUID a.
         assert(clocks.apply(0,a,{2600,2600}));s=wait(clocks,0);
-        assert(!s.error&&s.applied==ClockRange({2600,2600})&&count(0)==1&&count(2)==0&&count(3)==2600&&count(4)==2600);
-        configure(4,0,0,0,0);assert(clocks.apply(0,a,{2500,2700}));s=wait(clocks,0);assert(s.error==4&&s.applied==ClockRange({2600,2600}));
+        assert(!s.error&&s.applied==ecmgui::ClockRange({2600,2600})&&count(0)==1&&count(2)==0&&count(3)==2600&&count(4)==2600);
+        configure(4,0,0,0,0);assert(clocks.apply(0,a,{2500,2700}));s=wait(clocks,0);assert(s.error==4&&s.applied==ecmgui::ClockRange({2600,2600}));
         configure(0,0,0,0,0);assert(clocks.reset(0,a));s=wait(clocks,0);assert(!s.error&&s.reset_accepted&&count(1)==1);
         configure(0,4,0,0,0);const int writes=count(0);assert(clocks.apply(0,a,{2600,2600}));s=wait(clocks,0);assert(s.error==2&&count(0)==writes);
         configure(0,0,0,1,0);assert(clocks.query(0,a));s=wait(clocks,0);assert(s.error==2&&!clocks.apply(0,a,{2600,2600}));
-        configure(0,2,0,0,0);assert(clocks.query(0,a));s=wait(clocks,0);assert(!s.error&&s.pstate_range&&s.supported==ClockRange({210,3000}));
+        configure(0,2,0,0,0);assert(clocks.query(0,a));s=wait(clocks,0);assert(!s.error&&s.pstate_range&&s.supported==ecmgui::ClockRange({210,3000}));
         configure(0,1,0,0,0);assert(clocks.query(0,a));s=wait(clocks,0);assert(s.error==3&&!s.can_apply&&s.can_reset);
         assert(clocks.reset(0,a));assert(!wait(clocks,0).error); // Reset does not need a supported-clock list.
         configure(0,3,0,0,0);assert(clocks.query(0,a));s=wait(clocks,0);assert(s.error&&!s.supported.valid());
@@ -85,12 +85,12 @@ int main(int argc,char** argv){
         assert(!clocks.query(0,a)&&!clocks.apply(0,a,{2600,2600}));wait(clocks,0);
     }
     configure(0,0,0,0,0);
-    {GpuClocks clocks;clocks.start(fs::absolute(argv[1]).u8string(),ecmgui::exe_dir()+"/ecm_gui_v2_fake_clock_query.exe");
-     configure(0,1,0,0,0);assert(clocks.query(0,a));auto s=wait(clocks,0);assert(!s.error&&s.smi_range&&s.supported==ClockRange({210,3105}));
-     const int writes=count(0);assert(clocks.apply(0,a,{2600,2600}));s=wait(clocks,0);assert(!s.error&&count(0)==writes+1&&s.applied==ClockRange({2600,2600}));
+    {ecmgui::GpuClocks clocks;clocks.start(fs::absolute(argv[1]).u8string(),ecmgui::exe_dir()+"/ecm_gui_v2_fake_clock_query.exe");
+     configure(0,1,0,0,0);assert(clocks.query(0,a));auto s=wait(clocks,0);assert(!s.error&&s.smi_range&&s.supported==ecmgui::ClockRange({210,3105}));
+     const int writes=count(0);assert(clocks.apply(0,a,{2600,2600}));s=wait(clocks,0);assert(!s.error&&count(0)==writes+1&&s.applied==ecmgui::ClockRange({2600,2600}));
      assert(clocks.query(1,b));s=wait(clocks,1);assert(s.error&&!s.supported.valid()); // N/A cannot become guessed limits.
      configure(0,0,0,0,0);}
-    {GpuClocks clocks;clocks.start(fs::absolute(argv[2]).u8string());assert(clocks.query(0,a));const auto s=wait(clocks,0);assert(s.supported.valid()&&!s.can_apply&&!s.can_reset);}
+    {ecmgui::GpuClocks clocks;clocks.start(fs::absolute(argv[2]).u8string());assert(clocks.query(0,a));const auto s=wait(clocks,0);assert(s.supported.valid()&&!s.can_apply&&!s.can_reset);}
     std::string error;assert(ui::load_languages(ecmgui::exe_dir()+"/localization/v2",error));
     FILE* log=nullptr;_wfopen_s(&log,(out/"app.log").c_str(),L"wb");assert(log);
     const int writes=count(0),resets=count(1);
@@ -105,7 +105,7 @@ int main(int argc,char** argv){
         assert(app.edit_business("stage2","b2_ratio","2000"));assert(app.save_gpu_clock_range(b,{210,3000}));
         assert(app.config.dirty()&&app.config.get("shared","b2_ratio")=="2000");
         ecm_config::TomlFile disk;assert(disk.load(toml.u8string(),error));assert(disk.get("shared","b2_ratio")=="1000");
-        assert(parse_clock_profiles(disk.get("gui","gpu_clock_ranges"),profiles)&&profiles.size()==2);
+        assert(ecmgui::parse_clock_profiles(disk.get("gui","gpu_clock_ranges"),profiles)&&profiles.size()==2);
         assert(app.load_config(toml.u8string()));app.autostart_pending=false;assert(app.saved_clock_profiles.size()==2);
         auto changed=read(toml)+"# external edit\n";write(toml,changed);
         assert(!app.save_gpu_clock_range(a,{2500,2700})&&read(toml)==changed);
@@ -118,7 +118,7 @@ int main(int argc,char** argv){
         const auto move=[&](ImVec2 p){io.AddMousePosEvent(p.x,p.y);frame();};
         const auto click=[&](ImVec2 p){move(p);io.AddMouseButtonEvent(0,true);frame();io.AddMouseButtonEvent(0,false);frame();};
         frame();frame();click(app.gpu_presentations[0].gear);wait(app.gpu_clocks,0);frame();frame();
-        assert(app.gpu_presentations[0].popover&&app.clock_drafts[a].range==ClockRange({2600,2600}));
+        assert(app.gpu_presentations[0].popover&&app.clock_drafts[a].range==ecmgui::ClockRange({2600,2600}));
         const auto slider=app.gpu_presentations[0].range_slider;
         move({slider.low.x-3,slider.low.y});io.AddMouseButtonEvent(0,true);frame();
         move({slider.low.x-60,slider.low.y});io.AddMouseButtonEvent(0,false);frame();

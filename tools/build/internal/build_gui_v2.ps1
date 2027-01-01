@@ -39,7 +39,10 @@ $gmpIdentity = Resolve-EcmGmp $repo $GmpRoot
 $GmpRoot = $gmpIdentity.Root
 if ($WithoutLocalPari -and (Test-Path -LiteralPath (Join-Path $BuildDir 'resource/pari/libpari.dll'))) { throw 'WithoutLocalPari requires a fresh build directory without a retained PARI runtime' }
 $catalog = @('config/resource_layout.json','tools/build/internal/resource_layout.cmake','src/gui/v2','src/gui/shared','src/gui/legacy',
-    'src/platform/generated','src/platform/cpu_inventory.h','src/platform/cpu_inventory.cpp','src/io','src/sync/stage2_worker_policy.h','src/common/group_order','src/common/curve','src/diagnostics','include/ecm','third_party/imgui','third_party/imgui_vulkan','third_party/gui_v2_vulkan','assets/gui_v2','tools/packaging/diagnostics_runtime.py','tools/packaging/gmp_payload.py','tools/build/internal/build_diagnostics.ps1')
+    'src/platform/cpu_inventory.h','src/platform/cpu_inventory.cpp','src/io',
+    'src/primenet/registration.h','src/primenet/work_preference.h',
+    'src/sync/stage2_worker_policy.h','src/sync/handoff_balance.h',
+    'src/common/group_order','src/common/curve','src/diagnostics','include/ecm','third_party/imgui','third_party/imgui_vulkan','third_party/gui_v2_vulkan','assets/gui_v2','tools/packaging/diagnostics_runtime.py','tools/packaging/gmp_payload.py','tools/build/internal/build_diagnostics.ps1')
 $catalog += 'tools/build/gmp'
 $catalog += @('tools/build/internal/build_gui_v2.ps1','tools/build/internal/check_gui_v2_config.cmake',
     'tools/build/internal/gui_v2_build_io.py','tools/gen/generate_ecm_config.py','tools/gen/generate_gui_v2_state.py',

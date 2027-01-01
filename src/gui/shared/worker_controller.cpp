@@ -353,9 +353,6 @@ std::string WorkerController::resolve_stage1_exe() const {
     }
     return "ecm_cuda.exe";                 // last resort: PATH lookup
 }
-bool WorkerController::stage2_mode() const {
-    return worker_stage2(1);
-}
 std::string WorkerController::resolve_stage2_exe() const {
     if(resolved_stage2_exe_.empty())resolved_stage2_exe_=!stage2_exe_.empty()?resolve_gui_exe(stage2_exe_):
         is_stage2_exe(worker_exe_)?resolve_gui_exe(worker_exe_):adjacent_stage2_exe(path_dir(ini_path_));
@@ -374,9 +371,6 @@ bool WorkerController::has_queued_task(const WorkerView& worker) const {
     const auto cfg=ecmgui::preview_stage1(ecm_config::preview_entries(ini_.lines(),worker.index,true));
     return !queue_task(worker.worktodo,worker.index,cfg.worktodo_priority,cfg.worktodo_skip).empty() ||
            ecm_balance::may_pull(ini_.lines(),ini_path_,worker.worktodo,worker.index,cfg.worktodo_skip);
-}
-std::string WorkerController::resolve_worker_exe(int worker_index) const {
-    return (worker_index>0?worker_stage2(worker_index):stage2_mode())?resolve_stage2_exe():resolve_stage1_exe();
 }
 WorkerView WorkerController::make_worker(int index) const {
     const std::string section="workers."+std::to_string(index);

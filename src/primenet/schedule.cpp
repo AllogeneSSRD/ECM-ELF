@@ -1,7 +1,6 @@
 #include "client.h"
 #include "ecm/integer.h"
 #include "io/stage2_handoff.h"
-#include "io/stage1_binary.h"
 #include "sync/stage2.h"
 #include <algorithm>
 #include <cmath>

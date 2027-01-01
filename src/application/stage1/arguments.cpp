@@ -1,7 +1,7 @@
 #include "arguments.h"
 #include "ecm/platform/cpu_isa.h"
 #include "io/config_format.h"
-#include "platform/generated/configuration_defaults.h"
+#include "io/generated/configuration_defaults.h"
 #include "ecm/platform/program_version.h"
 #include "ecm/stage1/gpu_backend.h"
 #include "common/stage1/ntt/tune_spec.h"

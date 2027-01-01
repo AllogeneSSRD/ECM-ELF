@@ -2,24 +2,14 @@
 #include "ecm/stage1/progress.h"
 #include <optional>
 
-// Parsing of the driver's stdout/stderr into the pieces the UI needs
-// (docs/usage/GUI.md sections 7.2 / 7.3).
+// Convert Worker output into GUI progress and result events. The log parser
+// and progress reducers have standalone tests in test/gui/legacy/log_parse_test.cpp.
 //
-// Line parsers and deterministic progress reducers are unit-testable without
-// a GPU, a window or a worker process (see test/gui/legacy/log_parse_test.cpp).
-//
-// Facts this encodes (all measured from the driver source):
-//   * every line printed by ecm_ts_fprintf() carries a "[YYYY-MM-DD HH:MM:SS] "
-//     prefix (src/opencl_ecm_log.cpp:39);
-//   * ANSI SGR codes ARE written into a pipe (default progress colour is
-//     "\033[36m", src/opencl_ecm_log.cpp:27), so they must be stripped or shown;
-//   * progress lines come in two shapes with the same fields:
-//       stage1: [bar] 42.3%  42.3/100 (~1.20 s/curve)  elapsed 51.0s  ETA 69.0s
-//       GPU: [bar] 42.3%  123456, +789 bits (~1.20 s/curve)  elapsed 51.0s  remaining 69.0s
-//     (src/core/ecm_driver.cpp:1263 and src/cuda/stage1/montgomery.cu:102);
-//   * a finished queue prints "===== queue done, N task(s) processed ====="
-//     (src/core/ecm_driver.cpp, end of run_queue_manager());
-//   * a hit prints "factor[i]=<decimal>" and "FACTOR FOUND aid=... task=...".
+// src/platform/logging.cpp can add a timestamp and ANSI colours even on a pipe.
+// Progress reports can include curve counts or bit positions, a rate and an ETA.
+// src/application/stage1/queue.cpp reports "queue done" after the last task.
+// Keep the raw result formats "factor[i]=<decimal>" and "FACTOR FOUND aid=..."
+// readable alongside the structured events.
 
 #include <string>
 #include <vector>

@@ -58,7 +58,7 @@ int main(int argc, char **argv) {
         }
     }
 
-    if (!configureFirstAmdGpuDevice(list_devices)) {
+    if (!ecm_opencl::configure_first_amd_gpu(list_devices)) {
         return 1;
     }
 

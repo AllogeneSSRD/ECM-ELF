@@ -1,4 +1,5 @@
 #include "client.h"
+#include "registration.h"
 #include "ecm/platform/fingerprint.h"
 #include "ecm/platform/program_version.h"
 #include "ecm/platform/cpu_isa.h"
@@ -9,8 +10,7 @@ Fields computer_fields(const ecm_platform::CpuInventory &cpu) {
     using namespace ecm_platform;
     auto name = cpu.name;
     for (auto &ch : name)
-        if (std::string_view("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-@+,./:()<>=! ")
-                .find(ch) == std::string_view::npos)
+        if (identity_characters.find(ch) == std::string_view::npos)
             ch = ' ';
     name = trim(name.substr(0, 64));
     if (name.size() < 8)

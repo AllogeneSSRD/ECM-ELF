@@ -100,7 +100,7 @@ int main(int argc, char **argv) {
         std::cerr << "Use -h for help." << std::endl;
         return EXIT_FAILURE;
     }
-    if (!configureFirstAmdGpuDevice(true)) {
+    if (!ecm_opencl::configure_first_amd_gpu(true)) {
         return EXIT_FAILURE;
     }
 

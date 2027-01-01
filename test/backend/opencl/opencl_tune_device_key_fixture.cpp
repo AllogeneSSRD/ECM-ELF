@@ -1,4 +1,4 @@
-#include "opencl/stage1/ntt/tune_device.h"
+#include "opencl/stage1/tune_device.h"
 
 #include <cassert>
 

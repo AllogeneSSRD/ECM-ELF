@@ -108,7 +108,7 @@ Stage2 GUI协议需要支持`--stage2-stop-handle`及`--gui-events`的当前工�
 
 ## 代码入口
 
-- [main_win32.cpp](../../src/gui/legacy/main_win32.cpp#L87)：窗口矩形验证、恢复和保存。
+- [main_win32.cpp](../../src/gui/legacy/main_win32.cpp#L85)：窗口矩形验证、恢复和保存。
 - [app.cpp](../../src/gui/legacy/app.cpp)：界面；[worker_controller.cpp](../../src/gui/shared/worker_controller.cpp)：唯一生命周期；[worker_proc.cpp](../../src/gui/shared/worker_proc.cpp)：进程/Job/管道和重启策略。
 - [worktodo_gen.cpp](../../src/gui/shared/worktodo_gen.cpp)、[results.cpp](../../src/gui/shared/results.cpp)、[log_parse.cpp](../../src/gui/shared/log_parse.cpp)：生成器、结果和进度。
 - [task_display.h](../../src/gui/shared/task_display.h)：只用于显示的任务摘要与AID/因子替代；`log_parse.cpp::parse_stage2/Stage2Status`汇总阶段及完成曲线。

@@ -5,8 +5,7 @@
 #include "io/tune_file.h"
 #include "io/json.h"
 #include "../stage2/thread_layout.h"
-#include "../../common/tune/sections.h"
-#include "../../common/tune/tune_matrix_text.h"
+#include "common/tune/table_text.h"
 
 #include <charconv>
 #include <cmath>
@@ -20,9 +19,9 @@
 namespace ecm_gw_fft_tune {
 namespace fs = std::filesystem;
 namespace json = ecm_results::json;
-using ecm_stage2::tune::gwnum_fft_section;
-using ecm_stage2::tune::has_tune_header;
-using ecm_stage2::tune::is_tune_section;
+using ecm_tune::gwnum_fft_section;
+using ecm_tune::has_tune_header;
+using ecm_tune::is_tune_section;
 
 inline bool is_command(std::string_view spec) {
     return spec == "gwnum" || spec.substr(0, 6) == "gwnum,";
@@ -284,7 +283,7 @@ inline void persist(const fs::path& path, const std::vector<Row>& measured) {
     }
     std::ostringstream out;
     out << gwnum_fft_section << "\nformat = 1\n";
-    ecm_stage2::tune::write_aligned_matrix(out, matrix);
+    ecm_tune::write_aligned_matrix(out, matrix);
     auto& bytes = profile.bytes;
     if (profile.begin == bytes.npos) {
         if (!bytes.empty()) bytes += "\n\n";

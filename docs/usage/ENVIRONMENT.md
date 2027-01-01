@@ -112,7 +112,7 @@ OpenCL Stage1 早期环境入口也已迁至命令行。当前入口见 [Stage1 
 | `ED_SOA_DEBUG` | 未设置时关闭。设任意值即开启 | CPU Edwards SIMD 的字典、归约、点乘和检查点诊断。即使设 `0` 也会输出。 |
 | `ED_SOA_DUMP_STEP` | `0`。正整数为间隔（NAF 数字数） | 与 `ED_SOA_DEBUG` 一起用，按间隔打印 lane 0 全坐标，便于对拍。 |
 
-建表默认条件见 [GPU NTT 选型](../../src/cuda/stage1/ntt/workflow.cpp)。CPU 计时与调试输出见 [标量 NAF](../../src/cpu/stage1/edwards/ecm_edwards_cpu.cpp)和 [IFMA NAF](../../src/cpu/stage1/edwards/simd_edwards.cpp)。
+建表默认条件见 [GPU NTT 选型](../../src/cuda/stage1/ntt/workflow.cpp)。CPU 计时与调试输出见 [标量 NAF](../../src/cpu/stage1/edwards/scalar_edwards.cpp)和 [IFMA NAF](../../src/cpu/stage1/edwards/simd_edwards.cpp)。
 
 ## 公共运行时和 GUI
 
@@ -126,4 +126,4 @@ OpenCL Stage1 早期环境入口也已迁至命令行。当前入口见 [Stage1 
 | `WINDIR` | Windows 环境省略时用 `C:\Windows` | 旧版 GUI 在这个目录的 `Fonts` 子目录中搜索系统字体。 |
 | `PATH` | 继承系统搜索路径 | GUI v2 群阶工具搜索 `gp.exe` 时使用其中的绝对目录。构建工具的其他用途见 [工具环境变量](ENVIRONMENT_TOOLS.md)。 |
 
-读入口见 [CUDA 加载](../../include/ecm/platform/cuda_loading.h)、[存档](../../src/io/save.cpp)、[GUI 监控](../../src/gui/shared/gpu_monitor.cpp)、[Windows 字体](../../src/gui/shared/platform_win32.cpp)和 [PARI/GP 搜索](../../src/gui/v2/group_order_job.cpp)。
+读入口见 [CUDA 加载](../../include/ecm/platform/cuda_loading.h)、[存档](../../src/io/save.cpp)、[GUI 监控](../../src/gui/shared/gpu_monitor.cpp)、[Windows 字体](../../src/gui/shared/platform_win32.cpp)和 [PARI/GP 搜索](../../src/gui/shared/group_order_job.cpp)。

@@ -9,7 +9,6 @@
 #include "../../../common/stage1/execution.h"
 #include "../../../common/stage1/sigma.h"
 #include "../../../io/files.h"
-#include "../../../io/stage1_binary.h"
 #include "../../../io/stage1_checkpoint.h"
 #include "common/stage1/execution_details.h"
 #include "ecm/io/results.h"
@@ -18,7 +17,7 @@
 #include "ecm/stage1/bounds.h"
 #include "ecm/stage1/progress.h"
 #include "ecm/stage1/scalar.h"
-#include "platform/generated/configuration_defaults.h"
+#include "io/generated/configuration_defaults.h"
 
 #include <algorithm>
 #include <chrono>

@@ -20,7 +20,7 @@
  * "uninterrupted" have to agree bit for bit.
  *
  * build: tools\build_tool.bat test\stage1\mont_ckpt_verify.cpp ^
- *            src\cpu\stage1\montgomery\ecm_mont_cpu.cpp src\cpu\stage1\montgomery\simd_mont_curve.cpp ^
+ *            src\cpu\stage1\montgomery\scalar_montgomery.cpp src\cpu\stage1\montgomery\simd_montgomery.cpp ^
  *            src\cpu\arithmetic\ifma\modular_ifma.cpp src\cpu\stage1\montgomery\checkpoint.cpp ^
  *            src\common\stage1\scalar.cpp
  * run:   build_vs18\tools\mont_ckpt_verify.exe [B1] [chunk_bits]
@@ -33,9 +33,9 @@
 #include <string>
 #include <vector>
 
-#include "../../src/cpu/stage1/montgomery/ecm_mont_cpu.h"
+#include "../../src/cpu/stage1/montgomery/scalar_montgomery.h"
 #include "cpu/stage1/montgomery/checkpoint.h"
-#include "../../src/cpu/stage1/montgomery/simd_mont_curve.h"
+#include "../../src/cpu/stage1/montgomery/simd_montgomery.h"
 
 static int g_fail = 0;
 static int g_pass = 0;

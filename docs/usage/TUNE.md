@@ -531,7 +531,7 @@ Stage1 NTT 未完成的搜索保存在本机 `.partial` 文件中，保留设备
 
 `cache/tune/<文件名>.history.toml` 保留本机 Edwards 搜索历史。`cache/tune/<文件名>.stage2.sources` 记录本机 Stage2 测量时间和设备来源。常规选型只读生产表。缺少来源证明或换卡后，首次新实测独立开始统计，后续同设备观测再累计。部署时只需带上生产表。
 
-[型号与执行条件](../../src/common/stage2/planning/tune_device.h) · [分块规划](../../src/cuda/runtime/tune_device.h) · [矩阵读取与发布](../../src/common/stage2/planning/tune_portable.h)
+[型号与执行条件](../../src/common/stage2/planning/tune_identity.h) · [分块规划](../../src/cuda/runtime/tune_device.h) · [矩阵读取与发布](../../src/common/stage2/planning/tune_portable.h)
 
 各列仅在表中有值时输出，`log2_length` 由点数推导。旧文件加载时按长度表补齐上限并合并重复决策条件。显式调优在文件锁内原子写回转换结果，生产只读查表在内存中转换。Stage2 卷积与 CPU、并行等独立表保留各自的测量语义。旧版程序需要使用旧文件副本。
 

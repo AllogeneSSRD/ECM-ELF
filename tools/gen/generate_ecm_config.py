@@ -229,7 +229,7 @@ def header(schema):
            '#include "ecm/stage1/prp_power.h"',
            '#include "ecm/stage2/algorithm_policy.h"',
            '#include "ecm/stage2/groot_subtree_policy.h"',
-           '#include "../../platform/generated/configuration_defaults.h"', "#include <array>",
+           '#include "configuration_defaults.h"', "#include <array>",
            "namespace ecm_config {", f"inline constexpr int layout_version={schema['layout_version']};"]
     out.append("namespace limits {")
     for o in schema["options"]:
@@ -593,7 +593,7 @@ def template_header(value):
 def products(schema):
     default = toml_template(schema, mode="minimal")
     files = {"src/io/generated/ecm_config_generated.h": header(schema),
-             "src/platform/generated/configuration_defaults.h": defaults_header(schema),
+             "src/io/generated/configuration_defaults.h": defaults_header(schema),
              "src/io/generated/ecm_toml_schema.h": toml_schema_header(schema),
              "src/io/generated/ecm_toml_template.h": template_header(default),
              "config/ecm.toml.default": default,

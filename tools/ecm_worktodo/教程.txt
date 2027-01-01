@@ -52,5 +52,6 @@ ECM 任务管线（Windows 原生，不需要 WSL）
 回归测试
 --------
   powershell -NoProfile -ExecutionPolicy Bypass -File test\application\test_worktodo_pipeline.ps1
-  （33 项：解析、去重、因子并集、三种输出、save 名校验、排序确定性、BOM/CRLF、
-    以及"生成的行能被我们 C++ 侧解析器接受"的跨实现验收）
+  默认使用仓库内的 assignment_sample.csv，检查解析、去重、因子合并、存档命名、
+  排序和换行，并由 C++ 解析器验收 ECM2、ECMSTAGE1 和 ECMSTAGE2 输出。
+  附加 -FixtureRoot <样本目录> 可核对旧版 6 行输入与参考输出，详见 test/README.md。

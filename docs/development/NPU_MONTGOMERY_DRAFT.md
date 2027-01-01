@@ -9,7 +9,7 @@
 | [scalar32](../../tools/RyzenAI/iron_mont512.cc) | 16 个 32 位 limb，逐实例计算 | 1 | $2^{512}$ |
 | [simd15](../../tools/RyzenAI/iron_mont512_simd.cc) | 35 个 15 位 limb，按 `[块][操作数][limb][lane]` 排列 | 32 | $2^{525}$ |
 
-SIMD CIOS 的实现位于 [montgomery512.h](../../src/xdna/arithmetic/montgomery512.h)，微基准与 [PARAM3 Stage1 原型](XDNA_PARAM3_STAGE1_DRAFT.md) 共用。
+SIMD CIOS 的实现位于 [montgomery.h](../../src/xdna/arithmetic/montgomery.h)，微基准与 [PARAM3 Stage1 原型](XDNA_PARAM3_STAGE1_DRAFT.md) 共用。
 
 SIMD 将有符号 16 位向量作为非负 limb 的存储，用 `acc32` 得到乘积后在 32 位向量内加上当前字和进位。该步骤的上界为 $2^{30}-1$。条件减法逐 lane 传播借位，取低 15 位前的有符号差处于 $[-32768,32767]$。未满 32 lane 时末块补零。对拍检查所有 limb 的范围和补零 lane，再验证每个有效结果。
 

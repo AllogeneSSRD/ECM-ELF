@@ -1,9 +1,9 @@
 #pragma once
 #include "ui_state.h"
 #include "primenet_panel.h"
-#include "group_order_job.h"
-#include "gpu_details.h"
-#include "gpu_clock_automation.h"
+#include "../shared/group_order_job.h"
+#include "../shared/gpu_details.h"
+#include "../shared/gpu_clock_automation.h"
 #include "../shared/npu_monitor.h"
 #include "../shared/workflow.h"
 #include "../shared/worker_web.h"
@@ -11,7 +11,7 @@
 #include "ui/chart.h"
 #include "ui/compact_form.h"
 #include "../shared/worker_display.h"
-#include "ui/stage2_progress.h"
+#include "../shared/stage2_progress.h"
 #include "ui/result_copies.h"
 #include "../shared/worker_controller.h"
 #include "io/toml_file.h"
@@ -41,12 +41,9 @@ struct RangeSliderAudit {ImVec2 min{},max{},low{},high{};};
 
 namespace ecmgui_v2 {
 using ecmgui::NpuMonitor;
-using ecmgui::NpuInfo;
-using ecmgui::NpuSample;
 using ecmgui::PauseSchedule;
 using ecmgui::PauseScheduleError;
 using ecmgui::WorkerWeb;
-namespace web_snapshot = ecmgui::web_snapshot;
 class App : public ecmgui::Workflow {
 public:
     explicit App(UiState& state, FILE* log);
@@ -87,18 +84,18 @@ public:
     ecmgui::GpuMonitor gpu;
     NpuMonitor npu;
     unsigned npu_charts = 0;
-    GpuDetailsCache gpu_details;
-    GpuClocks gpu_clocks;
-    struct ClockDraft {ClockRange range;bool initialized=false,automatic=false;std::string message_key;};
-    ClockProfiles saved_clock_profiles;
+    ecmgui::GpuDetailsCache gpu_details;
+    ecmgui::GpuClocks gpu_clocks;
+    struct ClockDraft {ecmgui::ClockRange range;bool initialized=false,automatic=false;std::string message_key;};
+    ecmgui::ClockProfiles saved_clock_profiles;
     std::set<std::string> saved_clock_automatic;
-    std::map<std::string,ClockAutoPolicy> clock_auto_policies;
-    struct ClockPending {ClockRange range;bool automatic=false;ClockAutoReason reason=ClockAutoReason::None;};
+    std::map<std::string,ecmgui::ClockAutoPolicy> clock_auto_policies;
+    struct ClockPending {ecmgui::ClockRange range;bool automatic=false;ecmgui::ClockAutoReason reason=ecmgui::ClockAutoReason::None;};
     std::map<int,ClockPending> clock_pending;
     std::map<std::string,ClockDraft> clock_drafts;
     std::map<int,unsigned> clock_completions;
     bool clock_profiles_valid=true,clock_policies_seeded=false;
-    bool save_gpu_clock_range(const std::string& uuid,ClockRange range,bool automatic=false);
+    bool save_gpu_clock_range(const std::string& uuid,ecmgui::ClockRange range,bool automatic=false);
     void tick_gpu_clocks();
     void draw_gpu_clock_control(int index,const std::string& uuid,bool zh);
     ImVec2 gpu_range_controls[4]{};
@@ -112,7 +109,7 @@ public:
         ImVec2 gear{},popover_min{},popover_max{},apply{},reset{},save{},refresh{},input_low{},input_high{},automatic{};
         ui::RangeSliderAudit range_slider;
         bool popover=false;
-        ClockRange supported,draft;
+        ecmgui::ClockRange supported,draft;
     };
     std::map<int,GpuPresentation> gpu_presentations;
     std::string workflow_load_error;
@@ -311,10 +308,10 @@ public:
     bool probability_ready = false;
     int probability_profile=0;
     bool probability_empirical=false;
-    OrderInput group_order_input;
-    GroupOrderJob group_order_job;
+    ecmgui::OrderInput group_order_input;
+    ecmgui::GroupOrderJob group_order_job;
     std::vector<std::string> group_order_files;
-    std::vector<OrderRecord> group_order_records;
+    std::vector<ecmgui::OrderRecord> group_order_records;
     int group_order_file=-1;
     std::string group_order_file_error,group_order_base;
     bool group_order_loaded=false;
@@ -369,8 +366,8 @@ private:
     bool npu_page_drawn_ = false;
     std::string result_order_selection_;
     std::optional<size_t> result_order_index_;
-    std::map<size_t,std::vector<OrderRecord>> result_order_records_;
-    std::optional<OrderInput> pending_group_order_result_;
+    std::map<size_t,std::vector<ecmgui::OrderRecord>> result_order_records_;
+    std::optional<ecmgui::OrderInput> pending_group_order_result_;
     std::map<std::string,float> window_dpi_;
     bool begin_window(const char* name, bool* open, const ui::Settings& active,ImGuiWindowFlags flags=0);
     void end_window();

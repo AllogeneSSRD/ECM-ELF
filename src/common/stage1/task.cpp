@@ -1,11 +1,10 @@
 #include "execution.h"
 #include "cached_scalar.h"
 #include "edwards/memory.h"
-#include "../../cpu/stage1/edwards/ecm_edwards_cpu.h"
+#include "../../cpu/stage1/edwards/scalar_edwards.h"
 #include "../../io/stage1_checkpoint.h"
 #include "../../io/stage2_migration.h"
 #include <iomanip>
-#include "../../io/stage1_checkpoint_identity.h"
 #include "ecm/stage1/selection.h"
 #include "ecm/stage1/ntt_target.h"
 #include "ecm/io/save.h"

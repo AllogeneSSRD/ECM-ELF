@@ -30,16 +30,6 @@ std::string number(const mpz_t z, int base) {
 uint64_t u64(std::string s,const char *label) {
     return ecm_config::unsigned_integer(std::move(s),label);
 }
-std::string json_string(const std::string &s) {
-    std::string out = "\"";
-    const char *hex = "0123456789abcdef";
-    for (unsigned char c : s) {
-        if (c == '"' || c == '\\') { out += '\\'; out += c; }
-        else if (c < 32) { out += "\\u00"; out += hex[c >> 4]; out += hex[c & 15]; }
-        else out += c;
-    }
-    return out + '"';
-}
 uint64_t fingerprint(const std::string &s) {
     uint64_t h = 14695981039346656037ull;
     for (unsigned char c : s) { h ^= c; h *= 1099511628211ull; }

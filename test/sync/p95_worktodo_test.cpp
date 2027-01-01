@@ -1,7 +1,7 @@
 // p95_worktodo_test.cpp — unit tests for Prime95 worktodo/prime.txt helpers.
 //
 // Build:
-//   cl /O2 /EHsc /utf-8 -Isrc/core tools/p95_worktodo_test.cpp src/core/p95_worktodo.cpp
+//   tools\build_tool.bat test\sync\p95_worktodo_test.cpp src\io\prime95.cpp src\io\files.cpp
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>

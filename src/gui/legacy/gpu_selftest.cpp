@@ -13,8 +13,7 @@
 // (reported as a failure too, but with a distinct code so a caller can tell
 // "no NVIDIA driver here" from "the monitor is broken").
 
-#include "selftest_file.h"
-#include "gpu_selftest.h"
+#include "selftest.h"
 
 #include "../shared/gpu_monitor.h"
 #include "../shared/platform.h"
@@ -98,12 +97,6 @@ double to_double(const std::string &s, double def = -1.0) {
     char *end = nullptr;
     const double v = std::strtod(s.c_str(), &end);
     return (end != nullptr && *end == '\0') ? v : def;
-}
-
-// NB: do not call this `near` -- windef.h defines near/far as legacy macros.
-bool within(double a, double b, double tol) {
-    const double d = a - b;
-    return (d < 0 ? -d : d) <= tol;
 }
 
 // One cross-check of one device: sample NVML, then read nvidia-smi three times for

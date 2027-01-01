@@ -3,7 +3,7 @@
 #include "../../shared/bound_display.h"
 #include "../../shared/worker_controller.h"
 #include "../../shared/task_display.h"
-#include "stage2_progress.h"
+#include "../../shared/stage2_progress.h"
 #include "../../shared/worker_progress.h"
 #include <algorithm>
 #include <charconv>
@@ -31,10 +31,8 @@ inline Stage2Batch stage2_batch(const ecmgui::Stage2Curve& s,bool zh) {
     out.remaining=text;return out;
 }
 using ecmgui::ui::eta_text;
-using ecmgui::ui::stage1_curve_batch;
 using ecmgui::ui::stage1_ntt_batch;
 inline const char* proof_phase_name(const std::string& phase, bool zh) { return ecmgui::ui::proof_phase_name(phase,{text,zh}); }
-inline std::string proof_label(const ecmgui::ProgressInfo& p, bool zh) { return ecmgui::ui::proof_label(p,{text,zh}); }
 inline Stage2Batch pm1_batch(const ecmgui::WorkerView& worker,bool zh=false) { return ecmgui::ui::pm1_batch(worker,{text,zh}); }
 using ecmgui::ui::cpu_batch_bar;
 inline Stage2Batch worker_stage1_batch(const ecmgui::WorkerView& worker, bool zh=false) { return ecmgui::ui::worker_stage1_batch(worker,{text,zh}); }
@@ -419,8 +417,8 @@ inline std::string stage2_phase_name(const ecmgui::Stage2Curve& s,bool zh){
     if(s.phase=="Build EDS home window")return zh?"建立 EDS 基点窗口":s.phase;
     if(s.phase=="EDS giant steps")return zh?"EDS 巨步":s.phase;
     if(s.phase=="EDS final GCD")return zh?"EDS 最终 GCD":s.phase;
-    const int phase=stage2_phase_index(s.phase);
-    if(phase>=0){const auto key=std::string("stage2.phase.")+stage2_phase_keys[phase];return text(key.c_str(),zh);}
+    const int phase=ecmgui::ui::stage2_phase_index(s.phase);
+    if(phase>=0){const auto key=std::string("stage2.phase.")+ecmgui::ui::stage2_phase_keys[phase];return text(key.c_str(),zh);}
     if(s.phase=="curve_done")return text("stage2.phase.curve_done",zh);
     if(s.phase=="task_done")return text("stage2.phase.task_done",zh);
     if(s.phase=="complete")return text("stage2.phase.ended",zh);

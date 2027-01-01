@@ -7,7 +7,7 @@
 #include "ui/checkbox.h"
 #include "ui/worker_presentation.h"
 #include "ui/log_presentation.h"
-#include "ui/group_order_presentation.h"
+#include "../shared/group_order_presentation.h"
 #include "../shared/task_display.h"
 #include "ecm/platform/gpu_worker.h"
 #include "imgui_internal.h" // DockBuilder is kept in the v2 layout module.
@@ -51,7 +51,7 @@ void App::toast(const std::string& text,bool error,bool repeat) {
 }
 void App::notify_group_order(){
     const bool zh=state.ui_language=="zh";
-    group_order_success=ui::order_succeeded(group_order_job.result,group_order_job.error);
+    group_order_success=ecmgui::order_succeeded(group_order_job.result,group_order_job.error);
     ++group_order_completions;
     std::string message=ui::text(group_order_success?"go.finished":"go.failed",zh);
     if(!group_order_success){
@@ -70,7 +70,7 @@ void App::initialize(const std::string& path, bool disable_nvml, bool load_prefe
     if (!path.empty()) load_config(path,load_preferences); else status = "Open a workflow TOML to manage workers.";
     if (!no_nvml) {
         if(!gpu.start(500))trace("GPU monitor unavailable: " + gpu.reason());
-        else {gpu_details.start(gpu.nvml_source(),gpu.devices());gpu_clocks.start(gpu.nvml_source(),system_clock_query_tool());}
+        else {gpu_details.start(gpu.nvml_source(),gpu.devices());gpu_clocks.start(gpu.nvml_source(),ecmgui::system_clock_query_tool());}
     }
 }
 bool App::load_config(const std::string& input, bool load_preferences) {
@@ -105,7 +105,7 @@ bool App::load_config(const std::string& input, bool load_preferences) {
         activate_workflow(std::move(next),true);
         log_views_.clear();log_last_worker_=-1;
         saved_clock_profiles.clear();saved_clock_automatic.clear();clock_drafts.clear();
-        clock_profiles_valid=parse_clock_profiles(config.get("gui","gpu_clock_ranges"),saved_clock_profiles,&saved_clock_automatic);
+        clock_profiles_valid=ecmgui::parse_clock_profiles(config.get("gui","gpu_clock_ranges"),saved_clock_profiles,&saved_clock_automatic);
         // Loading a different workflow does not replay startup commands. The
         // first valid workflow seeds per-GPU policies once for this process.
         if(!clock_policies_seeded){
@@ -1252,7 +1252,7 @@ void App::draw_stage2_progress(const ecmgui::WorkerView& worker,const ecmgui::St
     if(ImGui::IsItemHovered()){
         ImGui::BeginTooltip();
         if(!view.timing.any())ImGui::TextUnformatted(ui::text("stage2.source.placeholder",zh));
-        else for(size_t i=0;i<weights.size();++i){const auto key=std::string("stage2.phase.")+ui::stage2_phase_keys[i];
+        else for(size_t i=0;i<weights.size();++i){const auto key=std::string("stage2.phase.")+ecmgui::ui::stage2_phase_keys[i];
             const auto source=ui::text(view.timing.sources[i]==1?"stage2.source.previous":view.timing.sources[i]==2?"stage2.source.tune":"stage2.source.unknown",zh);
             if(view.timing.seconds[i]>=0)ImGui::Text("%s | %.3f s | %.1f%% | %s",ui::text(key.c_str(),zh),view.timing.seconds[i],weights[i]*100,source);
             else ImGui::Text("%s | -- | %s",ui::text(key.c_str(),zh),source);
@@ -1260,7 +1260,7 @@ void App::draw_stage2_progress(const ecmgui::WorkerView& worker,const ecmgui::St
         if(tune!=display_.tunes.end()&&!tune->second.value.notice.empty())ImGui::TextUnformatted(tune->second.value.notice.c_str());
         if(!display_.history.notice.empty())ImGui::TextUnformatted(display_.history.notice.c_str());ImGui::EndTooltip();
     }
-    log_stage2_fraction=view.high_water;log_stage2_width=hi.x-lo.x;log_stage2_phase=ui::stage2_phase_index(s.phase);log_stage2_sources.clear();
+    log_stage2_fraction=view.high_water;log_stage2_width=hi.x-lo.x;log_stage2_phase=ecmgui::ui::stage2_phase_index(s.phase);log_stage2_sources.clear();
     for(int source:view.timing.sources)log_stage2_sources+=char('0'+source);
 }
 void App::iteration_toggle(const ecmgui::WorkerView& worker,bool zh) {

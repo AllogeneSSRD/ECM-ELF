@@ -11,7 +11,7 @@
 #include "ecm/stage1/ntt_target.h"
 #include "../edwards/memory.h"
 #include "../sigma.h"
-#include "../../../io/stage1_binary.h"
+#include "../../../io/binary.h"
 #include "../../../io/stage1_checkpoint.h"
 #include "ecm/platform/logging.h"
 #include <algorithm>
@@ -22,7 +22,7 @@
 namespace ecm_stage1 {
 namespace {
 using namespace ecm_stage1;
-using namespace ecm_stage1_binary;
+using namespace ecm_io::binary;
 using ecm_stage1_checkpoint::Context;
 using ecm_stage1_checkpoint::Error;
 using ecm_stage1_checkpoint::RestoreState;

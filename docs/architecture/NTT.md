@@ -44,7 +44,7 @@ KoalaBear 为 $2^{31}-2^{24}+1$，Teddy Bear 为 $2^{31}+2^{30}+1$。Solinas 分
 | PRP、PRP-CF | 71、74 | 71、74 | 复用 P−1 的 PRPLL 计划，按任务指数检查 |
 | Stage2 多项式卷积 | Goldilocks | Goldilocks | 由多项式布局决定长度，不读取 Stage1 类型号 |
 
-[任务限制](../../src/application/stage1/normalize.cpp#L820) · [CUDA P−1 分派](../../src/cuda/stage1/ntt/workflow.cpp#L1205) · [OpenCL 候选](../../src/opencl/stage1/ntt/tune.cpp#L288) · [OpenCL 计划检查](../../src/opencl/ntt/mersenne.cpp#L86) · [PRP 与 PRP-CF](../usage/PRP_CF.md)
+[任务限制](../../src/application/stage1/normalize.cpp#L820) · [CUDA P−1 分派](../../src/cuda/stage1/ntt/workflow.cpp#L1204) · [OpenCL 候选](../../src/opencl/stage1/ntt/tune.cpp#L287) · [OpenCL 计划检查](../../src/opencl/ntt/mersenne.cpp#L86) · [PRP 与 PRP-CF](../usage/PRP_CF.md)
 
 ## Stage1 长度和指数
 
@@ -152,7 +152,7 @@ Edwards、P−1 和 PRP 共用长度表，各自的吞吐量单位不同。Edwar
 
 CUDA Edwards 的自动模式会比较当前指数能用的 Goldilocks 和 CRT 计划。类型 21 的加入条件见 [Edwards CRT](#edwards-stage1-的-crt-后端)。超出原生范围时尝试 71。
 
-OpenCL Edwards 的自动调优候选为 1、0、20、13、21、71。若未命中缓存，[运行时生成候选](../../src/opencl/stage1/ntt/tune.cpp#L954)会跳过 21。在原生指数范围内已有可用候选时，还会跳过 71。显式选择 74 时仍要通过运行时保护。
+OpenCL Edwards 的自动调优候选为 1、0、20、13、21、71。若未命中缓存，[运行时生成候选](../../src/opencl/stage1/ntt/tune.cpp#L953)会跳过 21。在原生指数范围内已有可用候选时，还会跳过 71。显式选择 74 时仍要通过运行时保护。
 
 P−1 队列省略类型时，优先使用适用的测量。原生范围内无可用测量时使用加权 Goldilocks。超过 20,971,520 位且未指定类型时，队列指定 71。类型 74 触发保护后的恢复方式见 [P−1 使用说明](../usage/STAGE1.md#p1-分解)。
 

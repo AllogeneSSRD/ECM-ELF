@@ -96,7 +96,7 @@ MSVC x64 使用 64 bit GMP 字时，工具支持的 1～8 字素数（至多 512
 
 `ecm_diagnostics::Session` 的默认 `Auto` 顺序为 **PARI DLL → 外部 GP**。显式 `pari`（兼容别名 `native`）只运行 DLL，`gp` 只运行外部程序，`gmp` 才运行原有有界 GMP 算法。默认路线不自动选择 GMP；缺失依赖、超时、异常退出、协议错误或超过 2 MiB 输出上限均保留原因。PARI 已得到的群阶、因子和余因子在 GP 不可用时继续保留；不能将未完成结果声明为完整分析。曲线构造错误、合数模数等数学输入错误返回无效，不改变后续合法请求的后端策略。会话记住不可用的 GP，避免后续命中重复等待。
 
-群阶数学及后端选择归 `src/common/group_order/`。GUI、Stage1 和 Stage2 通过有界临时请求与输出文件调用独立的 `ecm_diagnostics_host.exe`。它从安装目录加载 `resource/pari/libpari.dll` 与 `resource/pari/data/seadata`，每个请求单独启动一个 PARI 进程。Windows Job 负责取消、超时及异常回收，并对每个 PARI 进程设置 512 MiB 内存上限。PARI 栈初值为 128 MiB。已验证的 ABI 为 Win64 PARI 2.17.3、64 位字长、单线程版本，其他平台可尝试 GP。 [PARI 适配器](../../src/diagnostics/pari_native.cpp)
+群阶数学及后端选择归 `src/common/group_order/`。GUI、Stage1 和 Stage2 通过有界临时请求与输出文件调用独立的 `ecm_diagnostics_host.exe`。它从安装目录加载 `resource/pari/libpari.dll` 与 `resource/pari/data/seadata`，每个请求单独启动一个 PARI 进程。Windows Job 负责取消、超时及异常回收，并对每个 PARI 进程设置 512 MiB 内存上限。PARI 栈初值为 128 MiB。已验证的 ABI 为 Win64 PARI 2.17.3、64 位字长、单线程版本，其他平台可尝试 GP。 [PARI 适配器](../../src/diagnostics/pari_host.cpp)
 
 曲线及原始点由既有 GMP 构造映射到短 Weierstrass，然后调用 PARI 的 `ellinit`、`ellcard`、`factorint`、`isprime` 和 `ellorder`。因子分解后逐项实际证素；接收方重新检查 Hasse 界、分解乘积、点阶整除、消去与最小性。当前 DLL 群阶分析的素域模数范围为 ≤192 bit，整数分解输入范围为 ≤4096 bit。整数分解先做 50 ms / 8192 次 rho 的便宜预分解；这及 GMP 曲线构造、验证是基础运算，不等于自动切换到 GMP 群阶后端。
 
@@ -116,11 +116,11 @@ Stage2 的 `decompose_factors` / `--factorize-hits` 开启后使用相同 Auto �
 
 GUI v2 的“群阶分解”提供 Auto、PARI/GP、本地 PARI DLL 和 Elkies。Auto 与显式本地 PARI 仍用共享 `Session`，PARI 请求由自身的 `--pari-host` 子进程执行。显式 PARI/GP 可直接启动外部 GP。计算程序继续使用共用的 `ecm_diagnostics_host.exe`，命令行的 `gmp` 选项独立于 GUI。
 
-显式 Elkies 在 GUI 的 `--group-order` 分析子进程中直接使用[共享计数核心](../../src/common/group_order/elkies/counter.h)。[协调入口](../../src/gui/v2/group_order_runner.cpp)按曲线身份构造一次，使用单线程默认预算，每个请求复用一份模方程缓存。表路径固定为可执行文件旁的 `resource/pari/data/seadata/`，支持中文路径。需要 GMP DLL 和模方程数据，无需 `elkies_count.exe`、PARI DLL 或 GP。GUI 使用 GMP 公开乘法接口，不依赖独立工具对特定 DLL 启用的私有低半乘积符号。
+显式 Elkies 在 GUI 的 `--group-order` 分析子进程中直接使用[共享计数核心](../../src/common/group_order/elkies/counter.h)。[协调入口](../../src/gui/shared/group_order_runner.cpp)按曲线身份构造一次，使用单线程默认预算，每个请求复用一份模方程缓存。表路径固定为可执行文件旁的 `resource/pari/data/seadata/`，支持中文路径。需要 GMP DLL 和模方程数据，无需 `elkies_count.exe`、PARI DLL 或 GP。GUI 使用 GMP 公开乘法接口，不依赖独立工具对特定 DLL 启用的私有低半乘积符号。
 
 只有计数核心返回的非零群阶才标为本地计算的 `group_order`。后续调用 `analyze_curve` 的已知倍数模式，沿用 GMP 的有界分解、点阶剥离和最小性验证。整数分解未完成时保留群阶和余因子，不显示未验证的点阶。超过 64 位的概率素数仍标记为 probable。缺表或余数不足返回资源限制，不切换 GP。超过 512 位的素域返回输入错误。
 
-[GUI 任务管理](../../src/gui/v2/group_order_job.cpp)对显式 Elkies 设置整次请求 180 秒和 512 MiB 进程限制，可手动取消。计数后的每次 GMP 分析沿用 2 秒协作预算。其他后端的原有截止时间不变。
+[GUI 任务管理](../../src/gui/shared/group_order_job.cpp)对显式 Elkies 设置整次请求 180 秒和 512 MiB 进程限制，可手动取消。计数后的每次 GMP 分析沿用 2 秒协作预算。其他后端的原有截止时间不变。
 
 合数输入先做有界分解，再按每个不同素因子分析同一曲线身份；幂次只表示输入中重复次数，不声明得到模合数环或扩域的群阶。便宜分解得到的小素分量优先分析，避免难余因子阻塞已有结果；保留各分量完成状态、证明资格及余因子。各后端均要求素数模数 >3，特征 2/3 或退化构造只影响对应分量。
 

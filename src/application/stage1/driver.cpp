@@ -1,7 +1,7 @@
 #include "driver.h"
 #include "application/worker_dispatch.h"
 #if defined(ECM_STAGE1_DLL_PILOT)
-#include "application/backend_module.h"
+#include "application/module_loader.h"
 #endif
 #if defined(ECM_STAGE1_MODULE_WORKER)
 #include "ecm/platform/fingerprint.h"
@@ -77,14 +77,13 @@
 #include "opencl/stage1/montgomery/tune.h"
 #endif
 // Application assembly still selects the CPU default NAF window.
-#include "cpu/stage1/edwards/ecm_edwards_cpu.h"
+#include "cpu/stage1/edwards/scalar_edwards.h"
 
 #include "xdna/stage1/montgomery/workflow.h"
 #if ECM_HAS_CUDA_STAGE1
 #include "cuda/stage1/ntt/workflow.h"
 #elif !defined(ECM_STAGE1_DLL_PILOT)
-#include "opencl/stage1/edwards/workflow.h"
-#include "opencl/stage1/montgomery/workflow.h"
+#include "opencl/stage1/workflow.h"
 #if ECM_HAS_OPENCL_STAGE1_NTT
 #include "opencl/stage1/ntt/workflow.h"
 #endif

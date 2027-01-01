@@ -3,7 +3,7 @@
 #include "application/stage1/normalize.h"
 #include "application/worker_dispatch.h"
 #if defined(ECM_STAGE1_DLL_PILOT)
-#include "application/backend_module.h"
+#include "application/module_loader.h"
 #endif
 #include "common/prpcf/prpcf.h"
 #include "cpu/gwnum/gwnum_fft_tune.h"

@@ -7,7 +7,7 @@
 namespace ecmgui_v2::ui {
 // Two independently focusable handles share a single MHz axis. Equal endpoints
 // are allowed; at overlap, click its left/right half to choose the lower/upper.
-static bool clock_range_slider(const char* id,ClockRange& value,ClockRange bounds,const Palette& p,RangeSliderAudit* audit=nullptr){
+static bool clock_range_slider(const char* id,ecmgui::ClockRange& value,ecmgui::ClockRange bounds,const Palette& p,RangeSliderAudit* audit=nullptr){
     ImGui::PushID(id);
     const auto origin=ImGui::GetCursorScreenPos();const float scale=ImGui::GetFontSize()/15.f;
     const float width=std::max(48.f*scale,ImGui::GetContentRegionAvail().x),height=32*scale,radius=6*scale;
@@ -51,20 +51,20 @@ static bool clock_range_slider(const char* id,ClockRange& value,ClockRange bound
 }
 
 namespace ecmgui_v2 {
-bool App::save_gpu_clock_range(const std::string& uuid,ClockRange range,bool automatic){
+bool App::save_gpu_clock_range(const std::string& uuid,ecmgui::ClockRange range,bool automatic){
     const bool zh=state.ui_language=="zh";
     const auto fail=[&](const char* key){status=ui::text(key,zh);return false;};
     if(!ready)return fail("gpu.clock_open_config");
-    if(!clock_uuid(uuid)||!range.valid())return fail("gpu.clock_invalid");
+    if(!ecmgui::clock_uuid(uuid)||!range.valid())return fail("gpu.clock_invalid");
     if(!clock_profiles_valid)return fail("gpu.clock_config_invalid");
     if(!refresh_workflow())
         return fail("gpu.clock_config_changed");
     std::string error;ecm_config::TomlFile disk;
     if(!disk.load(config_path,error)){status=error;return false;}
-    ClockProfiles profiles;std::set<std::string> autos;
-    if(!parse_clock_profiles(disk.get("gui","gpu_clock_ranges"),profiles,&autos))return fail("gpu.clock_config_invalid");
+    ecmgui::ClockProfiles profiles;std::set<std::string> autos;
+    if(!ecmgui::parse_clock_profiles(disk.get("gui","gpu_clock_ranges"),profiles,&autos))return fail("gpu.clock_config_invalid");
     profiles[uuid]=range;if(automatic)autos.insert(uuid);else autos.erase(uuid);
-    const auto encoded=encode_clock_profiles(profiles,autos);
+    const auto encoded=ecmgui::encode_clock_profiles(profiles,autos);
     if(encoded.empty()||encoded.size()>16384)return fail("gpu.clock_invalid");
     // Save only this UI-owned field, including while workers run. Unrelated
     // unsaved computation edits stay in memory; no worker is reconfigured.
@@ -109,10 +109,10 @@ void App::draw_gpu_clock_control(int index,const std::string& expected_uuid,bool
         ImGui::Separator();
         if(!snapshot.queried||snapshot.busy)ImGui::TextUnformatted(ui::text("gpu.clock_busy",zh));
         if(snapshot.error){
-            ImGui::TextColored(p.warning,"%s",ui::text(clock_error_key(snapshot.error),zh));
+            ImGui::TextColored(p.warning,"%s",ui::text(ecmgui::clock_error_key(snapshot.error),zh));
             if(!snapshot.detail.empty())ui::secondary_text(snapshot.detail.c_str());
         }
-        if(snapshot.supported.valid()&&clock_uuid(uuid)){
+        if(snapshot.supported.valid()&&ecmgui::clock_uuid(uuid)){
             auto& draft=clock_drafts[uuid];
             if(!draft.initialized){
                 const auto saved=saved_clock_profiles.find(uuid);
@@ -122,7 +122,7 @@ void App::draw_gpu_clock_control(int index,const std::string& expected_uuid,bool
             ImGui::Text(ui::text("gpu.clock_limits",zh),snapshot.supported.low,snapshot.supported.high);
             ui::secondary_text(ui::text(snapshot.smi_range?"gpu.clock_smi_source":snapshot.pstate_range?"gpu.clock_pstate_source":"gpu.clock_supported_source",zh));
             ImGui::BeginDisabled(snapshot.busy);
-            ClockRange shown{std::clamp(draft.range.low,snapshot.supported.low,snapshot.supported.high),std::clamp(draft.range.high,snapshot.supported.low,snapshot.supported.high)};
+            ecmgui::ClockRange shown{std::clamp(draft.range.low,snapshot.supported.low,snapshot.supported.high),std::clamp(draft.range.high,snapshot.supported.low,snapshot.supported.high)};
             shown.high=std::max(shown.high,shown.low);
             if(ui::clock_range_slider("range",shown,snapshot.supported,p,&display.range_slider)){draft.range=shown;draft.message_key.clear();}
             const float gap=ImGui::GetStyle().ItemSpacing.x,field=(ImGui::GetContentRegionAvail().x-gap)*.5f;
@@ -144,7 +144,7 @@ void App::draw_gpu_clock_control(int index,const std::string& expected_uuid,bool
                 else ImGui::Text(ui::text("gpu.clock_applied_range",zh),snapshot.applied.low,snapshot.applied.high);
             }else ui::secondary_text(ui::text("gpu.clock_current_unknown",zh));
             if(ui::button("clock-apply",ui::text("gpu.clock_apply",zh),ui::ButtonKind::Primary,p,scale,!valid||!snapshot.can_apply,nullptr,true)){
-                if(gpu_clocks.apply(index,uuid,draft.range)){clock_pending[index]={draft.range,draft.automatic,ClockAutoReason::None};draft.message_key.clear();}
+                if(gpu_clocks.apply(index,uuid,draft.range)){clock_pending[index]={draft.range,draft.automatic,ecmgui::ClockAutoReason::None};draft.message_key.clear();}
             }display.apply=center();
             ImGui::SameLine();
             if(ui::button("clock-save",ui::text("gpu.clock_save",zh),ui::ButtonKind::Secondary,p,scale,!valid||!ready||!clock_profiles_valid,nullptr,true)){
@@ -166,22 +166,22 @@ void App::draw_gpu_clock_control(int index,const std::string& expected_uuid,bool
     ImGui::PopStyleVar();
 }
 void App::tick_gpu_clocks(){
-    const bool zh=state.ui_language=="zh";const auto now=GetTickCount64();const auto hour=clock_local_hour();
+    const bool zh=state.ui_language=="zh";const auto now=GetTickCount64();const auto hour=ecmgui::clock_local_hour();
     for(const auto& device:gpu.devices()){
         auto snapshot=gpu_clocks.get(device.index);auto& seen=clock_completions[device.index];
         if(snapshot.completed!=seen){
             seen=snapshot.completed;
-            if(snapshot.action!=ClockAction::Query){
+            if(snapshot.action!=ecmgui::ClockAction::Query){
                 const auto pending=clock_pending.find(device.index);
                 if(!snapshot.error){
                     auto& policy=clock_auto_policies[snapshot.uuid];
-                    if(snapshot.action==ClockAction::Reset){policy.enabled=false;policy.reset_violation();clock_drafts[snapshot.uuid].automatic=false;}
-                    else if(pending!=clock_pending.end()&&pending->second.reason==ClockAutoReason::None){
+                    if(snapshot.action==ecmgui::ClockAction::Reset){policy.enabled=false;policy.reset_violation();clock_drafts[snapshot.uuid].automatic=false;}
+                    else if(pending!=clock_pending.end()&&pending->second.reason==ecmgui::ClockAutoReason::None){
                         policy.range=pending->second.range;policy.enabled=pending->second.automatic;policy.startup=false;policy.checked_hour=hour;policy.reset_violation();
                     }
                 }
-                const auto* key=snapshot.error?clock_error_key(snapshot.error):snapshot.action==ClockAction::Reset?"gpu.clock_reset_done":
-                    pending!=clock_pending.end()&&pending->second.reason!=ClockAutoReason::None?clock_auto_key(pending->second.reason):"gpu.clock_applied";
+                const auto* key=snapshot.error?ecmgui::clock_error_key(snapshot.error):snapshot.action==ecmgui::ClockAction::Reset?"gpu.clock_reset_done":
+                    pending!=clock_pending.end()&&pending->second.reason!=ecmgui::ClockAutoReason::None?ecmgui::clock_auto_key(pending->second.reason):"gpu.clock_applied";
                 toast("#"+std::to_string(device.index)+" "+ui::text(key,zh),snapshot.error!=0);
                 trace("GPU clocks: "+snapshot.uuid+" action="+std::to_string(int(snapshot.action))+" reason="+std::to_string(pending==clock_pending.end()?0:int(pending->second.reason))+" NVML="+std::to_string(snapshot.error));
                 clock_pending.erase(device.index);
@@ -194,12 +194,12 @@ void App::tick_gpu_clocks(){
         if(snapshot.busy)continue;
         if(snapshot.uuid!=uuid||!snapshot.can_apply||!snapshot.supported.valid()){
             if(policy.startup||policy.checked_hour!=hour){policy.startup=false;policy.checked_hour=hour;
-                toast(ui::text(snapshot.error?clock_error_key(snapshot.error):"gpu.clock_unsupported",zh),true);trace("GPU clock auto apply unavailable: "+uuid);}
+                toast(ui::text(snapshot.error?ecmgui::clock_error_key(snapshot.error):"gpu.clock_unsupported",zh),true);trace("GPU clock auto apply unavailable: "+uuid);}
             continue;
         }
         ecmgui::GpuSample sample;gpu.latest(device.index,sample); // Same 500 ms snapshot used by the charts; no driver read here.
-        const auto reason=policy.evaluate(now,hour,sample,false);if(reason==ClockAutoReason::None)continue;
-        if(reason==ClockAutoReason::Deviation){
+        const auto reason=policy.evaluate(now,hour,sample,false);if(reason==ecmgui::ClockAutoReason::None)continue;
+        if(reason==ecmgui::ClockAutoReason::Deviation){
             char text[256];std::snprintf(text,sizeof(text),ui::text("gpu.clock_unexpected",zh),device.index,sample.clock_sm_mhz,policy.range.low,policy.range.high);
             trace(text);
         }

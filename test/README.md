@@ -66,7 +66,7 @@ python -B test/run.py standard --bin build_local/bin
 | 任务 | 具体检查 | 能发现的问题举例 | `--match` |
 |---|---|---|---|
 | [`support.runner`](support/test_runner.py) | 任务名和脚本存在性、集合选择、列出任务时不写报告、重试范围、独立目录、环境隔离、日志和超时 | 任务重名或脚本移动后未更新，空清单或零用例误报通过，重试覆盖旧证据，二进制日志损坏或超时丢失输出 | 支持 |
-| [`architecture.boundaries`](architecture/test_main_flow_boundaries.py) | 扫描包含关系和循环依赖，检查公共头、CUDA 与 OpenCL 私有依赖、阶段入口、GUI 控制器及测试目标隔离 | 公共头依赖后端私有头，两个 GPU 后端相互包含，生产代码引入测试文件，非 GUI 目标依赖 GUI，队列实现重新混入 `main.cpp` | — |
+| [`architecture.boundaries`](architecture/test_main_flow_boundaries.py) | 扫描包含关系和循环依赖，核对公共头、主机与 GPU 模块源码清单、桌面与 Android 的 CMake 静态源码路径、阶段入口、GUI 控制器及测试目标隔离 | GPU 专属文件混入主机、前端间私有依赖、v2 源码包遗漏头文件、生产代码引用测试、队列实现回到 `main.cpp` | — |
 | [`io.config.metadata`](io/test_ecm_config_bool_domains.py) | 逐表比对 `ecm.readme.toml` 与全部公开键，逐项检查英文、中文说明的完整性及顺序，核对布尔及自动布尔选项的合法值，检查默认值注释，并故意构造误导性的取值范围 | 文档漏写 `0/1` 或 `auto`，内部整数解析导致布尔默认值被写成数字，生成器接受错误的取值声明 | 支持 |
 | [`io.config.migration`](io/test_ecm_config_migration.py) | 将旧配置转换为当前格式，检查硬件、业务与 GUI 键的归属、覆盖优先级、引号、注释、重复迁移和导出保护 | Worker 的值迁移到全局，旧别名覆盖显式设置，非法键被接受，第二次迁移又改写内容，预览或导出破坏原文件 | 支持 |
 | [`io.generated`](../tools/gen/generate_ecm_config.py) | 根据配置源定义重新计算配置头、默认值、TOML 模板与示例、中英文参考文档及摘要，逐项比对 | 修改默认值却漏更模板，生成头或某一语言文档被手改，已登记的生成文件缺失或过期 | — |
@@ -389,14 +389,14 @@ CPU Stage1 进度统计与 GPU 速度窗口共用[原生测试](stage1/stage1_gp
 
 用 `python -B test/stage1/test_stage1_handoff_modes.py --build build_local/cpu/bin --out <新目录>` 运行 [CPU 交接测试](stage1/test_stage1_handoff_modes.py)。Edwards 与 Montgomery 分别检查分批开关、并发完成、投递失败后增加或减少数量，以及结果发布失败后缩减到已完成数以下。双线程场景在至少两个 PART 发布后发送暂停请求，把目标从 96 改为 1，核对断点保留范围和已发布内容。覆盖固定 sigma 拒绝错配、随机序列保留、连续修改请求和再次启动。逐项核对保存顺序、PART 范围和最终行。并行任务还检查完成进度只输出一次，等效工作量等于总数、ETA 为零且无残留活动批次。Edwards 还运行 CPU Stage2，逐条核对记录编号并再次启动检查重复领取。指定 `--stage2` 另测宽位接收端。GPU NTT 的批次上限和原生快照用[专用测试](stage1/test_stage1_ntt_curve_limit.py)验证。
 
-[Stage1 构建脚本](build/native/build_stage1_task_contract.ps1) 通过 `-WorkerBuild` 读取工作程序的 `stage1_local_manifest.json`，用其中的主机工具链和 GMP 构建。任务和队列夹具替换计算回调，检查编译依赖没有引入 CUDA SDK 头。用 `-Build` 传入各自的新目录。
+[Stage1 构建脚本](build/native/build_stage1_task_contract.ps1) 通过 `-WorkerBuild` 读取工作程序的 `stage1_local_manifest.json`，复用主机工具链和 GMP。单任务测试用模拟回调验证真实的任务层。`-QueueWorkflow` 调用[主机 I/O 构建脚本](build/native/build_stage1_host_io.ps1)，直接验证队列、恢复和文件交接。每次用 `-Build` 指定一个新的构建目录。
 
 | 场景 | 构建选项与程序 | [运行脚本](stage1/test_stage1_contract.py)参数 |
 |---|---|---|
-| 单任务（24 个场景） | 默认构建 `stage1_task_contract.exe` | `--contract task --exe <夹具> --output <新目录>` |
-| 队列（15 个场景） | 增加 `-QueueWorkflow`，生成 `stage1_queue_contract.exe` | `--contract queue --exe <夹具> --output <新目录>` |
+| 单任务（Windows 27 个场景，其他平台的运行列表有 25 个） | 默认构建 `stage1_task_contract.exe` | `--contract task --exe <夹具> --output <新目录>` |
+| 主机队列与文件 I/O | 增加 `-QueueWorkflow`，生成 `stage1_host_io_contract.exe` | `--contract queue --exe <夹具> --output <新目录>` |
 
-两个场景组均使用 `python -B test/stage1/test_stage1_contract.py` 启动。`--contract` 一次运行整组，下面的子项名对应 `<子项名>.log`。脚本要求每个进程正常退出并输出对应场景标识，在 `result.json` 中逐项记下已完成的场景。遇到失败时检查最后一个日志和 `complete` 字段，未执行的场景不能算通过。两组都不运行 GPU。
+两组都使用 `python -B test/stage1/test_stage1_contract.py` 启动，不需要 GPU。单任务用例逐进程运行，每项单独生成日志。队列组运行一次完整的主机 I/O 测试，在 `host_io.log` 中核对 P−1 编辑和主流程两个通过标记。脚本还会核对退出码和可执行文件摘要。`result.json` 只记录已通过的子项，`complete` 表示整组是否完成。
 
 | 组别 | 子项名 | 检查内容与能发现的问题 |
 |---|---|---|
@@ -404,12 +404,12 @@ CPU Stage1 进度统计与 GPU 速度窗口共用[原生测试](stage1/stage1_gp
 | 单任务 | `bad_begin`、`prepare`、`legacy_failure`、`throw` | 检查起始状态、准备失败、旧回调失败和异常，发现失败被当成完成或仍推进任务 |
 | 单任务 | `publication`、`stop`、`stop_publication`、`save_failure` | 检查停止、保存、发布及其失败顺序，发现未保存便确认进度、停止掩盖写入错误 |
 | 单任务 | `execution`、`execution_stop`、`persistence`、`persistence_stop`、`device`、`device_stop` | 核对执行、持久化、设备故障的分类，以及同时收到停止信号时返回的状态 |
-| 单任务 | `typed_complete`、`typed_no_point`、`typed_partial_point`、`typed_invalid` | 检查结构化返回值的处理，发现缺少交接数据、部分进度或非法状态被误当作完整结果 |
-| 单任务 | `selection_snapshot`、`cpu_policy_snapshot`、`cpu_policy_unavailable` | 检查执行选择和 CPU 策略快照，发现任务中途改用错误设置或策略不可用时处理错误 |
-| 队列 | `empty`、`read_error`、`mark`、`mark_failure` | 区分无任务和读取失败，检查任务标记，发现标记失败后仍开始执行 |
-| 队列 | `complete`、`factor`、`auto_stage2` | 检查完成、提前收尾和自动交接，发现后续分派与当前结果不符 |
-| 队列 | `stop_before`、`stop`、`prepare`、`device`、`persistence` | 检查开始前和运行中的停止，以及各类失败，发现停止或失败后继续消费队列 |
-| 队列 | `publication`、`finished_failure`、`advance_failure` | 分开验证发布、写入完成记录和推进队列失败，定位哪一步错误确认了任务 |
+| 单任务 | `typed_complete`、`typed_no_point`、`typed_partial_point` | 核对完整结果、没有有效点及混合结果。Edwards 的 `IDENTITY` 与 `POINT` 按原始 sigma 保留，检查记录数量、顺序、状态及校验。 |
+| 单任务 | `typed_degenerate`、`typed_invalid` | 合法退化曲线不写记录，下一条仍使用原 sigma。若退化曲线携带非零坐标，任务必须报告执行失败并保留恢复状态。 |
+| 单任务 | `selection_snapshot`、`cpu_policy_snapshot`、`cpu_policy_unavailable` | 用检查点读取接口核对完整任务身份和实际选型。环境变化不能改写已冻结选型，不可用的 CPU 策略须在写文件前报错。 |
+| 单任务 | `alias_save_internal`、`alias_save_submission` | 在 Windows 上检查大小写不同但指向同一文件的存档与结果路径，必须在计算前拒绝，不能改写输出。 |
+| 队列 | [`host_io`](stage1/stage1_host_io_contract.cpp) | 读取 PRP、P−1 和 ECM 队列，验证任务编辑、完成凭据恢复、重复行处理及最后一个同名 Worker 分区的追加位置。错误表现包括错删记录、重放两次、分区空行丢失。 |
+| 队列 | 同一 `host_io` 进程的交接检查 | 验证实际保存范围、先交付文件后投递任务、P95 重试与去重、冻结前缀和备份。可发现下游看到不完整文件、修改配置后投递到错误路径、未确认投递丢失。 |
 
 ### 读写与并发
 
@@ -422,7 +422,7 @@ CPU Stage1 进度统计与 GPU 速度窗口共用[原生测试](stage1/stage1_gp
 | [`shared_writer_contract`](io/shared_writer_contract.cpp) | 检查多进程写入、标记失败和锁的生命周期，发现写入者重叠或进程退出后锁未释放 |
 | [`publication_contract`](io/publication_contract.cpp) | 在文件刷新、替换与确认之间模拟失败，发现旧文件被提前替换、重试时丢失或重复记录 |
 | [`result_batch_contract`](io/result_batch_contract.cpp) | 检查结果编码、批量追加、归档和中断后重试，发现重复追加、破坏已有内容或覆盖其他任务的结果 |
-| [`storage_concurrency`](io/storage_concurrency_contract.cpp) | 检查缓存边界、并发更新、待发送队列竞争和写入失败，发现记录丢失或失败后状态错误 |
+| [`storage_concurrency`](io/storage_concurrency_contract.cpp) | `cache-race` 和 `cache-bounds` 核对并发更新、缓存边界和损坏拒绝。`exponent-share` 分别关闭和开启磁盘缓存，检查一个构建者、三个等待者复用同一结果，且各自收到最终进度。`outbox-race` 和 `outbox-failures` 验证交接记录竞争与写入失败恢复。 |
 
 构建成功仅表示已生成夹具。运行时按目标传入独立目录或测试输入，不能用编译结果代替场景结果。
 
@@ -462,6 +462,18 @@ CPU Stage1 进度统计与 GPU 速度窗口共用[原生测试](stage1/stage1_gp
 回放只测试日志判定逻辑，不会重跑设备。脚本先接受正常样本，再逐项篡改字段，验证判定逻辑能拒绝异常结果。`omitted_fnv` 是允许通过的对照项。
 
 故障注入场景会检查预期的非零退出码和具体错误内容。排查时先看报错中的子项名，再看同名日志和 `summary.json`、`checks.json` 或 `result.json`。部分脚本只在完成后生成报告。保留首次失败目录，重试另选目录。
+
+### Worktodo 生成与读回
+
+在仓库根目录运行 [生成器回归](application/test_worktodo_pipeline.ps1)。使用 Windows PowerShell、Python、本机 MSVC 和 GMP。默认读取仓库内的 [两行样本](../tools/ecm_worktodo/assignment_sample.csv)，无需用户队列或外部服务。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File test/application/test_worktodo_pipeline.ps1 -KeepWork
+```
+
+37 项检查覆盖字段解析、去重与冲突、过滤顺序、因子合并、存档命名、排序、编码、开关别名和命令行转义。脚本通过 [原生测试](io/ecm_worktodo_test.cpp) 检查生成的 `ECM2`、`ECMSTAGE1` 和 `ECMSTAGE2` 每行的前缀、数量和解析结果，同时验证畸形行会被拒绝。编译失败或指定的样本缺失会返回非零退出码。
+
+`-KeepWork` 将独立工作区保留在 `data/experiments/tests/` 下，失败目录自动保留。另传 `-FixtureRoot <目录>` 时使用同一组检查验证原有的六行 `sorted.csv` 和对应的 `worktodo_p95_stage2.txt`。历史样本留在原处，不参与默认回归。
 
 ### Prime95 实验工具
 

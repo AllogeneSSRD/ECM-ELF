@@ -11,13 +11,13 @@ Initialize-EcmBuildDirectory $Build
 $exe=Join-Path $Build 'edwards_gpu_point_probe.exe'
 $log=Join-Path $Build 'build.log'
 $gpuObj=Join-Path $Build 'edwards_gpu_point_probe.obj'
-$cpuObj=Join-Path $Build 'ecm_edwards_cpu.obj'
+$cpuObj=Join-Path $Build 'scalar_edwards.obj'
 $prefix="call `"$vcvars`" >nul 2>&1 && "
 $gpuCommand="nvcc -std=c++17 -O2 -arch=$Arch --pre-include=stdint.h -Xcompiler /utf-8 -Xcompiler /wd4819 "+
     "-I third_party/cgbn/include -I third_party/gmp-fat/dist/include -I src/cuda -I src "+
     "-c test/stage1/edwards_gpu_point_probe.cu -o `"$gpuObj`""
 $cpuCommand="cl /nologo /O2 /std:c++17 /EHsc /utf-8 /I third_party/gmp-fat/dist/include "+
-    "/I src /c src/cpu/stage1/edwards/ecm_edwards_cpu.cpp /Fo:`"$cpuObj`""
+    "/I src /c src/cpu/stage1/edwards/scalar_edwards.cpp /Fo:`"$cpuObj`""
 $linkCommand="nvcc -arch=$Arch `"$gpuObj`" `"$cpuObj`" -L third_party/gmp-fat/dist/lib -lgmp -o `"$exe`""
 '' | Set-Content -LiteralPath $log
 foreach($command in @($gpuCommand,$cpuCommand,$linkCommand)){
@@ -28,7 +28,7 @@ foreach($command in @($gpuCommand,$cpuCommand,$linkCommand)){
 }
 Copy-Item third_party/gmp-fat/dist/bin/gmp-10.dll $Build -Force
 $sources=@('src/cuda/stage1/edwards/point.cuh','test/stage1/edwards_gpu_point_probe.cu',
-           'src/cpu/stage1/edwards/ecm_edwards_cpu.cpp','src/cpu/arithmetic/scalar/modular_mpn.h',
+           'src/cpu/stage1/edwards/scalar_edwards.cpp','src/cpu/arithmetic/scalar/modular_mpn.h',
            'test/build/native/build_edwards_gpu_point_probe.ps1')
 $hashes=[ordered]@{}
 foreach($source in $sources){$hashes[$source]=(Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash}

@@ -777,7 +777,7 @@ RTX4060 Laptop／GPU1、目标1500MHz，CUDA13.3、sm89、GMP依赖同完整曲�
 
 完整曲线EXE为0.57.11，SHA256 `0137ba813e1305e57b38947b48e2e53714132e4a574a7860091b20ba0d724157`；GMP为`969f0e96ac587dedfecf611ca3442fc7211f9218f1a553214c83548dcdbcfd6e`。构建输入与目标文件另由最终审计绑定。证据根`data/experiments/stage2_seed_coop_20261102/`：`correct03_w*`、`perf_w*`、`native_checks02`、`curves01`、`native_config01`、`nonunit02`及`default_guard01`。早期权限／采集缺项／生产guard拒绝证据保留，不进入成绩。汇总、CSV和PNG／SVG在同名benchmarks／figures目录，公开图在本页attachments。
 
-源码入口：[point_coop_ladder.cuh:47](../../src/cuda/stage2/device/point_coop_ladder.cuh#L47)相邻seed；[points.cpp:237](../../src/cuda/stage2/points.cpp#L237)构建与单位性验证、[相邻种子分派](../../src/cuda/stage2/points.cpp#L434)；[host_policy.cpp:42](../../src/application/stage2/gpu_policy.cpp#L42)配置优先级；[tune_portable.h:333](../../src/common/stage2/planning/tune_portable.h#L333)成本身份与NTT复用；[s4.cpp:328](../../src/cuda/stage2/s4.cpp#L328)归约事件边界。复现工具见[测量协议](../../tools/bench/README_STAGE2_VERSION.md#协作paired-seed验证)。
+源码入口：[point_coop_ladder.cuh:47](../../src/cuda/stage2/device/point_coop_ladder.cuh#L47)相邻seed；[points.cpp:237](../../src/cuda/stage2/points.cpp#L237)构建与单位性验证、[相邻种子分派](../../src/cuda/stage2/points.cpp#L434)；[host_policy.cpp:42](../../src/application/stage2/gpu_policy.cpp#L42)配置优先级；[tune_portable.h:333](../../src/common/stage2/planning/tune_portable.h#L331)成本身份与NTT复用；[s4.cpp:328](../../src/cuda/stage2/s4.cpp#L328)归约事件边界。复现工具见[测量协议](../../tools/bench/README_STAGE2_VERSION.md#协作paired-seed验证)。
 
 ## 普通S4的协作归约
 

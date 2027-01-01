@@ -217,7 +217,7 @@ uint32_t* set_p_2p(const mpz_t N,
 /* ---------------------------------------------------------------------------
  * Suyama param0 curve/point setup (method = gpu + gpu_param = 0).
  *
- * Same math as the CPU reference (src/cpu/ecm_mont_cpu.cpp:mont_suyama_curve) and
+ * Same math as the CPU reference (src/cpu/stage1/montgomery/scalar_montgomery.cpp:mont_suyama_curve) and
  * as gmp-ecm's -param 0, so the two paths run IDENTICAL curves for the same sigma:
  *
  *   u = sigma^2 - 5        v = 4*sigma

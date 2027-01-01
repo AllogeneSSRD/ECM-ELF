@@ -1,7 +1,7 @@
 #include "../../io/files.h"
 // Unique parent task/queue pipeline and complete isolated curve worker.
 #include "task.h"
-#include "backend.h"
+#include "gpu_backend.h"
 #include "../../common/stage2/input.h"
 #include "gpu_planning.h"
 #include "../../common/stage2/planning/runtime_cache.h"
@@ -15,7 +15,7 @@
 #include "../../common/stage2/giant_policy.h"
 #include "../../common/stage2/schedule_policy.h"
 #include "../../common/stage2/active_clock.h"
-#include "../../common/stage2/factorize.h"
+#include "result_diagnostics.h"
 #include "ecm/io/stage2_checkpoint.h"
 #include "ecm/io/save.h"
 #include "ecm/platform/fingerprint.h"
@@ -26,6 +26,7 @@
 #include "../../io/json.h"
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -34,7 +35,11 @@
 #include <iostream>
 #include <map>
 #include <sstream>
+#include <stdexcept>
+#include <string>
 #include <string_view>
+#include <vector>
+
 namespace s2prod {
 // Shared by parent tasks and calibration; only process wire fields cross here.
 static CurveProcessRequest curve_request(Options &o,const fs::path &save,const Record &r,
@@ -138,6 +143,38 @@ int child_run(Options &o,const fs::path &save,const Record &r,
               uint64_t batch,const TaskDefaults &ini_settings) {
     return run_curve_process(curve_request(o,save,r,b2,d,device,results,log,batch,ini_settings));
 }
+
+namespace {
+std::vector<std::string> result_factors(std::string_view json) {
+    constexpr std::string_view key = "\"factors\":[";
+    size_t pos = json.find(key);
+    if (pos == std::string::npos)
+        throw std::runtime_error("engine result has no factor array");
+    pos += key.size();
+    std::vector<std::string> out;
+    for (;;) {
+        while (pos < json.size() && std::isspace((unsigned char)json[pos]))
+            ++pos;
+        if (pos < json.size() && json[pos] == ']')
+            return out;
+        if (pos >= json.size() || json[pos++] != '"')
+            throw std::runtime_error("invalid engine factor array");
+        const size_t begin = pos;
+        while (pos < json.size() && std::isdigit((unsigned char)json[pos]))
+            ++pos;
+        if (pos == begin || pos >= json.size() || json[pos++] != '"')
+            throw std::runtime_error("invalid engine factor");
+        out.emplace_back(json.substr(begin, pos - begin - 1));
+        while (pos < json.size() && std::isspace((unsigned char)json[pos]))
+            ++pos;
+        if (pos < json.size() && json[pos] == ']')
+            return out;
+        if (pos >= json.size() || json[pos++] != ',')
+            throw std::runtime_error("invalid engine factor separator");
+    }
+}
+} // namespace
+
 int curve_worker(Options o) {
     using Clock=std::chrono::steady_clock;
     const auto worker_start=Clock::now();
@@ -294,14 +331,14 @@ int curve_worker(Options o) {
             ",\"observation_prepare_seconds\":"+ecm_stage2::tune::portable::numeric(std::chrono::duration<double>(
                 std::chrono::steady_clock::now()-observation_start).count())+
             ",\"observation_plan_cache_hits\":"+std::to_string(observation.plan_cache_hits)+'}';
-        auto event=tuned_json;event.pop_back();event+=",\"runtime_route_hints\":"+json_string(runtime_route_event(o))+'}';
+        auto event=tuned_json;event.pop_back();event+=",\"runtime_route_hints\":"+ecm_results::json::quote(runtime_route_event(o))+'}';
         std::cout<<event<<std::endl;
     }
     std::string status = "stage2_completed";
     int code = 0;
     if (mpz_cmp_ui(gcd.z, 1) > 0 && mpz_cmp(gcd.z, n.z) < 0) {
         status = "factor_in_saved_X";
-        result = "\"hits\":1,\"bad_factors\":0,\"factors\":[" + json_string(number(gcd.z, 10)) + "]";
+        result = "\"hits\":1,\"bad_factors\":0,\"factors\":[" + ecm_results::json::quote(number(gcd.z, 10)) + "]";
         if(stage2_log::enabled(stage2_log::curve))std::cout << "saved_X_factor: " << number(gcd.z, 10) << '\n';
     } else {
         if (!mpz_cmp(gcd.z, n.z)) throw std::runtime_error("saved X=0 gives no usable Stage1 point");
@@ -351,7 +388,7 @@ int curve_worker(Options o) {
         const auto &m=tune_metrics;
         if(status!="stage2_completed" || !m.clean || !m.selftest_cases || !m.checked || m.bad || !m.phases.complete)
             throw std::runtime_error("ECM tune requires a clean no-factor curve with arithmetic checks");
-        const auto calibration_factors=ecm_stage2::result_factors(result);
+        const auto calibration_factors=result_factors(result);
         if(!calibration_factors.empty()) {
             // A verified factor is not a timing sample. Startup calibration
             // may skip this curve; explicit tune still rejects the nonzero exit.
@@ -376,7 +413,7 @@ int curve_worker(Options o) {
     }
     const auto verify_start=Clock::now();
     if(!observation.sample.empty()) {
-        if(status!="stage2_completed" || result.find("\"hits\":0,")!=0 || !ecm_stage2::result_factors(result).empty())
+        if(status!="stage2_completed" || result.find("\"hits\":0,")!=0 || !result_factors(result).empty())
             observation.sample.clear();
         else try {complete_runtime_tune(observation,tune_metrics);}
         catch(const std::exception &e){observation.sample.clear();std::cerr<<"WARNING: runtime tune sample skipped: "<<e.what()<<std::endl;}
@@ -384,7 +421,7 @@ int curve_worker(Options o) {
     if(o.adjust_enabled && auto_estimate.raw_stage2_seconds>0 && tune_metrics.clean && !tune_metrics.bad &&
        tune_metrics.phases.complete && !tune_metrics.point_policy_replayed && tune_metrics.d==o.d &&
        status=="stage2_completed" && result.find("\"hits\":0,")==0 &&
-       ecm_stage2::result_factors(result).empty()) {
+       result_factors(result).empty()) {
         const auto actual=tune_metrics.total_seconds+tune_metrics.point_check_seconds;
         std::cout<<"stage2_adjust_sample: "<<o.b2<<'/'<<o.d<<'/'<<o.carrier_exponent<<'/'<<tune_metrics.p
                  <<'/'<<tune_metrics.groot_balanced<<'/'<<tune_metrics.groot_subtree<<'/'
@@ -409,7 +446,7 @@ int curve_worker(Options o) {
     submission.b2_min=o.b2_min;
     submission.d=tune_metrics.d;submission.poly_size=tune_metrics.p;
     submission.user=o.result_user;submission.computer=o.result_computer;
-    submission.factors=ecm_stage2::result_factors(result);
+    submission.factors=result_factors(result);
     submission.stage=submission.factors.empty()?0:(status=="factor_in_saved_X"?1:2);
     const auto external_path=fs::u8path(o.submission);
     if(submission.stage==1){submission.d=0;submission.poly_size=0;}
@@ -422,18 +459,18 @@ int curve_worker(Options o) {
         stage2_log::phase("Optional factor decomposition");
         const auto begin = std::chrono::steady_clock::now();
         try {
-            result += ',' + ecm_stage2::factor_details(result, n.z, fs::u8path(o.gp), o.factor_timeout,
+            result += ',' + factor_details(submission.factors, n.z, fs::u8path(o.gp), o.factor_timeout,
                                                        (o.results.empty()?external_path:fs::path(o.results)).parent_path() / "factor_details");
         } catch(const std::exception &error) {
             std::cerr<<"WARNING: optional factor decomposition unresolved: "<<error.what()<<std::endl;
-            result+=",\"factorization_complete\":false,\"prime_factors\":[],\"factor_analysis\":[],\"factor_analysis_error\":"+json_string(error.what());
+            result+=",\"factorization_complete\":false,\"prime_factors\":[],\"factor_analysis\":[],\"factor_analysis_error\":"+ecm_results::json::quote(error.what());
         }
         factor_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
     }
     stage2_log::phase("Publish result");
-    std::string engine="{\"name\":"+json_string(stage2_backend::name)+",\"status\":"+json_string(status)+
-        ",\"save\":"+json_string(o.save)+",\"record\":"+std::to_string(o.index)+
-        ",\"record_hash\":"+json_string(std::to_string(o.hash))+",\"worker\":"+std::to_string(o.worker)+
+    std::string engine="{\"name\":"+ecm_results::json::quote(stage2_backend::name)+",\"status\":"+ecm_results::json::quote(status)+
+        ",\"save\":"+ecm_results::json::quote(o.save)+",\"record\":"+std::to_string(o.index)+
+        ",\"record_hash\":"+ecm_results::json::quote(std::to_string(o.hash))+",\"worker\":"+std::to_string(o.worker)+
         ",\"device\":"+std::to_string(o.device)+",\"seconds\":"+std::to_string(seconds)+
         ",\"lock_wait_seconds\":"+std::to_string(lock_wait_seconds)+
         ",\"carrier_exponent\":"+std::to_string(o.carrier_exponent)+
@@ -462,7 +499,7 @@ int curve_worker(Options o) {
             ",\"relocation_estimate_scope\":\"original_replay_range\"":"")+","+result+"}";
     auto details=ecm_results::json::parse(engine);
     details.members.erase(std::remove_if(details.members.begin(),details.members.end(),[](const auto &p){return p.first=="factors";}),details.members.end());
-    const auto extra=",\"queue_receipt\":"+json_string(o.receipt)+",\"stage2-engine\":"+details.dump()+runtime_tune_json(observation);
+    const auto extra=",\"queue_receipt\":"+ecm_results::json::quote(o.receipt)+",\"stage2-engine\":"+details.dump()+runtime_tune_json(observation);
     const auto receipt_start=Clock::now();
     if(!o.results.empty())try {
         static const auto source_build=ecm_stage2::sha256_file(engine_image());
@@ -501,7 +538,7 @@ int curve_worker(Options o) {
               << " factorization_seconds=" << factor_seconds
               << " sigma=" << r.sigma << " B1=" << r.b1
               << " curve_model=" << (r.edwards?"ed":"mont")
-              << (r.edwards?"":" param="+std::to_string(r.param)) << " save=" << json_string(o.save)
+              << (r.edwards?"":" param="+std::to_string(r.param)) << " save=" << ecm_results::json::quote(o.save)
               << " " << result << std::endl;
     return 0;
 }
@@ -624,8 +661,8 @@ QueueWindow run_curve_window(const CurveQueue &queue,Options &o,size_t end,unsig
         slot.started=QueueClock::now();slot.admitted=true;
         ++running;
         if(pipeline) {
-            const auto feedback=o.tune_runtime || calibrate?"{\"prepare_hints\":"+json_string(o.runtime_prepare_hints)+
-                ",\"route_hints\":"+json_string(o.runtime_route_hints)+",\"observation\":"+latest_observation+
+            const auto feedback=o.tune_runtime || calibrate?"{\"prepare_hints\":"+ecm_results::json::quote(o.runtime_prepare_hints)+
+                ",\"route_hints\":"+ecm_results::json::quote(o.runtime_route_hints)+",\"observation\":"+latest_observation+
                 ",\"time_adjustment\":"+std::to_string(learned_for(queue.plan[slot.position]))+'}':std::string{};
             slot.process->allow_gpu(feedback);
         }

@@ -12,11 +12,9 @@
 // Verification for milestone M1 uses --selftest so it works without a desktop:
 //   build_vs18\Release\ecm_gui.exe --selftest
 
-#include "selftest_file.h"
+#include "selftest.h"
 #include "app.h"
 #include "../shared/platform.h"
-#include "gpu_selftest.h"
-#include "worker_selftest.h"
 #include "ecm/platform/program_version.h"
 
 #include "imgui.h"

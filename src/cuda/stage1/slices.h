@@ -12,7 +12,7 @@
 #include "execution.h"
 #include <cuda_runtime_api.h>
 #include "../arithmetic/cgbn/types.cuh"
-#include "../../platform/generated/configuration_defaults.h"
+#include "../../io/generated/configuration_defaults.h"
 
 namespace ecm_cuda_stage1 {
 

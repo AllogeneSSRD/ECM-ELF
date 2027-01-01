@@ -4,7 +4,6 @@
 #include "ecm/stage1/prp_power.h"
 #include "ecm/stage1/prp_points.h"
 #include "io/files.h"
-#include "io/stage1_binary.h"
 #include <filesystem>
 #include <chrono>
 

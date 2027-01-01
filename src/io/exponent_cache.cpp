@@ -186,10 +186,6 @@ static uint64_t fnv1a64(const void* data, size_t len, uint64_t h) {
     return h;
 }
 
-static uint64_t payload_hash(const uint64_t* w, size_t n) {
-    return fnv1a64(w, n * sizeof(uint64_t), 1469598103934665603ull);
-}
-
 static uint64_t payload_csum(const uint64_t* w, size_t n) {
     uint64_t s = 0;
     for (size_t i = 0; i < n; ++i)
@@ -350,104 +346,83 @@ std::string ecm_exp_cache_path(const std::string& dir, uint64_t B1, uint64_t tor
     return dir + "/" + name;
 }
 
-bool ecm_exp_cache_load(const std::string& path, mpz_t s, uint64_t B1, uint64_t torsion,
-                        std::string* why) {
-    FILE* f = fopen(path.c_str(), "rb");
-    if (!f) {
+// Both in-memory formats have the same envelope. Only the header identity,
+// admissible bit count, and the caller's final semantic check differ.
+static bool read_cache_payload(const std::string& path, mpz_t s, uint32_t semantics,
+                               uint64_t header_b1, uint64_t header_torsion, std::string* why) {
+    const auto fail = [why](const char* reason) {
         if (why)
-            *why = "no cache file";
+            *why = reason;
         return false;
-    }
+    };
+    std::unique_ptr<FILE, decltype(&fclose)> file(fopen(path.c_str(), "rb"), &fclose);
+    if (!file)
+        return fail("no cache file");
+
     ExpCacheHeader h;
-    if (fread(&h, 1, sizeof h, f) != sizeof h) {
-        fclose(f);
-        if (why)
-            *why = "header truncated";
-        return false;
-    }
-    if (memcmp(h.magic, EXP_CACHE_MAGIC, sizeof h.magic) != 0) {
-        fclose(f);
-        if (why)
-            *why = "bad magic";
-        return false;
-    }
-    if (h.version != EXP_CACHE_VERSION || h.semantics != EXP_CACHE_SEMANTICS) {
-        fclose(f);
-        if (why)
-            *why = "format/semantics version mismatch";
-        return false;
-    }
-    if (h.B1 != B1 || h.torsion != (torsion ? torsion : 1u)) {
-        fclose(f);
-        if (why)
-            *why = "cached parameters differ (B1/torsion)";
-        return false;
-    }
-    if (h.nwords == 0 || h.nbits == 0) {
-        fclose(f);
-        if (why)
-            *why = "empty payload";
-        return false;
-    }
-    /* lcm(1..B1) has 1.4427*B1 bits; allow a small band, plus room for the torsion factor. */
-    const double est = 1.4426950408889634 * (double)B1;
-    if ((double)h.nbits < est * 0.99 || (double)h.nbits > est * 1.01 + 96.0) {
-        fclose(f);
-        if (why)
-            *why = "bit length implausible for this B1";
-        return false;
+    if (fread(&h, 1, sizeof h, file.get()) != sizeof h)
+        return fail("header truncated");
+    if (memcmp(h.magic, EXP_CACHE_MAGIC, sizeof h.magic) != 0)
+        return fail("bad magic");
+    if (h.version != EXP_CACHE_VERSION || h.semantics != semantics)
+        return fail("format/semantics version mismatch");
+    const bool extension = semantics == EXP_CACHE_SEMANTICS_EXTENSION;
+    if (h.B1 != header_b1 || h.torsion != header_torsion)
+        return fail(extension ? "cached parameters differ (old_b1/new_b1)" :
+                                "cached parameters differ (B1/torsion)");
+    if (h.nwords == 0 || h.nbits == 0)
+        return fail("empty payload");
+
+    if (extension) {
+        const uint64_t span = header_b1 - header_torsion;
+        if (span >= 1000000ull) {
+            const double est = 1.4426950408889634 * (double)span;
+            if ((double)h.nbits < est * 0.95 || (double)h.nbits > est * 1.05 + 256.0)
+                return fail("bit length implausible for this B1 interval");
+        }
+    } else {
+        const double est = 1.4426950408889634 * (double)header_b1;
+        if ((double)h.nbits < est * 0.99 || (double)h.nbits > est * 1.01 + 96.0)
+            return fail("bit length implausible for this B1");
     }
     // Validate the advertised allocation against both the bit count and the
     // opened file, before trusting a possibly damaged cache header.
     const uint64_t words = h.nbits / 64 + (h.nbits % 64 != 0);
 #ifdef _WIN32
     struct _stat64 info{};
-    const bool sized = _fstat64(_fileno(f), &info) == 0;
+    const bool sized = _fstat64(_fileno(file.get()), &info) == 0;
 #else
     struct stat info{};
-    const bool sized = fstat(fileno(f), &info) == 0;
+    const bool sized = fstat(fileno(file.get()), &info) == 0;
 #endif
     if (h.nwords != words || h.nwords > (std::numeric_limits<size_t>::max)() / 8 || !sized ||
         info.st_size < 0 || uint64_t(info.st_size) < sizeof(h) ||
         h.nwords != (uint64_t(info.st_size) - sizeof(h)) / 8 ||
-        (uint64_t(info.st_size) - sizeof(h)) % 8 != 0) {
-        fclose(f);
-        if (why)
-            *why = "payload length does not match header/file size";
-        return false;
-    }
+        (uint64_t(info.st_size) - sizeof(h)) % 8 != 0)
+        return fail("payload length does not match header/file size");
     std::vector<uint64_t> w((size_t)h.nwords);
-    const size_t got = fread(&w[0], sizeof(uint64_t), (size_t)h.nwords, f);
-    if (got != (size_t)h.nwords) {
-        fclose(f);
-        if (why)
-            *why = "payload truncated";
-        return false;
-    }
-    fclose(f);
+    const size_t got = fread(&w[0], sizeof(uint64_t), (size_t)h.nwords, file.get());
+    if (got != (size_t)h.nwords)
+        return fail("payload truncated");
+    file.reset();
 
     uint64_t hh = fnv1a64(&h, EXP_CACHE_HASHED_HEADER_BYTES, 1469598103934665603ull);
     hh = fnv1a64(&w[0], (size_t)h.nwords * sizeof(uint64_t), hh);
-    if (hh != h.hash) {
-        if (why)
-            *why = "payload/header checksum mismatch";
-        return false;
-    }
-    if (payload_csum(&w[0], (size_t)h.nwords) != h.csum) {
-        if (why)
-            *why = "payload additive checksum mismatch";
-        return false;
-    }
+    if (hh != h.hash)
+        return fail("payload/header checksum mismatch");
+    if (payload_csum(&w[0], (size_t)h.nwords) != h.csum)
+        return fail("payload additive checksum mismatch");
 
     mpz_import(s, (size_t)h.nwords, -1, sizeof(uint64_t), 0, 0, &w[0]);
-    if ((uint64_t)mpz_sizeinbase(s, 2) != h.nbits) {
-        if (why)
-            *why = "bit length does not match the payload";
-        return false;
-    }
-    if (!ecm_exp_semantic_check(s, B1, why))
-        return false;
+    if ((uint64_t)mpz_sizeinbase(s, 2) != h.nbits)
+        return fail("bit length does not match the payload");
     return true;
+}
+
+bool ecm_exp_cache_load(const std::string& path, mpz_t s, uint64_t B1, uint64_t torsion,
+                        std::string* why) {
+    return read_cache_payload(path, s, EXP_CACHE_SEMANTICS, B1, torsion ? torsion : 1u, why) &&
+           ecm_exp_semantic_check(s, B1, why);
 }
 
 static bool write_exp_cache_file(const std::string& path, const mpz_t s, uint32_t semantics,
@@ -797,102 +772,8 @@ bool ecm_exp_extension_cache_load(const std::string& path, mpz_t s, uint64_t old
             *why = "invalid extension interval";
         return false;
     }
-    FILE* f = fopen(path.c_str(), "rb");
-    if (!f) {
-        if (why)
-            *why = "no cache file";
-        return false;
-    }
-    ExpCacheHeader h;
-    if (fread(&h, 1, sizeof h, f) != sizeof h) {
-        fclose(f);
-        if (why)
-            *why = "header truncated";
-        return false;
-    }
-    if (memcmp(h.magic, EXP_CACHE_MAGIC, sizeof h.magic) != 0) {
-        fclose(f);
-        if (why)
-            *why = "bad magic";
-        return false;
-    }
-    if (h.version != EXP_CACHE_VERSION || h.semantics != EXP_CACHE_SEMANTICS_EXTENSION) {
-        fclose(f);
-        if (why)
-            *why = "format/semantics version mismatch";
-        return false;
-    }
-    if (h.B1 != new_b1 || h.torsion != old_b1) {
-        fclose(f);
-        if (why)
-            *why = "cached parameters differ (old_b1/new_b1)";
-        return false;
-    }
-    if (h.nwords == 0 || h.nbits == 0) {
-        fclose(f);
-        if (why)
-            *why = "empty payload";
-        return false;
-    }
-    const uint64_t span = new_b1 - old_b1;
-    if (span >= 1000000ull) {
-        const double est = 1.4426950408889634 * (double)span;
-        if ((double)h.nbits < est * 0.95 || (double)h.nbits > est * 1.05 + 256.0) {
-            fclose(f);
-            if (why)
-                *why = "bit length implausible for this B1 interval";
-            return false;
-        }
-    }
-    const uint64_t words = h.nbits / 64 + (h.nbits % 64 != 0);
-#ifdef _WIN32
-    struct _stat64 info{};
-    const bool sized = _fstat64(_fileno(f), &info) == 0;
-#else
-    struct stat info{};
-    const bool sized = fstat(fileno(f), &info) == 0;
-#endif
-    if (h.nwords != words || h.nwords > (std::numeric_limits<size_t>::max)() / 8 || !sized ||
-        info.st_size < 0 || uint64_t(info.st_size) < sizeof(h) ||
-        h.nwords != (uint64_t(info.st_size) - sizeof(h)) / 8 ||
-        (uint64_t(info.st_size) - sizeof(h)) % 8 != 0) {
-        fclose(f);
-        if (why)
-            *why = "payload length does not match header/file size";
-        return false;
-    }
-    std::vector<uint64_t> w((size_t)h.nwords);
-    const size_t got = fread(&w[0], sizeof(uint64_t), (size_t)h.nwords, f);
-    if (got != (size_t)h.nwords) {
-        fclose(f);
-        if (why)
-            *why = "payload truncated";
-        return false;
-    }
-    fclose(f);
-
-    uint64_t hh = fnv1a64(&h, EXP_CACHE_HASHED_HEADER_BYTES, 1469598103934665603ull);
-    hh = fnv1a64(&w[0], (size_t)h.nwords * sizeof(uint64_t), hh);
-    if (hh != h.hash) {
-        if (why)
-            *why = "payload/header checksum mismatch";
-        return false;
-    }
-    if (payload_csum(&w[0], (size_t)h.nwords) != h.csum) {
-        if (why)
-            *why = "payload additive checksum mismatch";
-        return false;
-    }
-
-    mpz_import(s, (size_t)h.nwords, -1, sizeof(uint64_t), 0, 0, &w[0]);
-    if ((uint64_t)mpz_sizeinbase(s, 2) != h.nbits) {
-        if (why)
-            *why = "bit length does not match the payload";
-        return false;
-    }
-    if (!ecm_exp_extension_semantic_check(s, old_b1, new_b1, why))
-        return false;
-    return true;
+    return read_cache_payload(path, s, EXP_CACHE_SEMANTICS_EXTENSION, new_b1, old_b1, why) &&
+           ecm_exp_extension_semantic_check(s, old_b1, new_b1, why);
 }
 
 bool ecm_exp_extension_cache_save(const std::string& path, const mpz_t s, uint64_t old_b1,

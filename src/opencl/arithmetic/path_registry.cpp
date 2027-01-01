@@ -668,15 +668,6 @@ const EcmSpecialMultPathDescriptor *opencl_ecm_resolve_special_mult(const char *
                                  ecm_special_mult_path_fits, nullptr);
 }
 
-int ecm_special_mult_descriptor_kernel_path(const EcmSpecialMultPathDescriptor *desc) {
-    if (desc == nullptr || desc->id == nullptr) {
-        return 0;
-    }
-    if (strcmp(desc->id, "unroll_512b") == 0) return 1;
-    if (strcmp(desc->id, "generic") == 0) return 0;
-    return 0;
-}
-
 EcmStage1KernelBuildPlan opencl_ecm_stage1_make_build_plan(
     uint32_t limbs, uint32_t tpi, const EcmMontPathDescriptor *mul,
     const EcmMontPathDescriptor *sqr, const EcmAddSubPathDescriptor *add,
@@ -770,25 +761,6 @@ const char *opencl_ecm_special_mult_cl_name(const EcmSpecialMultPathDescriptor *
     return fallback_cl_name != nullptr ? fallback_cl_name : "special_mult_ui32_generic";
 }
 
-int opencl_ecm_parse_addsub_path(const char *path) {
-    if (opencl_ecm_path_is_auto(path)) {
-        return -1;
-    }
-    for (size_t i = 0; i < opencl_ecm_addmod_registry_count(); ++i) {
-        const EcmAddSubPathDescriptor *desc = opencl_ecm_addmod_registry_entry(i);
-        if (desc != nullptr && aliases_contain(desc->aliases, path)) {
-            return ecm_addsub_descriptor_kernel_path(desc);
-        }
-    }
-    for (size_t i = 0; i < opencl_ecm_submod_registry_count(); ++i) {
-        const EcmAddSubPathDescriptor *desc = opencl_ecm_submod_registry_entry(i);
-        if (desc != nullptr && aliases_contain(desc->aliases, path)) {
-            return ecm_addsub_descriptor_kernel_path(desc);
-        }
-    }
-    return -2;
-}
-
 const char *opencl_ecm_addsub_path_name(int path_id) {
     const EcmAddSubPathDescriptor *add_d = opencl_ecm_addmod_descriptor_by_kernel_path(path_id);
     if (add_d != nullptr && add_d->cl_name != nullptr) {
@@ -799,40 +771,6 @@ const char *opencl_ecm_addsub_path_name(int path_id) {
         return sub_d->cl_name;
     }
     return "unknown";
-}
-
-bool opencl_ecm_addsub_path_needs_asm_b32(int path_id) {
-    const EcmAddSubPathDescriptor *add_d = opencl_ecm_addmod_descriptor_by_kernel_path(path_id);
-    if (add_d != nullptr && strcmp(add_d->id, "asm_4096b") == 0) {
-        return true;
-    }
-    const EcmAddSubPathDescriptor *sub_d = opencl_ecm_submod_descriptor_by_kernel_path(path_id);
-    return sub_d != nullptr && strcmp(sub_d->id, "asm_4096b") == 0;
-}
-
-bool opencl_ecm_addsub_path_needs_asm_b16(int path_id) {
-    const EcmAddSubPathDescriptor *add_d = opencl_ecm_addmod_descriptor_by_kernel_path(path_id);
-    if (add_d != nullptr && strcmp(add_d->id, "asm_512b") == 0) {
-        return true;
-    }
-    const EcmAddSubPathDescriptor *sub_d = opencl_ecm_submod_descriptor_by_kernel_path(path_id);
-    return sub_d != nullptr && strcmp(sub_d->id, "asm_512b") == 0;
-}
-
-bool opencl_ecm_addsub_path_needs_addsub_bits(int path_id) {
-    static const char *const kBitsIds[] = {"asm_128b", "unroll_128b", "asm_192b", "unroll_192b",
-                                           "asm_256b", "unroll_256b", "asm_384b", "unroll_384b"};
-    const EcmAddSubPathDescriptor *add_d = opencl_ecm_addmod_descriptor_by_kernel_path(path_id);
-    const EcmAddSubPathDescriptor *sub_d = opencl_ecm_submod_descriptor_by_kernel_path(path_id);
-    for (const char *bid : kBitsIds) {
-        if (add_d != nullptr && add_d->id != nullptr && strcmp(add_d->id, bid) == 0) {
-            return true;
-        }
-        if (sub_d != nullptr && sub_d->id != nullptr && strcmp(sub_d->id, bid) == 0) {
-            return true;
-        }
-    }
-    return false;
 }
 
 const EcmAddSubPathDescriptor *opencl_ecm_resolve_addsub_add_path(const char *path,

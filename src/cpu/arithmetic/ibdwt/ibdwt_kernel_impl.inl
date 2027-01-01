@@ -5,7 +5,7 @@
 #include "ibdwt_dispatch.h"
 #include "ibdwt_plan.h"
 #include "ibdwt_simd_traits.h"
-#include "../../stage1/edwards/ecm_edwards_cpu.h"
+#include "../../stage1/edwards/scalar_edwards.h"
 
 #include <algorithm>
 #include <array>
@@ -510,27 +510,6 @@ IBDWT_FORCEINLINE void radix7(const ComplexV<Traits>& x0, const ComplexV<Traits>
 }
 
 template <class Traits, bool Inverse>
-IBDWT_FORCEINLINE void radix9(const ComplexV<Traits>& x0, const ComplexV<Traits>& x1,
-                              const ComplexV<Traits>& x2, const ComplexV<Traits>& x3,
-                              const ComplexV<Traits>& x4, const ComplexV<Traits>& x5,
-                              const ComplexV<Traits>& x6, const ComplexV<Traits>& x7,
-                              const ComplexV<Traits>& x8,
-                              typename Traits::Vec neg_half, typename Traits::Vec s3_2,
-                              ComplexV<Traits>& y0, ComplexV<Traits>& y1, ComplexV<Traits>& y2,
-                              ComplexV<Traits>& y3, ComplexV<Traits>& y4, ComplexV<Traits>& y5,
-                              ComplexV<Traits>& y6, ComplexV<Traits>& y7, ComplexV<Traits>& y8) noexcept {
-    ComplexV<Traits> a0, a1, a2, b0, b1, b2, c0, c1, c2;
-    radix3<Traits, Inverse>(x0, x3, x6, neg_half, s3_2, a0, a1, a2);
-    radix3<Traits, Inverse>(x1, x4, x7, neg_half, s3_2, b0, b1, b2);
-    radix3<Traits, Inverse>(x2, x5, x8, neg_half, s3_2, c0, c1, c2);
-    radix3<Traits, Inverse>(a0, b0, c0, neg_half, s3_2, y0, y3, y6);
-    radix3<Traits, Inverse>(a1, b1.template mul_tw<Inverse>(kW9_1),
-                            c1.template mul_tw<Inverse>(kW9_2), neg_half, s3_2, y1, y4, y7);
-    radix3<Traits, Inverse>(a2, b2.template mul_tw<Inverse>(kW9_2),
-                            c2.template mul_tw<Inverse>(kW9_4), neg_half, s3_2, y2, y5, y8);
-}
-
-template <class Traits, bool Inverse>
 IBDWT_FORCEINLINE void radix4(const ComplexV<Traits>& x0, const ComplexV<Traits>& x1,
                               const ComplexV<Traits>& x2, const ComplexV<Traits>& x3,
                               ComplexV<Traits>& y0, ComplexV<Traits>& y1,
@@ -866,12 +845,6 @@ IBDWT_NOINLINE void fft32_rows(ComplexSlot<Traits>* IBDWT_RESTRICT row,
             fft8<Traits, false>(row + 24);
         }
     }
-}
-
-template <class Traits, bool Inverse>
-IBDWT_FORCEINLINE void fft32(ComplexSlot<Traits>* IBDWT_RESTRICT row,
-                             const Radix4Twiddle* IBDWT_RESTRICT tw32) noexcept {
-    fft32_rows<Traits, Inverse>(row, tw32, 1);
 }
 
 template <class Traits, bool Inverse>
@@ -2641,15 +2614,6 @@ IBDWT_NOINLINE void combine_madd_eh_raw(const DevicePlan<Traits>& plan,
     } else {
         store_cv(ep + mid, sy_m.fmadd(ex_m, sx_m.mul(ey_m)).scale(four));
         store_cv(hp + mid, sx_m.fnmadd(ex_m, sy_m.mul(ey_m)).scale(four));
-    }
-}
-
-template <class Traits>
-IBDWT_FORCEINLINE void sub_spectrum_in_place(ComplexSlot<Traits>* IBDWT_RESTRICT dp,
-                                             const ComplexSlot<Traits>* IBDWT_RESTRICT rp,
-                                             size_t n) noexcept {
-    for (size_t i = 0; i < n; ++i) {
-        store_cv(dp + i, load_cv(dp + i).sub(load_cv(rp + i)));
     }
 }
 

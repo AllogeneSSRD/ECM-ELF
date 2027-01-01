@@ -67,8 +67,3 @@ int opencl_ecm_checkpoint_load(ecm_stage1_checkpoint::Context& checkpoint, const
                    (long long)age);
     return ECM_NO_FACTOR_FOUND;
 }
-
-int opencl_ecm_checkpoint_remove(ecm_stage1_checkpoint::Context& checkpoint, const char *filename) {
-    checkpoint.remove(filename);
-    return 0;
-}

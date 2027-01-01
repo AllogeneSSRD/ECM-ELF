@@ -96,10 +96,6 @@ bool ecm_rewrite_stage2_range(const std::string& line, uint64_t skip, uint32_t c
                               std::string& rewritten, std::string& err);
 std::string ecm_stage2_cofactor_line(const EcmStage2Task& task, const std::string& save,
                                     uint64_t skip, uint32_t curves, const std::vector<std::string>& factors);
-// Snapshot of current-worker Stage1 save assignments. Completion still matches
-// the first identical row in a freshly read file, never a stale line number.
-bool ecm_worktodo_stage1_lines(const std::string& path, int worker, std::vector<std::string>& lines,
-                               std::string& err);
 
 // Parse one Prime95 ECM2= line into `task`. Returns false and fills `err` on failure.
 bool ecm_parse_ecm2_line(const std::string& line, Ecm2Task& task, std::string& err);
@@ -129,17 +125,7 @@ WorktodoReadResult ecm_worktodo_read_next_line(const std::string& path, int work
 WorktodoReadResult ecm_worktodo_read_first_line(const std::string& path, int worker,
                                                 std::string& line, std::string& err);
 
-// Legacy bool form: false means either empty or unreadable. New queue consumers
-// should use ecm_worktodo_read_first_line so I/O failure cannot mean "done".
-bool ecm_worktodo_first_line(const std::string& path, std::string& line);
-
-// Advance worktodo past the first task line: on success the line is removed; on
-// error it is replaced in place by "# ERROR <line>" (kept as a comment so the
-// user can inspect it). `first_line` must match the current first task line.
-// Returns true if the file was rewritten.
 enum class WorktodoAction { Remove, MarkError, Replace, AppendToWorker };
-bool ecm_worktodo_advance(const std::string& path, const std::string& first_line,
-                          WorktodoAction action);
 
 // ---------------------------------------------------------------------------
 // Sections (2026-10, D2 in docs/usage/STAGE1.md + docs/usage/GUI.md)
@@ -164,8 +150,14 @@ bool ecm_worktodo_advance(const std::string& path, const std::string& first_line
 // null it reports whether the line was some other "[...]" line.
 int ecm_worktodo_parse_worker_header(const std::string& line, bool* is_bracket_line);
 
-// Section-aware variants of the two functions above.
+// Legacy bool form: false means either empty or unreadable. New queue consumers
+// should use ecm_worktodo_read_first_line so I/O failure cannot mean "done".
 bool ecm_worktodo_first_line(const std::string& path, int worker, std::string& line);
+
+// Advance worktodo past the first task line: on success the line is removed; on
+// error it is replaced in place by "# ERROR <line>" (kept as a comment so the
+// user can inspect it). `first_line` must match the current first task line.
+// Returns true if the file was rewritten.
 bool ecm_worktodo_advance(const std::string& path, int worker, const std::string& first_line,
                           WorktodoAction action, const std::string& replacement = {},
                           const std::string& receipt = {}, const std::string& receipt_payload = {});

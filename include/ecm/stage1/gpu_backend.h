@@ -1,16 +1,7 @@
-/* ecm_backend.h — GPU backend seam for the ECM driver.
-
-   The single ecm driver (src/core/ecm_driver.cpp) talks to a GPU backend only
-   through these hooks. Each backend provides its own implementation in a
-   small glue translation unit:
-
-     - OpenCL: src/opencl_backend_glue.cpp   (linked into the `ecm` target)
-     - CUDA:   src/cuda/backend.cpp  (linked into the `ecm_cuda` target)
-
-   This lets both executables share the exact same driver, argument parsing,
-   checkpoint/save logic and logging, while swapping the GPU implementation at
-   link time.
-*/
+/* Stage1 GPU hooks used by the application driver.
+   src/opencl/factory.cpp and src/cuda/factory.cpp provide the backend-specific
+   implementations. The standalone host loads a selected module through
+   src/application/module_loader.cpp. The external DLL interface is separate. */
 
 #ifndef ECM_BACKEND_H
 #define ECM_BACKEND_H 1
@@ -26,12 +17,7 @@ extern "C" {
 /* --showkernel: print the operators/kernels the active backend supports. */
 void ecm_backend_print_kernels(FILE *out);
 
-/* Name of the GPU backend linked into THIS executable: "OpenCL" (ecm.exe) or
-   "CUDA/CGBN" (ecm_cuda.exe).  Never NULL.
-
-   The driver is shared by both executables, so any banner/help text that names the
-   GPU implementation must ask here instead of hardcoding "OpenCL" -- the CUDA build
-   used to announce itself as "gpu (OpenCL)" and list "OpenCL kernel paths". */
+/* Display name supplied by the active backend or the host loader. Never NULL. */
 const char *ecm_backend_name(void);
 
 /* Pure capability check for the linked GPU binary. Returns nullptr when the

@@ -1,9 +1,8 @@
 #include "runtime_tune.h"
 #include "gwpoly.h"
 
-#include "../../common/tune/sections.h"
-#include "../../common/tune/tune_comments.h"
-#include "../../common/tune/tune_matrix_text.h"
+#include "common/tune/comments.h"
+#include "common/tune/table_text.h"
 #include "ecm/integer.h"
 #include "ecm/io/results.h"
 #include "ecm/platform/program_version.h"
@@ -32,7 +31,7 @@ CpuIdentity cpu_identity(std::string_view description) {
 namespace {
 namespace fs = std::filesystem;
 namespace json = ecm_results::json;
-using namespace ecm_stage2::tune;
+using namespace ecm_tune;
 constexpr std::size_t max_row_bytes = 16 * 1024;
 constexpr uint64_t max_repeats = 1000;
 constexpr unsigned row_cpu_format = 2;
@@ -315,7 +314,7 @@ Profile parse_profile(const std::string& bytes, bool strict = false) {
         if (is_tune_section(line)) {
             check_end();
             cpu_root = has_tune_header(line, cpu_section);
-            cpu = cpu_root || is_cpu_host_section(line);
+            cpu = cpu_root || is_host_section(line, cpu_host_prefix);
             legacy = !strict && has_tune_header(line, legacy_cpu_section);
             if (cpu || legacy) result.sections.push_back({at, end});
             matrix = header = closed = with_smt = with_fft = with_backend = with_lane_plan = false;

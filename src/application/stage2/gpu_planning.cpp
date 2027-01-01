@@ -19,13 +19,13 @@
 #include "common/stage2/input.h"
 #include "task.h"
 #include "process.h"
-#include "backend.h"
+#include "gpu_backend.h"
 #include "io/generated/ecm_config_generated.h"
 #include "common/stage2/planning/cost_profile.h"
 #include "common/stage2/planning/preplan.h"
 #include "common/stage2/planning/d_search.h"
 #include "common/stage2/planning/tune_search.h"
-#include "common/tune/tune_format.h"
+#include "common/stage2/planning/tune_format.h"
 #include "common/stage2/planning/tune_ecm.h"
 #include "common/stage2/planning/tune_prediction.h"
 #include "common/stage2/planning/tune_components.h"
@@ -82,7 +82,7 @@ struct PortableQuiet {
 std::string portable_identity(const fs::path &evidence) {
     const auto image=engine_image();
     const auto hash=ecm_stage2::sha256_file(image);
-    append(evidence/"identity.jsonl","{\"binary_sha256\":"+json_string(hash)+",\"binary\":"+json_string(image.string())+"}");
+    append(evidence/"identity.jsonl","{\"binary_sha256\":"+ecm_results::json::quote(hash)+",\"binary\":"+ecm_results::json::quote(image.string())+"}");
     const auto manifest=image.parent_path()/"build_manifest.json";
     if(fs::is_regular_file(manifest))fs::copy_file(manifest,evidence/"build_manifest.json",fs::copy_options::none);
     return hash;
@@ -167,12 +167,12 @@ et::Fields portable_condition(const Options &o) {
     pt::discover_devices();
 #endif
     EcmStage2DeviceInfo info;if(ecm_gpu_stage2_device_info(o.device,&info))throw std::runtime_error("cannot query tuning device");
-    et::Fields f={{"uuid_hex",json_string(info.uuid_hex)},{"sm_major",std::to_string(info.major)},
+    et::Fields f={{"uuid_hex",ecm_results::json::quote(info.uuid_hex)},{"sm_major",std::to_string(info.major)},
         {"sm_minor",std::to_string(info.minor)},{"cuda_runtime",std::to_string(info.runtime)},
         {"cuda_driver",std::to_string(info.driver)},{"gl_fixed_mode",std::to_string(info.fixed_mode)},
         {"outer_unroll_u",std::to_string(info.outer_unroll_u)},{"add_sub_mask",std::to_string(NTT_GL_ADD_SUB_MASK)},
         {"batch_mb",std::to_string(o.batch)},{"arena_mb",std::to_string(o.arena)},{"fold_mb",std::to_string(o.owner_mb)},
-        {"env_condition_tag",json_string(o.condition_tag)}};
+        {"env_condition_tag",ecm_results::json::quote(o.condition_tag)}};
     for(const auto &e:tune_environment())if(e.first!="giant_seed_coop" && e.first!="s4_coop_reduce" && e.first!="s4_coop_tpb" && e.first!="s4_coop_kernel")f["env_"+e.first]=e.second;
     return pt::compact_condition(std::move(f));
 }
@@ -621,7 +621,7 @@ void complete_runtime_tune(RuntimeTuneObservation &observation,const EcmStage2Me
     pt::validate(sample);
 }
 std::string portable_fields_json(const et::Fields &fields) {
-    std::string out="{";for(const auto &f:fields){if(out.size()>1)out+=',';out+=json_string(f.first)+':'+f.second;}return out+'}';
+    std::string out="{";for(const auto &f:fields){if(out.size()>1)out+=',';out+=ecm_results::json::quote(f.first)+':'+f.second;}return out+'}';
 }
 std::string runtime_tune_json(const RuntimeTuneObservation &observation) {
     if(observation.sample.empty())return {};
@@ -819,7 +819,7 @@ std::string portable_runtime_search(const Options &o,const Record &r,const pt::S
     std::ostringstream out;out<<std::setprecision(17)<<"{\"carrier_exponent\":"<<reference.carrier<<",\"groot_balanced\":"<<int(reference.groot_balanced)
         <<",\"candidate_limit\":"<<budget.candidates<<",\"explored\":"<<pt::DSearch(nodes,reference.d,unsigned(o.tune_min_repeats)).explored()
         <<",\"extra_seconds\":"<<budget.spent<<",\"remaining_extra_seconds\":"<<budget.remaining
-        <<",\"proposed_D\":"<<proposed<<",\"reason\":"<<json_string(reason)<<",\"scale\":"<<scale
+        <<",\"proposed_D\":"<<proposed<<",\"reason\":"<<ecm_results::json::quote(reason)<<",\"scale\":"<<scale
         <<",\"center_D\":"<<(center<nodes.size()?nodes[center].d:0)
         <<",\"center_P\":"<<(center<nodes.size()?nodes[center].p:0)
         <<",\"measured_regions\":"<<measured_regions.size()
@@ -1051,13 +1051,13 @@ std::string portable_runtime_select(Options &o,const Record &r,pt::Estimator &en
     const char *reason=!choice.probe?"runtime_measured_fastest":chosen.priority==0?
         "runtime_probe_carrier_first":chosen.priority==1?"runtime_probe_reference":"runtime_probe_candidate";
     std::ostringstream out;out<<std::setprecision(17)<<"{\"type\":\"tune_selection\",\"selected\":true,\"policy\":\"model\""
-        <<",\"reason\":"<<json_string(reason)<<",\"default_D\":"<<ordinary_default
+        <<",\"reason\":"<<ecm_results::json::quote(reason)<<",\"default_D\":"<<ordinary_default
         <<",\"B1\":"<<r.b1<<",\"B2\":"<<shape.b2<<",\"requested_B2\":"<<o.b2<<",\"b2_round_chain\":"<<(o.b2_round_chain?"true":"false")<<",\"D\":"<<shape.d
         <<",\"P\":"<<ecm_stage2::d_catalog::degree(shape.d)<<",\"target_bits\":"<<shape.target_bits
         <<",\"arithmetic_bits\":"<<shape.arithmetic_bits<<",\"carrier_exponent\":"<<shape.carrier
         <<",\"groot_balanced\":"<<int(shape.groot_balanced)<<",\"giant_chain_block\":"<<shape.chain_block
         <<",\"baby_coop\":"<<shape.baby_coop<<",\"giant_coop\":"<<shape.giant_coop<<",\"seed_coop\":"<<shape.seed_coop<<",\"reduce_coop\":"<<shape.reduce_coop<<",\"reduce_threads\":"<<shape.reduce_threads<<",\"reduce_kernel\":"<<shape.reduce_kernel
-        <<",\"source\":"<<json_string(choice.probe?"runtime_trial":"measured")
+        <<",\"source\":"<<ecm_results::json::quote(choice.probe?"runtime_trial":"measured")
         <<",\"model\":\"runtime_shape_mean_v2\",\"runtime_probe\":"<<(choice.probe?"true":"false")
         <<",\"runtime_samples\":"<<chosen.statistics.count<<",\"runtime_sample_limit\":"<<o.runtime_samples<<",\"runtime_min_repeats\":"<<o.tune_min_repeats;
     if(chosen.statistics.count)out<<",\"mean_seconds\":"<<chosen.statistics.seconds<<",\"stddev_seconds\":"<<chosen.statistics.stddev
@@ -1076,7 +1076,7 @@ std::string portable_runtime_select(Options &o,const Record &r,pt::Estimator &en
     out<<",\"runtime_allocation\":{\"ordinary_reduced\":"<<(allocation.ordinary_reduced?"true":"false")
         <<",\"conservative_advantage\":"<<allocation.advantage<<",\"threshold\":0.2,\"ordinary_candidates\":"
         <<allocation.ordinary_candidates<<",\"ordinary_admissions\":"<<allocation.ordinary_admissions<<'}';
-    out<<",\"runtime_prepare_hints\":"<<json_string(outgoing.text());
+    out<<",\"runtime_prepare_hints\":"<<ecm_results::json::quote(outgoing.text());
     out<<",\"runtime_prepare\":{\"default_seconds\":"<<default_seconds<<",\"candidate_seconds\":"<<candidate_seconds
         <<",\"search_seconds\":"<<search_seconds<<",\"native_plan_seconds\":"<<plan_metrics.seconds
         <<",\"native_plan_calls\":"<<plan_metrics.calls<<",\"plan_cache_hits\":"<<plan_metrics.cache_hits
@@ -1114,11 +1114,11 @@ std::string portable_width_select(Options &o,const Record &r) {
             <<",\"arithmetic_bits\":"<<shape.arithmetic_bits<<",\"carrier_exponent\":"<<shape.carrier
             <<",\"D\":"<<shape.d<<",\"P\":"<<ecm_stage2::d_catalog::degree(shape.d)
             <<",\"estimated_seconds\":"<<e.seconds<<",\"upper_seconds\":"<<e.rank
-            <<",\"lower_seconds\":"<<pt::WidthPredictor::lower(e)<<",\"model\":"<<json_string(e.model)
-            <<",\"source\":"<<json_string(e.exact?"measured":e.anchors?(e.extrapolated?"extrapolated":"interpolated"):"builtin_model")
+            <<",\"lower_seconds\":"<<pt::WidthPredictor::lower(e)<<",\"model\":"<<ecm_results::json::quote(e.model)
+            <<",\"source\":"<<ecm_results::json::quote(e.exact?"measured":e.anchors?(e.extrapolated?"extrapolated":"interpolated"):"builtin_model")
             <<",\"arithmetic_low\":"<<e.arithmetic_low<<",\"arithmetic_high\":"<<e.arithmetic_high
             <<",\"anchors\":"<<e.anchors<<",\"region_covered\":"<<(e.region_covered?"true":"false")
-            <<",\"relative_error_allowance\":"<<e.relative_error<<",\"uncertainty_source\":"<<json_string(e.uncertainty)<<'}';
+            <<",\"relative_error_allowance\":"<<e.relative_error<<",\"uncertainty_source\":"<<ecm_results::json::quote(e.uncertainty)<<'}';
         return out.str();
     };
     for(auto carrier:carriers) {
@@ -1162,7 +1162,7 @@ std::string portable_width_select(Options &o,const Record &r) {
     o.selected_reduce_coop=chosen.reduce_coop;o.selected_reduce_threads=chosen.reduce_threads;o.selected_reduce_kernel=chosen.reduce_kernel;
     auto details=describe(chosen,prediction);details.erase(details.begin());
     return "{\"type\":\"tune_selection\",\"selected\":"+std::string(selected?"true":"false")+
-        ",\"reason\":"+json_string(selected?"arithmetic_width_cost_win":"default_protected_by_prediction_uncertainty")+
+        ",\"reason\":"+ecm_results::json::quote(selected?"arithmetic_width_cost_win":"default_protected_by_prediction_uncertainty")+
         ",\"policy\":\"model\",\"default_D\":"+std::to_string(default_d)+
         ",\"B1\":"+std::to_string(r.b1)+",\"B2\":"+std::to_string(o.b2)+
         ",\"memory_rejected\":"+std::to_string(rejected)+",\"alternatives\":["+alternatives+"],"+details;
@@ -1312,7 +1312,7 @@ static void short_auto_stage1_cgbn(const Options &o,const Record &r,unsigned bit
     if(measurements.empty())throw std::runtime_error("Stage1 CGBN short tune completed no qualified throughput samples");
     ecm_io::TuneFileWriter writer(path);
     auto profile=portable_snapshot(path,writer.read());
-    const auto id=std::to_string(profile.condition({{"uuid_hex",json_string(info.uuid_hex)}}));
+    const auto id=std::to_string(profile.condition({{"uuid_hex",ecm_results::json::quote(info.uuid_hex)}}));
     for(auto &row:measurements) {
         row["condition"]=id;
         profile.update_stage1_probe(std::move(row));
@@ -1540,7 +1540,7 @@ std::string portable_select(Options &o,const Record &r,bool automatic,PreplanEst
         }
     }
     auto protected_default=[&](const char *reason) {
-        std::string out="{\"type\":\"tune_selection\",\"selected\":false,\"reason\":"+json_string(reason);
+        std::string out="{\"type\":\"tune_selection\",\"selected\":false,\"reason\":"+ecm_results::json::quote(reason);
         if(!automatic && !(o.has_d && o.d))out+=",\"default_D\":"+std::to_string(default_ds.at({o.b2,carriers.front()}));
         return out+'}';
     };
@@ -1753,16 +1753,16 @@ std::string portable_select(Options &o,const Record &r,bool automatic,PreplanEst
         o.b2=shape.b2;o.d=shape.d;o.carrier_exponent=shape.carrier;o.groot_layout=int(shape.groot_balanced);o.selected_chain=unsigned(shape.chain_block);
         o.selected_baby_coop=shape.baby_coop;o.selected_giant_coop=shape.giant_coop;o.selected_seed_coop=shape.seed_coop;
         o.selected_reduce_coop=shape.reduce_coop;o.selected_reduce_threads=shape.reduce_threads;o.selected_reduce_kernel=shape.reduce_kernel;
-        std::ostringstream out;out<<std::setprecision(17)<<"{\"type\":"<<json_string(automatic?"auto_b2":"tune_selection")
-            <<",\"selected\":true,\"model\":"<<json_string(e.model)<<",\"B1\":"<<r.b1<<",\"B2\":"<<shape.b2
+        std::ostringstream out;out<<std::setprecision(17)<<"{\"type\":"<<ecm_results::json::quote(automatic?"auto_b2":"tune_selection")
+            <<",\"selected\":true,\"model\":"<<ecm_results::json::quote(e.model)<<",\"B1\":"<<r.b1<<",\"B2\":"<<shape.b2
             <<",\"D\":"<<shape.d<<",\"P\":"<<ecm_stage2::cost::phi(shape.d)/2<<",\"carrier_exponent\":"<<shape.carrier
             <<",\"groot_balanced\":"<<int(shape.groot_balanced)
-            <<",\"estimated_seconds\":"<<e.seconds<<",\"rank_seconds\":"<<e.rank<<",\"source\":"<<json_string(e.exact?"measured":"estimated")
+            <<",\"estimated_seconds\":"<<e.seconds<<",\"rank_seconds\":"<<e.rank<<",\"source\":"<<ecm_results::json::quote(e.exact?"measured":"estimated")
             <<",\"independently_validated\":"<<(e.validated?"true":"false")<<",\"relative_error_allowance\":"<<e.relative_error
             <<",\"fold_resident\":"<<(shape.fold?1:0)<<",\"frontier_resident\":"<<(shape.frontier?1:0)
             <<",\"memory_rejected\":"<<rejected<<",\"required_free_bytes\":"<<plan_scalar(curve_memory_record(plan),"required_free_bytes");
         if(automatic)out<<",\"adjustment_ratio\":"<<candidate.adjustment;
-        if(automatic && !stage2_only)out<<",\"T1\":"<<t1<<",\"T1_source\":"<<json_string(stage1.source)
+        if(automatic && !stage2_only)out<<",\"T1\":"<<t1<<",\"T1_source\":"<<ecm_results::json::quote(stage1.source)
             <<",\"stage1_batch\":"<<stage1.batch<<",\"requested_B2\":"<<candidate.requested
             <<",\"stage2_ratio\":"<<e.seconds/t1<<",\"stage2_guarded_ratio\":"<<e.rank/t1
             <<",\"stage2_ratio_min\":"<<o.auto_ratio_min<<",\"stage2_ratio_max\":"<<o.auto_ratio_max
@@ -2457,13 +2457,13 @@ bool portable_measure(Options &requested,const TaskDefaults &settings,const Port
     for(const char *key:{"selftest_cases","checked"}) {auto minimum=et::uint(sample,key);for(const auto &f:trials)minimum=std::min(minimum,et::uint(f,key));sample[key]=std::to_string(minimum);}
     sample["condition"]=std::to_string(condition);sample["target_bits"]=std::to_string(shape.target_bits);
     sample["arithmetic_bits"]=std::to_string(shape.arithmetic_bits);sample["carrier_exponent"]=std::to_string(carrier);
-    sample["modulus_kind"]=json_string(shape.mersenne?"mersenne":"generic");sample["benchmark_kind"]=json_string(input.kind);
+    sample["modulus_kind"]=ecm_results::json::quote(shape.mersenne?"mersenne":"generic");sample["benchmark_kind"]=ecm_results::json::quote(input.kind);
     sample["b1"]=std::to_string(input.record.b1);sample["b2"]=std::to_string(b2);sample["repeats"]=std::to_string(trials.size());
     sample["warmup_runs"]=o.tune_warmup?"1":"0";
     pt::stamp_provenance(sample);
     const auto required_free=u64(plan_scalar(curve_memory_record(plan),"required_free_bytes"),"curve memory requirement");
     if(required_free)sample["required_free_bytes"]=std::to_string(required_free);
-    sample["source"]="\"measured\"";sample["execution_path"]=json_string(shape.fold?(shape.frontier?"resident":"host_frontier"):"host_fold_frontier");
+    sample["source"]="\"measured\"";sample["execution_path"]=ecm_results::json::quote(shape.fold?(shape.frontier?"resident":"host_frontier"):"host_fold_frontier");
     sample["giant_chunk_points"]=std::to_string(shape.giant_chunk);sample["giant_chain_min"]=std::to_string(shape.chain_min);
     sample["giant_force_ladder"]=shape.force_ladder?"1":"0";
     sample["groot_balanced"]=shape.groot_balanced?"1":"0";
@@ -2695,9 +2695,9 @@ std::vector<PortableTuneTarget> portable_tune_tasks(const Options &o,const TaskD
             for(auto b:target.bounds)key+=':'+std::to_string(b);
             if(!seen.insert(key).second)continue;
             target.input=portable_freeze_input(target.input,evidence/("task_"+std::to_string(targets.size())+".save"),destination);
-            append(evidence/"target_origin.jsonl","{\"worktodo\":"+json_string(worktodo.string())+
-                ",\"line\":"+std::to_string(line_number)+",\"task\":"+json_string(line)+",\"save\":"+json_string(save.string())+
-                ",\"snapshot\":"+json_string(target.input.save.string())+
+            append(evidence/"target_origin.jsonl","{\"worktodo\":"+ecm_results::json::quote(worktodo.string())+
+                ",\"line\":"+std::to_string(line_number)+",\"task\":"+ecm_results::json::quote(line)+",\"save\":"+ecm_results::json::quote(save.string())+
+                ",\"snapshot\":"+ecm_results::json::quote(target.input.save.string())+
                 ",\"record\":"+std::to_string(r.index)+",\"record_hash\":"+std::to_string(r.hash)+
                 ",\"target_bits\":"+std::to_string(target.bits)+",\"carrier_exponent\":"+std::to_string(target.carrier)+'}');
             targets.push_back(std::move(target));
@@ -2776,8 +2776,8 @@ void run_portable_tune(Options o,const TaskDefaults &settings,const fs::path &de
         if(carrier) {ecm_stage2::ModulusContext modulus;std::string error;
             if(!modulus.configure(rec[0].n.c_str(),16,carrier,error))throw std::runtime_error(error);}
         auto input=portable_freeze_input({path,rec[0],"validated_save"},evidence/"target.save",destination);
-        append(evidence/"target_origin.jsonl","{\"save\":"+json_string(path.string())+
-            ",\"snapshot\":"+json_string(input.save.string())+",\"record\":"+std::to_string(rec[0].index)+
+        append(evidence/"target_origin.jsonl","{\"save\":"+ecm_results::json::quote(path.string())+
+            ",\"snapshot\":"+ecm_results::json::quote(input.save.string())+",\"record\":"+std::to_string(rec[0].index)+
             ",\"record_hash\":"+std::to_string(rec[0].hash)+",\"carrier_exponent\":"+std::to_string(carrier)+'}');
         targets.push_back({bits,std::move(input),grid.b2s,carrier});
     } else if(o.tune_exponents.empty()) {
@@ -3060,12 +3060,12 @@ void run_portable_tune(Options o,const TaskDefaults &settings,const fs::path &de
         if(!estimator.predict(shape,e))continue;
         et::Fields s={{"condition",std::to_string(condition)},{"target_bits",std::to_string(shape.target_bits)},
             {"arithmetic_bits",std::to_string(shape.arithmetic_bits)},{"carrier_exponent",std::to_string(shape.carrier)},
-            {"modulus_kind",json_string(shape.mersenne?"mersenne":"generic")},{"b1",std::to_string(r.b1)},{"b2",std::to_string(c.b2)},
+            {"modulus_kind",ecm_results::json::quote(shape.mersenne?"mersenne":"generic")},{"b1",std::to_string(r.b1)},{"b2",std::to_string(c.b2)},
             {"d",std::to_string(c.d)},{"p",std::to_string(ecm_stage2::cost::phi(c.d)/2)},{"fold_resident",shape.fold?"1":"0"},
             {"frontier_resident",shape.frontier?"1":"0"},{"groot_balanced",shape.groot_balanced?"1":"0"},{"source","\"model\""},{"repeats","0"},
-            {"execution_path",json_string(shape.fold?(shape.frontier?"resident":"host_frontier"):"host_fold_frontier")},
+            {"execution_path",ecm_results::json::quote(shape.fold?(shape.frontier?"resident":"host_frontier"):"host_fold_frontier")},
             {"mean_seconds",pt::numeric(e.seconds)},{"stddev_seconds",pt::numeric(e.stddev)},
-            {"model_anchor_count",std::to_string(e.anchors)},{"model_evidence",json_string(model_evidence)},
+            {"model_anchor_count",std::to_string(e.anchors)},{"model_evidence",ecm_results::json::quote(model_evidence)},
             {"model_relative_error_allowance",pt::numeric(e.relative_error)}};
         pt::stamp_provenance(s);estimates.push_back(std::move(s));
     }
@@ -3111,7 +3111,7 @@ std::string tune_metrics_json(const EcmStage2Metrics &m) {
         <<",\"groot_balanced\":"<<int(m.groot_balanced)<<",\"groot_subtree\":"<<int(m.groot_subtree)
         <<",\"baby_coop\":"<<m.baby_coop<<",\"giant_coop\":"<<m.giant_coop<<",\"seed_coop\":"<<m.seed_coop<<",\"reduce_coop\":"<<m.reduce_coop<<",\"reduce_threads\":"<<m.reduce_threads<<",\"reduce_kernel\":"<<m.reduce_kernel<<",\"point_check_seconds\":"<<m.point_check_seconds
         <<",\"giant_tail_balance\":"<<int(m.giant_tail_balance)<<",\"point_policy_replayed\":"<<int(m.point_policy_replayed)
-        <<",\"phase_accounting\":"<<json_string(ecm_stage2::timing::contract);
+        <<",\"phase_accounting\":"<<ecm_results::json::quote(ecm_stage2::timing::contract);
     for(size_t i=0;i<ecm_stage2::timing::count;++i)
         out<<",\"phase_"<<ecm_stage2::timing::names[i]<<"_seconds\":"<<m.phases.seconds[i];
     out<<'}';return out.str();

@@ -10,7 +10,7 @@ $Build=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($
 . (Join-Path $PSScriptRoot '../../../tools/build/internal/build_directory.ps1')
 Initialize-EcmBuildDirectory $Build
 $exe=Join-Path $Build 'edwards_naf_test.exe'
-$sources=@('test/stage1/edwards_naf_test.cpp','src/common/stage1/scalar.cpp','src/cpu/stage1/edwards/ecm_edwards_cpu.cpp')
+$sources=@('test/stage1/edwards_naf_test.cpp','src/common/stage1/scalar.cpp','src/cpu/stage1/edwards/scalar_edwards.cpp')
 $command='"'+$vc.Compiler+'" /nologo /O2 /std:c++17 /EHsc /utf-8 /I include /I src /I third_party/gmp-fat/dist/include '+($sources -join ' ')+' /Fo"'+$Build+'/" /Fe"'+$exe+'" /link /LIBPATH:third_party/gmp-fat/dist/lib gmp.lib'
 $file=Join-Path $Build 'build.cmd'
 [IO.File]::WriteAllText($file,"@echo off`r`n$($vc.Setup)`r`nif errorlevel 1 exit /b 1`r`n$command`r`n",[Text.UTF8Encoding]::new($false))
@@ -18,7 +18,7 @@ $file=Join-Path $Build 'build.cmd'
 if($LASTEXITCODE -ne 0){Get-Content (Join-Path $Build 'build.log') -Tail 30;throw 'compile failed'}
 Copy-Item third_party/gmp-fat/dist/bin/gmp-10.dll $Build -Force
 $hashes=[ordered]@{}
-foreach($source in ($sources + @('include/ecm/stage1/scalar.h','include/ecm/stage1/mersenne_target.h','src/cpu/stage1/edwards/ecm_edwards_cpu.h','src/cuda/stage1/edwards/slice_policy.h','test/build/native/build_edwards_naf_test.ps1'))){
+foreach($source in ($sources + @('include/ecm/stage1/scalar.h','include/ecm/stage1/mersenne_target.h','src/cpu/stage1/edwards/scalar_edwards.h','src/cuda/stage1/edwards/slice_policy.h','test/build/native/build_edwards_naf_test.ps1'))){
     $hashes[$source]=(Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
 }
 [ordered]@{exe=$exe;sha256=(Get-FileHash $exe).Hash;sources=$hashes}|ConvertTo-Json -Depth 5|Set-Content (Join-Path $Build 'manifest.json') -Encoding utf8

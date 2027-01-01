@@ -63,13 +63,6 @@ bool resolve_fn(void *lib, const char *name, void **slot, bool required, std::st
     return true;
 }
 
-std::string trim_copy(const std::string &s) {
-    std::size_t b = 0, e = s.size();
-    while (b < e && (s[b] == ' ' || s[b] == '\t' || s[b] == '\r')) ++b;
-    while (e > b && (s[e - 1] == ' ' || s[e - 1] == '\t' || s[e - 1] == '\r')) --e;
-    return s.substr(b, e - b);
-}
-
 } // namespace
 
 GpuMonitor::GpuMonitor() {}

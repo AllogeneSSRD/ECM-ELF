@@ -15,11 +15,12 @@ import sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from result_format import normalize_result
 
-ROOT=Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[2]
+FFT_REFERENCE = ROOT / 'src/io/generated/p95_fft_reference.h'
 
 
 def public_version():
-    text=(ROOT/'src/core/ecm_program_version.h').read_text(encoding='utf-8')
+    text = (ROOT / 'include/ecm/platform/program_version.h').read_text(encoding='utf-8')
     return re.search(r'version\[\]\s*=\s*"([0-9.]+)"',text)[1]
 
 
@@ -77,7 +78,7 @@ def ini_identity(path,worker):
 
 
 def reference_fft(p):
-    table=(ROOT/'src/core/generated/p95_fft_reference.h').read_text(encoding='utf-8')
+    table = FFT_REFERENCE.read_text(encoding='utf-8')
     for maximum,length in re.findall(r'\{(\d+)ull,(\d+)u\}',table):
         if p<=int(maximum):return int(length)
     raise ValueError('No FFT capacity reference')
@@ -208,7 +209,7 @@ def main():
     if any(b[1]['timestamp_ms']<a[1]['timestamp_ms'] for a,b in zip(rows,rows[1:])):raise ValueError('Input receipt times are not ordered')
     output,audit=convert(rows,target_catalog(a.targets),a.legacy_version,ini_identity(a.ini,a.worker),geometry_logs(a.geometry_logs))
     audit.update(input_sha256=hashlib.sha256(raw).hexdigest(),targets_sha256=digest(a.targets),script_sha256=digest(__file__),
-                 fft_reference_sha256=digest(ROOT/'src/core/generated/p95_fft_reference.h'),
+                 fft_reference_sha256=digest(FFT_REFERENCE),
                  identity_source=str(a.ini.resolve()) if a.ini else None,
                  geometry_logs={str(path.resolve()):digest(path) for path in a.geometry_logs},
                  geometry_batches=sum('d' in r for r in output),

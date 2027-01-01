@@ -12,7 +12,7 @@
 #include "ecm/platform/logging.h"
 #include "../../../io/stage1_checkpoint.h"
 #include "io/stage1_records.h"
-#include "ecm_edwards_cpu.h"
+#include "scalar_edwards.h"
 #include "../../gwnum/gwnum_curve.h"
 #include "../../gwnum/stage1_profile.h"
 #include "ibdwt_edwards.h"
@@ -23,7 +23,7 @@
 #include "../../../io/files.h"
 #include "../../../io/prime95_save.h"
 #include "ecm/io/save.h"
-#include "common/tune/cpu_stage1_runtime.h"
+#include "cpu/stage1/runtime_profile.h"
 #include "cpu_info.h"
 
 #include <algorithm>

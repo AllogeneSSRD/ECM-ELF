@@ -3,6 +3,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "common/tune/table_text.h"
 #include "gwnum_fft_tune.h"
 #include "stage1_layout.h"
 #include "ecm/platform/program_version.h"
@@ -13,7 +14,7 @@ namespace ecm_cpu_loop {
 namespace fft = ecm_gw_fft_tune;
 namespace json = ecm_results::json;
 namespace fs = std::filesystem;
-using ecm_stage2::tune::cpu_stage1_section;
+using ecm_tune::cpu_stage1_section;
 using fft::numeric;
 using std::to_string;
 
@@ -209,7 +210,7 @@ inline void persist(const fs::path& path, const std::vector<Row>& measured) {
     for (const auto& row : p.rows) table.push_back(row.cells());
     std::ostringstream out;
     out << cpu_stage1_section << "\nformat = 4\n";
-    ecm_stage2::tune::write_aligned_matrix(out, table);
+    ecm_tune::write_aligned_matrix(out, table);
     if (p.begin == bytes.npos) bytes += (bytes.empty() ? "" : "\n\n") + out.str();
     else bytes.replace(p.begin, p.end - p.begin, out.str());
     writer.write(bytes);

@@ -19,7 +19,7 @@
  * ------------------------------------------------------------------------- */
 
 #include "../../src/cpu/stage1/edwards/simd_edwards.h"
-#include "../../src/cpu/stage1/edwards/ecm_edwards_cpu.h"
+#include "../../src/cpu/stage1/edwards/scalar_edwards.h"
 
 #include <gmp.h>
 #include <stdio.h>

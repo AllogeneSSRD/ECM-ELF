@@ -13,7 +13,7 @@ INPUT (both prefixes are equivalent; the prefix is only a spelling)
     ECM=/ECM2=  [<AID>,|N/A,|<empty>][FFT2=<fftl>,]<k>,<b>,<n>,<c>,<B1>[,<B2>][,<curves>]
                 [,<sigma>][,"f1,f2,..."]
 
-    defaults match Prime95 and our C++ parser (src/core/ecm_worktodo.cpp): B2 = 0,
+    defaults match Prime95 and our C++ parser (src/io/worktodo.cpp): B2 = 0,
     curves = 100.  NOTE: B2 = 0 means "let Prime95 pick B2 automatically", it does NOT mean
     "skip stage 2".
 

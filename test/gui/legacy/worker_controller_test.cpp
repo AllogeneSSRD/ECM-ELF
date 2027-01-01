@@ -118,7 +118,10 @@ struct Fixture {
         config=directory/"ecm.toml";
         const auto args="--controller-fixture "+scenario+" --queue \""+queue.string()+"\"";
         {std::ofstream out(config);out<<"config_version=4\n[shared]\nworktodo_file="
-            <<quoted(queue.string())<<"\n[worker.1]\nautostart="
+            <<quoted(queue.string())<<"\n"
+            // The queue-step fixture consumes exactly the first line on each invocation.
+            <<(scenario=="queue-step" ? "queue_order=\"file_order\"\n" : "")
+            <<"[worker.1]\nautostart="
             <<(autostart?"true":"false")<<"\nextra_args="<<quoted(args)<<"\n";}
         std::string error;const bool loaded=ini.load(config.string(),error);check(loaded,error.c_str());
         settings.ini_path=config.string();

@@ -1,7 +1,7 @@
 #include "selftest.h"
 
 #include "../../../include/ecm/platform/logging.h"
-#include "../stage1/montgomery/montgomery.h"
+#include "../arithmetic/montgomery.h"
 
 #include <CL/cl.h>
 

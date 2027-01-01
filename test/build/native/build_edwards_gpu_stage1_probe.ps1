@@ -21,7 +21,7 @@ Initialize-EcmBuildDirectory $objDir
 . (Join-Path $PSScriptRoot '../../../tools/build/internal/stage1_release_sources.ps1')
 $inventory=Get-EcmCudaInventory $repo
 $workerSources = @($inventory.groups.STAGE1_EDWARDS_CGBN)
-$probeSources = @('test/stage1/edwards_gpu_stage1_probe.cpp','src/cpu/stage1/edwards/ecm_edwards_cpu.cpp')
+$probeSources = @('test/stage1/edwards_gpu_stage1_probe.cpp','src/cpu/stage1/edwards/scalar_edwards.cpp')
 $worker=$null
 if($WorkerBuild){
     $WorkerBuild=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($WorkerBuild)

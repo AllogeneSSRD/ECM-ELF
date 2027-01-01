@@ -4,7 +4,7 @@
 // Background (docs/performance/STAGE1.md, "Mersenne fold" item):
 //   * the CPU IFMA stage-1 path has a Mersenne fold domain: for N = 2^k-1 the
 //     Montgomery reduction is replaced by a fold (2^k == 1), which halves the
-//     madds per modular multiply (src/cpu/simd_mont_ifma.cpp, ifma_mersenne_mul);
+//     madds per modular multiply (src/cpu/arithmetic/ifma/modular_ifma.cpp, ifma_mersenne_mul);
 //   * CGBN's mont_mul is "full product (T*A) + full reduction (Q*N)" -- see
 //     third_party/cgbn/include/cgbn/core/core_mont_wmad.cu: chains 1-4 do T*A, chains 5-8 do
 //     Q*N, i.e. twice the word products of a bare product;

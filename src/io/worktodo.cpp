@@ -8,7 +8,6 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
-#include <chrono>
 #include <climits>
 #include <cmath>
 #include <cstdio>
@@ -20,19 +19,9 @@
 #include <limits>
 #include <memory>
 #include <sstream>
-#include <thread>
+#include <string_view>
 #include <utility>
 #include <vector>
-
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <dirent.h>
-#include <fcntl.h>
-#include <sys/file.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
 
 namespace {
 
@@ -85,43 +74,42 @@ bool no_assignment_id(const std::string& value) {
 }
 
 // Split a CSV row, honouring double quotes and "" escapes. Each field is trimmed.
-std::vector<std::string> split_csv(const std::string& s, std::vector<bool>* quotes = nullptr) {
+// Offsets refer to the original line so a rewrite preserves every untouched byte.
+using CsvSpan = std::pair<size_t, size_t>;
+
+std::vector<std::string> split_csv(std::string_view s, std::vector<bool>* quotes = nullptr,
+                                   std::vector<CsvSpan>* spans = nullptr, size_t begin = 0) {
     std::vector<std::string> out;
     std::string cur;
     bool in_quotes = false, had_quote = false;
-    for (std::size_t i = 0; i < s.size(); ++i) {
+    auto finish = [&](size_t end) {
+        trim(cur);
+        out.push_back(std::move(cur));
+        cur.clear();
+        if (quotes)
+            quotes->push_back(had_quote);
+        if (spans)
+            spans->emplace_back(begin, end);
+        begin = end + 1;
+        had_quote = false;
+    };
+    for (size_t i = begin; i < s.size(); ++i) {
         const char ch = s[i];
-        if (in_quotes) {
-            if (ch == '"') {
-                if (i + 1 < s.size() && s[i + 1] == '"') {
-                    cur.push_back('"');
-                    ++i;
-                } else {
-                    in_quotes = false;
-                }
+        if (ch == '"') {
+            if (in_quotes && i + 1 < s.size() && s[i + 1] == '"') {
+                cur.push_back('"');
+                ++i;
             } else {
-                cur.push_back(ch);
+                in_quotes = !in_quotes;
+                had_quote = true;
             }
+        } else if (ch == ',' && !in_quotes) {
+            finish(i);
         } else {
-            if (ch == '"') {
-                in_quotes = had_quote = true;
-            } else if (ch == ',') {
-                out.push_back(cur);
-                cur.clear();
-                if (quotes)
-                    quotes->push_back(had_quote);
-                had_quote = false;
-            } else {
-                cur.push_back(ch);
-            }
+            cur.push_back(ch);
         }
     }
-    out.push_back(cur);
-    if (quotes)
-        quotes->push_back(had_quote);
-    for (std::string& f : out) {
-        trim(f);
-    }
+    finish(s.size());
     return out;
 }
 
@@ -137,31 +125,6 @@ bool csv_quotes_valid(const std::string& s) {
         }
     return !quoted;
 }
-
-#ifdef _WIN32
-std::wstring utf8_to_wide(const std::string& s) {
-    if (s.empty()) {
-        return std::wstring();
-    }
-    const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
-    if (n <= 0) {
-        return std::wstring();
-    }
-    std::wstring w(static_cast<std::size_t>(n), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, &w[0], n);
-    if (!w.empty() && w.back() == L'\0') {
-        w.pop_back();
-    }
-    return w;
-}
-
-long long filetime_to_epoch(const FILETIME& ft) {
-    ULARGE_INTEGER ull;
-    ull.LowPart = ft.dwLowDateTime;
-    ull.HighPart = ft.dwHighDateTime;
-    return static_cast<long long>(ull.QuadPart / 10000000ULL - 11644473600ULL);
-}
-#endif
 
 } // namespace
 
@@ -185,47 +148,32 @@ bool ecm_rewrite_stage2_save(const std::string& line, const std::string& save,
         return false;
     const auto begin = line.find('=') + 1;
     std::vector<bool> quotes;
-    const auto fields = split_csv(line.substr(begin), &quotes);
+    std::vector<CsvSpan> spans;
+    const auto fields = split_csv(line, &quotes, &spans, begin);
     const size_t wanted = save_column(fields, quotes, task.modulus_from_save);
-    size_t column = 0, start = begin;
-    bool quoted = false;
-    for (size_t i = begin; i <= line.size(); ++i) {
-        if (i < line.size() && line[i] == '"') {
-            if (quoted && i + 1 < line.size() && line[i + 1] == '"') {
-                ++i;
-                continue;
-            }
-            quoted = !quoted;
-            continue;
-        }
-        if (i != line.size() && (quoted || line[i] != ','))
-            continue;
-        if (column == wanted) {
-            std::string replacement = "\"";
-            for (const auto c : save) {
-                replacement += c;
-                if (c == '"')
-                    replacement += '"';
-            }
-            replacement += '"';
-            size_t left = start, right = i;
-            while (left < right && std::isspace(static_cast<unsigned char>(line[left])))
-                ++left;
-            while (right > left && std::isspace(static_cast<unsigned char>(line[right - 1])))
-                --right;
-            rewritten = line.substr(0, left) + replacement + line.substr(right);
-            EcmStage2Task check;
-            if ((stage1 ? ecm_parse_stage1_line(rewritten, check, err)
-                        : ecm_parse_stage2_line(rewritten, check, err)) &&
-                check.save_name == save)
-                return true;
-            err = "cannot rewrite save name";
-            return false;
-        }
-        ++column;
-        start = i + 1;
+    if (wanted >= spans.size()) {
+        err = "missing save-name field";
+        return false;
     }
-    err = "missing save-name field";
+    auto [left, right] = spans[wanted];
+    std::string replacement = "\"";
+    for (const auto c : save) {
+        replacement += c;
+        if (c == '"')
+            replacement += '"';
+    }
+    replacement += '"';
+    while (left < right && std::isspace(static_cast<unsigned char>(line[left])))
+        ++left;
+    while (right > left && std::isspace(static_cast<unsigned char>(line[right - 1])))
+        --right;
+    rewritten = line.substr(0, left) + replacement + line.substr(right);
+    EcmStage2Task check;
+    if ((stage1 ? ecm_parse_stage1_line(rewritten, check, err)
+                : ecm_parse_stage2_line(rewritten, check, err)) &&
+        check.save_name == save)
+        return true;
+    err = "cannot rewrite save name";
     return false;
 }
 
@@ -407,29 +355,13 @@ bool ecm_rewrite_stage2_range(const std::string& line, uint64_t skip, uint32_t c
         return false;
     const auto begin = line.find('=') + 1;
     std::vector<bool> quotes;
-    const auto fields = split_csv(line.substr(begin), &quotes);
+    std::vector<CsvSpan> spans;
+    const auto fields = split_csv(line, &quotes, &spans, begin);
     const size_t save = save_column(fields, quotes, task.modulus_from_save);
-    // Preserve every unmodified CSV token, including quoting and whitespace.
-    std::vector<std::pair<size_t, size_t>> spans;
-    size_t start = begin;
-    bool quoted = false;
-    for (size_t i = begin; i <= line.size(); ++i) {
-        if (i < line.size() && line[i] == '"') {
-            if (quoted && i + 1 < line.size() && line[i + 1] == '"') {
-                ++i;
-                continue;
-            }
-            quoted = !quoted;
-            continue;
-        }
-        if (i != line.size() && (quoted || line[i] != ','))
-            continue;
-        spans.push_back({start, i});
-        start = i + 1;
-    }
-    const bool factors = spans.size() > save + 1 && quotes.back() &&
-                         (!stage1 || spans.size() == save + 5);
-    const auto end = spans.size() - size_t(factors) - size_t(!task.handoff_group.empty()) - size_t(task.project_cofactor);
+    const bool factors =
+        spans.size() > save + 1 && quotes.back() && (!stage1 || spans.size() == save + 5);
+    const auto end = spans.size() - size_t(factors) - size_t(!task.handoff_group.empty()) -
+                     size_t(task.project_cofactor);
     if (end <= save + 3) {
         const auto suffix = end < spans.size() ? spans[end].first - 1 : line.size();
         const bool has_b2_field = end > save + 1;
@@ -445,6 +377,7 @@ bool ecm_rewrite_stage2_range(const std::string& line, uint64_t skip, uint32_t c
                 line.substr(c.second);
     return true;
 }
+
 
 bool ecm_parse_ecm2_line(const std::string& line, Ecm2Task& task, std::string& err) {
     std::string s = line;
@@ -830,10 +763,6 @@ struct QueueEditLock {
 
 } // namespace
 
-bool ecm_worktodo_first_line(const std::string& path, std::string& line) {
-    return ecm_worktodo_first_line(path, 1, line);
-}
-
 bool ecm_worktodo_first_line(const std::string& path, int worker, std::string& line) {
     std::string err;
     return ecm_worktodo_read_first_line(path, worker, line, err) == WorktodoReadResult::Task;
@@ -864,36 +793,6 @@ WorktodoReadResult ecm_worktodo_read_next_line(const std::string& path, int work
 WorktodoReadResult ecm_worktodo_read_first_line(const std::string& path, int worker,
                                                 std::string& line, std::string& err) {
     return ecm_worktodo_read_next_line(path, worker, {}, WorktodoStage::Any, line, err);
-}
-
-bool ecm_worktodo_stage1_lines(const std::string& path, int worker, std::vector<std::string>& lines,
-                               std::string& err) {
-    std::ifstream in(std::filesystem::u8path(path));
-    if (!in) {
-        err = "cannot read worktodo: " + path;
-        return false;
-    }
-    lines.clear();
-    std::string raw;
-    int section = 1;
-    while (std::getline(in, raw))
-        if (classify_line(raw, &section, nullptr) == LineKind::Task &&
-            worker_matches(section, worker)) {
-            strip_bom(raw);
-            trim(raw);
-            if (starts_with(raw, "ECMSTAGE1="))
-                lines.push_back(raw);
-        }
-    if (in.bad()) {
-        err = "incomplete worktodo read: " + path;
-        return false;
-    }
-    return true;
-}
-
-bool ecm_worktodo_advance(const std::string& path, const std::string& first_line,
-                          WorktodoAction action) {
-    return ecm_worktodo_advance(path, 1, first_line, action);
 }
 
 static void append_to_worker(std::vector<std::string>& lines, int worker, const std::string& line) {

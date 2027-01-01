@@ -2,14 +2,8 @@
 // docs/usage/STAGE1.md): the [Worker #N] header syntax, the section-aware
 // first_line / advance pair, and list_workers.
 //
-// Compile (from the repo root):
-//   tools\build_tool.bat test\io\worktodo_sections_test.cpp src\core\ecm_worktodo.cpp
-// Exit code: 0 = every check passed, 1 = at least one failed.
-//
-// Why a separate test from ecm_worktodo_test.cpp: that one is a print-only smoke
-// test for the line parsers (no assertions, always exits 0). This one must FAIL
-// loudly, because a broken section walk shows up as "the queue eats another
-// worker's task" -- which is silent otherwise.
+// Build the CMake target worktodo_sections_test and run io.worktodo.sections.
+// Use a nonzero exit status for any failed section or line selection.
 
 #include "io/worktodo.h"
 #include "io/config_format.h"
@@ -327,6 +321,16 @@ int main(int argc, char** argv) try {
               updated.find("FFT2=64K,1,2,127,-1,") != updated.npos &&
               updated.find("new_50000.save") != updated.npos,
               "renaming the save preserves the FFT2 hint", err);
+        const std::string csv = R"(ECMSTAGE2=FFT2=2M,1,2,127,-1,  "x, ""y"".save"  ,0,1,4,"7,11")";
+        check(ecm_rewrite_stage2_save(csv, "a, \"b\".save", updated, err) &&
+              updated == R"(ECMSTAGE2=FFT2=2M,1,2,127,-1,  "a, ""b"".save"  ,0,1,4,"7,11")",
+              "save rewrite preserves spaces, FFT hint and quoted factors", err);
+        check(ecm_rewrite_stage2_range(csv, 2, 3, updated, err) &&
+              updated == R"(ECMSTAGE2=FFT2=2M,1,2,127,-1,  "x, ""y"".save"  ,0,2,3,"7,11")",
+              "range rewrite skips escaped quotes and preserves other fields", err);
+        check(!ecm_rewrite_stage2_range("ECMSTAGE2=1,2,127,-1,\"unfinished,0,1,4",
+                                        2, 3, updated, err),
+              "range rewrite rejects unfinished quoted field", err);
         check(ecm_parse_stage2_line("ECMSTAGE2=FFT2=2M,1,2,127,-1,\"a.save\",0,0,4",task,err) &&
               task.aid.empty() && task.fft_hint == "FFT2=2M" && task.n == 127,
               "Stage2 never interprets a lone FFT2 hint as the ID", err);

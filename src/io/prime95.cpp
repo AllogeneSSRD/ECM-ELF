@@ -1,6 +1,6 @@
 #include "io/prime95.h"
 #include "io/files.h"
-#include "io/worktodo_hint.h"
+#include "io/worktodo_fields.h"
 
 #include <algorithm>
 #include <cctype>
@@ -13,14 +13,7 @@
 
 namespace {
 
-std::string trim(const std::string& s) {
-    size_t b = 0, e = s.size();
-    while (b < e && std::isspace((unsigned char)s[b]))
-        ++b;
-    while (e > b && std::isspace((unsigned char)s[e - 1]))
-        --e;
-    return s.substr(b, e - b);
-}
+using ecm_queue::trim_field;
 
 std::string upper(std::string s) {
     for (char& c : s)
@@ -41,13 +34,13 @@ std::vector<std::string> split_fields(const std::string& line) {
             continue;
         }
         if (c == ',' && !in_quotes) {
-            out.push_back(trim(cur));
+            out.push_back(trim_field(cur));
             cur.clear();
             continue;
         }
         cur += c;
     }
-    out.push_back(trim(cur));
+    out.push_back(trim_field(cur));
     return out;
 }
 
@@ -64,7 +57,7 @@ std::string peel_quoted_tail(std::string& body) {
         return std::string();
     const std::string inner = body.substr(q1 + 1, q2 - q1 - 1);
     std::string head = body.substr(0, q1);
-    head = trim(head);
+    head = trim_field(head);
     if (!head.empty() && head.back() == ',')
         head.pop_back();
     body = head;
@@ -90,10 +83,10 @@ size_t numeric_field_start(const std::vector<std::string>& f) {
 // "[Worker #7]" (optionally prefixed with Prime95's ";;MOVED;;" marker).
 // Returns the worker number, or -1 when the line is not a section header.
 int parse_worker_header(const std::string& line) {
-    std::string s = trim(line);
+    std::string s = trim_field(line);
     const std::string moved = ";;MOVED;;";
     if (s.compare(0, moved.size(), moved) == 0)
-        s = trim(s.substr(moved.size()));
+        s = trim_field(s.substr(moved.size()));
     if (s.size() < 10)
         return -1;
     if (s[0] != '[')
@@ -103,7 +96,7 @@ int parse_worker_header(const std::string& line) {
     const size_t close = s.find(']');
     if (close == std::string::npos || close < 9)
         return -1;
-    const std::string num = trim(s.substr(9, close - 9));
+    const std::string num = trim_field(s.substr(9, close - 9));
     if (num.empty())
         return -1;
     for (char c : num)
@@ -152,7 +145,7 @@ bool p95_read_worktodo(const std::string& path, std::vector<P95WorkerSection>& s
 }
 
 bool p95_line_is_active(const std::string& line) {
-    const std::string s = trim(line);
+    const std::string s = trim_field(line);
     if (s.empty())
         return false;
     if (s[0] == '#')
@@ -163,7 +156,7 @@ bool p95_line_is_active(const std::string& line) {
 }
 
 bool p95_line_is_handoff(const std::string& line) {
-    const std::string s = trim(line);
+    const std::string s = trim_field(line);
     if (s.empty() || s[0] == '#')
         return false;
 
@@ -290,15 +283,15 @@ bool p95_read_prime_int(const std::string& prime_txt_path, const std::string& ke
     while (std::getline(in, line)) {
         if (!line.empty() && line.back() == '\r')
             line.pop_back();
-        const std::string s = trim(line);
+        const std::string s = trim_field(line);
         if (s.empty() || s[0] == '#' || s[0] == '[')
             continue;
         const size_t eq = s.find('=');
         if (eq == std::string::npos)
             continue;
-        if (trim(s.substr(0, eq)) != key)
+        if (trim_field(s.substr(0, eq)) != key)
             continue;
-        const std::string v = trim(s.substr(eq + 1));
+        const std::string v = trim_field(s.substr(eq + 1));
         if (v.empty())
             continue;
         char* end = nullptr;

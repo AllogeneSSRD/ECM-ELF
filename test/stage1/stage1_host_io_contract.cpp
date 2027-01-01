@@ -283,7 +283,7 @@ int main(int argc,char **argv)try {
                            (root/"finished_tail.txt").string(),"",true};
     check(ecm_worktodo_store_completion(tail_receipt.string(),tail,error),"store append completion");
     check(ecm_worktodo_commit_completion(tail_receipt.string(),queue.string(),2,tail,error) &&
-          get(queue)=="[Worker #2]\n"+save_only+"\n[Worker #3]\n# keep\n[Worker #2]\n# tail\n"+tail.replacement+"\n[Worker #4]\n",
+          get(queue)=="[Worker #2]\n"+save_only+"\n\n[Worker #3]\n# keep\n\n[Worker #2]\n# tail\n"+tail.replacement+"\n\n[Worker #4]\n",
           "completion did not append to last source worker section");
     const auto tail_committed=get(queue);
     check(ecm_worktodo_commit_completion(tail_receipt.string(),queue.string(),2,tail,error) &&

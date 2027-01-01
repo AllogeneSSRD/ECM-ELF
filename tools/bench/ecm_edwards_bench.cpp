@@ -1,8 +1,6 @@
 // ecm_edwards_bench.cpp — Edwards stage-1 benchmark: sweep N and w-NAF window.
 //
-// Compile (link the Edwards library, no standalone main):
-//   cl /O2 /EHsc /utf-8 -I<gmp>/include -Isrc/cpu \
-//      tools/ecm_edwards_bench.cpp src/cpu/ecm_edwards_cpu.cpp gmp.lib
+// Build with tools\build_tool.bat tools\bench\ecm_edwards_bench.cpp src\cpu\stage1\edwards\scalar_edwards.cpp
 //
 // For each (N, w): times edwards_stage1_curve and prints the NAF dictionary memory.
 #include <cstdio>
@@ -12,7 +10,7 @@
 #include <string>
 #include <vector>
 #include <gmp.h>
-#include "../../src/cpu/stage1/edwards/ecm_edwards_cpu.h"
+#include "../../src/cpu/stage1/edwards/scalar_edwards.h"
 #include "../../src/cpu/arithmetic/scalar/modular_mpn.h"
 
 static void compute_s(mpz_t s, unsigned long B1) {

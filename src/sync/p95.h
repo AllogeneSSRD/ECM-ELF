@@ -1,5 +1,6 @@
 #pragma once
 // Prime95 delivery protocol, including legacy pending import.
+#include "ecm/io/save.h"
 #include <cstddef>
 #include <string>
 #include <vector>
@@ -103,7 +104,6 @@ std::vector<std::string> p95_transfer_recover_lines(const P95TransferConfig& cfg
 
 std::string p95_transfer_quote(const std::string&);
 
-#include "ecm/io/save.h"
 
 namespace ecm_sync {
 // Persist responsibility before advancing the local queue. No task is published

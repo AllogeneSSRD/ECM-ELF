@@ -1,11 +1,9 @@
 #pragma once
 #include "../../tune/profile.h"
 #include "tune_ecm.h"
-#include "tune_condition.h"
-#include "tune_device.h"
-#include "../../tune/sections.h"
-#include "../../tune/tune_comments.h"
-#include "../../tune/tune_matrix_text.h"
+#include "tune_identity.h"
+#include "../../tune/comments.h"
+#include "../../tune/table_text.h"
 #include "tune_ntt_profile.h"
 #include "ecm/stage1/bounds.h"
 #include "ecm/stage2/probability.h"
@@ -716,7 +714,7 @@ inline bool ntt_matches(const Fields& old,const Fields& current,const Ignore &ig
 }
 // Restricted TOML arrays contain scalar table cells, never trial samples.
 inline std::vector<std::string> scalar_array(const std::string &input) {
-    auto result=read_matrix_row(input);
+    auto result=ecm_tune::read_matrix_row(input);
     for(const auto& value:result)fields("{\"v\":"+value+"}");
     return result;
 }
@@ -840,7 +838,7 @@ inline void hydrate(Fields &s,const Fields &condition,bool ntt=false) {
 struct Profile {
     static constexpr size_t max_conditions=256;
     Fields metadata;
-    TuneComments comments;
+    ecm_tune::TuneComments comments;
     std::map<Word,Fields> conditions;
     std::vector<Fields> samples,ntt,stage1_ntt,edwards_prpll,pm1_stage1,parallel,stage1_probes;
     bool stage1_compacted=false;
@@ -1393,19 +1391,19 @@ private:
             ++line_number;
             if(first && line.compare(0,3,"\xef\xbb\xbf")==0)line.erase(0,3);first=false;
             const auto trimmed=stage1_cost::trim(line);
-            if(!rows && (is_cpu_tune_section(trimmed) || has_tune_header(trimmed,gwnum_fft_section) ||
-                         has_tune_header(trimmed,polymult_section) ||
-                         has_tune_header(trimmed,cpu_stage1_section) ||
-                         is_cpu_stage1_runtime_section(trimmed) ||
-                         has_tune_header(trimmed,opencl_stage1_section) ||
-                         has_tune_header(trimmed,opencl_param3_section))) {
+            if(!rows && (ecm_tune::is_cpu_tune_section(trimmed) || ecm_tune::has_tune_header(trimmed,ecm_tune::gwnum_fft_section) ||
+                         ecm_tune::has_tune_header(trimmed,ecm_tune::polymult_section) ||
+                         ecm_tune::has_tune_header(trimmed,ecm_tune::cpu_stage1_section) ||
+                         ecm_tune::is_cpu_stage1_runtime_section(trimmed) ||
+                         ecm_tune::has_tune_header(trimmed,ecm_tune::opencl_stage1_section) ||
+                         ecm_tune::has_tune_header(trimmed,ecm_tune::opencl_param3_section))) {
                 finish();
                 table=nullptr;
                 cpu_table=true;
                 out.cpu_stage2_tables+=line+'\n';
                 continue;
             }
-            if(cpu_table && !is_tune_section(trimmed)) {
+            if(cpu_table && !ecm_tune::is_tune_section(trimmed)) {
                 out.cpu_stage2_tables+=line+'\n';
                 continue;
             }
@@ -1420,7 +1418,7 @@ private:
                     rows=false;continue;
                 }
                 // A new section before the terminator belongs to the next table.
-                if(is_tune_section(line) && line.back()==']' && line.find(',')==line.npos &&
+                if(ecm_tune::is_tune_section(line) && line.back()==']' && line.find(',')==line.npos &&
                    line!="[true]" && line!="[false]")finish();
                 if(line.back()==',')line.pop_back();
                 auto values=scalar_array(line);
@@ -1792,7 +1790,7 @@ public:
                 matrix.push_back(std::move(row));
             }
             out<<"\n["<<section<<"]\n";
-            write_aligned_matrix(out,matrix);
+            ecm_tune::write_aligned_matrix(out,matrix);
         };
         std::map<Word,std::vector<Fields>> groups;
         for(const auto &s:samples){auto row=compact_sample(s);groups[uint(s,"target_bits")].push_back(std::move(row));}

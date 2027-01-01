@@ -118,16 +118,16 @@ void App::draw_results(bool zh) {
         result_view_dirty=false;result_view_signature=signature;
     }
     const auto& indices=result_indices;const auto& visible=visible_result_ids;
-    const auto order_records=[&](size_t i)->const std::vector<OrderRecord>& {
+    const auto order_records=[&](size_t i)->const std::vector<ecmgui::OrderRecord>& {
         auto [it,inserted]=result_order_records_.try_emplace(i);
         if(inserted){
             const auto& row=results.rows()[i];
             size_t skipped=0;
-            it->second=read_order_result(row.raw,results.files()[row.source].path,row.line,skipped);
+            it->second=ecmgui::read_order_result(row.raw,results.files()[row.source].path,row.line,skipped);
         }
         return it->second;
     };
-    const auto open_order=[&](const OrderInput& input){
+    const auto open_order=[&](const ecmgui::OrderInput& input){
         constexpr int page=7;
         pending_group_order_result_=input;
         if(ui::pinned(state.ui_right_pages,page))state.ui_right_page=page;
@@ -477,16 +477,16 @@ bool App::save_business() {
 }
 void App::save_missing_worker_names() {
     auto draft=config;
-    std::map<std::pair<WorkerDevice,int>,std::string> models;
-    const auto model=[&](WorkerDevice backend,int ordinal)->const std::string& {
+    std::map<std::pair<ecmgui::WorkerDevice,int>,std::string> models;
+    const auto model=[&](ecmgui::WorkerDevice backend,int ordinal)->const std::string& {
         auto [it,added]=models.try_emplace({backend,ordinal});
-        if(added && backend==WorkerDevice::opencl) {
+        if(added && backend==ecmgui::WorkerDevice::opencl) {
             // The GUI's DX11 adapter can change OpenCL ICD enumeration order.
             const auto exe=ecmgui::path_join(ecmgui::exe_dir(),"ecm_gui_v2.exe");
             std::string output;int code=0;
             if(ecmgui::run_capture('"'+exe+"\" --opencl-device-name "+std::to_string(ordinal),output,code,3000) && !code)
                 it->second=ecm_config::trim(std::move(output));
-        } else if(added)it->second=worker_device_model(backend,ordinal);
+        } else if(added)it->second=ecmgui::worker_device_model(backend,ordinal);
         return it->second;
     };
     for(const auto& worker:controller.workers()) {
@@ -499,11 +499,11 @@ void App::save_missing_worker_names() {
         }
         std::string name;
         if(worker.execution_target=="cpu") {
-            name=model(WorkerDevice::cpu,0);
+            name=model(ecmgui::WorkerDevice::cpu,0);
         } else {
             const auto& backend=worker.gpu_backend;
-            if(backend=="cuda")name=model(WorkerDevice::cuda,worker.device);
-            else if(backend=="opencl")name=model(WorkerDevice::opencl,worker.device);
+            if(backend=="cuda")name=model(ecmgui::WorkerDevice::cuda,worker.device);
+            else if(backend=="opencl")name=model(ecmgui::WorkerDevice::opencl,worker.device);
             else {
                 const auto executable=std::filesystem::u8path(worker.exe);
                 const auto filename=ecm_config::lower(executable.filename().u8string());
@@ -525,9 +525,9 @@ void App::save_missing_worker_names() {
                 const bool use_opencl=unified ? has_module("ecm_opencl.dll") :
                     runs_opencl || has_peer(opencl);
                 if(use_cuda)
-                    name=model(WorkerDevice::cuda,worker.device);
+                    name=model(ecmgui::WorkerDevice::cuda,worker.device);
                 if(name.empty() && use_opencl)
-                    name=model(WorkerDevice::opencl,worker.device);
+                    name=model(ecmgui::WorkerDevice::opencl,worker.device);
             }
         }
         if(!name.empty())draft.set(section,"name",name);

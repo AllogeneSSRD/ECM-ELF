@@ -395,7 +395,7 @@ GPU、显式CPU点、AMD生产门禁各32项，最终默认另32项GPU门禁，�
 
 0.54.3在GPU1设备点、显式CPU点、AMD各通过23项生产门禁，共69项，新增自动范围、手动锁定、非法开关及N607→M1214承载。点探针验证8191 bits／16522 words及6组计划边界检查；NTT快速回归84810域值、593904 roundtrip words、593904卷积words、215门禁，bad均0。它们与原有更大组件资格分别记录，不混报计数。
 
-依据：[PointPlan](../../src/opencl/stage2/point_plan.h#L14)、[真实点反馈及账本准入](../../src/opencl/stage2/engine.cpp#L165)、[窗口接入](../../src/opencl/stage2/engine.cpp#L275)、[设备计算单元查询](../../src/opencl/ntt/runtime.cpp#L61)。原始证据在`data/experiments/opencl_point_plan_20261029/`的`matrix/`、`large_p/`、`edge8191/`、`fallback16384/`、`cpu16384/`、`recheck318/`、`longer_giant_{screen,repeat}/`和三份`verification_*/`；原型初筛另存`screen7995/`。派生统计为`data/benchmarks/opencl_point_plan_20261029/audited/`。前序快照与本版本构建／资源身份各自保留，不改写前序证据。
+依据：[PointPlan](../../src/opencl/stage2/point_plan.h#L14)、[真实点反馈及账本准入](../../src/opencl/stage2/engine.cpp#L260)、[窗口接入](../../src/opencl/stage2/engine.cpp#L370)、[设备计算单元查询](../../src/opencl/ntt/runtime.cpp#L61)。原始证据在`data/experiments/opencl_point_plan_20261029/`的`matrix/`、`large_p/`、`edge8191/`、`fallback16384/`、`cpu16384/`、`recheck318/`、`longer_giant_{screen,repeat}/`和三份`verification_*/`；原型初筛另存`screen7995/`。派生统计为`data/benchmarks/opencl_point_plan_20261029/audited/`。前序快照与本版本构建／资源身份各自保留，不改写前序证据。
 
 [同输入变体测量](../../tools/bench/bench_opencl_stage2_variants.py)使用本节三种环境配置；[点计划统计与图](../../tools/bench/report_opencl_point_plan.py)接受多次`--run DIR --out NEW --figure NEW.png`，先校验二进制、结果、输入／工作量及重复数。其他NVIDIA设备、长标量命令时限、Intel与全卡并发预算尚未完成性能资格验证。
 
@@ -427,7 +427,7 @@ GPU、显式CPU点、AMD生产门禁各32项，最终默认另32项GPU门禁，�
 - [点编译／等待探针](../../tools/experiments/opencl/point_codegen.py)、[多曲线测量](../../tools/bench/bench_opencl_curve_concurrency.py)、[吞吐与资源统计](../../tools/bench/report_opencl_curve_concurrency.py)：独立实验工具，不自动修改生产调度或内核。
 - [构建](../../tools/build/build_opencl_local.bat)、[完整探针构建](../../tools/build/internal/build_opencl_stage2_ntt.ps1)、[生产门禁](../../test/backend/opencl/check_opencl_stage2_worker.py)。
 
-代码入口：[点选择及原始样本](../../src/opencl/stage2/engine.cpp#L96)、[反馈及payload准入](../../src/opencl/stage2/engine.cpp#L165)、[PointPlan](../../src/opencl/stage2/point_plan.h#L14)、[工作组与同步](../../src/opencl/stage2/points.cpp#L37)、[SOS与ladder](../../src/opencl/resources/stage2/points.cl#L21)、[程序缓存](../../src/opencl/ntt/runtime.cpp#L248)、[NTT pass](../../src/opencl/ntt/runtime.cpp#L342)、[强制乘法检查](../../src/opencl/stage2/polynomial.cpp#L151)、[树内shape批处理](../../src/opencl/stage2/arithmetic.cpp#L128)、[CUDA chain](../../src/cuda/stage2/points.cpp#L394)。
+代码入口：[点选择及原始样本](../../src/opencl/stage2/engine.cpp#L100)、[反馈及payload准入](../../src/opencl/stage2/engine.cpp#L260)、[PointPlan](../../src/opencl/stage2/point_plan.h#L14)、[工作组与同步](../../src/opencl/stage2/points.cpp#L37)、[SOS与ladder](../../src/opencl/resources/stage2/points.cl#L21)、[程序缓存](../../src/opencl/ntt/runtime.cpp#L248)、[NTT pass](../../src/opencl/ntt/runtime.cpp#L342)、[强制乘法检查](../../src/opencl/stage2/polynomial.cpp#L151)、[树内shape批处理](../../src/opencl/stage2/arithmetic.cpp#L128)、[CUDA chain](../../src/cuda/stage2/points.cpp#L394)。
 
 功能和专家开关见 [OpenCL架构](../architecture/OPENCL.md#生产-stage2-入口)、[Stage2使用](../usage/STAGE2.md#opencl-性能对照开关)。[实施草稿](../development/OPENCL_STAGE2_PERFORMANCE_DRAFT.md)与[点计划研究草稿](../development/OPENCL_STAGE2_CONCURRENCY_DRAFT.md)保留待用户处理。
 

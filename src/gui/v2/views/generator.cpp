@@ -417,10 +417,10 @@ void App::draw_generator(const ui::Fonts& fonts) {
     }
     if (ecm && !ecm_pm1) {
         int curve = 0;
-        for (const auto& preset : ui::curve_presets)
+        for (const auto& preset : ecmgui::curve_presets)
             if (preset.generator && gen_options.curve_type == preset.generator) curve = preset.id;
         if (ui::curve_buttons("generator-curve",curve,true,zh,generator_curve_controls))
-            gen_options.curve_type = ui::curve_presets[curve].generator;
+            gen_options.curve_type = ecmgui::curve_presets[curve].generator;
         if (has_cpu()) gen_options.use_recommended = false;
     } else generator_curve_controls.clear();
     {

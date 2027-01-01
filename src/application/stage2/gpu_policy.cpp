@@ -1,6 +1,6 @@
 #include "gpu_policy.h"
 #include "common/stage2/gpu_engine.h"
-#include "backend.h"
+#include "gpu_backend.h"
 #ifndef ECM_STAGE2_OPENCL
 #include <cuda_runtime_api.h>
 #include "cuda/stage2/phase_gate.h"

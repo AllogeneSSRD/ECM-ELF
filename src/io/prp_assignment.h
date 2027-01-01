@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
-#include "worktodo_hint.h"
+#include "worktodo_fields.h"
 #include <charconv>
 #include <string>
 #include <string_view>

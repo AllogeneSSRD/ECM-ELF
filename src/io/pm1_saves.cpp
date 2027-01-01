@@ -1,6 +1,6 @@
 #include "pm1_saves.h"
 #include "files.h"
-#include "stage1_binary.h"
+#include "binary.h"
 #include "ecm/stage1/bounds.h"
 #include "ecm/stage1/prpll_length.h"
 
@@ -18,7 +18,7 @@
 
 namespace ecm_pm1 {
 namespace fs = std::filesystem;
-namespace binary = ecm_stage1_binary;
+namespace binary = ecm_io::binary;
 namespace {
 constexpr uint32_t kPrime95Magic = 0x317a394bu;
 constexpr uint64_t kIeee754One = 0x3ff0000000000000ULL;

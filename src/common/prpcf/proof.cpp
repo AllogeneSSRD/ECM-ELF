@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "io/binary.h"
 #include "prpcf.h"
 #include "ecm/platform/logging.h"
 #include "../../../third_party/prpll/src/sha3.h"
@@ -48,21 +49,21 @@ struct ProofProgress {
     static constexpr size_t sample_size = 32;
     std::string speed_profile() const {
         std::string id;
-        ecm_stage1_binary::u32(id, std::string_view(backend)=="cuda" ? 1 :
+        ecm_io::binary::u32(id, std::string_view(backend)=="cuda" ? 1 :
                                   std::string_view(backend)=="opencl" ? 2 : 0);
-        ecm_stage1_binary::u32(id, o.gpu.device);
-        ecm_stage1_binary::u32(id, o.gpu.type);
-        ecm_stage1_binary::u32(id, o.gpu.batch);
+        ecm_io::binary::u32(id, o.gpu.device);
+        ecm_io::binary::u32(id, o.gpu.type);
+        ecm_io::binary::u32(id, o.gpu.batch);
         return id;
     }
     std::string speed_sample() const {
         auto data = speed_profile();
-        ecm_stage1_binary::u64(data, uint64_t(std::time(nullptr)));
-        ecm_stage1_binary::u64(data, verify_rate>0 && verify_rate<1e10 ? uint64_t(verify_rate*1000) : 0);
+        ecm_io::binary::u64(data, uint64_t(std::time(nullptr)));
+        ecm_io::binary::u64(data, verify_rate>0 && verify_rate<1e10 ? uint64_t(verify_rate*1000) : 0);
         return data;
     }
     void restore_speed(std::string_view sample) {
-        ecm_stage1_binary::Reader r(sample);
+        ecm_io::binary::Reader r(sample);
         if (verify_rate>0 || r.take(16)!=speed_profile()) return;
         const auto at = r.u64(), now = uint64_t(std::time(nullptr));
         const double rate = r.u64() / 1000.;
@@ -258,7 +259,7 @@ static std::string fold(const Options& o, const Store& store, const std::string&
             body += bytes;
             const auto previous = digest;
             digest = sha3(digest + bytes);
-            const auto h = ecm_stage1_binary::Reader(digest).u64();
+            const auto h = ecm_io::binary::Reader(digest).u64();
             hashes.push_back(h);
             // Fold the verification equation down to A^(2^span) = B.
             if (progress.device) {

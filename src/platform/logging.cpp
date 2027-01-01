@@ -3,12 +3,6 @@
 #include "ecm/platform/log_file.h"
 #include "ecm/platform/log_scan.h"
 #include "io/files.h"
-#include <fstream>
-
-bool ecm_visit_log_lines(const std::string &path,const std::function<void(const std::string &)> &visitor) {
-    std::ifstream in(path);if(!in)return false;std::string line;
-    while(std::getline(in,line))visitor(line);return !in.bad();
-}
 #include "ecm/application/configuration/runtime.h"
 
 #include <chrono>
@@ -17,6 +11,7 @@ bool ecm_visit_log_lines(const std::string &path,const std::function<void(const 
 #include <cstring>
 #include <cstdlib>
 #include <ctime>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <limits>
@@ -303,6 +298,17 @@ std::ofstream open_log_for_append(const fs::path &path) {
 }
 
 } // namespace
+
+bool ecm_visit_log_lines(const std::string& path,
+                         const std::function<void(const std::string&)>& visitor) {
+    std::ifstream in(path);
+    if (!in)
+        return false;
+    std::string line;
+    while (std::getline(in, line))
+        visitor(line);
+    return !in.bad();
+}
 
 std::string ecm_format_worker_log_lines(std::string_view message, int worker) {
     if (message.empty()) return {};

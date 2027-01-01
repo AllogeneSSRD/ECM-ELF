@@ -1,13 +1,12 @@
 #include "tune.h"
 #include "common/stage1/ntt/adaptive_tune.h"
 #include "ecm/platform/logging.h"
-#include "tune_device.h"
+#include "../tune_device.h"
 #include "pm1.h"
 #include "point.h"
 #include "point_tile.h"
 #include "common/stage1/ntt/pm1_replay.h"
-#include "common/tune/sections.h"
-#include "common/tune/tune_matrix_text.h"
+#include "common/tune/table_text.h"
 #include "common/stage1/ntt/dictionary.h"
 #include "common/stage1/ntt/naf_tune.h"
 #include "ecm/platform/stop.h"
@@ -46,11 +45,11 @@ using namespace ecm_stage1;
 using namespace ecm_opencl::ntt;
 using Clock = std::chrono::steady_clock;
 namespace fs = std::filesystem;
-using ecm_stage2::tune::has_tune_header;
-using ecm_stage2::tune::is_tune_section;
-using ecm_stage2::tune::opencl_stage1_section;
-using ecm_stage2::tune::read_matrix_row;
-using ecm_stage2::tune::write_aligned_matrix;
+using ecm_tune::has_tune_header;
+using ecm_tune::is_tune_section;
+using ecm_tune::opencl_stage1_section;
+using ecm_tune::read_matrix_row;
+using ecm_tune::write_aligned_matrix;
 
 struct Work {
     unsigned exponent, entries;

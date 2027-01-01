@@ -7,33 +7,47 @@
 # rewrite -> sort), and (c) the failure modes that would silently break a handoff.
 #
 # usage: powershell -NoProfile -ExecutionPolicy Bypass -File test\application\test_worktodo_pipeline.ps1
-#        [-Python python] [-KeepWork]
+#        [-Python python] [-FixtureRoot <legacy pair directory>] [-KeepWork]
 param(
     [string]$Python = "python",
+    [string]$FixtureRoot,
     [switch]$KeepWork
 )
 
 $ErrorActionPreference = 'Continue'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $tool = Join-Path $repo 'tools\ecm_worktodo\ecm.py'
-$fixtures = Join-Path $repo 'tools\ecm_worktodo'
-$work = Join-Path $repo '.bench_tmp\test_worktodo_pipeline'
+$sampleCsv = Join-Path $repo 'tools\ecm_worktodo\assignment_sample.csv'
+$sortedCsv = $sampleCsv
+$firstExponent = 12043
+$expectedCount = 2
+if ($FixtureRoot) {
+    $sortedCsv = Join-Path $FixtureRoot 'sorted.csv'
+    $p95Stage2 = Join-Path $FixtureRoot 'worktodo_p95_stage2.txt'
+    $firstExponent = 5153
+    $expectedCount = 6
+}
+$required = @($tool, $sampleCsv)
+if ($FixtureRoot) { $required += @($sortedCsv, $p95Stage2) }
+foreach ($path in $required) {
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { Write-Error "Missing input $path"; exit 2 }
+}
 
-if (-not (Test-Path $tool)) { Write-Host "missing $tool"; exit 2 }
-if (Test-Path $work) { Remove-Item -Recurse -Force $work }
-New-Item -ItemType Directory -Force -Path $work | Out-Null
+$evidence = [IO.Path]::GetFullPath((Join-Path $repo 'data\experiments\tests'))
+$work = Join-Path $evidence ('worktodo-' + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $work -ErrorAction Stop | Out-Null
+Set-Content -LiteralPath (Join-Path $work '.gitignore') -Value '*' -Encoding ASCII -ErrorAction Stop
+Write-Host "Evidence $work"
 
-$pass = 0; $fail = 0; $skip = 0
+$pass = 0; $fail = 0
 function Check([string]$name, $ok, [string]$detail = '') {
     $ok = [bool]$ok
     if ($ok) { Write-Host "  [PASS] $name"; $script:pass++ }
     else { Write-Host "  [FAIL] $name"; if ($detail) { Write-Host "         $detail" }; $script:fail++ }
 }
-function Skip([string]$name, [string]$why) { Write-Host "  [SKIP] $name ($why)"; $script:skip++ }
-
 # Run the generator; returns @{exit=..; out=..}
 function Run-Py([string[]]$argv) {
-    $out = & $Python $tool @argv 2>&1 | Out-String
+    $out = & $Python -B $tool @argv 2>&1 | Out-String
     return @{ exit = $LASTEXITCODE; out = $out }
 }
 # Always a real array (call sites must still wrap with @() before indexing).
@@ -43,21 +57,6 @@ function Lines([string]$path) {
 }
 function First([string]$path) { $a = @(Lines $path); if ($a.Count) { return [string]$a[0] } return '' }
 function FileText([string]$path) { if (Test-Path $path) { (Get-Content $path -Raw) } else { '' } }
-
-$sortedCsv = Join-Path $fixtures 'sorted.csv'                 # real assignment fixture
-$sampleCsv = Join-Path $fixtures 'assignment_sample.csv'      # real fixture WITH BOM (UTF-8)
-$p95Stage2 = Join-Path $fixtures 'worktodo_p95_stage2.txt'    # real product of the old tool
-
-# The whole point of this suite is regression against the REAL samples, so a missing fixture is
-# an environment error, not a skip: tools/ecm_worktodo/{sorted.csv,worktodo_p95_stage2.txt} must
-# be committed (they are real assignment/product files, not scratch).
-$missing = @($sortedCsv, $p95Stage2, $sampleCsv) | Where-Object { -not (Test-Path $_) }
-if ($missing.Count) {
-    Write-Host "error: missing fixture(s):"
-    foreach ($m in $missing) { Write-Host "         $m" }
-    Write-Host "       commit the real samples under tools/ecm_worktodo/ (git add) and re-run"
-    exit 2
-}
 
 Write-Host "=== 1. input parsing: both prefixes, AID / N/A / no AID / FFT2= / sigma / factors ==="
 $mixed = Join-Path $work 'mixed.csv'
@@ -79,14 +78,19 @@ Check "reads ECM2=, ECM=, N/A, AID+FFT2=, sigma, factors (5 of 8 lines)" `
 $r = Run-Py @('--input', $sampleCsv, '--dry-run')   # BOM + CRLF fixture
 Check "reads a UTF-8-with-BOM, CRLF assignment file" ($r.out -match 'tasks read\s+:\s+2') $r.out
 
-Write-Host "=== 2. regression against the REAL product of the old tool ==="
+Write-Host "=== 2. exact ECM2 output after B1 and curve-count overrides ==="
 $out = Join-Path $work 'p95.txt'
 $null = Run-Py @('--input', $sortedCsv, '--set-b1', '110e6', '--gpu-curves', '192',
                  '--sort-by', 'n', '--out-ecm', $out)
 $mine = ((FileText $out) -replace "`r`n", "`n").TrimEnd()
-$theirs = ((FileText $p95Stage2) -replace "`r`n", "`n").TrimEnd()
-Check "our --out-ecm reproduces worktodo_p95_stage2.txt byte for byte" ($mine -eq $theirs) `
-      ("first line: " + (First $out).Substring(0, [Math]::Min(90, (First $out).Length)))
+if ($FixtureRoot) {
+    $theirs = ((FileText $p95Stage2) -replace "`r`n", "`n").TrimEnd()
+} else {
+    # Only these two fields change in the checked-in UTF-8 sample.
+    $theirs = (@(Lines $sampleCsv) -replace ',11000000,1100000000,237,', ',110e6,1100000000,192,') -join "`n"
+}
+Check "ECM2 output matches the reference with normalized newlines" `
+      (((@(Lines $out)).Count -eq $expectedCount) -and ($mine -ceq $theirs)) (First $out)
 
 Write-Host "=== 3. dedup identity (k,b,n,c) + conflict policy + factor union ==="
 $dup = Join-Path $work 'dup.csv'
@@ -144,8 +148,8 @@ $ec = Join-Path $work 'shape_ecm.txt'
 $null = Run-Py @('--input', $sortedCsv, '--out-ecmstage2', $s2, '--out-ecm', $ec)
 $l2 = First $s2
 Check "ECMSTAGE2= field order: [aid,]k,b,n,c,quoted-save,B2,skip,curves[,quoted-factors]" `
-      ([bool]($l2 -match '^ECMSTAGE2=[0-9A-F]+,1,2,5153,-1,"m5153_[^"]+\.save",[0-9]+,0,192,"')) $l2
-Check "save name is quoted" ([bool]($l2 -match ',"m5153_')) $l2
+      ([bool]($l2 -match ('^ECMSTAGE2=[0-9A-F]+,1,2,{0},-1,"m{0}_[^"]+\.save",[0-9]+,0,192,"' -f $firstExponent))) $l2
+Check "save name is quoted" ([bool]($l2 -match (',"m{0}_' -f $firstExponent))) $l2
 Check "default prefix is ECM2=" ((First $ec) -like 'ECM2=*') (First $ec)
 $null = Run-Py @('--input', $sortedCsv, '--out-ecm', $ec, '--ecm-prefix', 'ECM')
 Check "--ecm-prefix ECM switches the prefix" ((First $ec) -like 'ECM=*') (First $ec)
@@ -202,82 +206,52 @@ $ps1 = Join-Path $work 'cli.ps1'; $bat = Join-Path $work 'cli.bat'
 $null = Run-Py @('--input', $sortedCsv, '--emit-cli', $ps1, '--emit-cli-kind', 'ps1', '--device', '1')
 $null = Run-Py @('--input', $sortedCsv, '--emit-cli', $bat, '--emit-cli-kind', 'bat', '--device', '1')
 Check "ps1 emitter quotes the N expression with single quotes" `
-      ([bool]((First $ps1) -match "^echo '\(1\*2\^5153-1\)/.*' \| ecm_cuda\.exe -v --curve mont --target gpu -d 1 ")) (First $ps1)
+      ([bool]((First $ps1) -match "^echo '\(1\*2\^$firstExponent-1\)/.*' \| ecm_cuda\.exe -v --curve mont --target gpu -d 1 ")) (First $ps1)
 Check "bat emitter escapes ^ as ^^ (cmd would otherwise eat it)" `
-      ([bool]((First $bat) -match '2\^\^5153')) (First $bat)
+      ([bool]((First $bat) -match "2\^\^$firstExponent")) (First $bat)
 Check "emitters reference the same save name as the ECMSTAGE2= output" `
-      ([bool]((First $ps1) -match 'm5153_[^ ]+\.save')) (First $ps1)
+      ([bool]((First $ps1) -match ('m{0}_[^ ]+\.save' -f $firstExponent))) (First $ps1)
 
 Write-Host "=== 13. cross-implementation acceptance: our C++ parser must accept the output ==="
-$gmpInc = Join-Path $repo 'third_party\gmp-fat\dist\include'
-$gmpLib = Join-Path $repo 'third_party\gmp-fat\dist\lib\gmp.lib'
-$vsCandidates = @(
-    'C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat',
-    'C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat'
-)
-$vs = $vsCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
-$exe = Join-Path $work 'worktodo_parse_test.exe'
-if ($vs -and (Test-Path $gmpInc) -and (Test-Path $gmpLib)) {
-    $ecmLines = Join-Path $work 'cpp_in.txt'
-    $s2Lines = Join-Path $work 'cpp_in2.txt'
-    $null = Run-Py @('--input', $sortedCsv, '--out-ecm', $ecmLines)
-    $null = Run-Py @('--input', $sortedCsv, '--out-ecmstage2', $s2Lines)
-    $probe = Join-Path $work 'probe.cpp'
-    @(
-        '#include "ecm_worktodo.h"',
-        '#include <cstdio>',
-        '#include <string>',
-        'int main(int argc, char **argv) {',
-        '  for (int a = 1; a < argc; ++a) {',
-        '    FILE *f = fopen(argv[a], "r"); if (!f) { printf("NOFILE %s\n", argv[a]); return 2; }',
-        '    char buf[65536]; int n = 0, bad = 0;',
-        '    while (fgets(buf, sizeof buf, f)) {',
-        '      std::string line(buf);',
-        '      while (!line.empty() && (line.back() == 10 || line.back() == 13)) line.pop_back();',
-        '      if (line.empty() || line[0] == 35) continue;',
-        '      std::string err; ++n;',
-        '      if (line.compare(0, 10, "ECMSTAGE2=") == 0) {',
-        '        EcmStage2Task t;',
-        '        if (!ecm_parse_stage2_line(line, t, err)) { printf("BAD %s\n", err.c_str()); ++bad; }',
-        '      } else {',
-        '        Ecm2Task t;',
-        '        if (!ecm_parse_ecm2_line(line, t, err)) { printf("BAD %s\n", err.c_str()); ++bad; }',
-        '      }',
-        '    }',
-        '    fclose(f);',
-        '    printf("%s: %d lines, %d rejected\n", argv[a], n, bad);',
-        '    if (bad) return 1;',
-        '  }',
-        '  return 0;',
-        '}'
-    ) | Set-Content -Path $probe -Encoding ASCII
-    # /utf-8 is required: ecm_worktodo.cpp carries UTF-8 Chinese comments and the default
-    # GBK code page would swallow the newline after them (same trap as docs 6.14).
-    $build = "cd /d `"$work`" && call `"$vs`" >nul 2>&1 && " +
-             "cl /nologo /EHsc /utf-8 /I `"$gmpInc`" /I `"$repo\src\core`" `"$probe`" " +
-             "`"$repo\src\core\ecm_worktodo.cpp`" /Fe:`"$exe`" `"$gmpLib`""
-    $bo = cmd /c $build 2>&1 | Out-String
-    if (Test-Path $exe) {
-        # gmp-10.dll must be reachable at run time (the harness is not in the build dir).
-        $gmpBin = Join-Path $repo 'third_party\gmp-fat\dist\bin'
-        $oldPath = $env:PATH
-        $env:PATH = "$gmpBin;$env:PATH"
-        $ro = cmd /c "`"$exe`" `"$ecmLines`" `"$s2Lines`"" 2>&1 | Out-String
-        $rc = $LASTEXITCODE
-        $env:PATH = $oldPath
-        Check "our C++ parser accepts every emitted ECM=/ECM2= and ECMSTAGE2= line" `
-              (($rc -eq 0) -and ($ro -match '0 rejected')) "exit=$rc out=$ro"
-    } else {
-        Skip "C++ cross-parser acceptance" "MSVC could not compile the harness"
-        Write-Host ("         " + ((($bo -split "`r?`n") | Where-Object { $_ -match 'error|fatal|LNK' } |
-            Select-Object -First 2) -join ' / '))
-    }
-} else {
-    Skip "C++ cross-parser acceptance" "MSVC (vcvars64.bat) or third_party/gmp-fat not available"
-}
+$ecm = Join-Path $work 'cpp_ecm.txt'
+$stage1 = Join-Path $work 'cpp_stage1.txt'
+$stage2 = Join-Path $work 'cpp_stage2.txt'
+$generated = Run-Py @('--input', $sortedCsv, '--out-ecm', $ecm,
+                      '--out-ecmstage1', $stage1, '--out-ecmstage2', $stage2)
+Check "all three outputs generated" ($generated.exit -eq 0) $generated.out
 
-Write-Host ""
-if (-not $KeepWork) { Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue }
-if ($fail -eq 0) { Write-Host "ALL OK ($pass checks$(if ($skip) { ", $skip skipped" }))" }
-else { Write-Host "FAILED: $fail of $($pass + $fail)" }
-exit $(if ($fail -eq 0) { 0 } else { 1 })
+$previous = $env:ECM_TOOL_DIR, $env:ECM_TOOL_BASELINE
+try {
+    $env:ECM_TOOL_DIR = $work
+    $env:ECM_TOOL_BASELINE = '1'
+    & (Join-Path $repo 'tools\build_tool.bat') 'test\io\ecm_worktodo_test.cpp' 'src\io\worktodo.cpp' 'src\io\files.cpp'
+    if ($LASTEXITCODE) { throw "Parser fixture compilation failed ($LASTEXITCODE)" }
+} finally {
+    $env:ECM_TOOL_DIR, $env:ECM_TOOL_BASELINE = $previous
+}
+$exe = Join-Path $work 'ecm_worktodo_test.exe'
+$outputs = [ordered]@{ ECM2 = $ecm; ECMSTAGE1 = $stage1; ECMSTAGE2 = $stage2 }
+foreach ($kind in $outputs.Keys) {
+    $path = $outputs[$kind]
+    $rows = @(Lines $path)
+    $result = & $exe $path 2>&1 | Out-String
+    $rc = $LASTEXITCODE
+    Check "C++ parser accepts every $kind line" `
+          (($rc -eq 0) -and ($rows.Count -eq $expectedCount) -and
+           (-not ($rows -cnotmatch "^$kind=")) -and ($result -match "^$expectedCount lines, 0 rejected")) $result
+}
+$invalid = Join-Path $work 'invalid.txt'
+Set-Content -LiteralPath $invalid -Value 'ECMSTAGE2=invalid' -Encoding ASCII
+$result = & $exe $invalid 2>&1 | Out-String
+Check "C++ parser rejects malformed input" (($LASTEXITCODE -eq 1) -and ($result -match '1 rejected')) $result
+
+if ($fail) { Write-Host "FAILED: $fail of $($pass + $fail)"; exit 1 }
+if (-not $KeepWork) {
+    $target = (Resolve-Path -LiteralPath $work -ErrorAction Stop).Path
+    if ((Split-Path -Parent $target) -ne $evidence -or (Split-Path -Leaf $target) -notmatch '^worktodo-[0-9a-f]{32}$') {
+        throw "Unexpected test path $target"
+    }
+    Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction Stop
+}
+Write-Host "ALL OK ($pass checks)"
+exit 0

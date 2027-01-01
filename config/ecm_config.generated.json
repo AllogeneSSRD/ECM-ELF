@@ -1,8 +1,8 @@
 {
   "schema_version": 2,
   "sha256": {
-    "src/io/generated/ecm_config_generated.h": "648c75f88c9e79cb76108183a7d21a16befca688520c94edb545ac8a9419775d",
-    "src/platform/generated/configuration_defaults.h": "eb1c50ca20d47fcc110b76453e79fcb853dbe1df75981f55a679dc10160088a2",
+    "src/io/generated/ecm_config_generated.h": "9871d5a6a97bd1e8ce316784ddb76f29906e67b4ae3922a834e83a194898d2a8",
+    "src/io/generated/configuration_defaults.h": "eb1c50ca20d47fcc110b76453e79fcb853dbe1df75981f55a679dc10160088a2",
     "src/io/generated/ecm_toml_schema.h": "2c764cdce5d32b8e01b7e3f7b11fcf45d3df6c431c9c2b38435e03c6160a089e",
     "src/io/generated/ecm_toml_template.h": "111759825abfec26b6f2189cd570ca2a9c7a3dea16f3abda338fb561a33ea65e",
     "config/ecm.toml.default": "4f003442e69222c5df80363d577c8dfd8820ef60e8e52bdc91e738b77b53742b",
@@ -15,6 +15,6 @@
     "docs/ECM_TOML_REFERENCE.en.md": "77bdb478014f6ef4e3071c92f97836d4a30519b8da3ac010e3c9e6ae702076b1",
     "docs/ECM_TOML_REFERENCE.zh-CN.md": "657420cc1af8780d910999d7ab7a1e1c7ea6eec4d9928e74d1623f0b70e16a16",
     "config/ecm_options.json": "7416b4dfe9cfa05022648b3da8d7cef4579f2961389ff7b32c341235ed9bb3bf",
-    "tools/gen/generate_ecm_config.py": "0691bb98f859c672909f7443870743df993a4718b4ff2bb67437ccdd2ff4de8f"
+    "tools/gen/generate_ecm_config.py": "c68f8e5a050d4904b3d5977166ede29653381ed8a040d2fd4002d5d2c66615f3"
   }
 }

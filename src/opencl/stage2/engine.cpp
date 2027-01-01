@@ -1,5 +1,4 @@
-// Native OpenCL engine behind the existing save/queue driver ABI. The legacy
-// The GPU host links the selected engine at build time.
+// The OpenCL engine uses the same save and queue ABI as the other GPU backends.
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -9,7 +8,7 @@
 #include "tree.h"
 #include "points.h"
 #include "point_plan.h"
-#include "point_tune.h"
+#include "io/tune_file.h"
 #include "ecm/platform/program_version.h"
 #include "ecm/platform/windows_image.h"
 #if defined(_M_X64) || defined(_M_IX86)
@@ -20,7 +19,7 @@
 #include "../../common/stage2/relocation.h"
 #include "../../common/stage2/planning/d_catalog.h"
 #include "platform/compute_log.h"
-#include "platform/generated/configuration_defaults.h"
+#include "io/generated/configuration_defaults.h"
 #include <gmp.h>
 #include <algorithm>
 #include <chrono>
@@ -31,9 +30,14 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <numeric>
+#include <optional>
 #include <set>
 #include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
 
 namespace {
 namespace cln=ecm_opencl::ntt;
@@ -113,9 +117,100 @@ bool production_cpu_points(const Shape& s,size_t w) {
     return w==31 && s.p>=51840 && s.p<=80640 && s.d/2<=6*s.p &&
         s.giants>=3*s.p && s.giants<=38*s.p;
 }
-cls::PointTrial choose_points(const cln::DeviceInfo& device,const Shape& s,size_t w,size_t arithmetic_words,
+// Closed TOML subset owned by this tuner. Reject unknown formats rather than
+// replacing a user-selected CUDA profile (or a partially damaged file).
+struct PointSample {
+    unsigned count = 0;
+    double mean = 0;
+};
+
+using PointSamples = std::map<std::string, PointSample>;
+
+PointSamples parse_point_samples(const std::optional<std::string>& bytes) {
+    PointSamples rows;
+    if (!bytes)
+        return rows;
+    std::istringstream input(*bytes);
+    std::string line;
+    std::getline(input, line);
+    if (!line.empty() && line.back() == '\r')
+        line.pop_back();
+    if (line.compare(0, 3, "\xEF\xBB\xBF") == 0)
+        line.erase(0, 3);
+    if (line != "opencl_points_format = 1")
+        throw std::runtime_error("not a native OpenCL point timing profile");
+    while (std::getline(input, line)) {
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (line.empty() || line.front() == '#')
+            continue;
+        std::istringstream in(line);
+        std::string key;
+        char eq, left, comma, right;
+        PointSample s;
+        if (!(in >> key >> eq >> left >> s.count >> comma >> s.mean >> right) || eq != '=' ||
+            left != '[' || comma != ',' || right != ']' || !(in >> std::ws).eof() ||
+            key.compare(0, 2, "g_") ||
+            key.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_.") != std::string::npos ||
+            !s.count || s.count > 1000 || !(s.mean > 0) || !std::isfinite(s.mean) ||
+            !rows.emplace(key, s).second)
+            throw std::runtime_error("invalid OpenCL point timing row");
+    }
+    return rows;
+}
+
+struct PointTrial {
+    std::filesystem::path path;
+    std::string key, plan;
+    unsigned repeats = 1;
+    bool collect = false;
+
+    // Baseline first; interleave candidates across productive curves. A trial
+    // budget smaller than the complete grid admits only fully comparable arms.
+    void select(std::vector<std::string> candidates, unsigned budget) {
+        if (!repeats || repeats > 1000 || budget > 1000)
+            throw std::runtime_error("invalid OpenCL tune budget");
+        candidates.resize(std::min(candidates.size(), size_t(budget / repeats)));
+        if (candidates.size() < 2)
+            return;
+        auto rows = parse_point_samples(ecm_io::read_tune_file(path));
+        unsigned smallest = repeats;
+        double best = std::numeric_limits<double>::infinity();
+        for (const auto& candidate : candidates) {
+            const auto s = rows[key + "." + candidate];
+            if (s.count < smallest) {
+                smallest = s.count;
+                plan = candidate;
+                collect = true;
+            } else if (!collect && s.count >= repeats && s.mean < best) {
+                best = s.mean;
+                plan = candidate;
+            }
+        }
+    }
+
+    void record(double seconds) const {
+        if (!collect || !(seconds > 0) || !std::isfinite(seconds))
+            return;
+        ecm_io::TuneFileWriter writer(path);
+        auto rows = parse_point_samples(writer.read());
+        auto& s = rows[key + "." + plan];
+        if (s.count >= repeats)
+            return; // Concurrent workers can complete the same trial.
+        s.mean += (seconds - s.mean) / ++s.count;
+        std::ostringstream out;
+        out << "opencl_points_format = 1\n# device/host, point and arithmetic limbs, D, giants, "
+               "carrier, budgets, plan = [curves, mean engine seconds]\n"
+            << std::setprecision(17);
+        for (const auto& [name, row] : rows)
+            out << name << " = [" << row.count << ", " << row.mean << "]\n";
+        writer.write(out.str());
+    }
+};
+
+PointTrial choose_points(const cln::DeviceInfo& device,const Shape& s,size_t w,size_t arithmetic_words,
                              unsigned carrier,Word arena) {
-    cls::PointTrial trial;
+    PointTrial trial;
     const char* config=std::getenv("ECM_OPENCL_CONFIG_PLAN");
     trial.plan=config?config:"auto";
     if(trial.plan!="auto")return trial;

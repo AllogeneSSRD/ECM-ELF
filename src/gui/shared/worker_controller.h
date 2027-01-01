@@ -1,5 +1,5 @@
 #pragma once
-#include "../../platform/generated/configuration_defaults.h"
+#include "../../io/generated/configuration_defaults.h"
 #include "log_parse.h"
 #include "platform.h"
 #include "sync/stage2_worker_policy.h"
@@ -146,12 +146,12 @@ public:
     unsigned long long exit_deadline() const{return exit_deadline_ms_;}
     unsigned long long stop_deadline(const WorkerView& w) const {return w.stop_deadline_ms;}
     void suppress_autostart(){autostart_done_=true;}
-    std::string resolve_stage1_exe() const;std::string resolve_stage2_exe() const;
-    bool stage2_mode() const;bool worker_stage2(int worker_index) const;
+    std::string resolve_stage1_exe() const;
+    std::string resolve_stage2_exe() const;
     bool has_queued_task(const WorkerView& worker) const;
-    std::string resolve_worker_exe(int worker_index=0) const;
     std::string worker_dir(int worker_index=0) const;
 private:
+    bool worker_stage2(int worker_index) const;
     WorkerView make_worker(int index) const;
     void refresh_worker_for_queue(WorkerView &worker);void refresh_device_warnings();
     void refresh_stage1_handoffs();

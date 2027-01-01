@@ -72,6 +72,45 @@ def check_gui():
     assert 'WorkerNotice::Kind::StageChanged)worker_ui_[n.worker]=WorkerUi{};' in ui
 
 
+def check_build_paths():
+    """CMake accepts nonexistent include directories even when a build happens to succeed."""
+    manifests = ('CMakeLists.txt', 'tools/build/internal/sources.cmake',
+                 'tools/build/internal/ecm_cpu_stage2.cmake', 'tools/build/internal/ecm_stage2_cpu_host.cmake',
+                 'tools/build/gwnum/CMakeLists.txt', 'tools/bench/CMakeLists.txt', 'test/CMakeLists.txt',
+                 'Android/ECM/app/src/main/cpp/CMakeLists.txt')
+    # Only literal repository paths. Let CMake resolve variables and generated files.
+    literal = re.compile(r'(?<![\w./-])(?:\$\{(?:CMAKE_SOURCE_DIR|MPA_ROOT)\}/)?(src(?:/[\w.-]+)+)(?=\s|$|["\)])')
+    for name in manifests:
+        for number, line in enumerate(read(name).splitlines(), 1):
+            for path in literal.findall(line.partition('#')[0]):
+                assert (ROOT / path).exists(), ('missing CMake source or include directory', name, number, path)
+
+
+def check_gui_catalog(graph):
+    """The v2 source package is assembled from its pre-build source snapshot."""
+    builder = read('tools/build/internal/build_gui_v2.ps1')
+    catalog = set()
+    for group, path in re.findall(r"^\$catalog\s*\+?=\s*(?:@\(([^)]*)\)|'([^']+)')", builder, re.M):
+        catalog.update(re.findall(r"'([^']+)'", group) if group else [path])
+    assert catalog, 'GUI v2 build source catalog not found'
+    missing = sorted(name for name in catalog if name.startswith(('src/', 'include/'))
+                     and not (ROOT/name).exists())
+    assert not missing, ('stale GUI v2 source catalog entries', missing)
+
+    roots = tuple(ROOT/'src/gui'/folder for folder in ('v2', 'shared'))
+    pending = [path for path in graph if any(path.is_relative_to(root) for root in roots)]
+    seen = set()
+    while pending:
+        path = pending.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        relative = path.relative_to(ROOT)
+        assert any(p.as_posix() in catalog for p in (relative, *relative.parents)), (
+            'GUI v2 dependency absent from source package', relative)
+        pending.extend(graph[path])
+
+
 def check_stage2():
     path = ROOT / 'src/application/stage2'
     sources = {p.name: code(p) for p in path.glob('*.cpp')}
@@ -132,6 +171,14 @@ def check_stage1():
             assert 'publish_save(' not in workflow and 'append_save_lines' not in workflow, path
     sources = read('tools/build/internal/sources.cmake')
     common = sources.split('set(ECM_STAGE1_COMMON_SOURCES', 1)[1].split(')', 1)[0].split()
+    assert not any(path.startswith(('src/opencl/', 'src/cuda/')) for path in common), (
+        'CPU and GPU modules share the host source list', common)
+    cmake = read('CMakeLists.txt')
+    opencl = cmake.split('set(_ecm_opencl_stage1_sources', 1)[1].split(')', 1)[0].split()
+    assert opencl.count('src/opencl/stage1/montgomery/checkpoint.cpp') == 1
+    module = cmake.split('function(ecm_gpu_module_target ', 1)[1].split('endfunction()', 1)[0]
+    assert module.count('src/application/module_exports.cpp') == 1
+    assert 'src/application/module_loader.cpp' not in module
     for name in ('scalar', 'progress'):
         assert common.count(f'src/common/stage1/{name}.cpp') == 1, name
 
@@ -211,6 +258,8 @@ def main():
                         'GPU backend includes another backend', name, dependency)
             if dependency.startswith('src/gui/'):
                 assert name.startswith('src/gui/'), ('non-GUI depends on GUI', name, dependency)
+                assert dependency.split('/')[2] in (name.split('/')[2], 'shared'), (
+                    'GUI depends on another frontend', name, dependency)
             if dependency.startswith('src/application/'):
                 assert name == 'src/main.cpp' or name.startswith('src/application/'), (
                     'private application dependency', name, dependency)
@@ -238,6 +287,8 @@ def main():
     check_stage2()
     check_interfaces()
     check_gui()
+    check_gui_catalog(graph)
+    check_build_paths()
     result = dict(complete=True, files=len(files), public_headers=len(public),
                   include_edges=len(edges), include_cycles=0, public_private_edges=0,
                   task_entry_points=1, queue_entry_points=1,

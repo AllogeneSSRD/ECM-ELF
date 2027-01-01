@@ -1,7 +1,6 @@
 #include "ecm/stage1/task.h"
 #include "../../src/common/stage1/execution.h"
 #include "io/stage1_checkpoint.h"
-#include "io/stage1_binary.h"
 #include "ecm/io/save.h"
 #include "io/files.h"
 #include <filesystem>
@@ -69,10 +68,7 @@ static int legacy_execute(mpz_srcptr n,double,double,uint32_t count,const std::s
     if (mode=="cpu_policy_snapshot") {
         require(options.execution.selection.cpu_implementation==CpuImplementation::GmpScalar &&
                     options.execution.selection.cpu_implementation_rules.empty(), "CPU policy was not frozen");
-        std::ifstream file(checkpoint.path(),std::ios::binary);
-        const std::string bytes{std::istreambuf_iterator<char>(file),{}};
-        ecm_stage1_binary::Reader in(bytes);in.take(8);in.u32();in.u32();const auto identity=in.take(in.u64());
-        require(identity.size()>=8 && identity.substr(identity.size()-8)=="|cpu|8|2",
+        require(ecm_stage1_checkpoint::matches(checkpoint.path(), "28a3|mont0|20|0|cpu|8|2", count, 0),
                 "CPU checkpoint identity did not include resolved backend");
     }
     if(mode=="selection_snapshot") {
@@ -82,10 +78,8 @@ static int legacy_execute(mpz_srcptr n,double,double,uint32_t count,const std::s
         require(setenv("ECM_GPU_STAGE1_ALGO","bad",1)==0,"environment mutation");
 #endif
         require(options.cgbn_algorithm=="resident","execution selection did not retain snapshot");
-        std::ifstream file(checkpoint.path(),std::ios::binary);
-        const std::string bytes{std::istreambuf_iterator<char>(file),{}};
-        ecm_stage1_binary::Reader in(bytes);in.take(8);in.u32();in.u32();const auto identity=in.take(in.u64());
-        require(identity.size()>=13 && identity.substr(identity.size()-13)=="|gpu|resident","task identity differs from execution selection");
+        require(ecm_stage1_checkpoint::matches(checkpoint.path(), "28a3|mont0|20|0|gpu|resident", count, 0),
+                "task identity differs from execution selection");
     }
     if(mode=="stop" || mode=="stop_publication") {
         stop_now();out->publish_failed=mode=="stop_publication";
@@ -123,10 +117,15 @@ static int legacy_execute(mpz_srcptr n,double,double,uint32_t count,const std::s
     }
     if(mode=="save_failure")fs::create_directory(save);
     if(mode=="publication")fs::create_directory(options.persistence.submission_file);
-    if(mode=="typed_complete" || mode=="typed_no_point" || mode=="typed_invalid") {
+    if (mode == "typed_complete" || mode == "typed_no_point" ||
+        mode == "typed_degenerate" || mode == "typed_invalid") {
         using Kind=LegacyExecutionResult::CurveKind;
         out->curve_kinds.assign(count,mode=="typed_no_point"?Kind::CompletedWithoutPoint:Kind::Stage2Point);
-        if(mode=="typed_invalid")out->curve_kinds[0]=Kind::Degenerate;
+        if (mode == "typed_degenerate" || mode == "typed_invalid") {
+            out->curve_kinds[0] = Kind::Degenerate;
+            if (mode == "typed_invalid")
+                mpz_set_ui(factors[0], 1); // A degenerate curve cannot carry a point.
+        }
         out->completion=LegacyExecutionResult::Completion::Completed;
     }
     if(mode=="typed_partial_point") {
@@ -197,13 +196,33 @@ int main(int argc,char **argv) {
             require(!fs::exists(save) || ecm_io::read_file(save).find("METHOD=ECM-EDWARDS-AM")==std::string::npos,
                     "copied source bytes differ from validated history");
 #endif
-        } else if(mode=="concurrent_append" || mode=="complete" || mode=="factor" || mode=="typed_complete" || mode=="typed_no_point" || mode=="typed_partial_point" || mode=="selection_snapshot" || mode=="cpu_policy_snapshot") {
+        } else if(mode=="concurrent_append" || mode=="complete" || mode=="factor" || mode=="typed_complete" || mode=="typed_no_point" || mode=="typed_partial_point" || mode=="typed_degenerate" || mode=="selection_snapshot" || mode=="cpu_policy_snapshot") {
             require(calls==1 && result.status()==TaskStatus::Completed,"completed status");
             require(result.failure_source()==FailureSource::None && result.task_return()==ECM_NO_FACTOR_FOUND,"completed code");
             require(result.curves()==2 && result.has_sigmas() && result.sigma(1)==27,"curve identity");
             require(!fs::exists(checkpoint) && fs::exists(options.persistence.results_file) && fs::exists(options.persistence.submission_file),"completed publication");
             if(mode=="concurrent_append")require(result.save_range().skip==1 && ecm_save::record_count(save)==3,"concurrent history overwritten");
-            if(mode=="typed_partial_point")require(result.save_range().valid && result.save_range().records.size()==1,"partial actual range");
+            if (mode == "typed_degenerate") {
+                const auto& range = result.save_range();
+                require(range.valid && range.skip == 0 && range.records.size() == 1 &&
+                            ecm_save::record_count(save) == 1, "degenerate curve saved a record");
+                ecm_edwards::Integer modulus;
+                mpz_set_ui(modulus.v, 10403);
+                ecm_save::validate_batch(range, modulus.v, 20, 0, {27});
+            }
+            if (mode == "typed_partial_point" || mode == "typed_no_point") {
+                const auto& range = result.save_range();
+                require(range.valid && range.skip == 0 && range.records.size() == 2 &&
+                            ecm_save::record_count(save) == 2, "completed Edwards save range");
+                ecm_edwards::Integer modulus;
+                mpz_set_ui(modulus.v, 10403);
+                ecm_save::validate_batch(range, modulus.v, 20, -1, {26, 27});
+                require(range.records[0].find("STATUS=IDENTITY;") != std::string::npos,
+                        "first completed Edwards identity");
+                const auto expected = mode == "typed_partial_point" ? "STATUS=POINT;" : "STATUS=IDENTITY;";
+                require(range.records[1].find(expected) != std::string::npos,
+                        "second completed Edwards status");
+            }
             auto moved=std::move(result);
             require(!result.has_factors() && moved.curves()==2 && moved.sigma(0)==26,"move ownership");
             if(mode=="factor")require(mpz_cmp_ui(moved.factor(0),101)==0 && moved.found(0)==ECM_FACTOR_FOUND_STEP1,"owned factor with legacy NF code");

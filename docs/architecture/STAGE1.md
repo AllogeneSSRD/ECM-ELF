@@ -20,13 +20,13 @@ IFMA 使用 52 位 limbs，每个向量 lane 处理一条曲线。两种曲线�
 
 完整梅森数的 IFMA 归约先将乘积列规范化，再按指数 \(p\) 切成低、高两段。对齐高段、相加和进位在同一趟完成，只在有回卷进位的 lane 加一，全一结果映射为零。普通模数使用 CIOS。完整梅森学校乘法和平方超过 2048 个 limbs 时，每累加 1024 行传播一次进位，宽位平方还在对称项翻倍前传播进位。见 [IFMA 模乘与平方](../../src/cpu/arithmetic/ifma/modular_ifma.cpp) 与 [CPU Stage1 算术对照](../performance/STAGE1.md#八路-ifma-的模乘平方与归约)。
 
-完整梅森模数在 82–316 个 limbs 的模乘和 158–316 个 limbs 的平方使用两层 Karatsuba，其他宽度使用学校乘法或对称平方。Karatsuba 的三个子乘积保持带符号的冗余列。合成后以算术右移传播带符号进位，再走同一梅森折叠。每个算术 context 按选中的最大深度一次分配工作区，递归调用复用工作区。见 [IFMA Karatsuba](../../src/cpu/arithmetic/ifma/modular_ifma_karatsuba.h)。
+完整梅森模数在 82–316 个 limbs 的模乘和 158–316 个 limbs 的平方使用两层 Karatsuba，其他宽度使用学校乘法或对称平方。Karatsuba 的三个子乘积保持带符号的冗余列。合成后以算术右移传播带符号进位，再走同一梅森折叠。每个算术 context 按选中的最大深度一次分配工作区，递归调用复用工作区。见 [IFMA Karatsuba](../../src/cpu/arithmetic/ifma/modular_ifma.cpp)。
 
-CPU Edwards 的标量和 IFMA NAF 主循环按需生成扩展坐标 T。只有紧随倍点的加点读取 T，倍点与检查点读取 X/Y/Z。标量完整点输出和 SIMD 完整点诊断在需要时计算 T。两条路径都复用倍点中的 \(G=X^2+Y^2\)，计算 \(E=(X+Y)^2-G\) 时只做一次模减。见 [标量倍点](../../src/cpu/stage1/edwards/ecm_edwards_cpu.cpp) 与 [IFMA 倍点](../../src/cpu/stage1/edwards/simd_edwards.cpp)。
+CPU Edwards 的标量和 IFMA NAF 主循环按需生成扩展坐标 T。只有紧随倍点的加点读取 T，倍点与检查点读取 X/Y/Z。标量完整点输出和 SIMD 完整点诊断在需要时计算 T。两条路径都复用倍点中的 \(G=X^2+Y^2\)，计算 \(E=(X+Y)^2-G\) 时只做一次模减。见 [标量倍点](../../src/cpu/stage1/edwards/scalar_edwards.cpp) 与 [IFMA 倍点](../../src/cpu/stage1/edwards/simd_edwards.cpp)。
 
 CPU Edwards 的 IFMA 批次和 GMP 曲线共享只读标量编码，各曲线有独立点字典。编码格式、worker 缓存和内存选型见 [Edwards NAF](NAF.md#内存复用与配置)。
 
-Montgomery IFMA 二进制 ladder 的每一位同时执行倍点与差分加点。两者共用被倍点的 \(X+Z\) 与 \(X-Z\)，三个同时需要和与差的位置用 `addsub`，省去一对重复模加减。每位仍执行 6 次模乘和 4 次模平方。检查点继续保存两条相邻的 X:Z，恢复后重新算当前位的和差。见 [IFMA Montgomery 点运算](../../src/cpu/stage1/montgomery/simd_mont_curve.cpp)。
+Montgomery IFMA 二进制 ladder 的每一位同时执行倍点与差分加点。两者共用被倍点的 \(X+Z\) 与 \(X-Z\)，三个同时需要和与差的位置用 `addsub`，省去一对重复模加减。每位仍执行 6 次模乘和 4 次模平方。检查点继续保存两条相邻的 X:Z，恢复后重新算当前位的和差。见 [IFMA Montgomery 点运算](../../src/cpu/stage1/montgomery/simd_montgomery.cpp)。
 
 GWNUM 31.6 支持 Montgomery PARAM0 二进制 ladder 和 Edwards 分块 NAF。每个 worker 一次处理一条曲线，DLL 使用单线程 FFT。宿主按批次验证梅森载体，按实际目标模数保存检查点和发布结果。见 [CPU Stage1 算术与结果边界](GWNUM.md#cpu-stage1-算术与结果边界) 和 [DLL 接口](../../include/ecm/stage1/gwnum_abi.h)。
 
@@ -95,7 +95,7 @@ task接收后端的拥有结果，调用纯编码器生成save，在发布后核
 
 [selection.h](../../include/ecm/stage1/selection.h)公开曲线、目标、CPU 实现、归约、标量构造和 CPU Montgomery 点乘链类型。解析、合法组合和名称声明对应的实现集中在 [selection.cpp](../../src/common/stage1/selection.cpp)。
 
-task 的默认构造从 [生成默认值](../../src/platform/generated/configuration_defaults.h)获取同一 JSON 定义，不包含应用的 TOML 解析/完整绑定。任务准备也只依赖公共选择合同。应用完整生成绑定引用这份默认值，未复制默认值来源或新增配置服务。真实无 SDK 任务编译记录覆盖共享 selection 实现，且不包含 ecm_toml.h/ecm_config_generated.h。
+task 的默认构造从 [生成默认值](../../src/io/generated/configuration_defaults.h)获取同一 JSON 定义，不包含应用的 TOML 解析/完整绑定。任务准备也只依赖公共选择合同。应用完整生成绑定引用这份默认值，未复制默认值来源或新增配置服务。真实无 SDK 任务编译记录覆盖共享 selection 实现，且不包含 ecm_toml.h/ecm_config_generated.h。
 
 ## 标量和进度的实现隔离
 
@@ -123,7 +123,7 @@ task 的默认构造从 [生成默认值](../../src/platform/generated/configura
 - **Montgomery ladder／NTT x-only** 的 `bits` 每步推进一个标量位，常规步骤做一次差分加点和一次倍点。固定归一化差点时，逻辑成本为 $6M+4S$，其中曲线常数乘法计作一次 $M$。使用投影差点时为 $7M+4S$。初始化另计。Edwards 映射到 Montgomery x-only 后沿用这一口径。 [Montgomery 公式](../reference/ECM_MONTGOMERY_MATH.md#1-曲线与差分点) · [CUDA NTT 阶梯](../../src/cuda/stage1/ntt/ladder.cu#L2538)
 - **Montgomery PRAC** 的 CUDA 进度标为 `M-equiv`，按实际计划累计 $5D+6A$，其中 $D$ 是差分链倍点次数，$A$ 是差分加点次数。这是链计划以模乘和模平方等权计算的代价，单位与标量 bit 及 NAF 列不同。 [PRAC 成本模型](PRAC.md#搜索耗时与执行成本) · [CUDA 进度累计](../../src/cuda/stage1/montgomery/prac/runtime.cu#L326)
 
-CUDA NTT 的 `stage1_ntt_progress` 用共享游标计算单条活动曲线的列/s 或 bit/s。调优表的 `iter/s` 则以整批的曲线列数或曲线位数为分子。完整生产观测用有效曲线数乘已执行步数除以设备时间。比较日志、调优表或性能图时先对齐曲线数、单位和计时区间。 [生产进度](../../src/cuda/stage1/ntt/workflow.cpp#L842) · [生产观测](../../src/cuda/stage1/ntt/selection.cpp#L1546) · [调优采样](../usage/TUNE.md#采样与吞吐)
+CUDA NTT 的 `stage1_ntt_progress` 用共享游标计算单条活动曲线的列/s 或 bit/s。调优表的 `iter/s` 则以整批的曲线列数或曲线位数为分子。完整生产观测用有效曲线数乘已执行步数除以设备时间。比较日志、调优表或性能图时先对齐曲线数、单位和计时区间。 [生产进度](../../src/cuda/stage1/ntt/workflow.cpp#L841) · [生产观测](../../src/cuda/stage1/ntt/selection.cpp#L1546) · [调优采样](../usage/TUNE.md#采样与吞吐)
 
 ## CPU 执行与共享主机准备
 
@@ -327,7 +327,7 @@ Stage1 各后端共用二进制批次外壳和原子轮换写入，载荷保留�
 ## 代码入口
 
 - [ecm_stage1_exp.cpp](../../src/common/stage1/scalar.cpp)：指数生成和缓存。
-- [stage1_checkpoint.cpp](../../src/io/stage1_checkpoint.cpp)、[ecm_stage1_binary.h](../../src/io/stage1_binary.h)：二进制外壳、长度边界、CRC32C、锁及轮换恢复。
+- [stage1_checkpoint.cpp](../../src/io/stage1_checkpoint.cpp)、[ecm_stage1_binary.h](../../src/io/binary.h)：二进制外壳、长度边界、CRC32C、锁及轮换恢复。
 - [ecm_stage1_legacy_gpu.h](../../src/cuda/stage1/montgomery/checkpoint.cpp)：旧 CUDA ladder V5 导入及逐 lane 模数校验。
 - [checkpoint.cpp](../../src/cuda/stage1/edwards/checkpoint.cpp)：GPU Edwards 二进制/旧文本载荷及状态验证。
 - [runtime.cu](../../src/cuda/stage1/montgomery/runtime.cu)：设备调度、同步及回读；[host_math.cpp](../../src/cuda/stage1/montgomery/host_math.cpp)负责曲线布局与归一化，[checkpoint.cpp](../../src/cuda/stage1/montgomery/checkpoint.cpp)负责保存点，output.cpp 负责输出。
@@ -336,7 +336,7 @@ Stage1 各后端共用二进制批次外壳和原子轮换写入，载荷保留�
 - [PRAC runtime.cu](../../src/cuda/stage1/montgomery/prac/runtime.cu)：计划、策略、切片及恢复。
 - [single_add.cuh](../../src/cuda/stage1/montgomery/prac/single_add.cuh)：专用链规则。
 - [cgbn_edwards_point.cuh](../../src/cuda/stage1/edwards/point.cuh)：GPU Edwards 扩展坐标算术，由批量 worker 与独立探针共用。
-- [ecm_mont_cpu.cpp](../../src/cpu/stage1/montgomery/ecm_mont_cpu.cpp)、[ecm_edwards_cpu.cpp](../../src/cpu/stage1/edwards/ecm_edwards_cpu.cpp)：CPU 实现。
+- [scalar_montgomery.cpp](../../src/cpu/stage1/montgomery/scalar_montgomery.cpp)、[scalar_edwards.cpp](../../src/cpu/stage1/edwards/scalar_edwards.cpp)：CPU 实现。
 
 使用和已测最佳范围见 [Stage1 使用](../usage/STAGE1.md)、[性能](../performance/STAGE1.md)。
 

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "io/binary.h"
 #include "prpcf.h"
 #include "cache.h"
 #include "ecm/stage1/prpll_length.h"
@@ -20,7 +21,7 @@
 #include <sstream>
 
 namespace ecm_prpcf {
-namespace bin = ecm_stage1_binary;
+namespace bin = ecm_io::binary;
 
 void Options::execute(Chain& chain) const {
 #if ECM_HAS_CUDA_STAGE1 || defined(ECM_HAS_OPENCL_STAGE1_NTT)

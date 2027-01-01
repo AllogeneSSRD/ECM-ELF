@@ -4,12 +4,7 @@
 //   times edwards_stage1_curve on N = 2^bits - 1, fixed sigma, `reps` runs.
 //   reports min / median / avg wall-clock seconds.
 //
-// Compile (MSVC):
-//   cl /O2 /EHsc /utf-8 -I<gmp>/include -Isrc/cpu \
-//      tools/ecm_edwards_speed.cpp src/cpu/ecm_edwards_cpu.cpp gmp.lib
-// Compile (gcc):
-//   g++ -O3 -march=native -I<gmp>/include -Isrc/cpu \
-//       tools/ecm_edwards_speed.cpp src/cpu/ecm_edwards_cpu.cpp -lgmp
+// Build with tools/bench/build_speed.ps1 -BuildOnly.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -17,7 +12,7 @@
 #include <algorithm>
 #include <chrono>
 #include <gmp.h>
-#include "../../src/cpu/stage1/edwards/ecm_edwards_cpu.h"
+#include "../../src/cpu/stage1/edwards/scalar_edwards.h"
 
 static void compute_s(mpz_t s, unsigned long B1) {
     mpz_set_ui(s, 48);

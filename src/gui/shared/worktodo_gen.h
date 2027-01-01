@@ -60,7 +60,7 @@ struct GpuProfile {
     std::vector<GpuTier> tiers;   // ascending `bits`
 
     // The tier the kernel would pick for an N of `bits` bits (nullptr = none is large
-    // enough). Same rule as src/cuda/stage1/montgomery.cu and `--gpu-info --bits`.
+    // enough). See `--gpu-info --bits` for the device-specific limits.
     const GpuTier *pick(int bits) const;
 };
 
@@ -184,7 +184,6 @@ struct GenInput {
     bool pfactor = false;
 };
 GenInput inspect_input(const std::string& input);
-int count_assignments(const std::string &input);
 std::string section_text(const GenSegment&);
 GenResult preview_prp(const std::string& input, const std::vector<int>& workers);
 inline GenResult preview_prp(const std::string& input, int worker) {

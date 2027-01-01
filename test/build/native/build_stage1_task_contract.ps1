@@ -11,21 +11,22 @@ Set-Location $repo
 $worker=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($WorkerBuild)
 $buildPath=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Build)
 if(Test-Path -LiteralPath $buildPath){throw 'Use a fresh build directory'}
+if($QueueWorkflow){
+    if ($HistorySnapshot -or $MontgomeryPolicy) { throw 'QueueWorkflow uses the standalone host I/O fixture' }
+    & (Join-Path $PSScriptRoot 'build_stage1_host_io.ps1') -WorkerBuild $WorkerBuild -Build $Build
+    return
+}
 $manifest=Get-Content -LiteralPath (Join-Path $worker 'stage1_local_manifest.json') -Raw|ConvertFrom-Json
 if(-not $manifest.host_compiler -or -not $manifest.compile_setup){throw 'Formal host toolchain identity required'}
 . (Join-Path $PSScriptRoot '../../../tools/build/internal/cuda_build_state.ps1')
 $inventory=Get-EcmCudaInventory $repo
 $production=@($inventory.groups.STAGE1_COMMON)+@($inventory.groups.STAGE1_CUDA)
-$sources=@('src/io/results.cpp','src/common/stage1/selection.cpp','src/common/stage1/options.cpp','src/common/stage1/task.cpp','src/common/stage1/computation.cpp','src/opencl/stage1/montgomery/checkpoint.cpp',
+$sources=@('src/io/results.cpp','src/common/stage1/selection.cpp','src/common/stage1/options.cpp','src/common/stage1/task.cpp','src/common/stage1/computation.cpp',
     'src/io/stage1_checkpoint.cpp','src/platform/stop.cpp','src/platform/logging.cpp','src/common/runtime_config.cpp',
-    'src/common/stage1/scalar.cpp','src/common/stage1/progress.cpp','src/cpu/stage1/edwards/ecm_edwards_cpu.cpp')
-if($QueueWorkflow){
-    & (Join-Path $PSScriptRoot 'build_stage1_host_io.ps1') -WorkerBuild $WorkerBuild -Build $Build
-    return
-}
+    'src/common/stage1/scalar.cpp','src/common/stage1/progress.cpp','src/cpu/stage1/edwards/scalar_edwards.cpp')
 if(-not $MontgomeryPolicy){$sources+=@('src/io/expression.cpp','src/io/files.cpp','src/io/save.cpp','src/io/exponent_cache.cpp')}
 if($MontgomeryPolicy){
-    if($QueueWorkflow -or -not (Test-Path -LiteralPath (Join-Path $PolicyBaseline 'baseline_policy.inc'))){throw 'Supply only MontgomeryPolicy and its frozen policy oracle directory'}
+    if(-not (Test-Path -LiteralPath (Join-Path $PolicyBaseline 'baseline_policy.inc'))){throw 'Supply only MontgomeryPolicy and its frozen policy oracle directory'}
     $PolicyBaseline=(Resolve-Path -LiteralPath $PolicyBaseline).Path
     $sources=@('src/cuda/stage1/montgomery/host_policy.cpp')
 }
@@ -35,7 +36,7 @@ if($HistorySnapshot){
     $sources=@($sources|Where-Object {$_ -ne 'src/io/save.cpp'})
     $sources+=@('test/support/adapters/stage1_history_snapshot.cpp')
 }
-$fixture=if($MontgomeryPolicy){'stage1_policy_contract'}elseif($QueueWorkflow){'stage1_queue_contract'}else{'stage1_task_contract'}
+$fixture=if($MontgomeryPolicy){'stage1_policy_contract'}else{'stage1_task_contract'}
 $sources+=@('test/stage1/'+$fixture+'.cpp')
 New-Item -ItemType Directory -Path $buildPath|Out-Null
 [IO.File]::WriteAllText((Join-Path $buildPath ".gitignore"),"*`n")

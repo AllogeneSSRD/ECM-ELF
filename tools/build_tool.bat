@@ -40,18 +40,29 @@ echo using "%VCV%"
 call "%VCV%" x64 >nul 2>&1
 if errorlevel 1 ( echo VCVARS FAILED & popd & exit /b 1 )
 
-if not exist "%ROOT%\build_vs18\tools" mkdir "%ROOT%\build_vs18\tools"
+if not defined ECM_TOOL_DIR (
+    if not exist "%ROOT%\build_vs18\" mkdir "%ROOT%\build_vs18" || (popd & exit /b 1)
+    if not exist "%ROOT%\build_vs18\.gitignore" >"%ROOT%\build_vs18\.gitignore" echo *
+    set "ECM_TOOL_DIR=%ROOT%\build_vs18\tools"
+)
+if not exist "%ECM_TOOL_DIR%\" mkdir "%ECM_TOOL_DIR%" || (popd & exit /b 1)
+if not exist "%ECM_TOOL_DIR%\.gitignore" >"%ECM_TOOL_DIR%\.gitignore" echo *
+if not defined ECM_TOOL_BASELINE set "ISA=/arch:AVX512"
+if defined ECM_TOOL_BASELINE set "ISA="
+if not defined GMP_ROOT set "GMP_ROOT=%ROOT%\third_party\gmp-fat\dist"
+if not exist "%GMP_ROOT%\lib\gmp.lib" if defined VCPKG_ROOT set "GMP_ROOT=%VCPKG_ROOT%\installed\x64-windows"
 
-cl /nologo /O2 /utf-8 /arch:AVX512 /EHsc %DEFS% ^
-   /I "%ROOT%\include" /I "%ROOT%\src" /I "%ROOT%\src\core" /I "%ROOT%\src\cpu" ^
+cl /nologo /O2 /std:c++17 /utf-8 %ISA% /EHsc %DEFS% ^
+   /I "%ROOT%\include" /I "%ROOT%\src" /I "%ROOT%\src\cpu" ^
    /I "%ROOT%\tools\diag" /I "%ROOT%\tools\bench" ^
-   /I "%ROOT%\third_party\gmp-fat\dist\include" ^
+   /I "%GMP_ROOT%\include" ^
    "%ROOT%\%TOOL%" %2 %3 %4 %5 %6 %7 %8 %9 ^
-   /Fe:"%ROOT%\build_vs18\tools\%NAME%.exe" ^
-   /link /LIBPATH:"%ROOT%\third_party\gmp-fat\dist\lib" gmp.lib
-set RC=%errorlevel%
-if %RC%==0 echo built build_vs18\tools\%NAME%.exe
-rem keep the GMP runtime next to the tool so it runs without PATH tweaks
-if exist "%ROOT%\third_party\gmp-fat\dist\bin\gmp-10.dll" copy /y "%ROOT%\third_party\gmp-fat\dist\bin\gmp-10.dll" "%ROOT%\build_vs18\tools\" >nul
+   /Fo"%ECM_TOOL_DIR%\\" /Fe:"%ECM_TOOL_DIR%\%NAME%.exe" ^
+   /link /LIBPATH:"%GMP_ROOT%\lib" gmp.lib
+set "RC=%errorlevel%"
+if "%RC%"=="0" (
+    if exist "%GMP_ROOT%\bin\gmp-10.dll" copy /y "%GMP_ROOT%\bin\gmp-10.dll" "%ECM_TOOL_DIR%\" >nul
+    echo built "%ECM_TOOL_DIR%\%NAME%.exe"
+)
 popd
 exit /b %RC%

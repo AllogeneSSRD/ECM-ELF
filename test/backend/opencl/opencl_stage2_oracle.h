@@ -45,7 +45,7 @@ inline Point ladder(const Point&p,const Big&scalar,const Big&a24,const Big&n){if
     Point r=p,s=twice(p,a24,n);for(std::size_t i=mpz_sizeinbase(scalar.v,2)-1;i>0;--i){auto added=sum(r,s,p,n);if(mpz_tstbit(scalar.v,mp_bitcnt_t(i-1))){s=twice(s,a24,n);r=added;}else{r=twice(r,a24,n);s=added;}}return r;}
 inline Big affine(const Point&p,const Big&n){return mul(p.x,invert(p.z,n),n);}
 struct Curve {Big modulus,point_modulus,a24,exponent;Point stage1;Poly babies,giants;unsigned b1=0,b2=0,d=0,sigma=0;};
-// Suyama param0 matches ecm_mont_cpu.h. This GMP fixture keeps projective
+// Suyama param0 matches scalar_montgomery.h. This GMP fixture keeps projective
 // differences (both Xdiff and Zdiff), independently of GPU normalization.
 inline Curve curve(const Big &n,unsigned sigma,unsigned b1,unsigned b2,unsigned d){
     if(b1<5 || b2<=b1 || d<2 || d%2)throw std::invalid_argument("fixture bounds");

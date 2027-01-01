@@ -6,7 +6,7 @@
 #include "../sigma.h"
 #include "../../curve/edwards_init.h"
 #include "background_preparation.h"
-#include "../../../platform/generated/configuration_defaults.h"
+#include "../../../io/generated/configuration_defaults.h"
 #include "../../../io/stage1_checkpoint.h"
 #include "ecm/stage1/progress.h"
 #include "ecm/stage1/scalar.h"

@@ -46,10 +46,7 @@
 #include <string>
 #include <vector>
 
-/* ── logging shims ───────────────────────────────────────────────────────────────
-   In ecm_cuda these live in src/cuda/backend.cpp and route through the project's
-   timestamped logger; here they print plainly, so the probe stays a single self-contained
-   executable. */
+/* Match the module logging interface, using plain output for this standalone probe. */
 static int g_verbose = OUTPUT_NORMAL;
 
 extern "C" void ecm_cuda_set_verbose(int level) { g_verbose = level; }

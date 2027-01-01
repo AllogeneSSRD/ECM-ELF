@@ -3,7 +3,7 @@
 #include "render/render_host.h"
 #include "ui/widgets.h"
 #include "app.h"
-#include "group_order_runner.h"
+#include "../shared/group_order_runner.h"
 #include "../../diagnostics/pari_host.h"
 #include "pet/window.h"
 #include "pet/catalog.h"
@@ -443,7 +443,7 @@ int run(const Options& options, int show, FILE* log) {
              std::fprintf(log," completions=%u success=%d toast_count=%zu toast_error=%d backend=%d input_factor=%s input_sigma=%s",app.group_order_completions,app.group_order_success,app.toasts.size(),!app.toasts.empty()&&app.toasts.back().error,app.group_order_input.backend,app.group_order_input.factor.c_str(),app.group_order_input.sigma.c_str());
                std::fprintf(log," native_engine=%s all_proven=%d",app.group_order_job.result.get("native_engine").text().c_str(),app.group_order_job.result.get("all_proven").scalar=="true");
              const auto output_lo=point(app.group_order_output_min),output_hi=point(app.group_order_output_max);
-             std::fprintf(log," sigma_min=%u text_selection=%d output_min=%ld,%ld output_max=%ld,%ld",ecmgui_v2::order_sigma_minimum(app.group_order_input.profile),app.group_order_selection,output_lo.x,output_lo.y,output_hi.x,output_hi.y);
+             std::fprintf(log," sigma_min=%u text_selection=%d output_min=%ld,%ld output_max=%ld,%ld",ecmgui::order_sigma_minimum(app.group_order_input.profile),app.group_order_selection,output_lo.x,output_lo.y,output_hi.x,output_hi.y);
              for(const auto&entry:app.group_order_curve_controls){const auto a=point(entry.second.first),b=point(entry.second.second);std::fprintf(log," curve%d=%ld,%ld",entry.first,(a.x+b.x)/2,(a.y+b.y)/2);}std::fprintf(log,"\n");}
             std::fprintf(log,"gpu_settings: seconds=%d",state.ui_gpu_history_seconds);
             for(int i=0;i<4;++i){const auto pos=point(app.gpu_range_controls[i]);std::fprintf(log," range%d=%ld,%ld",i,pos.x,pos.y);}std::fprintf(log,"\n");
@@ -556,7 +556,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int show) {
         if (!argv) throw std::runtime_error("CommandLineToArgvW failed");
         std::vector<std::wstring> args(argv + 1, argv + count); LocalFree(argv);
         if(!args.empty() && args.front()==L"--group-order")
-            return args.size()==3?ecmgui_v2::run_group_order_request(args[1],args[2]):2;
+            return args.size()==3?ecmgui::run_group_order_request(args[1],args[2]):2;
         if(!args.empty() && args.front()==L"--pari-host")
             return args.size()==2?ecm_diagnostics::run_pari_request(args[1]):2;
         if(!args.empty() && args.front()==L"--opencl-device-name") {
@@ -564,7 +564,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int show) {
             size_t used=0;
             const int ordinal=std::stoi(args[1],&used);
             if(used!=args[1].size() || ordinal<0)return 2;
-            const auto name=ecmgui_v2::worker_device_model(ecmgui_v2::WorkerDevice::opencl,ordinal);
+            const auto name=ecmgui::worker_device_model(ecmgui::WorkerDevice::opencl,ordinal);
             if(name.empty())return 1;
             console(name+"\n");
             return 0;

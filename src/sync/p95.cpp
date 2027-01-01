@@ -1,46 +1,31 @@
 #include "sync/p95.h"
 #include "ecm/platform/log_file.h"
+#include "ecm/platform/logging.h"
 #include "io/files.h"
-#include "io/worktodo.h"
-#include <memory>
-
 #include "io/prime95.h"
+#include "io/worktodo.h"
+#include "io/worktodo_fields.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
+#include <iomanip>
+#include <memory>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 #include <vector>
-
-#ifdef _WIN32
-#include <fcntl.h>
-#include <io.h>
-#include <sys/stat.h>
-#include <windows.h>
-#else
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <time.h>
-#include <unistd.h>
-#endif
 
 namespace {
 
 // Prime95's own ceiling (MAX_NUM_WORKERS in commonc.h).
 const int kMaxP95Workers = 1024;
 
-std::string trim(const std::string& s) {
-    size_t b = 0, e = s.size();
-    while (b < e && std::isspace((unsigned char)s[b]))
-        ++b;
-    while (e > b && std::isspace((unsigned char)s[e - 1]))
-        --e;
-    return s.substr(b, e - b);
-}
+using ecm_queue::trim_field;
 
 std::string lower(std::string s) {
     for (char& c : s)
@@ -66,11 +51,6 @@ std::string join_path(const std::string& dir, const std::string& name) {
     return dir + "\\" + name;
 }
 
-bool file_exists(const std::string& path) {
-    struct stat st;
-    return stat(path.c_str(), &st) == 0;
-}
-
 // Lines of a text file, CR stripped, blanks dropped. A missing file is empty.
 std::vector<std::string> read_lines(const std::string& path) {
     std::vector<std::string> out;
@@ -90,7 +70,7 @@ std::vector<std::string> read_lines(const std::string& path) {
     while (std::getline(in, line)) {
         if (!line.empty() && line.back() == '\r')
             line.pop_back();
-        if (trim(line).empty())
+        if (trim_field(line).empty())
             continue;
         out.push_back(line);
     }
@@ -140,7 +120,7 @@ bool has_section(const std::vector<P95WorkerSection>& sections, int worker) {
 // 0 = append without a section header.
 int choose_worker(const P95TransferConfig& cfg, const std::string& todo_dir,
                   const std::string& add_path, std::string& note) {
-    const std::string spec = trim(cfg.add_workers);
+    const std::string spec = trim_field(cfg.add_workers);
     if (spec.empty())
         return 0;
 
@@ -235,8 +215,6 @@ void park_lines(const P95TransferConfig& cfg, const std::vector<std::string>& li
 // One record per line:  "sent <line>"  /  "recovered <line>".
 // It exists so the driver can notice that Prime95 threw a delivered line away (rejected AID)
 // and hand it over again without the AID, instead of losing the stage-1 work silently.
-std::vector<std::string> read_ledger(const std::string& path) { return read_lines(path); }
-
 void append_ledger(const std::string& path, const std::string& record) {
     if (path.empty() || record.empty())
         return;
@@ -256,7 +234,7 @@ void append_ledger(const std::string& path, const std::string& record) {
 // "sent"/"recovered" + the line (the line itself may contain spaces? no, but paths do).
 std::string ledger_line(const std::string& record) {
     const std::size_t sp = record.find(' ');
-    return (sp == std::string::npos) ? std::string() : trim(record.substr(sp + 1));
+    return (sp == std::string::npos) ? std::string() : trim_field(record.substr(sp + 1));
 }
 
 std::string ledger_kind(const std::string& record) {
@@ -266,10 +244,10 @@ std::string ledger_kind(const std::string& record) {
 
 // Is `line` (AID-stripped comparison) already in one of Prime95's worktodo lists?
 bool line_known_to_p95(const std::vector<P95WorkerSection>& sections, const std::string& line) {
-    const std::string want = trim(p95_strip_aid(line));
+    const std::string want = trim_field(p95_strip_aid(line));
     for (const P95WorkerSection& s : sections) {
         for (const std::string& l : s.lines) {
-            if (trim(p95_strip_aid(l)) == want)
+            if (trim_field(p95_strip_aid(l)) == want)
                 return true;
         }
     }
@@ -287,7 +265,7 @@ std::string p95_transfer_pending_path(const std::string& exe_dir) {
 }
 
 std::string p95_transfer_add_path(const std::string& worktodo_path) {
-    if (trim(worktodo_path).empty())
+    if (trim_field(worktodo_path).empty())
         return std::string();
     return join_path(dir_of(worktodo_path), "worktodo.add");
 }
@@ -306,9 +284,9 @@ std::string p95_transfer_ledger_path(const std::string& exe_dir) {
 
 std::string p95_line_aid(const std::string& line) {
     // ECMSTAGE2=[<aid>,]<k>,<b>,…  /  ECM2=[<aid>,][FFT2=..,]<k>,…: the AID is the first field
-    // when it is not integer-like. Our own reader uses the same rule (ecm_worktodo.cpp), so a
+    // when it is not integer-like. Our own reader uses the same rule (io/worktodo.cpp), so a
     // line the queue accepted is read the same way here.
-    std::string s = trim(line);
+    std::string s = trim_field(line);
     std::size_t eq = s.find('=');
     if (eq == std::string::npos)
         return std::string();
@@ -316,7 +294,7 @@ std::string p95_line_aid(const std::string& line) {
     const std::size_t comma = s.find(',');
     if (comma == std::string::npos)
         return std::string();
-    const std::string first = trim(s.substr(0, comma));
+    const std::string first = trim_field(s.substr(0, comma));
     if (first.empty() || ecm_queue::fft_field(first))
         return std::string();
     bool integer_like = true;
@@ -340,7 +318,7 @@ std::string p95_strip_aid(const std::string& line) {
     const std::string aid = p95_line_aid(line);
     if (aid.empty())
         return line;
-    std::string s = trim(line);
+    std::string s = trim_field(line);
     const std::size_t eq = s.find('=');
     if (eq == std::string::npos)
         return line;
@@ -370,7 +348,7 @@ std::vector<std::string> p95_rejected_aids(const std::string& prime_log,
             const std::size_t k = line.rfind("key:");
             if (k == std::string::npos)
                 return;
-            std::string key = trim(line.substr(k + 4));
+            std::string key = trim_field(line.substr(k + 4));
             for (char& c : key)
                 c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
             if (key.size() < 8 || key.size() > 64)
@@ -405,7 +383,7 @@ std::vector<std::string> p95_transfer_recover_lines(const P95TransferConfig& cfg
     if (!cfg.recover_lost || rejected.empty() || cfg.sent_ledger_path.empty())
         return out;
 
-    std::vector<std::string> ledger = read_ledger(cfg.sent_ledger_path);
+    std::vector<std::string> ledger = read_lines(cfg.sent_ledger_path);
     if (ledger.empty())
         return out;
 
@@ -424,14 +402,14 @@ std::vector<std::string> p95_transfer_recover_lines(const P95TransferConfig& cfg
         if (ledger_kind(rec) == "recovered") {
             const std::string l = ledger_line(rec);
             if (!l.empty())
-                done.push_back(trim(p95_strip_aid(l)));
+                done.push_back(trim_field(p95_strip_aid(l)));
         }
     }
 
     for (const std::string& rec : ledger) {
         if (ledger_kind(rec) != "sent")
             continue;
-        const std::string line = trim(ledger_line(rec));
+        const std::string line = trim_field(ledger_line(rec));
         if (line.empty())
             continue;
         const std::string aid = p95_line_aid(line);
@@ -439,7 +417,7 @@ std::vector<std::string> p95_transfer_recover_lines(const P95TransferConfig& cfg
             continue; // no AID: Prime95 cannot reject it
         if (std::find(rejected.begin(), rejected.end(), aid) == rejected.end())
             continue;
-        const std::string stripped = trim(p95_strip_aid(line));
+        const std::string stripped = trim_field(p95_strip_aid(line));
         if (std::find(done.begin(), done.end(), stripped) != done.end())
             continue;
         if (line_known_to_p95(todo_sections, line) || line_known_to_p95(add_sections, line)) {
@@ -454,7 +432,7 @@ std::vector<std::string> p95_transfer_recover_lines(const P95TransferConfig& cfg
 P95TransferResult p95_transfer_deliver(const P95TransferConfig& cfg, const std::string& line) {
     P95TransferResult r;
     bool published = false;
-    if (trim(cfg.worktodo_path).empty()) {
+    if (trim_field(cfg.worktodo_path).empty()) {
         r.enabled = false;
         r.ok = true;
         r.note = "p95 handoff is disabled (p95_worktodo_path is empty)";
@@ -476,7 +454,7 @@ P95TransferResult p95_transfer_deliver(const P95TransferConfig& cfg, const std::
         std::string task = line;
         if (!task.empty() && task.back() == '\r')
             task.pop_back();
-        if (trim(task).empty()) {
+        if (trim_field(task).empty()) {
             r.ok = true;
             r.note = "empty line, nothing to hand over";
             return r;
@@ -610,17 +588,6 @@ std::string p95_transfer_quote(const std::string& s) {
 }
 
 // Durable handoff intent, file publication and restart reconciliation.
-#include "ecm/io/save.h"
-#include "ecm/platform/logging.h"
-#include "io/files.h"
-#include "io/prime95.h"
-#include "io/worktodo.h"
-#include "p95.h"
-#include <algorithm>
-#include <iomanip>
-#include <sstream>
-#include <stdexcept>
-
 namespace ecm_sync {
 namespace {
 uint64_t checksum(const std::string& bytes, size_t prefix_size) {

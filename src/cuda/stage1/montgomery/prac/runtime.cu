@@ -10,7 +10,7 @@
 #include <algorithm>
 #include "ecm/stage1/progress.h"
 #include "common/stage1/execution_details.h"
-#include "platform/generated/configuration_defaults.h"
+#include "io/generated/configuration_defaults.h"
 #include "../../slices.h"
 #include <cstring>
 using namespace ecm_cuda_mont_host;

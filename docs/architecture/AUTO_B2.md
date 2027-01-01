@@ -205,7 +205,7 @@ CPU Auto B2 对冷启动未实测候选（既无精确整曲线样本，也无�
 
 当领先的 EDS-GW 计划缺少实测时间且搜索区间有宽度时，再试它附近最多两个整块端点。每个点都受搜索上下限约束，重新选择 D、卷积长度、递推路数和谱缓存并检查预算。此步骤不改变手动 B2 或整块取整开关。预测误差见[固定端点实测](../performance/STAGE2.md#cpu-eds-gw-中等位宽实测)。大 B2 可能跨过卷积的分遍、线程分工和内存门限，短测外推仍有偏差。参见[生产区间](../performance/STAGE2.md#cpu-eds-gw-生产区间)。
 
-两端共用同一目标因子和 Stage 1 时间。Stage 1 耗时按以下顺序获取：先查已配置的 GPU Edwards Stage 1 吞吐；其次读取共享 `tune.toml` 中的 `[cpu_stage1_runtime]` 实测表（`format = 2`，将 `cpu` 提升至节级并自动去除尾随空格，按 `[ntt]` 分组顺序依次记录支持指数 `min_exp/max_exp`、FFT 与实现 `fft_length/fft_shape/impl/isa/curve`、性能 `steps_per_sec/mean_seconds/best_seconds/stddev_seconds`、拓扑 `threads/lanes` 及元数据 `last_b1/curves/tested_min/tested_max/updated_at`；**不按 B1 分行**，同一 FFT/位宽桶合并为一行，借助归一化步速 `steps_per_sec` 跨指数、跨 B1 复用并带回 `stage1_threads`，向下兼容读入 `format = 1`，实现见 [CPU Stage 1 运行时记录](../../src/common/tune/cpu_stage1_runtime.h)）；若仍无记录且目标为梅森数或已验证梅森余因子，则复用 GWNUM 组件探测的 `serial_mul`/`stream_mul` 按 Prime95 系数（`21.95×B1` 次变换 ≈ `10.975×B1` 次乘法）估算同源 `gwnum-fft-ref` 耗时；仅在普通非梅森模数且无记录时回退到 CPU Edwards 标量短测（或模乘/模平方短测）。Stage 2 计时不可用时仍可按各自的概率增益和规划工作量挑出候选，此时跨后端优先使用有秒级估算的计划。逐档表显示胜出计划的 B2 与 ET，`CPU Auto B2` 摘要另列参与比较的后端及其端点和加权 ET。RAM 与速度比仍按表中同一个 B2 比较。CUDA 的命令行 Auto B2 区间与比例约束用于上半部。
+两端共用同一目标因子和 Stage 1 时间。Stage 1 耗时按以下顺序获取：先查已配置的 GPU Edwards Stage 1 吞吐；其次读取共享 `tune.toml` 中的 `[cpu_stage1_runtime]` 实测表（`format = 2`，将 `cpu` 提升至节级并自动去除尾随空格，按 `[ntt]` 分组顺序依次记录支持指数 `min_exp/max_exp`、FFT 与实现 `fft_length/fft_shape/impl/isa/curve`、性能 `steps_per_sec/mean_seconds/best_seconds/stddev_seconds`、拓扑 `threads/lanes` 及元数据 `last_b1/curves/tested_min/tested_max/updated_at`；**不按 B1 分行**，同一 FFT/位宽桶合并为一行，借助归一化步速 `steps_per_sec` 跨指数、跨 B1 复用并带回 `stage1_threads`，向下兼容读入 `format = 1`，实现见 [CPU Stage 1 运行时记录](../../src/cpu/stage1/runtime_profile.h)）；若仍无记录且目标为梅森数或已验证梅森余因子，则复用 GWNUM 组件探测的 `serial_mul`/`stream_mul` 按 Prime95 系数（`21.95×B1` 次变换 ≈ `10.975×B1` 次乘法）估算同源 `gwnum-fft-ref` 耗时；仅在普通非梅森模数且无记录时回退到 CPU Edwards 标量短测（或模乘/模平方短测）。Stage 2 计时不可用时仍可按各自的概率增益和规划工作量挑出候选，此时跨后端优先使用有秒级估算的计划。逐档表显示胜出计划的 B2 与 ET，`CPU Auto B2` 摘要另列参与比较的后端及其端点和加权 ET。RAM 与速度比仍按表中同一个 B2 比较。CUDA 的命令行 Auto B2 区间与比例约束用于上半部。
 
 Edwards Stage1 预览优先用与设备、B1 和位宽均匹配的完整曲线吞吐。投影仅复用目标位宽或同进位分段区间内最多宽 25%、且已有预算与打包覆盖目标的样本。按 `48·lcm(1…B1)` 的标量长度估算 NAF 列数，完整样本保留非负固定开销，短测样本按目标与源列数之比缩放。Stage1 预算由独立设备的总显存和显式配置上限决定，Stage2 继续按选择设备的实际空闲显存准入。外部 EDS GPU 计时只在实际 N、GPU UUID、曲线族和保障区间一致时参加单曲线比较。入口和观测格式见 [预规划使用](../usage/STAGE2.md#曲线开始前预规划)。
 
@@ -519,7 +519,7 @@ Stage1 和 Stage2 共用一张 `[ntt]` 矩阵。格式 30 从文件头读取设�
 
 短NTT策略不改变任务曲线进度身份；调优条件中记录策略身份。策略数据 hash 改变后，不沿用原策略的精确测量或同形状B2插值，相关预测保持估算口径。
 
-NTT 校准和完整 ECM 校准保持独立：完整 ECM/启动短校准使用原分块，存入实际条件，不伪装成启用新策略的测量。运行日志给出策略摘要和参与数据的 hash。[固定 D 冻结实验](../STAGE2_SHORT_NTT_BATCH_DRAFT.md)中，当前策略未显示稳定收益；7995-bit通用余因子两档B2均慢约2.1%，因此保持默认关闭。后续选型需要计入每分块的归约、准备、检查和同步成本，不能仅用独立NTT的Conv/s决定分块。
+NTT 校准和完整 ECM 校准保持独立：完整 ECM/启动短校准使用原分块，存入实际条件，不伪装成启用新策略的测量。运行日志给出策略摘要和参与数据的 hash。[固定 D 冻结实验](../development/STAGE2_SHORT_NTT_BATCH_DRAFT.md)中，当前策略未显示稳定收益；7995-bit通用余因子两档B2均慢约2.1%，因此保持默认关闭。后续选型需要计入每分块的归约、准备、检查和同步成本，不能仅用独立NTT的Conv/s决定分块。
 
 NTT 参数表发布时按共享行规则 `(length,batch,tile)` 数值稳定升序排列，详见[矩阵行列定义](#toml-中的算术路径)。现有生成表可用 `tools/bench/format_stage2_tune.py <profile> --in-place` 重排；此工具仅移动行，保留测量值、其他节和列结构。
 
@@ -562,7 +562,7 @@ G=1与baby预算回退缺完整联合生命周期，成本可估算但原生准�
 - [planning/stage2.cpp](../../src/application/stage2/gpu_planning.cpp)：默认几何模型；[运行时搜索](../../src/application/stage2/gpu_planning.cpp)、[运行时采用](../../src/application/stage2/gpu_planning.cpp)处理候选和重复观察；[portable_select](../../src/application/stage2/gpu_planning.cpp)负责实测预筛、成本排名及准入；[run_portable_tune](../../src/application/stage2/gpu_planning.cpp)负责正式搜索、测量与发布。[运行采集](../../src/application/stage2/gpu_planning.cpp)负责采集与可选缓存写回。
 - [ecm_stage2_portable_model.h](../../src/common/stage2/planning/portable_model.h#L194)：`Estimator::fitted`负责非负拟合及留一资格；同文件提供工作量、观察匹配、插值与误差余量。
 - [ecm_stage2_d_search.h:27](../../src/common/stage2/planning/d_search.h#L27)：`DSearch`负责改善方向延伸、比例细化和区间重启；[ecm_stage2_runtime_tune.h:34](../../src/common/stage2/planning/runtime_tune.h#L34)负责额外成本预算，[runtime_choice:56](../../src/common/stage2/planning/runtime_tune.h#L56)执行试跑/采用分离及合格运行均值排名。
-- [ecm_stage2_tune_portable.h:55](../../src/common/stage2/planning/tune_portable.h#L55)：`LocalSearch`用于显式D研究列表；[Profile:442](../../src/common/stage2/planning/tune_portable.h#L442)负责矩阵解析、排序与均值累计。
+- [ecm_stage2_tune_portable.h:55](../../src/common/stage2/planning/tune_portable.h#L53)：`LocalSearch`用于显式D研究列表；[Profile:442](../../src/common/stage2/planning/tune_portable.h#L440)负责矩阵解析、排序与均值累计。
 - [Stage1 吞吐量](../../src/common/stage2/planning/auto_b2.h)与[半光滑概率](../../include/ecm/stage2/probability.h)提供 Auto B2 评分输入。
 - [gpu_driver.cpp](../../src/application/stage2/gpu_driver.cpp)：配置、验证与队列。
 - [配置参考](../ECM_TOML_REFERENCE.zh-CN.md)、[使用](../usage/STAGE2.md)、[工具](../../tools/bench/README_STAGE2_CARRIER_PLAN.md)。

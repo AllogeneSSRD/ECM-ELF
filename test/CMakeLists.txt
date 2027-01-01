@@ -1,4 +1,8 @@
 # Native test targets share the root project toolchain and output directory.
+if(MSVC)
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/utf-8>")
+endif()
+
 add_executable(stage1_selection_test stage1/stage1_selection_test.cpp
     ${CMAKE_SOURCE_DIR}/src/common/stage1/selection.cpp)
 target_include_directories(stage1_selection_test PRIVATE ${CMAKE_SOURCE_DIR}/include)
@@ -14,7 +18,6 @@ target_include_directories(cpu_stage1_field_check PRIVATE ${CMAKE_SOURCE_DIR}/sr
 ecm_target_link_gmp(cpu_stage1_field_check)
 ecm_tool_output_root(cpu_stage1_field_check)
 if(MSVC)
-    target_compile_options(cpu_stage1_field_check PRIVATE /utf-8)
     set_source_files_properties(${_ifma_arithmetic} PROPERTIES COMPILE_OPTIONS "/arch:AVX512")
 else()
     set_source_files_properties(${_ifma_arithmetic} PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512ifma;-mavx512dq")
@@ -30,7 +33,7 @@ add_executable(cpu_stage1_ibdwt_check
     ${_ibdwt_avx2}
     ${_ibdwt_avx512}
     ${CMAKE_SOURCE_DIR}/src/cpu/stage1/edwards/ibdwt_edwards.cpp
-    ${CMAKE_SOURCE_DIR}/src/cpu/stage1/edwards/ecm_edwards_cpu.cpp
+    ${CMAKE_SOURCE_DIR}/src/cpu/stage1/edwards/scalar_edwards.cpp
     ${CMAKE_SOURCE_DIR}/src/io/files.cpp
     ${CMAKE_SOURCE_DIR}/src/platform/logging.cpp
     ${CMAKE_SOURCE_DIR}/src/common/runtime_config.cpp)
@@ -38,7 +41,6 @@ target_include_directories(cpu_stage1_ibdwt_check PRIVATE ${CMAKE_SOURCE_DIR}/in
 ecm_target_link_gmp(cpu_stage1_ibdwt_check)
 ecm_tool_output_root(cpu_stage1_ibdwt_check)
 if(MSVC)
-    target_compile_options(cpu_stage1_ibdwt_check PRIVATE /utf-8)
     set_source_files_properties(${_ibdwt_avx2} PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
     set_source_files_properties(${_ibdwt_avx512} PROPERTIES COMPILE_OPTIONS "/arch:AVX512")
 else()
@@ -58,7 +60,7 @@ add_executable(stage1_checkpoint_rotation_test
     ${CMAKE_SOURCE_DIR}/src/platform/logging.cpp
     ${CMAKE_SOURCE_DIR}/src/common/runtime_config.cpp)
 target_include_directories(stage1_checkpoint_rotation_test PRIVATE
-    ${CMAKE_SOURCE_DIR}/src/core ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/src)
+    ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/src)
 ecm_target_link_gmp(stage1_checkpoint_rotation_test)
 ecm_tool_output_root(stage1_checkpoint_rotation_test)
 
@@ -68,9 +70,6 @@ add_executable(worktodo_sections_test
     ${CMAKE_SOURCE_DIR}/src/io/worktodo.cpp)
 target_include_directories(worktodo_sections_test PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/include)
 ecm_target_link_gmp(worktodo_sections_test)
-if(MSVC)
-    target_compile_options(worktodo_sections_test PRIVATE /utf-8)
-endif()
 ecm_tool_output_root(worktodo_sections_test)
 
 add_executable(pm1_save_formats EXCLUDE_FROM_ALL stage1/pm1_save_formats.cpp
@@ -90,9 +89,6 @@ add_executable(stage2_transfer_test
     ${CMAKE_SOURCE_DIR}/src/io/worktodo.cpp)
 target_include_directories(stage2_transfer_test PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/include)
 ecm_target_link_gmp(stage2_transfer_test)
-if(MSVC)
-    target_compile_options(stage2_transfer_test PRIVATE /utf-8)
-endif()
 ecm_tool_output_root(stage2_transfer_test)
 
 add_executable(opencl_param3_check backend/opencl/opencl_param3_check.cpp
@@ -104,7 +100,6 @@ ecm_target_link_gmp(opencl_param3_check)
 ecm_tool_output_root(opencl_param3_check)
 
 add_executable(main
-    ${CMAKE_SOURCE_DIR}/src/opencl/runtime/device.cpp
     ${CMAKE_SOURCE_DIR}/test/backend/opencl/main_test.cpp
     ${CMAKE_SOURCE_DIR}/test/backend/opencl/opencl_low_risk_tests.cpp
 )

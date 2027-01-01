@@ -10,7 +10,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
-#include "../../platform/generated/configuration_defaults.h"
+#include "../../io/generated/configuration_defaults.h"
 #include "../../io/worktodo.h"
 #include "gpu_engine.h"
 #include "planning/portable_model.h"

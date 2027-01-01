@@ -1,5 +1,5 @@
 #include "common/stage2/planning/cpu_auto_b2.h"
-#include "common/tune/cpu_stage1_runtime.h"
+#include "cpu/stage1/runtime_profile.h"
 #include "common/stage2/planning/tune_portable.h"
 
 #include <cmath>

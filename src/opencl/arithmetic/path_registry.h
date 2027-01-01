@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-#include "../stage1/montgomery/montgomery.h"
+#include "montgomery.h"
 
 // OS and GPU vendor share a single 32-bit "platform mask" but occupy DISJOINT bit ranges:
 //   OS  -> low  16 bits (mask OS_ANY)
@@ -150,7 +150,6 @@ bool ecm_addsub_path_fits(const EcmAddSubPathDescriptor *desc, uint32_t limbs, u
 bool ecm_special_mult_path_fits(const EcmSpecialMultPathDescriptor *desc, uint32_t limbs, uint32_t runtime_mask);
 bool opencl_ecm_path_is_auto(const char *path);
 int ecm_addsub_descriptor_kernel_path(const EcmAddSubPathDescriptor *desc);
-int ecm_special_mult_descriptor_kernel_path(const EcmSpecialMultPathDescriptor *desc);
 int ecm_coop_kernel_path_from_desc(const EcmMontPathDescriptor *desc);
 std::vector<std::string> opencl_ecm_stage1_kernel_source_paths(const EcmStage1KernelBuildPlan &plan);
 std::string opencl_ecm_stage1_assemble_kernel_source(
@@ -188,11 +187,7 @@ bool opencl_ecm_stage1_build_plan_equal(const EcmStage1KernelBuildPlan &a,
                                         const EcmStage1KernelBuildPlan &b);
 const char *opencl_ecm_special_mult_cl_name(const EcmSpecialMultPathDescriptor *desc,
                                              const char *fallback_cl_name);
-int opencl_ecm_parse_addsub_path(const char *path);
 const char *opencl_ecm_addsub_path_name(int path_id);
-bool opencl_ecm_addsub_path_needs_asm_b32(int path_id);
-bool opencl_ecm_addsub_path_needs_asm_b16(int path_id);
-bool opencl_ecm_addsub_path_needs_addsub_bits(int path_id);
 const EcmAddSubPathDescriptor *opencl_ecm_resolve_addsub_add_path(const char *path,
                                                                   const EcmPathContext &ctx);
 const EcmAddSubPathDescriptor *opencl_ecm_resolve_addsub_sub_path(const char *path,

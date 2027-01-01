@@ -5,14 +5,12 @@
  * independent reference ladder (d, base point, exponent size, Qx/Qz, the
  * projective invariant u = (z+y)/(z-y), y_affine and gcd(Qz,N)).
  *
- * This used to live inside src/cpu/ecm_edwards_cpu.cpp behind
- * BUILD_ECM_EDWARDS_STANDALONE, which put a CLI main() and its private helpers in
- * the production translation unit.  It is now an ordinary bench tool built only
- * from the public API (src/cpu/ecm_edwards_cpu.h).
+ * The CMake target ecm_edwards_standalone uses the scalar implementation
+ * declared in src/cpu/stage1/edwards/scalar_edwards.h.
  *
  * usage: ecm_edwards_standalone <N-decimal> <sigma> <B1> [naf_w]
  * ------------------------------------------------------------------------- */
-#include "../../src/cpu/stage1/edwards/ecm_edwards_cpu.h"
+#include "../../src/cpu/stage1/edwards/scalar_edwards.h"
 
 #include <gmp.h>
 #include <stdio.h>

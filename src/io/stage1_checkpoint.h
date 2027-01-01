@@ -1,16 +1,28 @@
 #pragma once
 
-#include <cstddef>
 #include "exclusive_lease.h"
-#include <memory>
 #include "ecm/platform/stop.h"
+#include <cstddef>
 #include <cstdint>
-#include <string>
-#include <vector>
 #include <functional>
+#include <memory>
 #include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace ecm_stage1_checkpoint {
+inline constexpr std::string_view batch_magic("ECMS1B2\0", 8);
+inline constexpr std::string_view journal_magic("ECMS1B3\0", 8);
+
+inline bool is_batch_v2(std::string_view bytes) {
+    return bytes.substr(0, batch_magic.size()) == batch_magic;
+}
+
+inline bool is_batch(std::string_view bytes) {
+    return is_batch_v2(bytes) || bytes.substr(0, journal_magic.size()) == journal_magic;
+}
+
 enum class RestoreState { Missing, Resumed, AlreadyComputed, Incompatible, Corrupt, IoFailure };
 
 struct RestoreResult {
@@ -33,6 +45,12 @@ public:
 enum class BlobRead { Missing, Read, IoFailure };
 bool matches(const std::string& path, const std::string& identity, uint32_t curves,
              unsigned backups, const std::vector<std::string>& compatible_identities = {});
+
+// Read-only discovery of explicitly approved legacy identities. Envelope and
+// record checksums/counts are checked here; Context still validates the payload.
+std::vector<std::string> find_identity_aliases(
+    const std::string& path, uint32_t curves, unsigned backups,
+    const std::function<bool(std::string_view)>& compatible);
 } // namespace ecm_stage1_checkpoint
 
 constexpr unsigned ECM_STAGE1_MAX_BACKUPS = 16;

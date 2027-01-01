@@ -1,10 +1,9 @@
 #include "io/stage1_checkpoint.h"
-#include "io/stage1_checkpoint_identity.h"
 #include "cuda/stage1/montgomery/checkpoint.h"
 #include "../../src/cuda/stage1/edwards/checkpoint.h"
 #include "../../src/cuda/stage1/edwards/batch.h"
 #include "ecm/io/save.h"
-#include "io/stage1_binary.h"
+#include "io/binary.h"
 #include "io/files.h"
 #include <cstdlib>
 #include <fstream>
@@ -106,7 +105,7 @@ static void journal_cases(const fs::path& dir) {
     std::cout<<"journal_checks=PASS\n";
 }
 static void container(ecm_stage1_checkpoint::Context& checkpoint, const fs::path &dir) {
-    check(ecm_stage1_binary::crc32c("123456789")==0xe3069283u,"CRC32C reference vector");
+    check(ecm_io::binary::crc32c("123456789")==0xe3069283u,"CRC32C reference vector");
     fs::create_directories(dir);const auto p=(dir/".m0_s1_m347_1000.ckpt").string();
     checkpoint.set_backup_limit(2);checkpoint.set_path(p);
     checkpoint.begin("target|mont0|1000",2,true,26);
@@ -114,7 +113,7 @@ static void container(ecm_stage1_checkpoint::Context& checkpoint, const fs::path
     const std::string a("a\0\nCHECKSUM ",12),b("b\0second",8);
     check(checkpoint.write_blob(ecm_stage1_curve_record(0),a),"first record");
     check(checkpoint.write_blob(ecm_stage1_curve_record(1),b),"second record");
-    check(ecm_stage1_binary::is_batch(read(p)),"writer retained obsolete text container");
+    check(ecm_stage1_checkpoint::is_batch(read(p)),"writer retained obsolete text container");
     const auto backup = ecm_stage1_backup_path(p, 1);
     const auto older = ecm_stage1_backup_path(p, 2);
     const auto backup_temp = ecm_stage1_checkpoint_temp_path(backup);
@@ -137,7 +136,7 @@ static void container(ecm_stage1_checkpoint::Context& checkpoint, const fs::path
         auto malformed=intact;
         if(kind==0)malformed.resize(malformed.size()-3);
         else {
-            ecm_stage1_binary::Reader layout(std::string_view(malformed).substr(16));const auto identity_size=layout.u64();
+            ecm_io::binary::Reader layout(std::string_view(malformed).substr(16));const auto identity_size=layout.u64();
             const auto row = size_t(40 + identity_size + 28);
             const auto at = kind == 1 ? size_t(16) : kind == 2 ? row + 12 : row + 20 + a.size();
             if (kind < 3) for (unsigned i = 0; i < 8; ++i) malformed[at+i] = char(255);
@@ -158,7 +157,7 @@ static void container(ecm_stage1_checkpoint::Context& checkpoint, const fs::path
     checkpoint.set_path(p);checkpoint.begin("target|mont0|1000",2,true,26);
     check(checkpoint.read_blob(ecm_stage1_curve_record(1),restored) && restored==b,"V1 read");
     check(checkpoint.write_blob(ecm_stage1_curve_record(1),b),"V1 migration");
-    check(ecm_stage1_binary::is_batch(read(p)),"V1 rewrite");checkpoint.close(true);
+    check(ecm_stage1_checkpoint::is_batch(read(p)),"V1 rewrite");checkpoint.close(true);
     check(!fs::exists(p),"completion cleanup");
 }
 static void edwards(ecm_stage1_checkpoint::Context& checkpoint, const fs::path &dir,const fs::path &audit,bool naf=true) {
@@ -310,7 +309,7 @@ static void construction_publication(ecm_stage1_checkpoint::Context& checkpoint,
 }
 static void legacy(ecm_stage1_checkpoint::Context& checkpoint, const fs::path &dir,const fs::path &source,const std::string &nh) {
     fs::create_directories(dir);const auto bytes=read(source);check(bytes.size()>80,"legacy source length");
-    ecm_stage1_binary::Reader h(bytes);check(h.u32()==0x45555047 && h.u32()==5,"legacy V5");
+    ecm_io::binary::Reader h(bytes);check(h.u32()==0x45555047 && h.u32()==5,"legacy V5");
     h.u64();const auto bits=h.u64();h.u32();const auto curves=h.u32();const auto sigma=h.u64();h.u32();h.u32();const auto param=h.u32();
     ecm_edwards::Integer n,s;check(!mpz_set_str(n.v,nh.c_str(),16),"legacy N");mpz_setbit(s.v,bits-1);
     const auto copy=dir/source.filename();write(copy,bytes);
@@ -318,7 +317,7 @@ static void legacy(ecm_stage1_checkpoint::Context& checkpoint, const fs::path &d
     check(!ecm_stage1_import_legacy_gpu(checkpoint, n.v,s.v,curves,param,true,sigma+1),"legacy sigma mismatch accepted");
     check(!ecm_stage1_import_legacy_gpu(checkpoint, n.v,s.v,curves,param==0?3:0,false,0),"legacy parametrization mismatch accepted");
     auto corrupt=bytes;corrupt[72]^=1;corrupt.resize(corrupt.size()-8);
-    ecm_stage1_binary::u64(corrupt,ecm_stage1_checksum(ECM_STAGE1_CHECKSUM_SEED,corrupt.data(),corrupt.size()));
+    ecm_io::binary::u64(corrupt,ecm_stage1_checksum(ECM_STAGE1_CHECKSUM_SEED,corrupt.data(),corrupt.size()));
     write(copy,corrupt);
     check(!ecm_stage1_import_legacy_gpu(checkpoint, n.v,s.v,curves,param,false,0),"full lane modulus mismatch accepted");
     write(copy,bytes);

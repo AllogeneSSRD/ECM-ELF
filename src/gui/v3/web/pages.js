@@ -24,7 +24,6 @@ function sensorValue(row,key){
 }
 const gib=v=>finite(v)?fmt(v/1024)+' GiB':dash;
 const withUnit=(v,unit,digits=0)=>finite(v)?fmt(v,digits)+' '+unit:dash;
-const deviceIcon=d=>d.kind==='memory'?'memory':d.kind==='npu'?'grid':'gpu';
 const activeSamples=d=>(ui.history.get(d.id)||[]).filter(s=>s.at>=ui.lastMetric-pref.window*1000);
 // Choose one unit for the complete visible window, including labels and the cursor.
 const powerField=d=>d.kind==='npu'&&!activeSamples(d).some(s=>s.power_w>=1)?'power_mw':'power_w';

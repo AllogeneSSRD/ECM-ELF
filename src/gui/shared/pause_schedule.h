@@ -23,7 +23,6 @@ public:
     bool needs_applications(int weekday, int minute) const;
     std::set<int> paused_workers(int weekday, int minute, const std::vector<PauseWorker>& workers,
                                  const std::vector<std::wstring>& application_paths = {});
-    void reset_selection();
 
 private:
     struct Window { int start, end; };

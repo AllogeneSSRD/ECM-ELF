@@ -14,7 +14,7 @@
 #include "../../../io/stage1_checkpoint.h"
 #include "debug_utils.h"
 #include "../../../../include/ecm/platform/logging.h"
-#include "montgomery.h"
+#include "opencl/arithmetic/montgomery.h"
 #include "../../../opencl/arithmetic/path_registry.h"
 #include "../../../../include/ecm/application/configuration/runtime.h"
 #include "../../../opencl/diagnostics/selftest.h"

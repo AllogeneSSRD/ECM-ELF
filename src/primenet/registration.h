@@ -2,8 +2,12 @@
 #include "io/toml_file.h"
 #include "io/files.h"
 #include "io/json.h"
+#include <string_view>
 
 namespace primenet {
+inline constexpr std::string_view identity_characters =
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-@+,./:()<>=! ";
+
 inline std::filesystem::path state_dir(const std::string &path, bool live) {
     auto dir = std::filesystem::weakly_canonical(std::filesystem::absolute(std::filesystem::u8path(path)));
     dir += live ? ".primenet" : ".primenet-sim";
@@ -12,8 +16,7 @@ inline std::filesystem::path state_dir(const std::string &path, bool live) {
 inline void validate_online_names(const std::string &user, const std::string &computer) {
     for (const auto *s : {&user, &computer}) {
         if (s->empty() || s->size() > 20 ||
-            s->find_first_not_of(
-                "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-@+,./:()<>=! ") != s->npos)
+            s->find_first_not_of(identity_characters) != s->npos)
             throw std::runtime_error(
                 "PrimeNet requires 1 to 20 permitted ASCII characters for the login ID and computer");
     }

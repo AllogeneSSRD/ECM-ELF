@@ -1,7 +1,7 @@
 #pragma once
 
 #include "ecm/stage1/ntt_length.h"
-#include "io/stage1_binary.h"
+#include "io/binary.h"
 #include <algorithm>
 #include <bitset>
 #include <string>
@@ -24,7 +24,7 @@ constexpr std::string_view multi_mask_snapshot = "ECMNTTS2";
 constexpr std::string_view edwards_naf_snapshot = "ECMNTTE1";
 
 inline bool read_snapshot(std::string_view bytes, unsigned p, unsigned curves, bool edwards, Snapshot& out) {
-    using ecm_stage1_binary::Reader;
+    using ecm_io::binary::Reader;
     Reader reader(bytes);
     const unsigned mask_words = (curves + 31) / 32;
     if (reader.left() < single_mask_snapshot.size() + (2 + mask_words) * 4)
@@ -71,7 +71,7 @@ inline bool read_snapshot(std::string_view bytes, unsigned p, unsigned curves, b
 
 inline std::string encode_snapshot(unsigned count, unsigned cursor, unsigned curves, const ActiveLanes& lanes,
                             unsigned naf_window, const std::vector<uint32_t>& points) {
-    using ecm_stage1_binary::u32;
+    using ecm_io::binary::u32;
     std::string payload(naf_window ? edwards_naf_snapshot :
                         curves <= 32 ? single_mask_snapshot : multi_mask_snapshot);
     payload.reserve(payload.size() + (2 + (curves + 31) / 32 + points.size()) * 4);

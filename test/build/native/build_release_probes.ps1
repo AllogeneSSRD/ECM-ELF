@@ -28,7 +28,7 @@ if($Stage -eq 'stage1') {
         }
     }
     if(@($objects|Where-Object {$_ -match 'edwards_\d+\.cu\.obj$'}).Count -ne 32){throw 'Probe requires the complete32-tier release'}
-    $sources=@('test/stage1/edwards_gpu_stage1_probe.cpp','src/cpu/stage1/edwards/ecm_edwards_cpu.cpp')
+    $sources=@('test/stage1/edwards_gpu_stage1_probe.cpp','src/cpu/stage1/edwards/scalar_edwards.cpp')
     $name='edwards_gpu_stage1_probe.exe';$crt='/MD'
 } else {
     $gmp=$manifest.gmp_root

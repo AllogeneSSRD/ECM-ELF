@@ -1,7 +1,7 @@
 #pragma once
 #include <cuda_runtime_api.h>
 #include "../../common/stage2/gpu_engine.h"
-#include "../../common/stage2/planning/tune_device.h"
+#include "../../common/stage2/planning/tune_identity.h"
 #include "../../common/stage2/planning/requests.h"
 #include "../../common/stage2/relocation.h"
 

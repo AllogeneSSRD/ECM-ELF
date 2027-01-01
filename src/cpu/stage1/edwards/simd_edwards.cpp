@@ -3,7 +3,7 @@
  *
  * Point formulas use the shared IFMA modular arithmetic (one curve per lane).
  * Everything here is "the same formula, 8 lanes wide": the scalar reference is
- * ecm_edwards_cpu.cpp ed_dbl_mont/ed_add_mont/ed_add_affine_mont, and
+ * scalar_edwards.cpp ed_dbl_mont/ed_add_mont/ed_add_affine_mont, and
  * a modular op in this file must return the same canonical residue < N as
  * mont_add/mont_sub/mont_neg do there (both are exact modular arithmetic, so
  * the ladder's final Qx/Qz are bit-identical to the scalar path's).
@@ -25,7 +25,7 @@
 #include <vector>
 
 /* The production curve construction and the scalar reference path. */
-#include "ecm_edwards_cpu.h"
+#include "scalar_edwards.h"
 
 using ecm_ifma::add;
 using ecm_ifma::addsub;
@@ -44,7 +44,7 @@ static void soa_copy(uint64_t *r, const uint64_t *a, const ifma_ctx_t *mc)
 }
 
 /* ---------------------------------------------------------------------------
- * Point ops (mirror ecm_edwards_cpu.cpp)
+ * Point ops (mirror scalar_edwards.cpp)
  * ------------------------------------------------------------------------- */
 
 typedef struct { uint64_t *x, *y, *z, *t; } soa_pt;
@@ -320,16 +320,6 @@ void ed_soa_debug_neg_field(ed_soa_ctx_t *c, uint64_t *r, const uint64_t *a)
     neg(r, a, &c->mc);
 }
 
-void ed_soa_debug_add(ed_soa_ctx_t *c, uint64_t *rx, uint64_t *ry, uint64_t *rz, uint64_t *rt,
-                      const uint64_t *ax, const uint64_t *ay, const uint64_t *az, const uint64_t *at,
-                      const uint64_t *bx, const uint64_t *by, const uint64_t *bz, const uint64_t *bt)
-{
-    soa_pt r = { rx, ry, rz, rt };
-    soa_pt a = { (uint64_t *)ax, (uint64_t *)ay, (uint64_t *)az, (uint64_t *)at };
-    soa_pt b = { (uint64_t *)bx, (uint64_t *)by, (uint64_t *)bz, (uint64_t *)bt };
-    ed_soa_add(c, r, a, b);
-}
-
 void ed_soa_debug_add_affine(ed_soa_ctx_t *c, uint64_t *ox, uint64_t *oy, uint64_t *oz,
                              uint64_t *ot, const uint64_t *ix, const uint64_t *iy,
                              const uint64_t *iz, const uint64_t *it,
@@ -349,11 +339,6 @@ typedef struct { mpz_t X, Y, Z, T; } mpz_pt;
 
 static void mpz_pt_init(mpz_pt *p) { mpz_inits(p->X, p->Y, p->Z, p->T, NULL); }
 static void mpz_pt_clear(mpz_pt *p) { mpz_clears(p->X, p->Y, p->Z, p->T, NULL); }
-static void mpz_pt_set(mpz_pt *d, const mpz_pt *s)
-{
-    mpz_set(d->X, s->X); mpz_set(d->Y, s->Y); mpz_set(d->Z, s->Z); mpz_set(d->T, s->T);
-}
-
 /* r = 2p (mirrors ed_dbl_mont) */
 static void mpz_ref_dbl(mpz_pt *r, const mpz_pt *p, const mpz_t N)
 {

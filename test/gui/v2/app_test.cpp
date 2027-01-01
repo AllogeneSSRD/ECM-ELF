@@ -15,7 +15,7 @@
 #include "imgui_internal.h"
 #include "../../../src/gui/v2/ui/scroll.h"
 #include "../../../src/gui/v2/ui/queue_order.h"
-#include "../../../src/gui/v2/ui/probability_presets.h"
+#include "../../../src/gui/shared/probability_presets.h"
 #include "../../../src/gui/v2/ui/navigation.h"
 #include "../../../src/gui/v2/ui/chart.h"
 #include "../../../src/gui/v2/ui/i18n.h"
@@ -190,7 +190,7 @@ static void worker_web_contract(const fs::path& root,const fs::path& fixture){
         assert(timed.get("phase_key").text()=="giant"&&timed.get("phase_eta_s").scalar=="12.500000");
         s.batch_left=-1;
         assert(!details(model,{}).has("phase_eta_s"));
-        ecmgui_v2::ui::Stage2Timing timing;
+        ecmgui::ui::Stage2Timing timing;
         const auto placeholder=phase_segments(s,timing);
         assert(placeholder.items.size()==11&&!placeholder.items[0].has("seconds")&&!placeholder.items[0].has("source"));
         timing.seconds[0]=2;timing.sources[0]=1;
@@ -921,7 +921,8 @@ static void stage2_paired_views(const fs::path& root,const fs::path& fixture){
     wait([&]{return status.done==4&&status.workers==1;});
     assert(status.visible_curves().size()==1&&status.visible_curves().front()->current==5&&status.progress().eta_s<0);
     wait([&]{return !app.controller.busy();});
-    assert(worker().hist_s_per_curve==(std::vector<float>{8,12,5,3}));
+    // Parallel queue rates take precedence over individual active times (12 and 5).
+    assert(worker().hist_s_per_curve == (std::vector<float>{8, 10.5f, 7.5f, 3}));
     assert(status.done==5&&status.progress().eta_s==0&&status.curves.empty());
     const auto& log=app.controller.task_log();
     assert(log.size()==2 && !log.front().completed && log.back().completed==1);
@@ -1259,7 +1260,7 @@ static void stage1_details(const fs::path& root) {
         const auto cfg=dir/"ecm.toml";
         write(cfg,"# keep this comment\nconfig_version=4\n[shared]\nworker_count=3\n"
                   "[stage1]\ntarget=\"cpu\"\n[worker.2]\nname=\"Custom name\"\n[worker.3]\nname=\"\"\n");
-        const auto cpu=ecmgui_v2::worker_device_model(ecmgui_v2::WorkerDevice::cpu,0);
+        const auto cpu=ecmgui::worker_device_model(ecmgui::WorkerDevice::cpu,0);
         ecmgui_v2::UiState state;ecmgui_v2::App app(state,stdout);
         assert(!cpu.empty() && app.load_config(cfg.u8string()));
         ecm_config::TomlFile persisted;std::string error;
@@ -2230,7 +2231,7 @@ int main(int argc,char** argv){
         event("iteration_lane: start lane=1 batch=2 p=29 kind=pm1");
         event("iteration_lane: start lane=2 batch=2 p=37 kind=pm1");
         event("pm1_stage1_progress: iter=10/100 10.00% iter_per_s=2 elapsed=1s ETA=45s "
-              "first_iter=100 old_B1=0 target_B1=1000 phase=stage1 batch=2 p=37 lane=2 s_per_curve=5 throughput=2");
+              "first_iter=100 old_B1=0 target_B1=1000 phase=stage1 s_per_curve=5 batch=2 p=37 lane=2 throughput=2");
         event("pm1_b1_progress: done=50/100 50.00% elapsed=1s ETA=1s "
               "old_B1=0 target_B1=1000 lane=1 batch=2 p=29");
         assert(lanes.size()==2 && lanes[1].throughput==2 && lanes[1].s_per_curve==50 &&
@@ -2379,12 +2380,12 @@ int main(int argc,char** argv){
     assert(chart_nearest(charts[0].points,-29)==2);assert(chart_bounds(charts,100).ymax==100);
     charts[0].visible=false;const auto empty=chart_bounds(charts);assert(empty.xmax>empty.xmin&&empty.ymax>empty.ymin);
     assert(message("Preview ready: C:/test.toml",true)=="预览已就绪：C:/test.toml");assert(message("raw worker payload",true)=="raw worker payload");
-    const auto edwards=ecmgui_v2::ui::curve_divisor(1);assert(edwards>28&&edwards<31);
-    assert(ecmgui_v2::ui::curve_divisor(1,true)==26.408122047632308);
-    assert(edwards_profiles()==(std::array<int,4>{1,2,6,7}));
-    assert(curve_divisor(5,true)==20.15667357813588&&curve_divisor(5)==curve_divisor(0));
-    assert(curve_divisor(6,true)==14.16200621274284&&curve_divisor(7,true)==8.510017237617587);
-    for(const auto& preset:curve_presets){assert(curve_divisor(preset.id)>0);if(preset.generator)assert(std::string(preset.generator)=="e"||std::string(preset.generator)=="m0"||std::string(preset.generator)=="m2"||std::string(preset.generator)=="m3");}
+    const auto edwards=ecmgui::curve_divisor(1);assert(edwards>28&&edwards<31);
+    assert(ecmgui::curve_divisor(1,true)==26.408122047632308);
+    assert(ecmgui::edwards_profiles()==(std::array<int,4>{1,2,6,7}));
+    assert(ecmgui::curve_divisor(5,true)==20.15667357813588&&ecmgui::curve_divisor(5)==ecmgui::curve_divisor(0));
+    assert(ecmgui::curve_divisor(6,true)==14.16200621274284&&ecmgui::curve_divisor(7,true)==8.510017237617587);
+    for(const auto& preset:ecmgui::curve_presets){assert(ecmgui::curve_divisor(preset.id)>0);if(preset.generator)assert(std::string(preset.generator)=="e"||std::string(preset.generator)=="m0"||std::string(preset.generator)=="m2"||std::string(preset.generator)=="m3");}
     ecmgui_v2::ui::SmoothScroll scroll;scroll.add(0,-3);double total=0,x=0,y=0;int steps=0;
     while(scroll.active()){scroll.step(.016,x,y);assert(y<=0);total+=y;assert(++steps<100);}
     assert(std::abs(total+3)<1e-9&&steps>1);
@@ -2699,23 +2700,23 @@ int main(int argc,char** argv){
         stage1_ntt_progress(root,fixture);
     }
     {using namespace ecmgui_v2::ui;
-     auto previous=no_phase_seconds(),tuned=no_phase_seconds();previous[5]=20;tuned[5]=80;tuned[2]=10;
-     auto timing=stage2_timing(previous,tuned,0);assert(timing.seconds[5]==20&&timing.sources[5]==1&&timing.seconds[2]==10&&timing.sources[2]==2);
+     auto previous=ecmgui::ui::no_phase_seconds(),tuned=ecmgui::ui::no_phase_seconds();previous[5]=20;tuned[5]=80;tuned[2]=10;
+     auto timing=ecmgui::ui::stage2_timing(previous,tuned,0);assert(timing.seconds[5]==20&&timing.sources[5]==1&&timing.seconds[2]==10&&timing.sources[2]==2);
      assert(std::abs(timing.fractions()[5]-2./3)<1e-6);
-     assert(stage2_timing(previous,tuned,1).seconds[2]==-1&&stage2_timing(previous,tuned,2).seconds[5]==80);
-     tuned[2]=std::numeric_limits<double>::infinity();assert(stage2_timing(no_phase_seconds(),tuned,2).seconds[2]==-1);
-     assert(stage2_phase_index("Giant points, G trees and fold")==5&&stage2_phase_index("unrecognized")==-1);
+     assert(ecmgui::ui::stage2_timing(previous,tuned,1).seconds[2]==-1&&ecmgui::ui::stage2_timing(previous,tuned,2).seconds[5]==80);
+     tuned[2]=std::numeric_limits<double>::infinity();assert(ecmgui::ui::stage2_timing(ecmgui::ui::no_phase_seconds(),tuned,2).seconds[2]==-1);
+     assert(ecmgui::ui::stage2_phase_index("Giant points, G trees and fold")==5&&ecmgui::ui::stage2_phase_index("unrecognized")==-1);
      ecmgui::Stage2Curve eds;eds.backend="eds-gw";eds.phase="EDS giant steps";
-     assert(stage2_phase_index("Build EDS home window")==2&&stage2_phase_index(eds.phase)==5&&
-            stage2_phase_index("EDS final GCD")==7&&stage2_phase_name(eds,false)==eds.phase);
-     assert(Stage2Timing{}.fractions(eds)[5]>.5&&Stage2Timing{}.fractions(eds)[3]==0);
+     assert(ecmgui::ui::stage2_phase_index("Build EDS home window")==2&&ecmgui::ui::stage2_phase_index(eds.phase)==5&&
+            ecmgui::ui::stage2_phase_index("EDS final GCD")==7&&stage2_phase_name(eds,false)==eds.phase);
+     assert(ecmgui::ui::Stage2Timing{}.fractions(eds)[5]>.5&&ecmgui::ui::Stage2Timing{}.fractions(eds)[3]==0);
      ecmgui::Stage2Status status;status.bits=4283;status.d=1381380;status.b2=1300000000000ULL;
-     status.phase="Publish result";assert(stage2_bounded_fraction(status,1)==.99f);
-     status.phase="complete";status.current=2;status.done=1;assert(stage2_bounded_fraction(status,1)==.99f);
-     status.phase="curve_done";assert(stage2_bounded_fraction(status,0)==1);status.phase.clear();
+     status.phase="Publish result";assert(ecmgui::ui::stage2_bounded_fraction(status,1)==.99f);
+     status.phase="complete";status.current=2;status.done=1;assert(ecmgui::ui::stage2_bounded_fraction(status,1)==.99f);
+     status.phase="curve_done";assert(ecmgui::ui::stage2_bounded_fraction(status,0)==1);status.phase.clear();
      const auto tune=root/"tune.toml";
      write(tune,"[profile]\nformat=8\nunit=\"full_stage2\"\n[condition.0]\nuuid_hex=\"aabb\"\n[width.4283.table.0]\ncondition=0\narithmetic_bits=4283\nphase_accounting=\"exclusive_engine_v1\"\nphase_baby_seconds=10\nmatrix=[\n[\"d\",\"b2\",\"phase_giant_loop_seconds\",\"checked\"],\n[1381380,1300000000000,80,6591],\n]\n");
-     Stage2Tune table;table.load(tune);auto row=table.lookup(status,"GPU-aabb");assert(table.notice.empty()&&row[2]==10&&row[5]==80);
+     ecmgui::ui::Stage2Tune table;table.load(tune);auto row=table.lookup(status,"GPU-aabb");assert(table.notice.empty()&&row[2]==10&&row[5]==80);
      assert(table.lookup(status,"GPU-ccdd")[5]==-1);status.d=210;assert(table.lookup(status,"GPU-aabb")[5]==-1);status.d=1381380;
      const auto bad=root/"bad-tune.toml";write(bad,"[profile]\nformat=8\nunit=\"full_stage2\"\n[width.4283.table.0]\nmatrix=[\n[\"d\",\"d\"],\n");table.load(bad);assert(!table.notice.empty()&&table.lookup(status,"GPU-aabb")[5]==-1);
      ecmgui::WorkerView w;w.exe="fixture.exe";w.device=0;
@@ -2726,12 +2727,12 @@ int main(int argc,char** argv){
        "stage2_phase: Giant points previous=10 elapsed=10",
        "stage2_phase: Normalize fold and descend F tree previous=20 elapsed=30",
        "curve_done: 1/2 record=1 seconds=35"};
-     Stage2TimingHistory history;const auto cache=root/"stage2-times.json";history.load(cache);history.observe(w,"GPU-aabb");
+     ecmgui::ui::Stage2TimingHistory history;const auto cache=root/"stage2-times.json";history.load(cache);history.observe(w,"GPU-aabb");
      for(const auto& line:w.raw){const auto parsed=ecmgui::parse_line(line);if(parsed.stage2.kind!=ecmgui::Stage2Event::Kind::None)w.stage2_status.apply(parsed.stage2);}
-     const auto scope=stage2_scope(w,"GPU-aabb");assert(history.lookup(scope)[2]==10&&history.lookup(scope)[5]==20);
-     Stage2TimingHistory restored;restored.load(cache);assert(restored.notice.empty()&&restored.lookup(scope)[5]==20);
+     const auto scope=ecmgui::ui::stage2_scope(w,"GPU-aabb");assert(history.lookup(scope)[2]==10&&history.lookup(scope)[5]==20);
+     ecmgui::ui::Stage2TimingHistory restored;restored.load(cache);assert(restored.notice.empty()&&restored.lookup(scope)[5]==20);
      history.observe(w,"GPU-aabb");assert(history.lookup(scope)[5]==20); // No double-count on repeated view/tick.
-     const auto corrupt=root/"corrupt-times.json";write(corrupt,"{broken");Stage2TimingHistory retained;retained.load(corrupt);retained.observe(w,"GPU-aabb");assert(read(corrupt)=="{broken"&&!retained.notice.empty());
+     const auto corrupt=root/"corrupt-times.json";write(corrupt,"{broken");ecmgui::ui::Stage2TimingHistory retained;retained.load(corrupt);retained.observe(w,"GPU-aabb");assert(read(corrupt)=="{broken"&&!retained.notice.empty());
     }
     {
         // Exercise external edits, Unicode paths, fallback and transactional reload.
@@ -3236,18 +3237,18 @@ int main(int argc,char** argv){
      const auto saved=read(path);assert(saved.find("b2_ratio=10")!=saved.npos&&saved.find("# preserve GP comment")!=saved.npos&&saved.find("C:/GP Folder/gp.exe")!=saved.npos);
      write(path,saved+"# external edit\n");gp_app.group_order_input.gp="other.exe";assert(!gp_app.save_group_order_gp()&&read(path)==saved+"# external edit\n");}
     {ecmgui_v2::UiState preferences;ecmgui_v2::App notify(preferences,stdout);
-     auto& job=notify.group_order_job;job.result.type='o';job.result.set("status",ecmgui_v2::go_json::Value::string("complete"));
+     auto& job=notify.group_order_job;job.result.type='o';job.result.set("status",ecm_results::json::Value::string("complete"));
      notify.notify_group_order();notify.notify_group_order();
      assert(notify.group_order_completions==2&&notify.toasts.size()==2&&notify.group_order_success&&!notify.toasts.back().error);
      for(const char* status:{"partial","resource_limit","invalid_input"}){
-         job.result.set("status",ecmgui_v2::go_json::Value::string(status));notify.notify_group_order();assert(!notify.group_order_success&&notify.toasts.back().error);}
-     ecmgui_v2::OrderInput input{"1009","26",(root/"missing-gp.exe").u8string(),0,1};
+         job.result.set("status",ecm_results::json::Value::string(status));notify.notify_group_order();assert(!notify.group_order_success&&notify.toasts.back().error);}
+     ecmgui::OrderInput input{"1009","26",(root/"missing-gp.exe").u8string(),0,1};
      assert(job.start(input,"missing-helper.exe")&&!job.busy());notify.notify_group_order();assert(!notify.group_order_success&&notify.toasts.back().error);
      input.sigma="invalid";assert(!job.start(input,"missing-helper.exe"));notify.notify_group_order();assert(!notify.group_order_success&&notify.toasts.back().error);
      assert(notify.group_order_completions==7);}
     {ecmgui_v2::UiState preferences;ecmgui_v2::App text_app(preferences,stdout);
      text_app.group_order_loaded=true;text_app.group_order_input={"1009","26","",0,1};text_app.group_order_job.snapshot=text_app.group_order_input;
-     text_app.group_order_job.result=ecmgui_v2::go_json::parse(R"({"status":"complete","backend":"gp","all_proven":true,"modulus_primality":"proven","group_computed":true,"point_minimality":true,"group_order":"996","point_order":"249","cofactor":"1","group_factors":[{"prime":"2","exponent":"2"},{"prime":"3","exponent":"1"},{"prime":"83","exponent":"1"}],"point_factors":[{"prime":"3","exponent":"1"},{"prime":"83","exponent":"1"}]})");
+     text_app.group_order_job.result=ecm_results::json::parse(R"({"status":"complete","backend":"gp","all_proven":true,"modulus_primality":"proven","group_computed":true,"point_minimality":true,"group_order":"996","point_order":"249","cofactor":"1","group_factors":[{"prime":"2","exponent":"2"},{"prime":"3","exponent":"1"},{"prime":"83","exponent":"1"}],"point_factors":[{"prime":"3","exponent":"1"},{"prime":"83","exponent":"1"}]})");
      auto* context=ImGui::CreateContext();auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.DisplaySize={1800,1400};io.DeltaTime=1.f/60;
      io.Fonts->AddFontDefault();unsigned char* pixels;int width,height;io.Fonts->GetTexDataAsRGBA32(&pixels,&width,&height);
      static std::string copied;auto& platform=ImGui::GetPlatformIO();

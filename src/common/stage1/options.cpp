@@ -1,5 +1,5 @@
 #include "ecm/stage1/task.h"
-#include "../../platform/generated/configuration_defaults.h"
+#include "../../io/generated/configuration_defaults.h"
 #include "libecm_compat.h"
 
 namespace ecm_stage1 {

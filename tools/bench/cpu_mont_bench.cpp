@@ -1,9 +1,7 @@
 /* ──────────────────────────────────────────────────────────────────────────
  *  cpu_mont_bench — standalone CPU Montgomery multiplication benchmark
  *
- *  Build: g++ -O3 -mavx512f -mavx512dq -mavx2 -mfma -mf16c src/cpu_mont_bench.cpp
- *              src/cpu_mont_avx.cpp src/cpu_mont_scalar.cpp
- *              -Iinclude -Isrc -lgmp -o cpu_mont_bench
+ *  CMake target: cpu_mont_bench (ECM_BUILD_TOOLS=ON)
  *
  *  Run:   cpu_mont_bench --bits 512 --iterations 10000 --instances 64
  * ──────────────────────────────────────────────────────────────────────── */

@@ -24,7 +24,7 @@
 
 ## 0.99.0 的 GUI v2 生成器
 
-使用说明见 [Worktodo 生成器](../usage/GUI_V2.md#worktodo-生成器)。本轮实现保留在 [generator.cpp](../../src/ecm/application/gui_v2/views/generator.cpp)、[worktodo_gen.cpp](../../src/ecm/application/gui/worktodo_gen.cpp)、[pm1_assignment.h](../../src/io/pm1_assignment.h) 和 [worktodo_hint.h](../../src/io/worktodo_hint.h)。
+使用说明见 [Worktodo 生成器](../usage/GUI_V2.md#worktodo-生成器)。本轮实现保留在 [generator.cpp](../../src/gui/v2/views/generator.cpp)、[worktodo_gen.cpp](../../src/gui/shared/worktodo_gen.cpp)、[pm1_assignment.h](../../src/io/pm1_assignment.h) 和 [worktodo_fields.h](../../src/io/worktodo_fields.h)。
 
 - 目标来自当前工作流，排除跳过 Stage1 的 Worker。按最终任务数轮流分配，共享队列归并到同一文件。使用队列锁、文件身份和预览快照，多文件先共同检查后逐个原子发布。写入中途的磁盘故障无法跨文件回滚。
 - Pfactor 默认转换，转换时共用本批 B1。B2 留空时已有 Pminus1 保留 B2，转换项用 0。显式覆盖或置零默认删除试除深度。未转换的 Pfactor 只供整批预览和复制。

@@ -45,7 +45,7 @@
 
 该0.53.5样本在按偏移读取一条save、检查指纹、字段、校验和及曲线参数后，仍把tune选型、运行时D搜索、观察计划准备等计入读取阶段，直到进入CUDA引擎才打印规划标记。因此8.34 s不是单条保存点的磁盘读取耗时。
 
-当前[curve_worker](../../src/application/stage2/task.cpp#L107)完成save解析与显式承载校验后，在[选型之前进入规划](../../src/application/stage2/task.cpp#L133)。选型、保存点X的GCD、观察准备和引擎规划属于该规划区间。[阶段输出](../../src/platform/compute_log.h#L47)合并相同的连续阶段名，原生引擎再次标记规划时不会切碎计时。必需的算术自检仍在各执行阶段进行。
+当前[curve_worker](../../src/application/stage2/task.cpp#L112)完成save解析与显式承载校验后，在[选型之前进入规划](../../src/application/stage2/task.cpp#L138)。选型、保存点X的GCD、观察准备和引擎规划属于该规划区间。[阶段输出](../../src/platform/compute_log.h#L47)合并相同的连续阶段名，原生引擎再次标记规划时不会切碎计时。必需的算术自检仍在各执行阶段进行。
 
 它不会重新执行Stage1。save中的B1=260000000用于任务和曲线身份，并不意味着启动时重新计算这段指数。
 
@@ -157,7 +157,7 @@ G树、F树、求逆、fold和下降都是多项式流水线墙钟，包含NTT�
 
 已有配置支持对照：在`[workers.2.stage2]`设`stage2_tune_runtime=false`，或CLI使用`--tune-runtime 0`。它停止新试跑、采集和写回，仍读取已有合格实测组比较D和承载；不会关闭所有tune选型。当前源码在搜索入口立即跳过新D扩展，因而可避免本记录中的7.816 s搜索主体；最终节省须做相同D/承载的A/B确认，不能保证读取阶段降到零。完整合同见[运行时选型](../architecture/AUTO_B2.md#正常运行累计采样与候选试跑)。本轮未修改该配置。
 
-代码依据：[save解析](../../src/common/stage2/input.cpp#L35)、[外层计时与选型](../../src/application/stage2/task.cpp#L130)、[搜索及模型排序](../../src/application/stage2/gpu_planning.cpp#L397)、[跨曲线正向准入缓存](../../src/common/stage2/planning/runtime_cache.h#L53)、[额外成本预算](../../src/common/stage2/planning/runtime_tune.h#L32)、[giant/G/fold](../../src/cuda/stage2/batch.cpp#L223)、[阶段输出](../../src/platform/compute_log.h#L47)、[GUI归档](../../src/gui/shared/stage2_progress.h#L161)。
+代码依据：[save解析](../../src/common/stage2/input.cpp)、[外层计时与选型](../../src/application/stage2/task.cpp#L135)、[搜索及模型排序](../../src/application/stage2/gpu_planning.cpp#L397)、[跨曲线正向准入缓存](../../src/common/stage2/planning/runtime_cache.h#L53)、[额外成本预算](../../src/common/stage2/planning/runtime_tune.h#L32)、[giant/G/fold](../../src/cuda/stage2/batch.cpp#L223)、[阶段输出](../../src/platform/compute_log.h#L47)、[GUI归档](../../src/gui/shared/stage2_progress.h#L161)。
 
 ## 点生成：固定D瓶颈验证
 

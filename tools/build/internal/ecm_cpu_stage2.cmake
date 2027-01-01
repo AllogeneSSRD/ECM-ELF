@@ -33,15 +33,14 @@ foreach(_shared
     src/application/stage2/pm1_driver.cpp
     src/cpu/stage2/gwpoly_loader.cpp
     src/cpu/gwnum/gwnum_curve.cpp
-    src/cpu/stage1/edwards/ecm_edwards_cpu.cpp
+    src/cpu/stage1/edwards/scalar_edwards.cpp
     src/common/curve/edwards_init.h
     src/cpu/stage2/giant_range.h
     src/cpu/stage2/component_cost.h
     src/cpu/stage2/runtime_tune.h
     src/cpu/stage2/runtime_tune.cpp
     src/cpu/stage2/thread_layout.h
-    src/common/tune/sections.h
-    src/common/tune/tune_matrix_text.h
+    src/common/tune/table_text.h
     include/ecm/io/results.h
     src/io/results.cpp
     src/io/json.h
@@ -81,7 +80,7 @@ add_executable(ecm_cpu_stage2 "${_ecm_repo}/src/application/stage2/cpu_driver.cp
     "${_ecm_repo}/src/io/config.cpp"
     "${_ecm_repo}/src/common/stage1/selection.cpp"
     "${_ecm_repo}/src/cpu/gwnum/gwnum_curve.cpp"
-    "${_ecm_repo}/src/cpu/stage1/edwards/ecm_edwards_cpu.cpp"
+    "${_ecm_repo}/src/cpu/stage1/edwards/scalar_edwards.cpp"
     "${_ecm_repo}/src/io/results.cpp"
     "${_ecm_repo}/src/io/save.cpp"
     "${_ecm_repo}/src/io/files.cpp"

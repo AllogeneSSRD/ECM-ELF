@@ -21,7 +21,7 @@ Stage1 将 $S=\tau\operatorname{lcm}(1,\ldots,B_1)$ 分解为逐素数的乘法�
 
 例如第一条将 $B$ 更新成 $A+B$，差点随之变成旧 $B$ 的 $X:Z$，所以可继续做差分加法。取 $p=5,r=3$，初始系数是 $(1,2)$。先交换两系数和两点，再做一次减法规则，得到系数 $(1,1)$ 与点 $[2]P,[3]P$。此时差点是 $P$ 的 $X:Z$，最后相加得到 $[5]P$。
 
-合法素数种子满足 $\gcd(d,e)=1$，各分支保持互素。系数相等时 $d=e=1$，最后再做一次 xADD。黄金比例附近的拆分容易先连续使用较便宜的减法规则。Prime95 和本仓库采用表中的简化规则，原稿还列出了含除以 3 的变换。固定曲线、参数化、sigma 和标量时，换链保持目标点的数学含义。见 [Prime95 `lucas_cost` 与 `lucas_mul`](../../.refactor/p95v3106b01.source/ecm.cpp#L2645)、[CPU 执行器](../../src/cpu/stage1/montgomery/simd_mont_curve.cpp#L302) 和 [CUDA 执行器](../../src/cuda/stage1/montgomery/prac/kernel.cuh#L135)。
+合法素数种子满足 $\gcd(d,e)=1$，各分支保持互素。系数相等时 $d=e=1$，最后再做一次 xADD。黄金比例附近的拆分容易先连续使用较便宜的减法规则。Prime95 和本仓库采用表中的简化规则，原稿还列出了含除以 3 的变换。固定曲线、参数化、sigma 和标量时，换链保持目标点的数学含义。见 [Prime95 `lucas_cost` 与 `lucas_mul`](../../.refactor/p95v3106b01.source/ecm.cpp#L2645)、[CPU 执行器](../../src/cpu/stage1/montgomery/simd_montgomery.cpp#L302) 和 [CUDA 执行器](../../src/cuda/stage1/montgomery/prac/kernel.cuh#L135)。
 
 ## 搜索强度与重现性
 

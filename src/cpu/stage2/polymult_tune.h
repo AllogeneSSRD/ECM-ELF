@@ -1,4 +1,5 @@
 #pragma once
+#include "common/tune/table_text.h"
 #include "../gwnum/gwnum_fft_tune.h"
 #include "ecm/polymult_abi.h"
 
@@ -12,7 +13,7 @@ namespace fft=ecm_gw_fft_tune;
 namespace fs=std::filesystem;
 namespace json=ecm_results::json;
 using namespace ecm_pm;
-using ecm_stage2::tune::polymult_section;
+using ecm_tune::polymult_section;
 
 inline bool is_command(std::string_view spec) {
     return spec=="cpu_polymult" || spec.substr(0,13)=="cpu_polymult,";
@@ -110,7 +111,7 @@ inline Profile parse(const std::string& bytes){
             else if(line=="]"){require(header);done=true;}
             else{
                 if(line.back()==',')line.pop_back();
-                auto cells=ecm_stage2::tune::read_matrix_row(line);
+                auto cells=ecm_tune::read_matrix_row(line);
                 require(cells.size()==std::size(columns));
                 if(!header){
                     for(size_t i=0;i<cells.size();++i)require(cells[i]==json::quote(columns[i]));
@@ -151,7 +152,7 @@ inline void persist(const fs::path& path,const std::vector<Row>& batch){
     }
     std::ostringstream out;
     out<<polymult_section<<"\nformat = 1\n";
-    ecm_stage2::tune::write_aligned_matrix(out,matrix);
+    ecm_tune::write_aligned_matrix(out,matrix);
     if(p.begin==bytes.npos)bytes+=(bytes.empty()?"":"\n\n")+out.str();
     else bytes.replace(p.begin,p.end-p.begin,out.str()+"\n");
     writer.write(bytes);

@@ -75,7 +75,7 @@ def main():
     # Keep the standalone target rebuildable alongside the binary, without private
     # ignored workflow/evidence files or the large compute SDK dependencies.
     roots=['src/gui/v2','src/gui/shared','src/gui/legacy',
-           'src/platform/generated','src/io','include/ecm','third_party/imgui',
+           'src/io','include/ecm','third_party/imgui',
            'third_party/imgui_vulkan','third_party/gui_v2_vulkan','third_party/gui_v2_pet',
            'assets/gui_v2','test/gui/legacy','test/gui/v2','tools/gen','tools/build','config',
            'LICENSE','docs/usage/GUI_V2.md']

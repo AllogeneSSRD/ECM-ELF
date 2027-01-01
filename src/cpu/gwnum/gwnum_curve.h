@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../stage1/montgomery/ecm_mont_cpu.h"
+#include "../stage1/montgomery/scalar_montgomery.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -9,7 +9,7 @@
 #include "../../common/curve/edwards_init.h"
 #include "ecm/stage1/gwnum_abi.h"
 #include "stage1_layout.h"
-#include "../stage1/edwards/ecm_edwards_cpu.h"
+#include "../stage1/edwards/scalar_edwards.h"
 
 // Production and tuning must budget identical dictionaries and use the same
 // block boundaries (notably for the alternate 3K Edwards formula).

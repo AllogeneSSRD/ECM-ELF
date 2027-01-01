@@ -102,7 +102,7 @@ try {
 | `ECM_STAGE2_PHASE_TRACE` | `0` | `0\|1`。在 debug 日志输出 `stage2_phase_window`，记录起止时间、等待时间和是否加锁，涵盖未加锁阶段。启用 NVTX 跟踪时也会开启阶段标记。 |
 | `ECM_STAGE2_FTREE_LEASE` | `0` | `0\|1`，有 phase gate 组名时允许复用同组大工作区租约。生产 worker 会根据 `workspace_policy` 的固定队列路线写入或清除该变量，队列对照使用该 TOML 选项。 |
 
-掩码位依次为 Baby `1`、F 树 `2`、逆多项式 `4`、Giant `8`、G 树及 fold `16`、下降 `32`、GCD `64`。例如 `57 = 1+8+16+32`。正常队列测试通过 `ECM_STAGE2_QUEUE_PHASE_MASK` 调整掩码，由程序生成子进程的组名。[双槽用法](STAGE2.md#cuda-双曲线调度) · [流水线默认条件](../../src/application/stage2/process.cpp#L35) · [队列准入](../../src/application/stage2/task.cpp#L665) · [邻近 D 条件](../../src/application/stage2/task.cpp#L895) · [阶段与租约实现](../../src/cuda/stage2/phase_gate.h#L16)
+掩码位依次为 Baby `1`、F 树 `2`、逆多项式 `4`、Giant `8`、G 树及 fold `16`、下降 `32`、GCD `64`。例如 `57 = 1+8+16+32`。正常队列测试通过 `ECM_STAGE2_QUEUE_PHASE_MASK` 调整掩码，由程序生成子进程的组名。[双槽用法](STAGE2.md#cuda-双曲线调度) · [流水线默认条件](../../src/application/stage2/process.cpp#L35) · [队列准入](../../src/application/stage2/task.cpp#L702) · [邻近 D 条件](../../src/application/stage2/task.cpp#L932) · [阶段与租约实现](../../src/cuda/stage2/phase_gate.h#L16)
 
 ## 原生 OpenCL Stage2
 
@@ -136,4 +136,4 @@ try {
 | `ECM_OPENCL_RUNTIME_REPEATS` | `cpu_tune_repeat_min`，候选需要的实测曲线数，默认 3。内部采样器接受 1–1000。 |
 | `ECM_OPENCL_RUNTIME_BUDGET` | `cpu_tune_repeat_max`，候选总样本预算，采样器无上游设置时取 10，接受 0–1000。预算至少容纳两组完整对照才发起采样。 |
 
-[OpenCL Stage2 用法](STAGE2.md#原生-opencl-入口) · [配置传递](../../src/application/stage2/gpu_driver.cpp#L561) · [点计划条件](../../src/opencl/stage2/engine.cpp#L102) · [点生成及选型](../../src/opencl/stage2/engine.cpp#L193) · [多项式开关](../../src/opencl/stage2/engine.cpp#L419) · [学习预算](../../src/opencl/stage2/point_tune.h#L40)
+[OpenCL Stage2 用法](STAGE2.md#原生-opencl-入口) · [配置传递](../../src/application/stage2/gpu_driver.cpp#L562) · [点计划条件](../../src/opencl/stage2/engine.cpp#L106) · [点生成及选型](../../src/opencl/stage2/engine.cpp#L288) · [多项式开关](../../src/opencl/stage2/engine.cpp#L514) · [学习预算](../../src/opencl/stage2/engine.cpp#L162)

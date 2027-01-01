@@ -14,8 +14,8 @@
  * Reported as ns per ladder bit for the whole 8-lane batch.
  *
  * build: tools\build_tool.bat tools\bench\mont_ckpt_ab.cpp ^
- *            src\cpu\simd_mont_curve.cpp src\cpu\simd_mont_ifma.cpp ^
- *            src\cpu\ecm_mont_cpu.cpp src\core\ecm_stage1_exp.cpp ^
+ *            src\cpu\stage1\montgomery\simd_montgomery.cpp src\cpu\arithmetic\ifma\modular_ifma.cpp ^
+ *            src\cpu\stage1\montgomery\scalar_montgomery.cpp src\common\stage1\scalar.cpp ^
  *            .bench_tmp\ab_old\old_ladder.cpp
  * run:   build_vs18\tools\mont_ckpt_ab.exe [k_bits] [B1] [reps]
  * ------------------------------------------------------------------------- */
@@ -27,8 +27,8 @@
 #include <chrono>
 #include <vector>
 
-#include "../../src/cpu/stage1/montgomery/ecm_mont_cpu.h"
-#include "../../src/cpu/stage1/montgomery/simd_mont_curve.h"
+#include "../../src/cpu/stage1/montgomery/scalar_montgomery.h"
+#include "../../src/cpu/stage1/montgomery/simd_montgomery.h"
 
 /* the pre-checkpoint ladder, renamed by the build command (see the header note) */
 int old_mont_soa_init(mont_soa_ctx_t *c, const mpz_t N, int field_mode);

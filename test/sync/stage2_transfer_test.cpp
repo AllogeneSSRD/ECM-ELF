@@ -165,22 +165,26 @@ int main(int argc, char **argv) {
                     ecm_stage2_transfer_flush(target.pending,remaining,error),"layout replay failed");
             require(read_lines(target.worktodo)==expected,"layout replay changed queue");
         };
+        // A section is separated from preceding work by exactly one blank line.
+        // Compare full lines again after replay to catch duplicate separators.
+        layout_case("normalize_section_spacing",2,"[Worker #1]\n"+first+"\n\n  \n[Worker #2]\n\n"+second,
+                    {"[Worker #1]",first,"","[Worker #2]",second,third});
         layout_case("reuse_empty_section",2,"# keep\n[Worker #2]",
                     {"# keep","[Worker #2]",third});
         layout_case("reuse_middle_section",2,"[Worker #1]\n"+first+"\n[Worker #2]\n"+second+"\n# receiver note\n[Worker #3]\n"+first,
-                    {"[Worker #1]",first,"[Worker #2]",second,"# receiver note",third,"[Worker #3]",first});
+                    {"[Worker #1]",first,"","[Worker #2]",second,"# receiver note",third,"","[Worker #3]",first});
         layout_case("compact_production_shape",2,"[Worker #1]\n"+first+"\n[Worker #2]\n[Worker #2]\n"+second+"\n# keep comment\n[Worker #2]",
-                    {"[Worker #1]",first,"[Worker #2]",second,"# keep comment",third});
+                    {"[Worker #1]",first,"","[Worker #2]",second,"# keep comment",third});
         layout_case("keep_distinct_sections",2,"[Worker #2]\n"+first+"\n[Worker #3]\n"+first+"\n[Worker #2]\n"+second,
-                    {"[Worker #2]",first,"[Worker #3]",first,"[Worker #2]",second,third});
+                    {"[Worker #2]",first,"","[Worker #3]",first,"","[Worker #2]",second,third});
         layout_case("keep_foreign_boundary",2,"[Worker #2]\n[Other]\n[Worker #2]",
-                    {"[Worker #2]","[Other]","[Worker #2]",third});
+                    {"[Worker #2]","[Other]","","[Worker #2]",third});
         layout_case("implicit_worker_one",1,"# keep\n"+first,
                     {"# keep",first,third});
         layout_case("insert_implicit_worker_one",1,"# before header\n[Worker #2]\n"+first,
-                    {"# before header",third,"[Worker #2]",first});
+                    {"# before header",third,"","[Worker #2]",first});
         layout_case("create_missing_section",4,"[Worker #2]\n"+first,
-                    {"[Worker #2]",first,"[Worker #4]",third});
+                    {"[Worker #2]",first,"","[Worker #4]",third});
 
         Stage2TransferConfig repeated{(root/"repeated.txt").string(),(root/"repeated.finished").string(),
                                       (root/"repeated.pending").string(),2};

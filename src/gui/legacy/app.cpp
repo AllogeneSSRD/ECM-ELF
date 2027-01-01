@@ -1,5 +1,6 @@
 #include "../shared/config_preview.h"
 #include "app.h"
+#include "selftest.h"
 #include "../shared/bound_display.h"
 #include "../shared/platform.h"
 #include "../shared/table_text.h"
@@ -137,22 +138,6 @@ std::string int_list(const int *v, int n) {
         out += std::to_string(v[i]);
     }
     return out;
-}
-
-bool parse_int_list(const std::string &s, int *v, int n) {
-    std::size_t pos = 0;
-    for (int i = 0; i < n; ++i) {
-        const std::size_t comma = s.find(',', pos);
-        const std::string tok = s.substr(pos, (comma == std::string::npos) ? std::string::npos
-                                                                          : comma - pos);
-        char *end = nullptr;
-        const long parsed = std::strtol(tok.c_str(), &end, 10);
-        if (tok.empty() || end == nullptr || *end != '\0') return false;
-        v[i] = static_cast<int>(parsed);
-        if (comma == std::string::npos) return i == n - 1;
-        pos = comma + 1;
-    }
-    return true;
 }
 
 } // namespace
@@ -914,22 +899,17 @@ void App::draw_menu_bar() {
 
 // ---- Prime95 handoff (docs/usage/GUI.md 18) ---------------------------------------
 
-std::string App::p95AddPath() const {
-    if (p95_worktodo_path_.empty()) return std::string();
-    return path_join(path_dir(p95WorktodoPath()), "worktodo.add");
-}
-
-std::string App::p95PendingPath() const {
+std::string App::p95_pending_path() const {
     return path_join(controller_.worker_dir(), "p95_add_pending.txt");
 }
 
-long long App::p95PendingCount() {
+long long App::p95_pending_count() {
     // Poll disk independently of worker notices, including files left by an earlier run.
     // Notices invalidate the cache in controller_.tick() so a handoff is reflected immediately.
     const unsigned long long now = mono_ms();
     if (now < p95_pending_next_scan_ms_) return p95_pending_cached_;
     p95_pending_next_scan_ms_ = now + 500;
-    std::ifstream in(p95PendingPath());
+    std::ifstream in(p95_pending_path());
     long long n = 0;
     std::string line;
     while (std::getline(in, line)) {
@@ -937,7 +917,7 @@ long long App::p95PendingCount() {
         if (!line.empty()) ++n;
     }
     std::error_code error;
-    const auto intents=std::filesystem::u8path(p95PendingPath()+".handoff");
+    const auto intents=std::filesystem::u8path(p95_pending_path()+".handoff");
     if(std::filesystem::exists(intents,error))
         for(std::filesystem::directory_iterator it(intents,error),end;!error && it!=end;it.increment(error))
             if(it->path().extension()==".intent")++n;
@@ -955,7 +935,7 @@ void App::draw_p95_notice(float height, float host_top) {
     // panel can cover it, it carries an ASCII severity marker, and the "not configured" case
     // gets the same treatment as the others plus a one-click way to fix it. Its rect is traced
     // so a test can prove it is on screen and above the dockspace.
-    const long long parked = p95PendingCount();
+    const long long parked = p95_pending_count();
 
     // Most severe wins; the rest are counted.
     int level = -1;                        // 0 grey/none, 1 green, 2 yellow, 3 red
@@ -1044,13 +1024,13 @@ void App::draw_p95_notice(float height, float host_top) {
     if (has_stage1 && !p95_worktodo_path_.empty()) {
         ImGui::SameLine();
         if (ImGui::SmallButton(loc_.t("p95", "open_dir").c_str())) {
-            open_in_explorer(path_dir(p95WorktodoPath()));
+            open_in_explorer(path_dir(p95_worktodo_path()));
         }
         ImGui::SameLine();
         if (ImGui::SmallButton(loc_.t("p95", "open_pending").c_str())) {
-            const auto intents=p95PendingPath()+".handoff";
+            const auto intents=p95_pending_path()+".handoff";
             std::error_code error;
-            open_in_explorer(std::filesystem::exists(std::filesystem::u8path(intents),error)?intents:p95PendingPath());
+            open_in_explorer(std::filesystem::exists(std::filesystem::u8path(intents),error)?intents:p95_pending_path());
         }
         ImGui::SameLine();
         ImGui::TextDisabled("p95_add_workers=%s",
@@ -1097,7 +1077,7 @@ std::string App::genWorktodoPath() const {
     return {};
 }
 
-std::string App::p95WorktodoPath() const {
+std::string App::p95_worktodo_path() const {
     return path_resolve(controller_.worker_dir(), p95_worktodo_path_);
 }
 

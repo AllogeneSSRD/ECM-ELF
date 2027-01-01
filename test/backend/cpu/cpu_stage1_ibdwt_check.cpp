@@ -1,6 +1,6 @@
 #include "common/curve/edwards_init.h"
 #include "cpu/arithmetic/ibdwt/ibdwt_dispatch.h"
-#include "cpu/stage1/edwards/ecm_edwards_cpu.h"
+#include "cpu/stage1/edwards/scalar_edwards.h"
 #include "cpu/stage1/edwards/ibdwt_edwards.h"
 
 #include <cmath>

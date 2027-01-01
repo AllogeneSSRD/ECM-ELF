@@ -1,7 +1,7 @@
 #define NOCPP
-#include "montgomery512.h"
+#include "montgomery.h"
 
-using namespace xdna::montgomery512;
+using namespace xdna::montgomery;
 
 extern "C" void montgomery_512_simd(const int16_t* input, int16_t* output) {
     constexpr unsigned header_words = 64;

@@ -33,8 +33,13 @@ target_include_directories(ecm_gui_v2_backend PUBLIC "${ECM_GUI_V2_IMGUI}" "${EC
 target_compile_definitions(ecm_gui_v2_backend PUBLIC IMGUI_IMPL_VULKAN_USE_VOLK VK_USE_PLATFORM_WIN32_KHR
     WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 target_compile_features(ecm_gui_v2_backend PUBLIC cxx_std_17)
+set(_app_views
+    views/pages.cpp views/probability.cpp views/generator.cpp views/settings_window.cpp
+    views/gpu_clock_control.cpp views/group_order.cpp views/primenet.cpp)
+set(_app_ui ui/theme.cpp ui/fonts.cpp ui/widgets.cpp ui/i18n.cpp)
+
 add_executable(ecm_gui_v2 WIN32 main_win32.cpp render/dx11_window.cpp render/vulkan_context.cpp render/vulkan_window.cpp
-    ui/theme.cpp ui/fonts.cpp ui/widgets.cpp ui/i18n.cpp app.cpp views/pages.cpp views/probability.cpp views/generator.cpp views/settings_window.cpp views/gpu_clock_control.cpp views/group_order.cpp views/primenet.cpp ui_state.cpp pet/window.cpp)
+    ${_app_ui} app.cpp ${_app_views} ui_state.cpp pet/window.cpp)
 option(ECM_GUI_V2_BASE_PET_ONLY "Only expose the distributed Classic ELY pet" OFF)
 if(ECM_GUI_V2_BASE_PET_ONLY)
     target_compile_definitions(ecm_gui_v2 PRIVATE ECM_GUI_V2_BASE_PET_ONLY)
@@ -58,7 +63,7 @@ set_property(SOURCE ${_gui_config_sources} ${_gui_model_sources} APPEND PROPERTY
     "${ECM_GUI_V2_ROOT}/src/io/generated/ecm_config_generated.h"
     "${ECM_GUI_V2_ROOT}/src/io/generated/ecm_toml_schema.h"
     "${ECM_GUI_V2_ROOT}/src/io/generated/ecm_toml_template.h"
-    "${ECM_GUI_V2_ROOT}/src/platform/generated/configuration_defaults.h")
+    "${ECM_GUI_V2_ROOT}/src/io/generated/configuration_defaults.h")
 # ProgressInfo is embedded in WorkerView and passed across library boundaries.
 set_property(SOURCE ${_gui_config_sources} ${_gui_model_sources}
     "${ECM_GUI_V2_ROOT}/test/gui/v2/app_test.cpp"
@@ -73,11 +78,15 @@ set_property(SOURCE app.cpp "${ECM_GUI_V2_ROOT}/test/gui/v2/app_test.cpp" APPEND
     "${_shared}/worker_web_snapshot.h" "${CMAKE_CURRENT_SOURCE_DIR}/worker_web_page.h")
 # These sources share the App layout. Keep the dependency visible to NMake
 # when the localized MSVC include scan misses headers.
-set_property(SOURCE app.cpp main_win32.cpp views/pages.cpp views/probability.cpp views/generator.cpp views/settings_window.cpp
-    views/gpu_clock_control.cpp views/group_order.cpp views/primenet.cpp
+set_property(SOURCE app.cpp main_win32.cpp ${_app_views}
     "${ECM_GUI_V2_ROOT}/test/gui/v2/app_test.cpp"
     "${ECM_GUI_V2_ROOT}/test/gui/v2/gpu_clock_test.cpp"
-    APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/app.h;${_shared}/gpu_clocks.h;${_shared}/npu_monitor.h;${_shared}/workflow.h;${_shared}/worker_display.h;${_shared}/worker_web.h;${_shared}/worker_progress.h;${CMAKE_CURRENT_SOURCE_DIR}/ui/chart.h")
+    APPEND PROPERTY OBJECT_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/app.h" "${CMAKE_CURRENT_SOURCE_DIR}/ui/chart.h"
+    "${_shared}/gpu_clocks.h" "${_shared}/gpu_clock_automation.h" "${_shared}/gpu_details.h"
+    "${_shared}/group_order_job.h" "${_shared}/npu_monitor.h" "${_shared}/stage2_progress.h"
+    "${_shared}/workflow.h" "${_shared}/worker_display.h" "${_shared}/worker_web.h"
+    "${_shared}/worker_progress.h")
 # The displayed version is used by the native entry point only.
 set_property(SOURCE main_win32.cpp APPEND PROPERTY OBJECT_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/version.h"
@@ -153,7 +162,7 @@ target_compile_options(ecm_gui_v2_config_identity_test PRIVATE /utf-8 /EHsc)
 target_link_libraries(ecm_gui_v2_state_test PRIVATE ecm_gui_v2_models gdiplus ole32)
 target_compile_options(ecm_gui_v2_state_test PRIVATE /utf-8 /EHsc /UNDEBUG)
 add_executable(ecm_gui_v2_app_test EXCLUDE_FROM_ALL "${ECM_GUI_V2_ROOT}/test/gui/v2/app_test.cpp"
-    app.cpp views/pages.cpp views/probability.cpp views/generator.cpp views/settings_window.cpp views/gpu_clock_control.cpp views/group_order.cpp views/primenet.cpp ui_state.cpp ui/theme.cpp ui/fonts.cpp ui/widgets.cpp ui/i18n.cpp)
+    app.cpp ${_app_views} ui_state.cpp ${_app_ui})
 add_dependencies(ecm_gui_v2_app_test ecm_gui_v2_localization)
 target_link_libraries(ecm_gui_v2_app_test PRIVATE ecm_gui_v2_models ecm_gui_v2_backend dwmapi)
 add_dependencies(ecm_gui_v2_app_test ecm_gui_v2_tls_runtime)
@@ -165,35 +174,19 @@ add_library(ecm_gui_v2_fake_nvml_readonly SHARED EXCLUDE_FROM_ALL "${ECM_GUI_V2_
 add_executable(ecm_gui_v2_fake_clock_query EXCLUDE_FROM_ALL "${ECM_GUI_V2_ROOT}/test/gui/v2/fake_clock_query.cpp")
 target_compile_definitions(ecm_gui_v2_fake_nvml_readonly PRIVATE NO_LOCK_EXPORTS)
 add_executable(ecm_gui_v2_gpu_clock_test EXCLUDE_FROM_ALL "${ECM_GUI_V2_ROOT}/test/gui/v2/gpu_clock_test.cpp"
-    app.cpp views/pages.cpp views/probability.cpp views/generator.cpp views/settings_window.cpp views/gpu_clock_control.cpp views/group_order.cpp views/primenet.cpp ui_state.cpp ui/theme.cpp ui/fonts.cpp ui/widgets.cpp ui/i18n.cpp)
+    app.cpp ${_app_views} ui_state.cpp ${_app_ui})
 add_dependencies(ecm_gui_v2_gpu_clock_test ecm_gui_v2_localization ecm_gui_v2_fake_nvml ecm_gui_v2_fake_nvml_readonly ecm_gui_v2_fake_clock_query)
 target_link_libraries(ecm_gui_v2_gpu_clock_test PRIVATE ecm_gui_v2_models ecm_gui_v2_backend dwmapi)
 add_dependencies(ecm_gui_v2_gpu_clock_test ecm_gui_v2_tls_runtime)
 target_compile_options(ecm_gui_v2_gpu_clock_test PRIVATE /utf-8 /EHsc /UNDEBUG)
 
 set(ECM_GUI_V2_XRT_ROOT "" CACHE PATH "Windows XRT SDK prefix for optional NPU power monitoring")
-include("${_shared}/npu_monitor.cmake")
 ecm_gui_npu_monitor("${_shared}/npu_monitor.cpp" "${ECM_GUI_V2_XRT_ROOT}"
     ecm_gui_v2 ecm_gui_v2_app_test ecm_gui_v2_gpu_clock_test)
 
 # Analysis runs in cancellable child instances of the GUI executable.
-if(NOT TARGET ecm_group_order)
-    add_subdirectory("${ECM_GUI_V2_ROOT}/src/common/group_order" "${CMAKE_BINARY_DIR}/group_order_core")
-endif()
-target_sources(ecm_gui_v2 PRIVATE "${_shared}/group_order_runner.cpp"
-    "${ECM_GUI_V2_ROOT}/src/common/group_order/backends.cpp"
-    "${ECM_GUI_V2_ROOT}/src/diagnostics/pari_host.cpp"
-    "${ECM_GUI_V2_ROOT}/src/diagnostics/pari_native.cpp")
-target_link_libraries(ecm_gui_v2 PRIVATE ecm_group_order delayimp)
-target_link_options(ecm_gui_v2 PRIVATE /DELAYLOAD:gmp-10.dll)
-
 option(ECM_GUI_V2_LOCAL_PARI "Bundle the native PARI library and SEA tables" ON)
-set(ECM_DIAGNOSTICS_LOCAL_PARI ${ECM_GUI_V2_LOCAL_PARI} CACHE BOOL "Bundle local PARI" FORCE)
-set(ECM_DIAGNOSTICS_GMP_ROOT "${ECM_GROUP_ORDER_GMP_ROOT}" CACHE PATH "Diagnostic host GMP prefix" FORCE)
-if(NOT TARGET ecm_diagnostics_host)
-    add_subdirectory("${ECM_GUI_V2_ROOT}/src/diagnostics" "${CMAKE_BINARY_DIR}/diagnostics")
-endif()
-add_dependencies(ecm_gui_v2 ecm_diagnostics_runtime)
+ecm_gui_diagnostics(ecm_gui_v2 "${ECM_GUI_V2_LOCAL_PARI}")
 add_executable(ecm_gui_v2_group_order_test EXCLUDE_FROM_ALL "${ECM_GUI_V2_ROOT}/test/gui/v2/group_order_test.cpp" "${_shared}/group_order_job.cpp")
 target_compile_features(ecm_gui_v2_group_order_test PRIVATE cxx_std_17)
 target_include_directories(ecm_gui_v2_group_order_test PRIVATE "${ECM_GUI_V2_ROOT}/include" "${ECM_GUI_V2_ROOT}/src")

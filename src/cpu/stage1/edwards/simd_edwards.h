@@ -2,7 +2,7 @@
  * simd_edwards.h — batched Edwards stage-1 point layer, 8 curves in one zmm.
  *
  * Sits on top of modular_ifma (lane = curve, SoA over 52-bit limbs) and
- * mirrors src/cpu/ecm_edwards_cpu.cpp's scalar formulas exactly:
+ * mirrors scalar_edwards.cpp's scalar formulas exactly:
  *   dbl          = 4 sqr + 4 mul
  *   add          = 9 mul (incl. d)
  *   add_affine   = 7 mul (affine inputs carry (x, y, dxy = d*x*y))

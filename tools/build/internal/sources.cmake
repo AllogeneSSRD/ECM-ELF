@@ -25,7 +25,6 @@ set(ECM_STAGE1_COMMON_SOURCES
     src/common/prpcf/runner.cpp src/common/prpcf/proof.cpp src/common/prpcf/cleanup.cpp
     third_party/prpll/src/sha3.cpp third_party/prpll/src/md5.cpp
     src/common/stage1/libecm_compat.cpp
-    src/opencl/stage1/montgomery/checkpoint.cpp
     src/io/stage1_checkpoint.cpp src/platform/stop.cpp
     src/io/config.cpp
     src/io/worktodo.cpp
@@ -34,7 +33,7 @@ set(ECM_STAGE1_COMMON_SOURCES
     src/io/prime95.cpp
     src/platform/logging.cpp
     src/common/stage1/progress.cpp
-    src/cpu/stage1/edwards/ecm_edwards_cpu.cpp
+    src/cpu/stage1/edwards/scalar_edwards.cpp
     src/io/prime95_save.cpp
     src/cpu/stage1/edwards/simd_edwards.cpp
     src/cpu/stage1/edwards/ibdwt_edwards.cpp
@@ -43,9 +42,9 @@ set(ECM_STAGE1_COMMON_SOURCES
     src/cpu/arithmetic/ibdwt/ibdwt_dispatch.cpp
     src/cpu/arithmetic/ibdwt/ibdwt_avx2.cpp
     src/cpu/arithmetic/ibdwt/ibdwt_avx512.cpp
-    src/cpu/stage1/montgomery/ecm_mont_cpu.cpp
+    src/cpu/stage1/montgomery/scalar_montgomery.cpp
     src/cpu/gwnum/gwnum_curve.cpp
-    src/cpu/stage1/montgomery/simd_mont_curve.cpp
+    src/cpu/stage1/montgomery/simd_montgomery.cpp
     src/cpu/stage1/montgomery/checkpoint.cpp
     src/common/stage1/montgomery/prac/ecm_prac_plan.cpp
     src/common/stage1/scalar.cpp

@@ -21,27 +21,11 @@ ecm_gui_workflow_sources(ecm_gui_v3)
 include(web.cmake)
 ecm_gui_v3_assets(ecm_gui_v3)
 set(ECM_GUI_V3_XRT_ROOT "" CACHE PATH "Windows XRT SDK prefix for optional NPU power monitoring")
-include(../shared/npu_monitor.cmake)
 ecm_gui_npu_monitor(../shared/npu_monitor.cpp "${ECM_GUI_V3_XRT_ROOT}" ecm_gui_v3)
 
 # Group order & smoothness analysis runs in cancellable child instances of the GUI executable.
-if(NOT TARGET ecm_group_order)
-    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../common/group_order" "${CMAKE_BINARY_DIR}/group_order_core")
-endif()
-target_sources(ecm_gui_v3 PRIVATE ../shared/group_order_runner.cpp
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../common/group_order/backends.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../diagnostics/pari_host.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../diagnostics/pari_native.cpp")
-target_link_libraries(ecm_gui_v3 PRIVATE ecm_group_order delayimp)
-target_link_options(ecm_gui_v3 PRIVATE /DELAYLOAD:gmp-10.dll)
-
 option(ECM_GUI_V3_LOCAL_PARI "Bundle the native PARI library and SEA tables" ON)
-set(ECM_DIAGNOSTICS_LOCAL_PARI ${ECM_GUI_V3_LOCAL_PARI} CACHE BOOL "Bundle local PARI" FORCE)
-set(ECM_DIAGNOSTICS_GMP_ROOT "${ECM_GROUP_ORDER_GMP_ROOT}" CACHE PATH "Diagnostic host GMP prefix" FORCE)
-if(NOT TARGET ecm_diagnostics_host)
-    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../diagnostics" "${CMAKE_BINARY_DIR}/diagnostics")
-endif()
-add_dependencies(ecm_gui_v3 ecm_diagnostics_runtime)
+ecm_gui_diagnostics(ecm_gui_v3 "${ECM_GUI_V3_LOCAL_PARI}")
 
 target_include_directories(ecm_gui_v3 PRIVATE ../shared ../.. ../../../include)
 target_include_directories(ecm_gui_v3 SYSTEM PRIVATE "${native}/include")

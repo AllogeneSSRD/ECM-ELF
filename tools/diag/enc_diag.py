@@ -1,11 +1,11 @@
 import subprocess, sys, re
 
 FILES = [
-    "src/cpu/stage1/edwards/ecm_edwards_cpu.cpp",
+    "src/cpu/stage1/edwards/scalar_edwards.cpp",
     "src/cpu/stage1/edwards/simd_edwards.cpp",
     "src/cpu/arithmetic/scalar/modular_mpn.h",
     "src/cpu/arithmetic/ifma/modular_ifma.cpp",
-    "src/cpu/stage1/edwards/ecm_edwards_cpu.h",
+    "src/cpu/stage1/edwards/scalar_edwards.h",
 ]
 
 def git_show(path):

@@ -10,8 +10,7 @@
 // Exit code 0 = every check passed. Prints a line per check (and to
 // <exe dir>\ecm_gui_worker_selftest.log).
 
-#include "selftest_file.h"
-#include "worker_selftest.h"
+#include "selftest.h"
 
 #include "../shared/log_parse.h"
 #include "../shared/platform.h"

@@ -139,9 +139,9 @@ static void cache_bounds(const std::filesystem::path& root) {
     require(rejected, "corrupt cache length accepted");
 }
 
-static void exponent_share(const std::filesystem::path& root) {
-    const auto cache = root / "exponent-share";
-    std::filesystem::create_directories(cache);
+static void exponent_share(const std::filesystem::path& cache) {
+    if (!cache.empty())
+        std::filesystem::create_directories(cache);
     const uint64_t B1 = 1000000;
     const unsigned count = 4;
     std::mutex mutex;
@@ -187,10 +187,13 @@ static void exponent_share(const std::filesystem::path& root) {
         std::unique_lock<std::mutex> lock(mutex);
         changed.wait_for(lock, std::chrono::seconds(10),
                          [&] { return subscribed == count - 1; });
-        require(subscribed == count - 1, "waiting lanes did not receive shared progress");
+        // Release the blocked producer even when the subscription deadline expires.
+        const bool all_waiting = subscribed == count - 1;
         release_builder = true;
+        lock.unlock();
+        changed.notify_all();
+        require(all_waiting, "waiting lanes did not receive shared progress");
     }
-    changed.notify_all();
     require(builder.get(), "shared exponent builder failed");
     for (auto& waiter : waiters)
         require(waiter.get(), "shared exponent waiter failed");
@@ -201,11 +204,12 @@ static void exponent_share(const std::filesystem::path& root) {
             require(last_total[i] == B1 && last_done[i] == B1,
                     "shared exponent progress did not reach the interval end");
     }
+    const char* expected = cache.empty() ? "shared in-process build (" : "shared in-process exponent (";
     unsigned built = 0, shared = 0;
     for (const auto& detail : details) {
         if (detail.rfind("built in", 0) == 0)
             ++built;
-        else if (detail.rfind("shared in-process build", 0) == 0)
+        else if (detail.rfind(expected, 0) == 0)
             ++shared;
     }
     require(built == 1, "the same exponent was built more than once");
@@ -290,9 +294,10 @@ int main(int argc, char** argv) {
             cache_race(root);
         else if (mode == "cache-bounds")
             cache_bounds(root);
-        else if (mode == "exponent-share")
-            exponent_share(root);
-        else if (mode == "outbox-race")
+        else if (mode == "exponent-share") {
+            exponent_share({});
+            exponent_share(root / "exponent-share");
+        } else if (mode == "outbox-race")
             outbox_race(root);
         else if (mode == "outbox-failures")
             outbox_failures(root);

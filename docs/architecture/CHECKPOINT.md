@@ -47,7 +47,7 @@ param 为 0、2、3，CPU Montgomery 使用 0；bits 为实际模数位数，B1 
 | `主文件名.queue` | ECM 队列归属信息，格式 `QUEUE1`。保留断点时一并保留 |
 | `主文件名.lock` | 批次独占锁；Windows 使用无共享打开、关闭时删除；POSIX 使用非阻塞 flock |
 
-来源：[驱动命名](../../src/common/stage1/task.cpp#L232)、[备份及锁](../../src/io/stage1_checkpoint.cpp)。
+来源：[驱动命名](../../src/common/stage1/task.cpp#L231)、[备份及锁](../../src/io/stage1_checkpoint.cpp)。
 
 ## 3. 共享信息和曲线记录
 
@@ -135,7 +135,7 @@ PART 使用显式 `skip_curves,num_curves`，计数为正。新最终行覆盖�
 - 已存在且请求身份匹配的 `.ecm_ckpt_stage2_direct_<摘要>.dat` 继续使用原读写协议。查找目录来自 `checkpoint_dir`，为空时使用旧进度文件目录或队列目录。仅有摘要的历史进度不会转换成推测的逐条结果。
 - 升级前停止所有访问该存档的旧进程，备份 save、ckpt、队列和输出。旧程序无法读取新二进制档。其他旧单任务队列断点仍需原版本完成。丢失整个 ckpt 后，单靠普通行无法重建发布历史。
 
-实现见 [事务格式](../../src/io/stage2_journal.h)、[共享断点](../../src/io/stage2_handoff.h)、[旧报告校验](../../src/io/stage2_migration.h)、[队列及直接恢复](../../src/application/stage2/queue.cpp)、[旧直接档](../../src/io/stage2_checkpoint.cpp)。验证入口包括 [离线存储](../../test/stage2/stage2_resume_fixture.cpp)、[并发与发布恢复](../../test/stage2/test_stage2_journal_runtime.py) 和 [跨后端续跑](../../test/backend/cpu/test_cpu_stage2_queue.py)。
+实现见 [事务格式与共享断点](../../src/io/stage2_handoff.h)、[旧报告校验](../../src/io/stage2_migration.h)、[队列及直接恢复](../../src/application/stage2/queue.cpp)、[旧直接档](../../src/io/stage2_checkpoint.cpp)。验证入口包括 [离线存储](../../test/stage2/stage2_resume_fixture.cpp)、[并发与发布恢复](../../test/stage2/test_stage2_journal_runtime.py) 和 [跨后端续跑](../../test/backend/cpu/test_cpu_stage2_queue.py)。
 
 ## 8. 存储、写入成本和边界
 

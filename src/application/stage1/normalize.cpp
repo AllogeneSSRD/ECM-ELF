@@ -34,7 +34,7 @@
 #include "cuda/stage1/ntt/tune.h"
 #include "cuda/stage1/montgomery/api.h"
 #else
-#include "opencl/stage1/edwards/workflow.h"
+#include "opencl/stage1/workflow.h"
 #if ECM_HAS_OPENCL_STAGE1_NTT
 #include "opencl/ntt/mersenne.h"
 #endif

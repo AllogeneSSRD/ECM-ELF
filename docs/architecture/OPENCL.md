@@ -87,7 +87,7 @@ P−1 的队列领取、进度与存档由 [应用层工作流](../../src/applic
 
 ### PARAM3 调优矩阵
 
-桌面 OpenCL Stage1 的 Montgomery PARAM3 通过 [tune.cpp](../../src/opencl/stage1/montgomery/tune.cpp) 读写共享文件中的 `[param3.opencl]`，写入格式 3。格式 2 可读，格式 1 未重测行的 `active_ns` 为 0，不能用于选型。其他阶段沿用自己的表。[文件读写](../../src/opencl/stage1/montgomery/tune_profile.h)使用共享原子发布机制。锁内重读并合并每个已完成工作量，不在测量时持锁。同一设备、驱动、工作量和方案重测时替换旧内核行。默认优先保留同一内核重复次数更多的记录。
+桌面 OpenCL Stage1 的 Montgomery PARAM3 通过 [tune.cpp](../../src/opencl/stage1/montgomery/tune.cpp) 读写共享文件中的 `[param3.opencl]`，写入格式 3。格式 2 可读，格式 1 未重测行的 `active_ns` 为 0，不能用于选型。其他阶段沿用自己的表。[文件读写](../../src/opencl/stage1/montgomery/tune.cpp)使用共享原子发布机制。锁内重读并合并每个已完成工作量，不在测量时持锁。同一设备、驱动、工作量和方案重测时替换旧内核行。默认优先保留同一内核重复次数更多的记录。
 
 | 列 | 作用 |
 |---|---|
@@ -104,7 +104,7 @@ P−1 的队列领取、进度与存档由 [应用层工作流](../../src/applic
 
 ### Edwards
 
-Edwards 在 [共享主机流程](../../src/common/stage1/edwards/thread_workflow.h) 构造 Atkin–Morain 曲线，为整批生成同一份 `48·lcm(1…B1)` 的 NAF 编码。批次先按队列顺序确定 sigma，再分段并行构造曲线。每个主机线程拥有独立的 GMP 工作区，完整梅森数的构造还会在段内复用相邻 sigma 的公共前缀。结果按原曲线下标写入同一份交错缓冲。OpenCL 的 [设备层](../../src/opencl/stage1/edwards/device.h) 管理 JIT、命令队列和缓冲。设备代码分三层：
+Edwards 在 [共享主机流程](../../src/common/stage1/edwards/thread_workflow.h) 构造 Atkin–Morain 曲线，为整批生成同一份 `48·lcm(1…B1)` 的 NAF 编码。批次先按队列顺序确定 sigma，再分段并行构造曲线。每个主机线程拥有独立的 GMP 工作区，完整梅森数的构造还会在段内复用相邻 sigma 的公共前缀。结果按原曲线下标写入同一份交错缓冲。OpenCL 的 [设备层](../../src/opencl/stage1/edwards/workflow.cpp) 管理 JIT、命令队列和缓冲。设备代码分三层：
 
 - [field.clh](../../src/opencl/resources/edwards/field.clh) 定义规范 Montgomery 残基。默认 32 位 limb CIOS，支持 128、192、256、384、512、768、1024 bit 容器。512 bit 以内可显式选便携 FIPS 或 NVIDIA PTX FIPS，模数可以占满容器。AMD 在 512 bit 起禁用 limb 循环的全部展开，以避开 gfx1150 PAL 3640.0 的编译器异常退出。启动日志标出 `field_mul`、`field_sqr` 和 `limb_unroll`。
 - [point.clh](../../src/opencl/resources/edwards/point.clh) 定义扩展 Edwards 的 2XY／HWCD 倍点和带缓存 `dT` 的加点。普通 NAF 列只更新 XYZ，有加点或切片收尾时才计算 T。
@@ -217,7 +217,7 @@ G 批可以跨点窗口拼接：已经归一化的根按顺序写入同一个设
 
 ## 生产 Stage2 入口
 
-`ecm_opencl_stage2.exe` 支持归一化PARAM0与Edwards文本save、ECMSTAGE2队列、共用TOML及Worker覆盖、数量夹限、曲线级进度、队列重排续跑、停止策略、结果校验与发布。入口和原CUDA程序共用host sources，使用 `ECM_STAGE2_OPENCL` 编译标志；[backend.h](../../src/application/stage2/backend.h) 区分结果身份。既有引擎ABI暂保留CUDA前缀，OpenCL实现不链接CUDA运行库。
+`ecm_opencl_stage2.exe` 支持归一化PARAM0与Edwards文本save、ECMSTAGE2队列、共用TOML及Worker覆盖、数量夹限、曲线级进度、队列重排续跑、停止策略、结果校验与发布。入口和原CUDA程序共用host sources，使用 `ECM_STAGE2_OPENCL` 编译标志；[gpu_backend.h](../../src/application/stage2/gpu_backend.h) 区分结果身份。既有引擎ABI暂保留CUDA前缀，OpenCL实现不链接CUDA运行库。
 
 [engine.cpp](../../src/opencl/stage2/engine.cpp) 执行以下闭环：
 
@@ -258,7 +258,7 @@ CPU 路径在上述宽位短形状和较大的密集形状（P≥4096、D/2≤6P
 
 在 HX 370／4060 Laptop 的密集 GMP 点计划上，真实目标 W=31 或 192、窗口至少 4096 个 giant 时，按连续索引分至最多四个 CPU 线程。每段用两个独立 ladder 种子启动，同一段内每 256 点批量求逆；逆存在即证明这批分母全是单位。任一段求逆失败，整个窗口从原 Q、原标量重算后才允许提取因子。每个原始 G 批的首、中、末点仍用原 Q 独立检查。并行只影响 giant，baby 保留原路径。`opencl_cpu_giants.affine_wall` 是包含归一化的主机墙钟，已计入 `opencl_points.coordinates`。
 
-同一身份内先跑默认方案，在**不同的有效任务曲线**之间轮换候选。对于相同 save 的显式重放也可以采样，不能计作更多数学覆盖。每个候选达到 `cpu_tune_repeat_min` 后按完整引擎平均耗时选择，后续直接复用。三个候选放不下时按 `cpu_tune_repeat_max` 剪去尾项；不足两个完整候选时采用默认。只有通过全部检查的完整无因子曲线计入；正因子或提前结束的耗时不参加比较。OpenCL 格式版本 1 以 `[曲线数, 平均秒]` 保存每种计划，身份含设备及驱动、CPU/GMP、程序版本、两个模数的 limb 数、D、giant 数、承载指数、arena/batch 及 program 缓存设置。文件加锁并原子替换；无法识别的文件不会被覆盖。[选型入口](../../src/opencl/stage2/engine.cpp) · [计时文件](../../src/opencl/stage2/point_tune.h)
+同一身份内先跑默认方案，在**不同的有效任务曲线**之间轮换候选。对于相同 save 的显式重放也可以采样，不能计作更多数学覆盖。每个候选达到 `cpu_tune_repeat_min` 后按完整引擎平均耗时选择，后续直接复用。三个候选放不下时按 `cpu_tune_repeat_max` 剪去尾项；不足两个完整候选时采用默认。只有通过全部检查的完整无因子曲线计入；正因子或提前结束的耗时不参加比较。OpenCL 格式版本 1 以 `[曲线数, 平均秒]` 保存每种计划，身份含设备及驱动、CPU/GMP、程序版本、两个模数的 limb 数、D、giant 数、承载指数、arena/batch 及 program 缓存设置。文件加锁并原子替换；无法识别的文件不会被覆盖。[选型入口](../../src/opencl/stage2/engine.cpp) · [计时文件](../../src/opencl/stage2/engine.cpp)
 
 RTX 4060 Laptop 的短标量计划按真实目标宽度和本条曲线的点数选择。条件为 W=129…160 个 64-bit limbs，32≤P≤256，D/2<2048，32≤giant 点数≤1152，且已启用设备点、宽位自动计划和 [D]Q 重标定。此时 baby 点直接成批做独立 ladder，giant 用相邻种子递推，两者仍按可用预算裁剪。显式指定 chunk、group、point window 或 giant chain 会让手动方案优先。设置 `ECM_OPENCL_SHORT_POINT_BATCH=0` 可单独关闭这项选择；日志 `opencl_point_plan.short_scalar_batch` 表示是否选中，`opencl_giant_chain` 的 launches 和 seed_pairs 记录实际递推工作。计时对照见[性能报告](../performance/OPENCL_STAGE2.md)。
 
@@ -268,7 +268,7 @@ RTX 4060 Laptop 的短标量计划按真实目标宽度和本条曲线的点数�
 
 升档另外检查实时owned-buffer余额，按scalar索引及X/Z两向量的payload裁剪；不会因升级请求让原批量本可容纳的点分配超出账本预算。此检查不估算驱动私有资源或全卡free memory。手动chunk/group锁定原计划；CPU点、AMD与更宽NVIDIA不应用该模型。`opencl_point_plan`单独汇总反馈、升档、实际最大点数和预算裁剪。
 
-giant坐标窗口可跨越多个G批。自动计划优先选择G批与点上限的最小公倍数，无法容纳时选坐标额度内的整G批；其他路径默认一个G批。显式窗口0锁定原G批，正值按请求裁剪。窗口至多65536点，按已有batch坐标额度准入；设备每条命令仍受独立chunk及实时账本余量限制。随后按原边界构造G树，保留每个G批的首／中／末原始标量GMP样本，以及完整giant范围的叶哨兵。末尾短批和种子非单位路径不跳过验证。入口为[engine.cpp](../../src/opencl/stage2/engine.cpp#L239)，开关见[Stage2使用](../usage/STAGE2.md#opencl-性能对照开关)。
+giant坐标窗口可跨越多个G批。自动计划优先选择G批与点上限的最小公倍数，无法容纳时选坐标额度内的整G批；其他路径默认一个G批。显式窗口0锁定原G批，正值按请求裁剪。窗口至多65536点，按已有batch坐标额度准入；设备每条命令仍受独立chunk及实时账本余量限制。随后按原边界构造G树，保留每个G批的首／中／末原始标量GMP样本，以及完整giant范围的叶哨兵。末尾短批和种子非单位路径不跳过验证。入口为[engine.cpp](../../src/opencl/stage2/engine.cpp#L334)，开关见[Stage2使用](../usage/STAGE2.md#opencl-性能对照开关)。
 
 当前生产ABI每次执行一条曲线，主机日志、部分计数及Runtime可变kernel参数不支持对同一引擎直接多线程重入。多曲线吞吐实验使用独立进程、独立save和结果目录，不消费生产队列，也没有新增自动并行调度。每条曲线的owned-buffer预算独立，不能充当多worker的全卡显存总预算。实测版本及共享context批处理的后续要求见[性能报告](../performance/OPENCL_STAGE2.md#cpu分流与多曲线的适用范围)。
 

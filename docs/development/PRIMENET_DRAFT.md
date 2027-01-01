@@ -97,7 +97,7 @@ PRP、PRP-CF、双检和 P−1 采用[单任务详情](../usage/GUI_V2.md#pm1-pr
 
 - [PRPLL 的 ProofSet::computeProof](../../third_party/prpll/src/Proof.cpp#L299) 逐层装入证明点，在设备上用 [Gpu::expMul](../../third_party/prpll/src/Gpu.cpp#L2677) 归约。Prime95 的 `.refactor/prime95/commonb.c` 中 `calc_middle` 和 `calc_middle_mult` 复用 GWNUM 的幂与乘法。两者均利用本身的模运算后端。
 - 本仓库沿用原有递归、挑战顺序、文件编码、CRC32C、Gerbicz 校验和终值比较。一轮折叠共用一个 CUDA 或 OpenCL PRPLL 实例，传入两个标准余数并读回每次幂乘结果。相对 PRPLL 全部中间量放在设备缓冲区的做法，仍有主机转换和传输开销。设备实例在校验链启动前释放。CPU 继续用 GMP。中断后从完整保存点重新折叠。
-- [命令测试](../../tools/test/test_prpcf.py)支持只复制 `X-*.bin` 后重新生成 proof。M1310723、power 5 的 CUDA 71 和 OpenCL 71 输出与本地 Prime95 文件逐字节一致，Cert 也匹配原参考。M19550053、power 8 用 CUDA 74 与 OpenCL 71 分别重算，proof 和完整 `fold-8` 均与已接收任务的原文件一致。
+- [命令测试](../../test/stage1/test_prpcf.py)支持只复制 `X-*.bin` 后重新生成 proof。M1310723、power 5 的 CUDA 71 和 OpenCL 71 输出与本地 Prime95 文件逐字节一致，Cert 也匹配原参考。M19550053、power 8 用 CUDA 74 与 OpenCL 71 分别重算，proof 和完整 `fold-8` 均与已接收任务的原文件一致。
 - 在 AMD Ryzen AI 9 HX 370、RTX 4070 Ti、CUDA 设备 0、功率上限 285 W 下，比较 0.98.0 的两个 sm_89 本地构建。输入为 M1310723 / 2621447，power 5，单路 type 71，开启 Cert。两次分别启动完整命令，各自读取同一套 32 个主链保存点，无折叠缓存。计时覆盖进程启动到退出，含读写、准备、折叠和自校验，不含事先复制文件、主链和联网。旧版 CUDA 模块 SHA-256 前缀 `de25737d11ac5e17`，GMP 折叠两次用时 37.79、36.09 秒。新版 `1a9a1b0247f2f8f0` 两次为 3.55、3.83 秒。计划编译缓存和其他系统负载未固定，未记录平均功耗。样本仅验证这一条复算路径，不作为整项 PRP、其他设备或所有 power 的加速比。
 - 证据目录为 `data/experiments/prpcf-fold-098/`。计时与模块身份见 `baseline-*/measurement.json`、`cuda71-*/measurement.json` 和各自的 `steps.log`。M19550053 的同输入复算记录在 `cuda74-*.log`、`opencl71-*.log`，保存点完整性记录在 `checkpoints.log`。原始参考为 `data/experiments/prpcf/p95-1310723/p1310723.proof`。
 - 离线协议测试通过 43 项，模拟调度测试通过 25 项。验证了 proof 推进时的进度上报、工时上下限、过期事件、无样本、日志轮换、power 隔离和并行任务。GUI 的准备、折叠和验证进度均按当前阶段显示。结果行和队列移除分别写入时，守护进程监视待发状态下的队列变动，仍按常规校验和去重提交。
@@ -113,14 +113,14 @@ PRP、PRP-CF、双检和 P−1 采用[单任务详情](../usage/GUI_V2.md#pm1-pr
 - 经授权逐份在线提交，三个结果均收到成功回执。对应文件均确认上传，本地保留原件。普通同步恢复领用，GUI 自动启动目标 worker。实际计分未核验。
 - 恢复后的首份新任务由正式 GUI 自动启动，主链保存点进度多次获得成功回执。新结果原生携带 `fft-length`，原结果文件仅追加一行。常驻同步自动取得结果接收和 proof 全文件回执，自动补回一个空位，后续三个并行任务均有独立进度回执。此轮未手动触发提交或上传。
 - 协议套件通过 39 项，模拟套件通过 25 项。重试测试覆盖不匹配的服务器分配、旧账本、缺失参数、重复调用、回执脱敏和单份补传边界。离线 CPU worker 生成的结果经过 AutoPrimeNet 解析与替代 WinHTTP 的端到端测试。其他结果类型的在线验收范围见[使用说明](../usage/PRIMENET.md)。
-- [GUI 应用测试](../../tools/test/gui_v2/app_test.cpp)也验证了自动启动的 worker 耗尽队列后，收到新分配就会恢复计算，随后提交结果并上传 proof。复现时将无网络的 `ecm_primenet_fixture.exe` 以 `ecm.exe` 文件名放在测试程序旁，在该进程环境设置 `ECM_TEST_PRIMENET_SIM=1` 和 `ECM_TEST_PRIMENET_CPU`。后者指向支持 CPU 计算的正式程序绝对路径。测试使用独立的模拟配置，关闭任务文件监视，等待空队列退出后才提供 M29 分配，并检查模拟端的结果和 proof 回执。
+- [GUI 应用测试](../../test/gui/v2/app_test.cpp)也验证了自动启动的 worker 耗尽队列后，收到新分配就会恢复计算，随后提交结果并上传 proof。复现时将无网络的 `ecm_primenet_fixture.exe` 以 `ecm.exe` 文件名放在测试程序旁，在该进程环境设置 `ECM_TEST_PRIMENET_SIM=1` 和 `ECM_TEST_PRIMENET_CPU`。后者指向支持 CPU 计算的正式程序绝对路径。测试使用独立的模拟配置，关闭任务文件监视，等待空队列退出后才提供 M29 分配，并检查模拟端的结果和 proof 回执。
 
 ## 0.98.0 PRPCF 估时与 proof 传输
 
 本轮以离线验收为限。最终选项、等待原因和重试方式见[估时和补领](../usage/PRIMENET.md#prpcf-估时与补领)及[自动上传 proof](../usage/PRIMENET.md#自动上传-proof)。
 
 - 对照 `.refactor/AutoPrimeNet/autoprimenet.py` 的 `compute_progress`、`update_progress_all`，以及 `.refactor/prime95/commonc.c` 第 6610、6926 行附近的队列累计时间。ECM-ELF 同一批可有多个并行指数。`src/main.cpp` 中的 `prp_progress` 将各路累计步数相加。单个指数优先用同一路的步数增量与时间差求速度，不能直接采用整批吞吐量。跨指数参考速度按 `p × log₂(p) × log₂(log₂(p))` 的相对成本折算。
-- `src/primenet/prp_timing.cpp` 与生产计算共用 `include/ecm/stage1/prp_points.h` 的位置序列。实测工作流中轮换保存点可能落后于证明点，按已校验的最新位置计算进度。脱敏回放使用测试身份和虚构 AID，只提取进度事件及保存点。回放发现末端保存点比轮换文件更新，多路任务能产生独立 ETA，达到补领条件后不再停在 `unknown_duration`。
+- `src/primenet/timing.cpp` 与生产计算共用 `include/ecm/stage1/prp_points.h` 的位置序列。实测工作流中轮换保存点可能落后于证明点，按已校验的最新位置计算进度。脱敏回放使用测试身份和虚构 AID，只提取进度事件及保存点。回放发现末端保存点比轮换文件更新，多路任务能产生独立 ETA，达到补领条件后不再停在 `unknown_duration`。
 - 对照 AutoPrimeNet 的 `upload_proof_file` 与 `.refactor/prime95/proof_upload.c` 的预检、分块、缺失区间和 409 处理。`src/primenet/proof_upload.cpp` 在已接受结果中单独记录 proof 状态。领取、进度和 JSON 请求优先。上传只处理与结果元数据一致的文件，保留原文件，下一轮重新协商缺失范围。
 - 离线协议套件通过 38 项，模拟套件通过 25 项。专门覆盖保存点损坏和回退、并行斜率、缓存阈值、过期样本、上报间隔、未知工时原因、续传、重复回执、末字节、停用和跨域拒绝。以正式 CPU worker 生成 M29 的 C 结果、proof 和本地 Cert，通过替代 WinHTTP 的测试目标验证实际提交行及逐字节相等的 proof，重启后未重发。GUI 引导、配置和状态测试通过。后续在线测试范围见上文。
 
@@ -137,7 +137,7 @@ PRP、PRP-CF、双检和 P−1 采用[单任务详情](../usage/GUI_V2.md#pm1-pr
 
 - 正式 CLI 在 Windows 使用 WinHTTP，其他桌面平台可选 libcurl。只向固定的 HTTPS 服务地址发出公开 v5 请求。保留 AutoPrimeNet 对应的 `/v5server/`、`px=GIMPS` 和 `v=0.95`。开放客户端以 ECM-ELF 标识注册。请求末尾的 `ss`、`sh` 按 [AutoPrimeNet 的非 Prime95 分支](https://github.com/tdulcet/AutoPrimeNet/blob/main/autoprimenet.py)及 [Mlucas 的 send_request](https://github.com/llloic11/primenet/blob/main/primenet.py)使用公开的固定占位字段。实际 `uc` 对空字符串和省略的 `ss` 返回错误 7，对全零字段返回错误 9。客户端没有签名模块，拒绝访问时停止，不自动切换身份或请求格式。
 - `uc` 前将 GUID、设备标识和首次启用基线落盘。主程序版本或稳定设备参数变化时刷新注册，本地偏好按全局 worker 数和逐 worker 选项同步。HTTPS 与模拟器各自保存账本。手动选集绑定通信模式。真实模式只凭有效的服务端响应确认结果，不根据未结列表猜测结果状态。
-- 初次离线验收时 Windows 构建通过，独立 [HTTP 协议套件](../../tools/test/test_primenet_http.py)通过 16 项，[本地模拟](../../tools/test/test_primenet.py)通过 24 项。两个套件使用相同的 `ecm_primenet_fixture`，编译正式 HTTPS 适配器并链接[模拟 WinHTTP](../../tools/test/primenet_winhttp_fixture.cpp)。用 dumpbin 复核正式 CLI 依赖 WINHTTP.dll，测试程序不依赖该库。覆盖目标地址与请求选项、分块读取、编码、错误与截断响应、账号和回执身份、断网恢复、进度间隔、两个阶段因子的去重、PRP 的 C 与 P、停用后保留已送达回执、模拟与真实状态隔离。GUI 应用测试还检查联网确认门槛、返回后重置确认、模拟启停和子进程配对。该轮验证使用离线服务。真实验收范围见上文，其他平台的 libcurl 仍待验证。
+- 初次离线验收时 Windows 构建通过，独立 [HTTP 协议套件](../../test/primenet/test_primenet_http.py)通过 16 项，[本地模拟](../../test/primenet/test_primenet.py)通过 24 项。两个套件使用相同的 `ecm_primenet_fixture`，编译正式 HTTPS 适配器并链接[模拟 WinHTTP](../../test/primenet/primenet_winhttp_fixture.cpp)。用 dumpbin 复核正式 CLI 依赖 WINHTTP.dll，测试程序不依赖该库。覆盖目标地址与请求选项、分块读取、编码、错误与截断响应、账号和回执身份、断网恢复、进度间隔、两个阶段因子的去重、PRP 的 C 与 P、停用后保留已送达回执、模拟与真实状态隔离。GUI 应用测试还检查联网确认门槛、返回后重置确认、模拟启停和子进程配对。该轮验证使用离线服务。真实验收范围见上文，其他平台的 libcurl 仍待验证。
 
 ## 已确认的范围
 
@@ -154,9 +154,9 @@ PRP、PRP-CF、双检和 P−1 采用[单任务详情](../usage/GUI_V2.md#pm1-pr
 ## 0.98.0 本地验证记录
 
 - Windows 上通过 CMake 构建 `ecm`、`ecm_cpu_stage2`、`ecm_gui_v2`、`ecm_gui_v2_config_identity_test`、`ecm_gui_v2_state_test` 和 `ecm_gui_v2_app_test`。主程序报告 ECM-ELF 0.98.0。配置、GUI 状态和双语资源生成器分别执行 `--check`。
-- [模拟回归](../../tools/test/test_primenet.py)的 24 个用例全部通过，使用临时目录、独立 TOML 和人工构造的结果。覆盖 B1 的边界与回退、指数及曲线限制、历史选集变动、同秒结果、损坏校验、无 AID、PRP 两种状态、重复记录、半行、断网、领取和上报回执丢失、共享接收者与混合 B2。另外覆盖两种 `stage2_after_factored` 配置、只有因子时保留 AID、跨 worker 交接、同一因子被不同 AID 或重叠因子列表重复发布、旧状态恢复、首次和复核 PRPCF 的领取与结单。
-- [队列分区测试](../../tools/test/worktodo_sections_test.cpp)的 42 项检查通过。GUI 配置测试覆盖五种任务的选择、worker 覆盖、未列出类型的顺序、非法列表和带注释的多行配置往返。
-- [GUI 应用测试](../../tools/test/gui_v2/app_test.cpp)在 ImGui 上驱动优先级上移、移出列表和首次引导。把配套模拟版 `ecm.exe` 和依赖放在该测试程序旁，环境变量 `ECM_TEST_PRIMENET_SIM=1` 会额外验证最终启用、子进程同步、停用和成功时间保存。普通测试只进入确认页。
+- [模拟回归](../../test/primenet/test_primenet.py)的 24 个用例全部通过，使用临时目录、独立 TOML 和人工构造的结果。覆盖 B1 的边界与回退、指数及曲线限制、历史选集变动、同秒结果、损坏校验、无 AID、PRP 两种状态、重复记录、半行、断网、领取和上报回执丢失、共享接收者与混合 B2。另外覆盖两种 `stage2_after_factored` 配置、只有因子时保留 AID、跨 worker 交接、同一因子被不同 AID 或重叠因子列表重复发布、旧状态恢复、首次和复核 PRPCF 的领取与结单。
+- [队列分区测试](../../test/io/worktodo_sections_test.cpp)的 42 项检查通过。GUI 配置测试覆盖五种任务的选择、worker 覆盖、未列出类型的顺序、非法列表和带注释的多行配置往返。
+- [GUI 应用测试](../../test/gui/v2/app_test.cpp)在 ImGui 上驱动优先级上移、移出列表和首次引导。把配套模拟版 `ecm.exe` 和依赖放在该测试程序旁，环境变量 `ECM_TEST_PRIMENET_SIM=1` 会额外验证最终启用、子进程同步、停用和成功时间保存。普通测试只进入确认页。
 - DX11 使用独立配置启动 20 帧，中文页面编号为 8，计算进程数为 0。两个来源分别领取 4、8 条曲线时，共享接收者显示 12 条预计积压。测试目录为 `data/experiments/primenet_20261221/`。该样本未启动实际 ECM 运算，不证明在线兼容性或设备吞吐。
 
 ## JSON 提交约定
@@ -328,7 +328,7 @@ ecm_b1_map = "off"
 ### 与本仓库的配合
 
 - **缓存与存档**。已有 [PRAC 计划缓存](../usage/STAGE1.md)按 B1、LCM 模式和搜索宽度复用。档位可与本机预计算清单对应，减少不同 B1 的数量。相同 B1 不能保证所有后端命中缓存。映射后同目标和 B1 更容易共用 save 名，仍按 AID 和实际记录范围区分任务。不能只按文件名去重。
-- **GPU 批量**。现有 [GUI 生成器](../../src/ecm/application/gui/worktodo_gen.cpp) 692–693 行的 min/max 用于过滤手工输入。联网任务使用独立配置。GPU 推荐批量、每波曲线数和显存限制只影响分批，尾批按余量执行，禁止用填充槽增加申报数。不要把多个 AID 合成一个提交。
+- **GPU 批量**。现有 [GUI 生成器](../../src/gui/shared/worktodo_gen.cpp) 692–693 行的 min/max 用于过滤手工输入。联网任务使用独立配置。GPU 推荐批量、每波曲线数和显存限制只影响分批，尾批按余量执行，禁止用填充槽增加申报数。不要把多个 AID 合成一个提交。
 - **Stage2 覆盖**。[现有 B2 优先级](../usage/STAGE2.md)决定实际计算界限。接受已发布的汇总 NF 行，B2 不按逐曲线范围拦截或重写。
 - **进度与补领**。按冻结计划估算剩余时间，原始 CR 和计划 CR 均可见。Stage1 交接后仍占用原 worker 的分配名额，调度见下文。
 ## 离线预览与 GUI 调度页面
@@ -344,10 +344,10 @@ ecm_b1_map = "off"
 
 ## 仓库接入点
 
-1. **领取**。响应 `k` 是 AID，`A` 才是数学系数。按 `ECM2=<AID>,<A>,<b>,<n>,<c>,<计划B1>,<计划B2>,<计划CR>[,"<kf>"]` 写入。检查任务类型、32 位十六进制 AID、数值范围和已知因子，使用 [worktodo 解析器](../../src/io/worktodo.cpp) 和 [归一化入口](../../src/io/normalize.cpp) 回读核对。服务器原值保存在账本中。
+1. **领取**。响应 `k` 是 AID，`A` 才是数学系数。按 `ECM2=<AID>,<A>,<b>,<n>,<c>,<计划B1>,<计划B2>,<计划CR>[,"<kf>"]` 写入。检查任务类型、32 位十六进制 AID、数值范围和已知因子，使用 [worktodo 解析器](../../src/io/worktodo.cpp) 和 [归一化入口](../../src/application/stage1/normalize.cpp) 回读核对。服务器原值保存在账本中。
 2. **投递**。复用 `ecm_worktodo_append_unique` 的锁和原子写入。它按文本查重，Stage1 完成后队列行会改写，另需按 AID 检查活动队列、交接和完成记录。相同 AID 的目标或参数冲突时暂停处理。恢复时沿用本地已选曲线、Montgomery param 和实际 sigma 记录。
 3. **交接**。[Stage1 主流程](../../src/main.cpp) 会投递分段和最终范围。保留 AID 与实际 save、范围和交接组的关联。Stage2 换 worker 时仍由原分配的同步实例负责。首版只接管本地 Stage2 路由，避开 [Prime95 交接](../../src/sync/p95.cpp)的外部上报和去 AID 行为。
-4. **发布**。[Stage2 队列](../../src/common/stage2/queue.cpp) 的 `store_shared_curve`、`shared_nf` 和最终发布记录提供逐曲线与整批证据。标量 NF 行使用最后一条 NF 的 B2。逐曲线记录用于进度与剩余工作量估算，不参与 B2 提交门控。
+4. **发布**。[Stage2 队列](../../src/application/stage2/queue.cpp) 的 `store_shared_curve`、`shared_nf` 和最终发布记录提供逐曲线与整批证据。标量 NF 行使用最后一条 NF 的 B2。逐曲线记录用于进度与剩余工作量估算，不参与 B2 提交门控。
 5. **上传**。从已持久化的最终发布记录生成待发项，复用 [submission_json](../../src/io/results.cpp) 的字段与校验。保留原始 JSON 和身份快照。同步模块重启后可重建待发项，文件轮换不触发重报。继续保留手工结果文件。
 
 ### 首版自动提交范围
@@ -380,7 +380,7 @@ ecm_b1_map = "off"
 
 ### 积压如何统计
 
-以实际队列文件身份和 worker 为接收位置。每个 AID 用交接组、save 身份和记录范围关联曲线。合并 PART、最终行和待投递记录的重叠区间，再扣除已完成或明确取消的曲线。取消记录单列原因，不计作 NF。活动认领只表示有人在算。按 [Stage2 共享账本](../../src/common/stage2/queue.cpp) 的完成证据扣减，不能按行消失或进程退出扣减。
+以实际队列文件身份和 worker 为接收位置。每个 AID 用交接组、save 身份和记录范围关联曲线。合并 PART、最终行和待投递记录的重叠区间，再扣除已完成或明确取消的曲线。取消记录单列原因，不计作 NF。活动认领只表示有人在算。按 [Stage2 共享账本](../../src/application/stage2/queue.cpp) 的完成证据扣减，不能按行消失或进程退出扣减。
 
 例如一次分配含 100 条曲线，两个 PART 分别覆盖前 40 条和后 60 条，最终行再次覆盖全部 100 条。两个接收者分别完成 30 和 20 条时，Stage2 剩余 50 条，原 worker 仍占一个名额。最终行不会再增加 100 条负载。
 
@@ -442,7 +442,7 @@ AutoPrimeNet 的 `results_sent.txt` 只能用于判断该客户端已处理过�
 
 ## 验证顺序
 
-可执行的离线回归见 [test_primenet.py](../../tools/test/test_primenet.py)。下表同时保留超出当前自动化覆盖的验收目标。具名注册与 PRPCF 首测的实测范围见本文开头。结果计分和任务退回均未在线测试。
+可执行的离线回归见 [test_primenet.py](../../test/primenet/test_primenet.py)。下表同时保留超出当前自动化覆盖的验收目标。具名注册与 PRPCF 首测的实测范围见本文开头。结果计分和任务退回均未在线测试。
 
 ### 离线验收
 

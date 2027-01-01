@@ -22,7 +22,7 @@
  *   (c) end to end on a number with KNOWN factors: 2^128+1 = 59649589127497217 *
  *       5704689200685129054721, small B1 so that only stage 2 can find it.
  *
- * Conventions are pinned to our stage 1 (src/cpu/ecm_mont_cpu.h):
+ * Conventions are pinned to our stage 1 (src/cpu/stage1/montgomery/scalar_montgomery.h):
  *   u = sigma^2-5, v = 4*sigma, A = (v-u)^3(3u+v)/(4u^3v) - 2, a24 = (A+2)/4,
  *   start point (X:Z) = (u^3:v^3), stage 1 = [s]P with s = torsion*lcm(1..B1),
  *   and a save file stores the NORMALISED x = Qx/Qz.

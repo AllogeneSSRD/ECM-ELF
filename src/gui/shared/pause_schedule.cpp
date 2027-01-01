@@ -157,12 +157,6 @@ bool PauseSchedule::Rule::matches(int weekday, int minute) const {
     return false;
 }
 
-void PauseSchedule::reset_selection() {
-    for (auto& rule : rules_) {
-        rule.active = false;
-        rule.selected.clear();
-    }
-}
 
 bool PauseSchedule::needs_applications(int weekday, int minute) const {
     return std::any_of(rules_.begin(), rules_.end(), [&](const auto& rule) {

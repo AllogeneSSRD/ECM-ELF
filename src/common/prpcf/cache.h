@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
-#include "io/stage1_binary.h"
+#include "io/binary.h"
 #include <filesystem>
 #include <fstream>
 #if defined(_MSC_VER) && defined(_M_X64)
@@ -39,7 +39,7 @@ inline uint32_t cache_crc(std::string_view bytes) {
         return ~crc;
     }
 #endif
-    return ecm_stage1_binary::crc32c(bytes);
+    return ecm_io::binary::crc32c(bytes);
 }
 
 inline std::string read_record(const std::filesystem::path& dir, unsigned p, const std::string& name,
@@ -54,7 +54,7 @@ inline std::string read_record(const std::filesystem::path& dir, unsigned p, con
         if (!in.read(bytes.data(), std::streamsize(length)) || in.peek() != std::char_traits<char>::eof() ||
             in.bad())
             throw std::runtime_error("incomplete PRP cache read: " + file.u8string());
-        ecm_stage1_binary::Reader r(bytes);
+        ecm_io::binary::Reader r(bytes);
         if (r.take(prefix.size()) == prefix && r.left() == size + 4) {
             r.take(size);
             if (r.u32() == cache_crc(std::string_view(bytes).substr(0, bytes.size() - 4))) {

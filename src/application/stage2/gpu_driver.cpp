@@ -3,7 +3,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include "common/stage2/gpu_engine.h"
-#include "backend.h"
+#include "gpu_backend.h"
 #include "ecm/platform/cpu_isa.h"
 #include "ecm/platform/gpu_worker.h"
 #include "platform/cpu_affinity.h"
@@ -12,6 +12,7 @@
 #endif
 #include "common/stage2/modulus.h"
 #include "io/config.h"
+#include "io/json.h"
 #include "io/worktodo.h"
 #include "io/stage2_bounds.h"
 #include "ecm/platform/program_version.h"
@@ -25,7 +26,7 @@
 #include "gpu_policy.h"
 #include "common/stage2/planning/cost_profile.h"
 #include "io/files.h"
-#include "common/tune/tune_format.h"
+#include "common/stage2/planning/tune_format.h"
 #include "common/stage2/planning/tune_ecm.h"
 #include "common/stage2/planning/tune_prediction.h"
 #include "common/stage2/planning/tune_auto.h"
@@ -902,7 +903,7 @@ int driver(Options o, const ecm_stage2::LaunchConfig* launch) {
         } else {
             output<<"{\"type\":\"policy\",\"accounting\":\"cuda_events_two_forward_product_inverse_v1\",\"slices\":[";
             for(size_t i=0;i<o.tune_slices.size();++i){if(i)output<<',';output<<o.tune_slices[i];}
-            output<<"],\"environment\":{";size_t i=0;for(const auto &entry:env){if(i++)output<<',';output<<json_string(entry.first)<<':'<<entry.second;}output<<"}}\n";
+            output<<"],\"environment\":{";size_t i=0;for(const auto &entry:env){if(i++)output<<',';output<<ecm_results::json::quote(entry.first)<<':'<<entry.second;}output<<"}}\n";
         }
         struct TuneOutput {std::ofstream &file;bool toml;};
         TuneOutput tune_output{output,toml};

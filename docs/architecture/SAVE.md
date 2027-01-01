@@ -193,7 +193,7 @@ CPU Edwards 专用读取器要求 N 为大于3的奇数，X∈[0,N)，B1≥2 且
 
 这些检查不回算 Stage1，不检测任意一个满足范围的伪造 POINT 是否正确。Stage2 队列恢复使用整个 save 的 SHA256，见 [CHECKPOINT](CHECKPOINT.md#7-stage2-队列进度格式)。
 
-实现见 [Stage2 记录解析](../../src/common/stage2/input.cpp#L52)、[选定记录](../../src/common/stage2/input.cpp#L190)、[队列数学目标检查](../../src/application/stage2/queue.cpp#L437) 和 [CPU 文本入口](../../src/application/stage2/cpu_driver.cpp#L706)。
+实现见 [Stage2 记录解析](../../src/common/stage2/input.cpp#L42)、[选定记录](../../src/common/stage2/input.cpp#L180)、[队列数学目标检查](../../src/application/stage2/queue.cpp#L437) 和 [CPU 文本入口](../../src/application/stage2/cpu_driver.cpp#L706)。
 
 ### 7.3 Prime95、同步与错误
 

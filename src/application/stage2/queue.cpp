@@ -6,7 +6,7 @@
 #include "io/stage2_migration.h"
 // Backend-independent worktodo ownership, checkpoint recovery and publication.
 #include "task.h"
-#include "backend.h"
+#include "gpu_backend.h"
 #include "common/stage2/input.h"
 #include "process.h"
 #include "platform/compute_log.h"
@@ -341,7 +341,7 @@ void CurveQueue::commit(uint64_t position,const std::string &outcome) const {
 
 std::string checkpoint_outcome(const Record &record,uint64_t b2,const std::string &report,uint64_t b2_min) {
     const auto bound=(b2_min?std::to_string(b2_min)+"-":std::string{})+std::to_string(b2);
-    return "{\"key\":"+json_string(checkpoint_nf_key(record,bound))+
+    return "{\"key\":"+ecm_results::json::quote(checkpoint_nf_key(record,bound))+
            ",\"report\":"+ecm_results::json::parse(report).dump()+"}";
 }
 

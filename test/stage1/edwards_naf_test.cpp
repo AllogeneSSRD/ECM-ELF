@@ -1,6 +1,6 @@
 #include "ecm/stage1/scalar.h"
 #include "ecm/stage1/mersenne_target.h"
-#include "cpu/stage1/edwards/ecm_edwards_cpu.h"
+#include "cpu/stage1/edwards/scalar_edwards.h"
 #include "../../src/common/curve/edwards.h"
 #include "../../src/cuda/stage1/edwards/slice_policy.h"
 #include <algorithm>

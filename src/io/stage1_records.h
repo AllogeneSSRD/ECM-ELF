@@ -1,12 +1,14 @@
 #pragma once
-#include "stage1_binary.h"
+#include "binary.h"
 #include <gmp.h>
 #include <limits>
 
 // Portable records inside ECMS1B3. The enclosing curve supplies identity,
 // sigma and integrity. Standalone/legacy files still use their own codecs.
 namespace ecm_stage1_checkpoint::record {
-using namespace ecm_stage1_binary;
+using ecm_io::binary::Reader;
+using ecm_io::binary::u32;
+using ecm_io::binary::u64;
 constexpr std::string_view done = "RES1", mont = "MNT1", ed = "EDN1";
 enum class Result : uint32_t { Point = 1, Factor = 2, Identity = 3, Degenerate = 4 };
 

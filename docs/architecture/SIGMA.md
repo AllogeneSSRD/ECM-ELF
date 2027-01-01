@@ -5,7 +5,7 @@
 ## 输入与固定范围
 
 - 桌面命令行的 `-sigma` 和 `--sigma` 接受十进制数字串 `S`，数值须大于 0。单次 Montgomery 任务也接受 `0:S`、`2:S`、`3:S`，前缀须与显式参数化选项一致。CPU Montgomery 仅支持 PARAM0，Edwards 和队列 CLI 只接受无前缀的 `S`。 [CLI 解析](../../src/application/stage1/arguments.cpp#L512) · [组合校验](../../src/application/stage1/normalize.cpp#L482)
-- TOML 的 `[stage1].sigma` 和 worktodo `ECM=` / `ECM2=` 的可选 sigma 字段均使用无前缀的无符号 64 位值。TOML 接受结果恰为整数的十进制科学计数写法，例如 `1e6`。worktodo 使用十进制整数文本。配置为 0、worktodo 字段留空或为 0 时，该来源未提供固定值。优先级从高到低为 worktodo 的非零值、CLI、TOML。都未指定时按随机策略分配。 [TOML 数值解析](../../src/io/config_format.h#L778) · [worktodo 解析](../../src/io/worktodo.cpp#L580) · [归一化](../../src/application/stage1/normalize.cpp#L154)
+- TOML 的 `[stage1].sigma` 和 worktodo `ECM=` / `ECM2=` 的可选 sigma 字段均使用无前缀的无符号 64 位值。TOML 接受结果恰为整数的十进制科学计数写法，例如 `1e6`。worktodo 使用十进制整数文本。配置为 0、worktodo 字段留空或为 0 时，该来源未提供固定值。优先级从高到低为 worktodo 的非零值、CLI、TOML。都未指定时按随机策略分配。 [TOML 数值解析](../../src/io/config_format.h#L778) · [worktodo 解析](../../src/io/worktodo.cpp#L513) · [归一化](../../src/application/stage1/normalize.cpp#L154)
 
 设 `C > 0` 为连续分配的曲线数，`S` 为起点。第 `i` 条取 `S+i`，索引从 0 开始，末条须在相应位宽内。以下区间均含端点。 [批次边界](../../src/common/stage1/sigma.cpp#L35) · [生产入口校验](../../src/application/stage1/normalize.cpp#L711)
 
@@ -16,7 +16,7 @@
 | Montgomery PARAM2 | 2 … 2³²−C | 编入 PARAM2 内核的 CUDA 构建 |
 | Montgomery PARAM3 | 1 … 2³²−C | OpenCL、支持 PARAM3 的 CUDA 构建 |
 
-这些是整数输入边界，曲线构造仍可能退化。共享 Stage2 的 Suyama 文本读取另要求 sigma ≥ 6，Prime95 交接的读取上限为 2⁶³−1。 [CUDA 能力](../../src/cuda/factory.cpp#L32) · [OpenCL 能力](../../src/opencl/factory.cpp#L23) · [Stage2 输入校验](../../src/common/stage2/input.cpp#L81) · [Prime95 交接校验](../../src/io/save.cpp#L716)
+这些是整数输入边界，曲线构造仍可能退化。共享 Stage2 的 Suyama 文本读取另要求 sigma ≥ 6，Prime95 交接的读取上限为 2⁶³−1。 [CUDA 能力](../../src/cuda/factory.cpp#L32) · [OpenCL 能力](../../src/opencl/factory.cpp#L23) · [Stage2 输入校验](../../src/common/stage2/input.cpp#L71) · [Prime95 交接校验](../../src/io/save.cpp#L716)
 
 ## 随机分配范围
 
@@ -30,7 +30,7 @@
 | Montgomery PARAM2 CUDA | 每批抽一次起点，连续递增。 | 2 … 2³²−C |
 | Montgomery PARAM3 CUDA、OpenCL | 每批抽一次起点，连续递增。 | 1 … 2³²−C |
 
-`random_sigma` 对 GPU Montgomery 的连续分配无影响。PARAM0 连续分配的末条可超过抽样器上界。CUDA NTT 拆批在 Edwards 默认模式下沿用同一个任务种子和全局曲线索引。启用尾批补齐时，新增曲线沿用该任务的规则。 [CPU Montgomery](../../src/cpu/stage1/montgomery/workflow.cpp#L293) · [CUDA Montgomery](../../src/cuda/stage1/montgomery/workflow.cpp#L107) · [CUDA PRAC](../../src/cuda/stage1/montgomery/prac/runtime.cu#L217) · [OpenCL Montgomery](../../src/opencl/stage1/montgomery/workflow.cpp#L49) · [NTT 单批](../../src/cuda/stage1/ntt/workflow.cpp#L499) · [NTT 拆批](../../src/common/stage1/ntt/batches.cpp#L336)
+`random_sigma` 对 GPU Montgomery 的连续分配无影响。PARAM0 连续分配的末条可超过抽样器上界。CUDA NTT 拆批在 Edwards 默认模式下沿用同一个任务种子和全局曲线索引。启用尾批补齐时，新增曲线沿用该任务的规则。 [CPU Montgomery](../../src/cpu/stage1/montgomery/workflow.cpp#L293) · [CUDA Montgomery](../../src/cuda/stage1/montgomery/workflow.cpp#L107) · [CUDA PRAC](../../src/cuda/stage1/montgomery/prac/runtime.cu#L217) · [OpenCL Montgomery](../../src/opencl/stage1/montgomery/workflow.cpp#L49) · [NTT 单批](../../src/cuda/stage1/ntt/workflow.cpp#L498) · [NTT 拆批](../../src/common/stage1/ntt/batches.cpp#L336)
 
 ## 采种与生成
 
@@ -89,4 +89,4 @@ b = ((a ^ (a >> 27)) × 0x94D049BB133111EB) & M
 
 共享 sigma 模块检查整数范围、选择候选和派生曲线 sigma。各后端验证 checkpoint 后提交保存的 sigma 或任务种子，用相同的曲线身份恢复计算。有效保存值优先，缺失的曲线才分配候选。固定值及已验证的保存值遵守各曲线构造的范围。分配过程保留曲线索引，构造退化时由各后端处理原槽位。 [共享选择](../../src/common/stage1/sigma.cpp#L122) · [Checkpoint](CHECKPOINT.md)
 
-Android Stage1 固定使用 OpenCL PARAM3。Android worktodo 从 `-sigma p:S` 读取数字前缀形式，JNI 只取冒号后的数值并转成 `uint32_t`。native 入口对转换后的起点应用 PARAM3 批次检查。缺省时通过 C 入口 `gpu_pick_random_sigma()` 调用同一 GMP 抽样器。该兼容入口在 `C=0` 或 `C=UINT32_MAX` 时返回 2，实际批次仍须通过窗口检查。兼容的 native checkpoint 可以用恢复值覆盖传入起点。 [Android worktodo](../../Android/ECM/app/src/main/java/com/example/ecm/WorktodoLine.kt#L39) · [JNI 解析](../../Android/ECM/app/src/main/cpp/native-lib.cpp#L244) · [C 入口](../../src/common/stage1/sigma.cpp#L171) · [Android 批次检查](../../Android/ECM/app/src/main/cpp/ecm_android_run.cpp#L318) · [OpenCL 恢复](../../src/opencl/stage1/montgomery/engine.cpp#L818)
+Android Stage1 固定使用 OpenCL PARAM3。Android worktodo 从 `-sigma p:S` 读取数字前缀形式，JNI 只取冒号后的数值并转成 `uint32_t`。native 入口对转换后的起点应用 PARAM3 批次检查。缺省时通过 C 入口 `gpu_pick_random_sigma()` 调用同一 GMP 抽样器。该兼容入口在 `C=0` 或 `C=UINT32_MAX` 时返回 2，实际批次仍须通过窗口检查。兼容的 native checkpoint 可以用恢复值覆盖传入起点。 [Android worktodo](../../Android/ECM/app/src/main/java/com/example/ecm/WorktodoLine.kt#L39) · [JNI 解析](../../Android/ECM/app/src/main/cpp/native-lib.cpp#L244) · [C 入口](../../src/common/stage1/sigma.cpp#L159) · [Android 批次检查](../../Android/ECM/app/src/main/cpp/ecm_android_run.cpp#L318) · [OpenCL 恢复](../../src/opencl/stage1/montgomery/engine.cpp)
